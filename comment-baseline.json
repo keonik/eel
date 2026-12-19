@@ -262,7 +262,7 @@
   "src/kanban/lex.rs": 11,
   "src/kanban/mod.rs": 22,
   "src/kanban/parse.rs": 36,
-  "src/layered.rs": 227,
+  "src/layered.rs": 5,
   "src/layout.rs": 36,
   "src/layout_io.rs": 16,
   "src/lib.rs": 2,
