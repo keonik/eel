@@ -5,13 +5,13 @@
   "scripts": {
     "wasm": "WASM_TARGET=web ../scripts/build-wasm.sh \"$PWD/pkg\"",
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "check": "bun check --no-script",
+    "build": "bun check --no-script && vite build",
     "preview": "vite preview --port 4173",
     "test": "playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",
-    "typescript": "^5.6.0",
     "vite": "^6.0.0"
   }
 }
