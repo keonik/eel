@@ -368,8 +368,6 @@ impl<'a> Lexer<'a> {
         self.t[start..].iter().position(|&b| b == ch).map_or(self.n, |p| start + p)
     }
 
-    // --- scans ------------------------------------------------------------------------------
-
     /// first character after any run of whitespace starting at q
     fn skip_ws(&mut self, q: usize) -> usize {
         if self.ws_from != NONE && q >= self.ws_from && q <= self.ws_to {
@@ -532,8 +530,6 @@ impl<'a> Lexer<'a> {
             None => false,
         }
     }
-
-    // --- start conditions -------------------------------------------------------------------
 
     fn step(&mut self, c: u8) -> bool {
         match self.state {
@@ -1048,8 +1044,6 @@ impl<'a> Lexer<'a> {
         false
     }
 
-    // --- strings ----------------------------------------------------------------------------
-
     fn quote(&mut self) {
         if self.at(self.p + 1) == b'`' {
             self.push_state(MD_STRING);
@@ -1478,8 +1472,6 @@ impl<'a> Lexer<'a> {
         self.emit(K::ShapeData, self.p, e);
         true
     }
-
-    // --- embedded diagram blocks (ADR-15) ---------------------------------------------------
 
     /// `mermaid` opening a block: first on its line (or after `;`), then a blank, and the line
     /// ends in `{`

@@ -66,9 +66,6 @@ fn inside(s: &Scene, (x1, y1, x2, y2): (f32, f32, f32, f32), what: &str) -> Resu
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
-// the scene itself
-
 fn check_scene(s: &Scene) -> Result<(), String> {
     for (i, it) in s.items.iter().enumerate() {
         let e = Scene::extent(&it.kind);
@@ -99,9 +96,6 @@ fn check_scene(s: &Scene) -> Result<(), String> {
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------------------------
-// Excalidraw
 
 const EX_HEADS: [&str; 8] = ["arrow", "bar", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline"];
 
@@ -253,9 +247,6 @@ fn check_excalidraw(text: &str, s: &Scene) -> Result<(), String> {
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------------------------
-// draw.io
 
 fn attrs_f(n: roxmltree::Node, names: &[&str]) -> Result<Vec<f32>, String> {
     names
@@ -437,9 +428,6 @@ fn check_drawio(text: &str, s: &Scene) -> Result<(), String> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
-// tldraw
-
 const TL_HEADS: [&str; 9] = ["arrow", "triangle", "square", "dot", "pipe", "diamond", "inverted", "bar", "none"];
 const TL_COLORS: [&str; 13] = ["black", "grey", "light-violet", "violet", "blue", "light-blue", "yellow", "orange", "green", "light-green", "light-red", "red", "white"];
 
@@ -591,7 +579,6 @@ fn check_tldraw(text: &str, s: &Scene) -> Result<(), String> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // the scene against the SVG of the same layout
 
 fn check_against_svg(kind: &str, svg: &str, s: &Scene) -> Result<(), String> {
@@ -759,9 +746,6 @@ fn every_state_diagram_exports_in_all_three_formats() {
     run("state", "state");
 }
 
-// ---------------------------------------------------------------------------------------------
-// what is drawn natively
-
 fn one(kind: &str, src: &str) -> Scene {
     scene_of(kind, src, "default", false).unwrap()
 }
@@ -839,9 +823,6 @@ fn drawio_text_with_markup_characters_survives() {
     assert!(doc.descendants().any(|n| n.attribute("value").is_some_and(|v| v.contains("a < b & c"))));
 }
 
-// ---------------------------------------------------------------------------------------------
-// the command line
-
 #[test]
 fn the_command_line_writes_all_three_formats_for_both_diagrams() {
     let dir = std::env::temp_dir().join(format!("eel-export-{}", std::process::id()));
@@ -864,9 +845,6 @@ fn the_command_line_writes_all_three_formats_for_both_diagrams() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-// ---------------------------------------------------------------------------------------------
-// awkward inputs
 
 #[test]
 fn awkward_diagrams_export_cleanly() {

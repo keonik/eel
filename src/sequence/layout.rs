@@ -10,9 +10,6 @@ use std::collections::HashMap;
 use super::model::{Document, Message, Note, Statement};
 use super::text::{Label, Tms};
 
-// ---------------------------------------------------------------------------------------------
-// metrics
-
 /// Mermaid's `sequence` config lengths (defaults) and the fixed lengths its renderer writes
 #[derive(Clone, Debug)]
 pub struct Cfg {
@@ -133,9 +130,6 @@ fn lookup(t: &[(&str, f64)], k: &str) -> Option<f64> {
     t.iter().find(|(n, _)| *n == k).map(|(_, v)| *v)
 }
 
-// ---------------------------------------------------------------------------------------------
-// results
-
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Rect {
     pub x: f64,
@@ -250,9 +244,6 @@ pub struct Layout {
     pub bounds: Rect,
 }
 
-// ---------------------------------------------------------------------------------------------
-// bounds
-
 #[derive(Clone, Copy, Default)]
 struct Extent {
     startx: Option<f64>,
@@ -315,9 +306,6 @@ impl Bounds {
         self.frames.pop().unwrap_or_default()
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// columns
 
 struct Col {
     idx: usize,
@@ -648,7 +636,6 @@ fn column_span(env: &Env) -> (f64, f64) {
     if lo == f64::INFINITY { (0.0, env.cfg.label_box_width) } else { (lo, hi) }
 }
 
-// ---------------------------------------------------------------------------------------------
 // the first pass: x geometry
 
 fn is_stick(h: &str) -> bool {
@@ -931,9 +918,6 @@ impl XPass<'_, '_> {
         NoteX { startx, width, label: text }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the second pass: rows
 
 struct OpenBar {
     actor: usize,
@@ -1378,9 +1362,6 @@ impl Rows<'_, '_> {
         self.rects[index] = Some(RLay { color: color.to_string(), rect: r });
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the whole layout
 
 /// From the top of a participant's box to the centre of its label, and the glyph band under the
 /// band model (v12 `svgDraw.js` rows, `actorBands.ts`).

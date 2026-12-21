@@ -284,7 +284,6 @@ fn draw(doc: &Document, src: Option<&str>, theme: &str) -> Result<Rendered, Stri
     let (vx, vy, vw, vh) = (x0 - MARGIN, y0 - MARGIN, x1 - x0 + 2.0 * MARGIN, y1 - y0 + 2.0 * MARGIN);
     let phase_layout = t1.elapsed().as_secs_f64() * 1000.0;
 
-    // ---- the picture
     let dir_ink = readable(&look.series(0), &look.bg, 4.5);
     let line_ink = readable(&mix(&look.line, &look.bg, 0.7), &look.bg, 2.2);
     let icon_ink = readable(&mix(&look.text, &look.bg, 0.65), &look.bg, 3.0);

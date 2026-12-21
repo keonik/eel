@@ -167,8 +167,6 @@ impl Lexer<'_> {
         self.emit(k, self.len, self.len);
     }
 
-    // --- scans ---------------------------------------------------------------------------
-
     /// the first LF at or after `q` (`[^\n]*` ends there), else the end
     fn line_end(&self, q: usize) -> usize {
         if q >= self.n {
@@ -219,8 +217,6 @@ impl Lexer<'_> {
     fn spaces(&self, q: usize) -> usize {
         spaces(self.t, q)
     }
-
-    // --- INITIAL -------------------------------------------------------------------------
 
     fn initial(&mut self) {
         let p = self.p;
@@ -478,8 +474,6 @@ impl Lexer<'_> {
         self.state = S::AccDescrMulti;
         true
     }
-
-    // --- the other start conditions ----------------------------------------------------------
 
     /// `[^\n]*` after `accTitle:` or `accDescr:`
     fn acc_value(&mut self) {

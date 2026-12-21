@@ -111,9 +111,6 @@ pub(crate) struct Layout {
     pub bounds: Rect,
 }
 
-// ---------------------------------------------------------------------------------------------
-// text
-
 /// Arimo's regular advances in 1/1000 em for U+0020-U+007E and U+00A0-U+00FF (Mermaid's table)
 const ARIMO: &str = "7q7q9vfgfgopij5b9999atg87q997q7qfgfgfgfgfgfgfgfgfgfg7q7qg8g8g8fgs7ijijk2k2ijgzlmk27qdwijfgn5k2lmijlmk2ijgzk2ijq8ijijgz7q7q7qd1fg99fgfgdwfgfg7qfgfg6666dw66n5fgfgfgfg99dw7qfgdwk2dwdwdw9a789ag87q99fgfgfgfg78fg99khaafgg800khfcb4f9999999g0ex999999a5fgn6n6n6gzijijijijijijrsk2ijijijij7q7q7q7qk2k2lmlmlmlmlmg8lmk2k2k2k2ijijgzfgfgfgfgfgfgopdwfgfgfgfg7q7q7q7qfgfgfgfgfgfgfgf9gzfgfgfgfgdwfgdw";
 
@@ -309,9 +306,6 @@ fn box_text(m: &Measure, name: &str, data: Option<&str>) -> BoxText {
     BoxText { name: name_l, data: shown, gap, width, height }
 }
 
-// ---------------------------------------------------------------------------------------------
-// geometry
-
 fn share(width: f64, (n, d): (f64, f64)) -> f64 {
     (width * n) / d
 }
@@ -365,7 +359,6 @@ fn head_of(points: &[Pt]) -> [Pt; 3] {
     if len > 0.0 { head_at(tip, dx / len, dy / len) } else { head_at(tip, 0.0, 1.0) }
 }
 
-// ---------------------------------------------------------------------------------------------
 // routes under a row (D659)
 
 struct Arc {
@@ -481,7 +474,6 @@ fn plan_under(rels: &[(usize, usize)], boxes: &[RowBox], lane_count: usize) -> (
     (routes, depth)
 }
 
-// ---------------------------------------------------------------------------------------------
 // departures and self loops (D659, D743, #1457)
 
 #[derive(Clone, Copy)]
@@ -621,9 +613,6 @@ fn plan_departures(rels: &[(usize, usize)], boxes: &[BoxL], lanes: &[LaneL], und
     }
     (departures, loops)
 }
-
-// ---------------------------------------------------------------------------------------------
-// detours (D743)
 
 type Span = (f64, f64);
 
@@ -1043,8 +1032,6 @@ fn detour_routes(routes: &[FirstRoute], boxes: &[BoxL], lanes: &[LaneL]) -> Vec<
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------------------------
 
 fn under_row(s: Rect, t: Rect, from: f64, to: f64, channel: f64) -> Vec<Pt> {
     vec![Pt { x: from, y: s.y + s.h }, Pt { x: from, y: channel }, Pt { x: to, y: channel }, Pt { x: to, y: t.y + t.h }]

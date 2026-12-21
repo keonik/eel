@@ -41,9 +41,6 @@ const SWATCH_GAP: f64 = 6.0;
 const ROW_GAP: f64 = 6.0;
 const CORNER: f64 = 8.0;
 
-// ---------------------------------------------------------------------------------------------
-// config
-
 struct Cfg {
     padding: f64,
     shape_padding: f64,
@@ -122,9 +119,6 @@ impl Cfg {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// colours
 
 /// CSS colour names (`parseColor` of Mermaid's core knows these)
 const CSS_NAMES: &[&str] = &[
@@ -221,9 +215,6 @@ fn said(doc: &Document, targets: &[&str], bad: &mut Vec<String>) -> Said {
     }
     s
 }
-
-// ---------------------------------------------------------------------------------------------
-// the picture
 
 const STEREOTYPES: [(&str, &str); 7] = [
     ("person", "Person"),
@@ -497,7 +488,6 @@ pub fn render(src: &str, theme: &str, fast: bool) -> Result<Rendered, String> {
         })
         .collect();
 
-    // ---- clusters: a boundary's members, then its frames
     let mut clusters: Vec<layered::Cluster> = frames
         .iter()
         .map(|f| layered::Cluster { nodes: vec![], children: vec![], pad: FRAME_PAD as f32, title: (f.head_w as f32, (f.head - FRAME_PAD).max(0.0) as f32) })
@@ -521,7 +511,6 @@ pub fn render(src: &str, theme: &str, fast: bool) -> Result<Rendered, String> {
     let t2 = crate::clock::Instant::now();
     let lay = layered::layout(&sizes, &edges, &clusters, &params);
 
-    // ---- routes, clipped at a boundary's frame
     let frame_rect = |i: usize| -> (f32, f32, f32, f32) { lay.clusters[frames[shown[i].1].cluster] };
     let inside_frame = |ri: usize, e: usize| -> bool {
         // element `e` lies in the frame of element `ri` (or is it)
@@ -550,7 +539,6 @@ pub fn render(src: &str, theme: &str, fast: bool) -> Result<Rendered, String> {
         rels.push(Rel { route: pts.iter().map(|&(x, y)| (x as f64, y as f64)).collect(), label: l, techn: t, lbox, rel: r });
     }
 
-    // ---- the legend rows
     struct Row {
         label: Txt,
         fill: String,
@@ -625,7 +613,6 @@ pub fn render(src: &str, theme: &str, fast: bool) -> Result<Rendered, String> {
         head_centre[fi] = header_centre((x + BOUNDARY_HEAD_PAD_X, x + w - BOUNDARY_HEAD_PAD_X), f.head_w, &blocked, x + w / 2.0);
     }
 
-    // ---- the canvas
     let title = doc.title.as_deref().and_then(|t| measure(&tm, &plain(t, false), 16.0, f64::INFINITY, false, false));
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut grow = |x: f64, y: f64, w: f64, h: f64| {
@@ -661,7 +648,6 @@ pub fn render(src: &str, theme: &str, fast: bool) -> Result<Rendered, String> {
     let height = title_row + (y1 - y0) + legend_row + 2.0 * cfg.padding;
     let t3 = crate::clock::Instant::now();
 
-    // ---- SVG
     let mut o = String::with_capacity(2048 + leaves.len() * 900 + rels.len() * 700);
     o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"mermaid mermaid-c4beta\" role=\"img\" aria-roledescription=\"c4beta\" viewBox=\"0 0 ");
     n(&mut o, width);

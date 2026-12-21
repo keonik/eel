@@ -226,7 +226,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
     let t1 = crate::clock::Instant::now();
     let pad = cfg.padding;
 
-    // ---- the grid, in source order ----
     let mut g: Vec<G> = vec![G { space: false, span: 1.0, columns: Some(doc.columns), band: 0.0, kids: Vec::new(), w: 0.0, h: 0.0, x: 0.0, y: 0.0 }];
     let mut items: Vec<Item> = Vec::new();
     let mut stack: Vec<(&Block, usize)> = doc.blocks.iter().rev().map(|b| (b, 0usize)).collect();
@@ -261,7 +260,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
         return Err("The diagram is too large to draw.".into());
     }
 
-    // ---- outlines ----
     let mut by_id: HashMap<&str, usize> = HashMap::new();
     for i in 0..items.len() {
         let gn = &g[items[i].g];
@@ -278,7 +276,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
         items[i].label = label;
     }
 
-    // ---- edges ----
     struct E {
         pts: Vec<(f64, f64)>,
         mid: (f64, f64),
@@ -337,7 +334,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
         edges.push((ei, E { pts, mid, lp, label }));
     }
 
-    // ---- bounds ----
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut grow = |a: f64, b: f64, c: f64, d: f64| {
         x0 = x0.min(a);
@@ -373,7 +369,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
     // arrowheads and strokes stick out a little
     let (vx, vy, vw, vh) = (x0 - MARGIN - 6.0, y0 - MARGIN - 6.0, x1 - x0 + 2.0 * (MARGIN + 6.0), y1 - y0 + 2.0 * (MARGIN + 6.0));
 
-    // ---- svg ----
     let mut o = String::with_capacity(512 + items.len() * 220 + edges.len() * 300);
     o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"");
     for (k, v) in [vx, vy, vw, vh].into_iter().enumerate() {

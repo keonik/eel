@@ -162,8 +162,6 @@ impl Lx<'_> {
         self.space_len(i) > 0
     }
 
-    // ---- links ----
-
     fn is_tip(&self, c: u8, mark: u8) -> bool {
         c == mark || c == b'x' || c == b'o' || c == b'>'
     }
@@ -233,8 +231,6 @@ impl Lx<'_> {
         }
         labelled && self.start_link(q)
     }
-
-    // ---- shapes ----
 
     fn opener(&self, c: u8, d: u8, e: u8) -> usize {
         match c {

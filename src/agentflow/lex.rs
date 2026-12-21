@@ -359,8 +359,6 @@ impl<'a> Lexer<'a> {
         self.t[start..].iter().position(|&b| b == ch).map_or(self.n, |p| start + p)
     }
 
-    // --- scans ------------------------------------------------------------------------------
-
     /// first character after any run of whitespace starting at q
     fn skip_ws(&mut self, q: usize) -> usize {
         if self.ws_from != NONE && q >= self.ws_from && q <= self.ws_to {
@@ -406,8 +404,6 @@ impl<'a> Lexer<'a> {
     fn kw(&self, word: &str) -> bool {
         self.s[self.p..].starts_with(word) && !is_word(self.at(self.p + word.len()))
     }
-
-    // --- start conditions -------------------------------------------------------------------
 
     fn step(&mut self, c: u8) -> bool {
         match self.state {
@@ -982,8 +978,6 @@ impl<'a> Lexer<'a> {
         self.emit(K::Space, p, p + l);
         true
     }
-
-    // --- strings ----------------------------------------------------------------------------
 
     fn quote(&mut self) {
         if self.at(self.p + 1) == b'`' {

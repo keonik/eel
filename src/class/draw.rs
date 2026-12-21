@@ -78,9 +78,6 @@ impl<'a> Tm<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// text
-
 /// the brackets a generic's `~ … ~` becomes: Mermaid's `parseGenericTypes`
 fn generic(input: &str) -> Cow<'_, str> {
     if !input.contains('~') {
@@ -225,9 +222,6 @@ fn esc(s: &str, out: &mut String) {
     }
     out.push_str(&s[done..]);
 }
-
-// ---------------------------------------------------------------------------------------------
-// model -> drawable
 
 struct Row {
     text: String,
@@ -546,9 +540,6 @@ pub fn scene_with(src: &str, theme: &str, fast: bool, pins: Option<&crate::pins:
     Ok((sc, left_out(&l)))
 }
 
-// ---------------------------------------------------------------------------------------------
-// drawing
-
 
 fn smooth(o: &mut String, pts: &[(f32, f32)], r: f32) {
     let _ = write!(o, "M{:.1},{:.1}", pts[0].0, pts[0].1);
@@ -863,7 +854,6 @@ fn write_svg(doc: &Document, views: &[NodeView], nodes: &[layered::Node], edges:
 }
 
 
-// ---------------------------------------------------------------------------------------------
 // the same drawing as shapes, for the other file formats
 
 fn head_of(ty: &str) -> Head {

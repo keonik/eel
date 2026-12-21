@@ -115,9 +115,6 @@ pub(crate) fn skippable_line(s: &str, start: usize) -> Option<usize> {
     Some(next_line(s, end))
 }
 
-// ---------------------------------------------------------------------------------------------
-// front matter
-
 /// the front matter is unreadable: Mermaid's error code, its message and the source offset it
 /// points at
 pub(crate) struct FrontMatterError {
@@ -185,9 +182,6 @@ pub(crate) fn front_matter_at(src: &str) -> Result<FrontMatter, FrontMatterError
 pub(crate) fn front_matter(src: &str) -> Result<FrontMatter, String> {
     front_matter_at(src).map_err(|e| e.message)
 }
-
-// ---------------------------------------------------------------------------------------------
-// the rewrites
 
 pub(crate) fn tag_quotes(text: &str) -> Cow<'_, str> {
     if !text.contains('<') || !text.contains("=\"") {
@@ -492,8 +486,6 @@ pub(crate) fn remove_directives_v12(text: &str) -> Cow<'_, str> {
     out.push_str(&text[copied..]);
     Cow::Owned(out)
 }
-// ---------------------------------------------------------------------------------------------
-// the pipeline
 
 /// Which of the steps a diagram's front end takes. Mermaid hands each diagram's lexer a text
 /// that went through the same `preprocess`; what differs is what that lexer is built to read.

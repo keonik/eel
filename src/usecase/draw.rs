@@ -505,9 +505,6 @@ pub fn render(src: &str, theme: &str, fast: bool) -> Result<Rendered, String> {
     Ok(Rendered { svg: o, notes, phases: (ms(t1), ms(t2 - t1), ms(t3 - t2)) })
 }
 
-// ---------------------------------------------------------------------------------------------
-// drawing
-
 /// the glyph of an actor around (0, 0); true when it is an icon frame whose icon is not drawn
 fn glyph(o: &mut String, a: &Actor, fill: &str, stroke: &str, sw: &str, dash: &str, look: &Look) -> bool {
     let paint = format!("fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{sw}\"{dash}");

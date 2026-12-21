@@ -392,7 +392,6 @@ pub fn lex(src: &str, from: usize, directives: &HashMap<usize, usize>) -> Vec<To
     l.out
 }
 
-// ---------------------------------------------------------------------------------------------
 // strings and numbers as RFC 8259 defines them
 
 /// the text of the string token `image` (quotes included), escapes decoded, or None for a string

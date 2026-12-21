@@ -638,9 +638,6 @@ fn xml_attr(s: &str) -> String {
     s.chars().filter(|c| !matches!(c, '"' | '<' | '>' | '&')).collect()
 }
 
-// ---------------------------------------------------------------------------------------------
-// colour arithmetic
-
 fn rgb(c: &str) -> [f32; 3] {
     let c = c.trim_start_matches('#');
     let v = |i: usize| u8::from_str_radix(&c[i * 2..i * 2 + 2], 16).unwrap_or(0) as f32 / 255.0;

@@ -131,9 +131,6 @@ fn direction(d: &str) -> layered::Direction {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// model -> drawable
-
 /// one text line group of a box: the key and value as one label
 struct Line {
     text: String,
@@ -254,9 +251,6 @@ fn make_box(name: &str, markdown: &[&str], kind: &str, fields: &[(&str, &str, &s
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// routes
-
 fn unit(a: (f32, f32), b: (f32, f32)) -> Option<(f32, f32)> {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let l = dx.hypot(dy);
@@ -358,8 +352,6 @@ fn orthogonal(route: &[(f32, f32)], vertical: bool) -> Vec<(f32, f32)> {
     }
     out
 }
-
-// ---------------------------------------------------------------------------------------------
 
 /// parse, build, lay out and draw a requirement diagram. `theme` is a preset name or a theme file
 /// (see [`crate::look`]), with the diagram's own `themeVariables` on top; `fast` trades layout

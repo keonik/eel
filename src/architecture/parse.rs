@@ -75,9 +75,6 @@ pub(crate) struct Parser<'a> {
     limits: Limits,
 }
 
-// ---------------------------------------------------------------------------------------------
-// value conversion
-
 /// ARCH_TITLE, `[…]`: the brackets off and trimmed; then, when it starts and ends with the same
 /// quote, those off and `\"`, `\'` unescaped; trimmed again.
 fn label_value(image: &str) -> String {
@@ -258,9 +255,6 @@ fn acc_descr_value(image: &str) -> String {
     let s = collapse_blanks(&s);
     squeeze(&s, |c| c == '\n' || c == '\r', '\n')
 }
-
-// ---------------------------------------------------------------------------------------------
-// the parser
 
 impl<'a> Parser<'a> {
     pub fn new(text: &'a str, toks: &'a [Tok], limits: &Limits) -> Self {

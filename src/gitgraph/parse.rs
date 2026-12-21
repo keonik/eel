@@ -32,9 +32,6 @@ pub(crate) struct Options {
     pub max_nodes: usize,
 }
 
-// ---------------------------------------------------------------------------------------------
-// value conversion
-
 /// A token's text as Mermaid's lexer read it: `#name;` is `&name;` (`#name;` again where the name
 /// is no entity) and `#123;` is `&#123;`.
 fn cook(s: &str) -> Cow<'_, str> {
@@ -245,9 +242,6 @@ fn drop_line_ends(text: &str) -> String {
     }
     out
 }
-
-// ---------------------------------------------------------------------------------------------
-// the model builder
 
 struct BranchRec {
     name: String,
@@ -510,9 +504,6 @@ struct Texts {
     acc_title: String,
     acc_descr: String,
 }
-
-// ---------------------------------------------------------------------------------------------
-// the parser
 
 struct Parser<'a> {
     text: &'a str,

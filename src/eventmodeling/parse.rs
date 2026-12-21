@@ -13,7 +13,6 @@ use super::Limits;
 
 type R<T> = Result<T, String>;
 
-// ---------------------------------------------------------------------------------------------
 // `#name;` codes: decoded where a token's text is read, as Mermaid draws them
 
 const LEGACY: [(&str, &str); 20] = [
@@ -90,9 +89,6 @@ pub(crate) fn display(text: &str) -> Cow<'_, str> {
     out.push_str(&text[done..]);
     Cow::Owned(out)
 }
-
-// ---------------------------------------------------------------------------------------------
-// value conversions
 
 fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_space)
@@ -318,8 +314,6 @@ fn data_text(image: &str) -> String {
     }
     out.join("\n")
 }
-
-// ---------------------------------------------------------------------------------------------
 
 fn kind_short(k: K) -> Option<&'static str> {
     Some(match k {

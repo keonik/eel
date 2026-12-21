@@ -32,13 +32,6 @@ pub(crate) struct Prepared {
     pub title: Option<String>,
 }
 
-// ---------------------------------------------------------------------------------------------
-// front matter
-
-// ---------------------------------------------------------------------------------------------
-// the rewrites
-
-// ---------------------------------------------------------------------------------------------
 // removed spans: a port of Mermaid 13's `source-view` (`holes`, `commentAt`, `cut`). It reads the
 // directives, then the `%%` comment lines "as in the text with the directives cut out", with
 // helpers that remember where they were (so a line checked after a look-ahead can see a
@@ -359,9 +352,6 @@ fn prepare_inner(src: &str, semis: bool, mark: bool) -> Result<Prepared, String>
     };
     Ok(Prepared { text: s, title, holes, start: body_start + diagram_start(body), cut_start, cut_body })
 }
-
-// ---------------------------------------------------------------------------------------------
-// entities
 
 
 /// every Mermaid config the diagram carries, in the order Mermaid applies them: the front

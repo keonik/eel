@@ -27,9 +27,6 @@ fn method_name_allowed(k: K) -> bool {
     matches!(k, K::Ident | K::String | K::As | K::Group | K::New | K::Return | K::If | K::Else | K::While | K::For | K::ForEach | K::Loop | K::Opt | K::Par | K::Try | K::Catch | K::Finally | K::Critical | K::Section | K::Ref | K::Modifier | K::Literal | K::Header)
 }
 
-// ---------------------------------------------------------------------------------------------
-// text helpers
-
 /// a `"..."` token's text; None when the string is not closed
 fn decode_string(raw: &str) -> (String, bool) {
     let b = raw.as_bytes();
@@ -109,8 +106,6 @@ fn acc_title_value(image: &str) -> String {
     crate::info::one_line(&image[from..])
 }
 
-// ---------------------------------------------------------------------------------------------
-
 #[derive(Clone, Default)]
 struct Assign {
     assignee: Option<String>,
@@ -140,8 +135,6 @@ impl<'a> Parser<'a> {
     pub fn new(src: &'a str, toks: &'a [Tok]) -> Self {
         Parser { src, toks, pos: 0, b: Builder::default(), pending: Vec::new() }
     }
-
-    // ---- cursor ----------------------------------------------------------------------------
 
     fn k(&self) -> K {
         self.toks[self.pos].k
@@ -186,8 +179,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // ---- comments --------------------------------------------------------------------------
-
     fn take_comment(&mut self) -> Option<String> {
         if self.pending.is_empty() {
             return None;
@@ -217,8 +208,6 @@ impl<'a> Parser<'a> {
             self.next();
         }
     }
-
-    // ---- reading names and text ------------------------------------------------------------
 
     fn read_string_token(&mut self) -> R<Name> {
         let (value, unclosed) = decode_string(self.text());
@@ -299,8 +288,6 @@ impl<'a> Parser<'a> {
             fail(format!("Unexpected {} after {what}.", self.found()))
         }
     }
-
-    // ---- the document ----------------------------------------------------------------------
 
     pub fn parse(mut self, front_matter_title: Option<String>) -> R<Document> {
         // the header
@@ -383,8 +370,6 @@ impl<'a> Parser<'a> {
         fail("Unclosed `{` block; expected `}`.".into())
     }
 
-    // ---- title, accessibility, dividers ----------------------------------------------------
-
     fn parse_title(&mut self) -> R<()> {
         self.pending.clear();
         self.next();
@@ -418,8 +403,6 @@ impl<'a> Parser<'a> {
         out.push(Stmt::Divider { ast, label, comment });
         Ok(())
     }
-
-    // ---- participants and groups -----------------------------------------------------------
 
     fn parse_starter_call(&mut self) -> R<()> {
         self.pending.clear();
@@ -535,8 +518,6 @@ impl<'a> Parser<'a> {
         self.b.add_group(Group { id: id.clone(), label, color, participants, ast: id });
         Ok(())
     }
-
-    // ---- statements that start with a name -------------------------------------------------
 
     fn parse_annotator_statement(&mut self, out: &mut Vec<Stmt>) -> R<()> {
         let lower = self.text().to_lowercase();
@@ -702,8 +683,6 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    // ---- calls ----------------------------------------------------------------------------
-
     fn read_optional_paren_args(&mut self, what: &str) -> R<Option<String>> {
         if self.at(K::LParen) {
             Ok(Some(self.read_paren_text(what)?))
@@ -767,8 +746,6 @@ impl<'a> Parser<'a> {
         };
         self.finish_call(true, from, target.name, String::new(), args, assign, comment, ctx.depth, out)
     }
-
-    // ---- fragments ------------------------------------------------------------------------
 
     fn section(&mut self, kind: &str, label: Option<String>, statements: Vec<Stmt>) -> Section {
         let ast = self.b.stmt_ast_id();

@@ -35,11 +35,7 @@ impl Prepared {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// front matter
 
-
-// ---------------------------------------------------------------------------------------------
 // the rewrites, each as a list of edits so that the offsets can be mapped back to the source
 
 struct Buf {

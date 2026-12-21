@@ -1030,7 +1030,6 @@ fn route_grid(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], lane: us
     if clean.len() < 2 { straight() } else { clean }
 }
 
-// ---------------------------------------------------------------------------------------------
 // right-angled routes for class and state diagrams
 
 /// two ends on a box of a right-angled drawing are kept this far apart (wide arrowheads side by side)

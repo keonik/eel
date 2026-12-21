@@ -218,8 +218,6 @@ impl<'a> Parser<'a> {
         super::line_of(self.src, at)
     }
 
-    // ---- errors ------------------------------------------------------------------------
-
     fn fail<T>(&mut self, want: &[K], hint: Option<&str>) -> R<T> {
         self.fail_with(want, hint, None)
     }
@@ -321,8 +319,6 @@ impl<'a> Parser<'a> {
         None
     }
 
-    // ---- recovery ----------------------------------------------------------------------
-
     fn line_start(&self, mut j: usize) -> usize {
         while self.kind(j) == K::Newline {
             j += 1;
@@ -358,8 +354,6 @@ impl<'a> Parser<'a> {
             self.recover();
         }
     }
-
-    // ---- tokens ------------------------------------------------------------------------
 
     fn expect(&mut self, kind: K, hint: Option<&str>) -> R<usize> {
         if self.k() != kind {
@@ -428,8 +422,6 @@ impl<'a> Parser<'a> {
         self.i += 1;
         Ok(())
     }
-
-    // ---- rules -------------------------------------------------------------------------
 
     fn header(&mut self) -> R<()> {
         while self.k() == K::Newline {
@@ -884,9 +876,6 @@ fn port_flow(port: Option<&str>) -> Option<&'static str> {
         _ => None,
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the model
 
 #[derive(Clone)]
 struct Draft {

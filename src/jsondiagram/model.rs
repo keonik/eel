@@ -81,9 +81,6 @@ pub struct Document {
     pub acc_descr: String,
 }
 
-// ---------------------------------------------------------------------------------------------
-// paths
-
 /// the document's path
 pub const ROOT_PATH: &str = "$";
 

@@ -36,9 +36,6 @@ fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_space)
 }
 
-// ---------------------------------------------------------------------------------------------
-// the box-drawing pass
-
 const TAB_WIDTH: usize = 4;
 const INDENT_UNIT: usize = 4;
 const DEFAULT_WIDTH: usize = 4;
@@ -222,9 +219,6 @@ pub(crate) fn box_drawing(text: &str) -> Result<Option<String>, String> {
     }
     Ok(Some(out.join("\n")))
 }
-
-// ---------------------------------------------------------------------------------------------
-// the lexer
 
 fn is_blank(b: u8) -> bool {
     b == b' ' || b == b'\t'

@@ -34,9 +34,6 @@ pub(crate) const ASCENT: f64 = 0.905;
 /// bold text is this much wider than regular text of the same size
 const BOLD: f64 = 1.05;
 
-// ---------------------------------------------------------------------------------------------
-// config
-
 struct Cfg {
     margin_x: f64,
     margin_y: f64,
@@ -139,9 +136,6 @@ impl Cfg {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// text
-
 pub(crate) struct Tm<'a> {
     asc: [f64; 128],
     m: &'a Metrics<'a>,
@@ -236,9 +230,6 @@ fn field_text(f: &Fields, name: &str, value: &str, notes: &mut bool) -> String {
     }
     plain(if md { &value[1..value.len() - 1] } else { value }, md)
 }
-
-// ---------------------------------------------------------------------------------------------
-// the picture
 
 struct ENode {
     sections: [Option<Txt>; 3],
@@ -383,7 +374,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
         enodes.push(ENode { sections, text_h, shape, dx, dy });
     }
 
-    // ---- groups, parents before children
     let (parents, _moved) = broken_cycles(&doc);
     let nb = doc.boundaries.len();
     let mut groups: Vec<Group> = Vec::with_capacity(nb + 1);
@@ -475,7 +465,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
         }
     }
 
-    // ---- the grid
     let spacing = Spacing {
         shape_gap_x: 2.0 * cfg.shape_margin,
         shape_gap_y: 2.0 * cfg.shape_margin,
@@ -513,7 +502,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
         });
     }
 
-    // ---- outlines
     let mut shapes: Vec<Outline> = Vec::with_capacity(enodes.len());
     for (i, nd) in enodes.iter().enumerate() {
         let g = &gboxes[i];
@@ -542,7 +530,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
         End::Fr(i) => frames[i],
     };
 
-    // ---- routes
     struct Drawn {
         rel: usize,
         a: End,
@@ -694,7 +681,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
         notes.push("markdown labels are drawn as plain text".into());
     }
 
-    // ---- the title and the canvas
     let title = doc.title.as_deref().and_then(|t| measure(&tm, &plain(t, false), 16.0, f64::INFINITY, false, false));
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut grow = |x: f64, y: f64, w: f64, h: f64| {
@@ -736,7 +722,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
     let height = title_row + content_h + 2.0 * cfg.margin_y;
     let t2 = crate::clock::Instant::now();
 
-    // ---- SVG
     let mut o = String::with_capacity(2048 + enodes.len() * 900 + rels.len() * 700);
     o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"mermaid mermaid-c4\" role=\"img\" aria-roledescription=\"c4\" viewBox=\"0 0 ");
     n(&mut o, width);

@@ -30,9 +30,6 @@ fn xml(s: &str) -> String {
     o
 }
 
-// ---------------------------------------------------------------------------------------------
-// draw.io
-
 /// the draw.io style for a node's shape
 fn drawio_shape(shape: Shape) -> &'static str {
     match shape {
@@ -136,9 +133,6 @@ pub fn drawio(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette) -> Str
 fn joined(sz: &Sized) -> String {
     sz.lines.join("\n")
 }
-
-// ---------------------------------------------------------------------------------------------
-// Excalidraw
 
 fn seed(s: &str) -> u32 {
     let mut h: u32 = 2166136261;
@@ -316,9 +310,6 @@ pub fn excalidraw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m:
     serde_json::to_string(&json!({"type": "excalidraw", "version": 2, "source": "eel", "elements": els, "appState": {"viewBackgroundColor": p.bg, "gridSize": null}, "files": {}})).expect("excalidraw json")
 }
 
-
-// ---------------------------------------------------------------------------------------------
-// tldraw
 
 /// tldraw's geometric shape for a node (its set is small: the rest are rectangles)
 fn tl_geo(shape: Shape) -> &'static str {

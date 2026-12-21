@@ -57,9 +57,6 @@ struct Fit {
 const SIMPLE: Fit = Fit { label_size: 38.0, value_size: 28.0, min_label: 8.0, min_value: 6.0, padding: 4.0, min_box: 10.0, gap: 2.0 };
 const COMPLEX: Fit = Fit { label_size: 16.0, value_size: 14.0, min_label: 4.0, min_value: 4.0, padding: 2.0, min_box: 8.0, gap: 1.0 };
 
-// ---------------------------------------------------------------------------------------------
-// config
-
 struct Config {
     node_width: f64,
     node_height: f64,
@@ -122,9 +119,6 @@ fn config(src: &str, notes: &mut Vec<String>) -> Config {
     }
     c
 }
-
-// ---------------------------------------------------------------------------------------------
-// text
 
 struct Tm<'a> {
     m: &'a Metrics<'a>,
@@ -258,9 +252,6 @@ fn truncate(tm: &Tm, text: &str, size: f64, space: f64, bold: bool) -> Option<(S
     (ew <= space).then(|| ("...".to_string(), ew))
 }
 
-// ---------------------------------------------------------------------------------------------
-// class styles
-
 #[derive(Default, Clone)]
 struct ClassStyle {
     /// attributes for the rect
@@ -314,9 +305,6 @@ fn class_style(styles: &[String], skipped: &mut usize) -> ClassStyle {
     cs.text = text;
     cs
 }
-
-// ---------------------------------------------------------------------------------------------
-// laid-out items
 
 struct Section {
     tile: usize,
@@ -528,9 +516,6 @@ fn leaf_of(cx: &Ctx, tiles: &[Tile], ti: usize, index: usize, slot: usize, fit: 
     }
     leaf
 }
-
-// ---------------------------------------------------------------------------------------------
-// SVG
 
 /// the fill, stroke and the class's other shape attributes, the class's winning
 fn paint_rect(o: &mut String, fill: &str, stroke: &str, shape: &[(String, String)]) {

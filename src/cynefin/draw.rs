@@ -80,9 +80,6 @@ fn title_of(name: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------------------------
-// the seeded generator
-
 fn to_i32(v: f64) -> i32 {
     if !v.is_finite() {
         return 0;
@@ -223,9 +220,6 @@ fn cliff_curve(width: f64, height: f64) -> Curve {
     Curve { from: Pt { x: cx, y: top }, segs: vec![(at(1.0, 0.2), at(-1.5, 0.55), at(0.5, 0.75)), (at(-1.0, 0.85), at(0.3, 0.95), at(0.0, 1.0))] }
 }
 
-// ---------------------------------------------------------------------------------------------
-// text
-
 struct Fonts<'a> {
     regular: &'a Metrics<'a>,
     bold: ttf_parser::Face<'static>,
@@ -313,9 +307,6 @@ impl Bounds {
         self.rect(x - d, y - d, w + 2.0 * d, h + 2.0 * d);
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// layout
 
 struct Opts {
     width: f64,
@@ -596,9 +587,6 @@ fn layout(doc: &Document, o: Opts, f: &Fonts, seed_name: &str) -> Layout {
     let vb = (b.x0 + o.padding, b.y0 + o.padding, b.x1 - b.x0, b.y1 - b.y0);
     Layout { declared: doc.domains.iter().map(|d| d.name).collect(), o, rows, quads, ellipse: (ex, ey, erx, ery), fold, horizon, cliff, labels, subtitles, items, overflow, trans, title, vb }
 }
-
-// ---------------------------------------------------------------------------------------------
-// svg
 
 fn num(o: &mut String, v: f64) {
     if !v.is_finite() {

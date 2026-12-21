@@ -26,9 +26,6 @@ pub struct Rendered {
     pub phases: (f64, f64, f64),
 }
 
-// ---------------------------------------------------------------------------------------------
-// number and text output
-
 /// `v` with up to two decimals, trailing zeros dropped
 #[inline]
 fn n(o: &mut String, v: f64) {
@@ -130,9 +127,6 @@ fn text_at(o: &mut String, l: &Label, x: f64, y: f64, class: &str, fill: &str, a
     }
     o.push_str("</text>");
 }
-
-// ---------------------------------------------------------------------------------------------
-// config
 
 fn num(v: &Value) -> Option<f64> {
     match v {
@@ -293,9 +287,6 @@ fn preset_for(name: &str) -> &str {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// colours
-
 struct Tone {
     fill: String,
     stroke: String,
@@ -383,9 +374,6 @@ fn author_color<'a>(c: &'a str, fallback: &'a str) -> &'a str {
     if !c.trim().is_empty() && super::parse::is_css_color(c.trim()) { c.trim() } else { fallback }
 }
 
-// ---------------------------------------------------------------------------------------------
-// arrowheads
-
 type Pt = (f64, f64);
 
 /// `points` in a marker's units, placed with `ref_` on `at` and turned by `angle`
@@ -445,9 +433,6 @@ fn head(o: &mut String, name: &str, at: Pt, angle: f64, color: &str) {
         o.push_str("/>");
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the svg
 
 struct Paint<'a> {
     cfg: &'a Cfg,

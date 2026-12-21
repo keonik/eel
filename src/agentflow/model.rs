@@ -232,9 +232,6 @@ pub struct Document {
     pub findings: Vec<Finding>,
 }
 
-// ---------------------------------------------------------------------------------------------
-// shapes (agentflow's `shapes.ts`)
-
 /// v0.8.1's aliases; `lean_right` is the fix after mermaid 12.2.0
 fn alias(shape: &str) -> &str {
     match shape {
@@ -310,9 +307,6 @@ fn is_valid_shape(name: &str) -> bool {
 /// the id Mermaid reserves for its connectors pseudo-flow
 pub(crate) const RESERVED_ID: &str = "connectors";
 
-// ---------------------------------------------------------------------------------------------
-// limits
-
 /// Resource limits, with Mermaid 13's defaults: a breach rejects the diagram.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -338,9 +332,6 @@ impl Default for Limits {
         Limits::MERMAID
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the builder
 
 type R<T> = Result<T, String>;
 type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
@@ -540,8 +531,6 @@ impl Builder {
         }
     }
 
-    // ---- vertices -------------------------------------------------------------------------
-
     /// v12 `addVertex`: route `parts` to a flow, connector or edge, else to the vertex `id`
     pub fn add_vertex(&mut self, id: &str, parts: Parts) -> R<()> {
         if trim(id).is_empty() {
@@ -667,8 +656,6 @@ impl Builder {
         }
         Ok(())
     }
-
-    // ---- edges ----------------------------------------------------------------------------
 
     /// the index of the edge `id` names (the first one given it), if any
     fn edge_named(&mut self, id: &str) -> Option<usize> {
@@ -808,8 +795,6 @@ impl Builder {
         Ok(())
     }
 
-    // ---- classes, clicks and the rest -----------------------------------------------------
-
     pub fn add_class(&mut self, ids: &str, styles: &[String]) {
         let joined = styles.join(",");
         let style: Vec<String> = if joined.contains("\\,") || joined.contains("§§§") {
@@ -920,8 +905,6 @@ impl Builder {
         }
         self.acc_descr = out;
     }
-
-    // ---- flows, connectors and globals ----------------------------------------------------
 
     /// what a block's body lists: its ids (each once, no blank one) and its direction
     fn listed(&self, list: &[DocItem]) -> (Vec<String>, Option<String>) {
@@ -1142,9 +1125,6 @@ impl Builder {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// containment (`containment.ts`)
 
 /// the end of `id`'s chain of links, with path compression
 fn root_of(links: &mut FxMap<String, String>, id: &str) -> String {

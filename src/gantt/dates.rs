@@ -24,9 +24,6 @@ pub const MAX_TIME: i64 = 8_640_000_000_000_000;
 pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 pub const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-// ---------------------------------------------------------------------------------------------
-// the calendar
-
 /// days since 1970-01-01 of a proleptic Gregorian date (`month` 1 to 12)
 pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -155,9 +152,6 @@ pub fn iso_weekday(t: Ms) -> i64 {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// arithmetic
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Unit {
     Ms,
@@ -218,9 +212,6 @@ pub fn from_f64(x: f64) -> Option<Ms> {
     let x = x.trunc();
     (x.abs() <= MAX_TIME as f64).then_some(x as i64)
 }
-
-// ---------------------------------------------------------------------------------------------
-// formatting
 
 fn pad(value: i64, length: usize) -> String {
     let s = value.to_string();
@@ -431,9 +422,6 @@ pub fn format(t: Ms, template: &str) -> Option<String> {
     }
     Some(out)
 }
-
-// ---------------------------------------------------------------------------------------------
-// parsing
 
 #[derive(Default, Clone)]
 struct Fields {

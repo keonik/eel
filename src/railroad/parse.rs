@@ -227,8 +227,6 @@ impl Parser<'_> {
         self.kind(j) == ID && self.defines(self.kind(j + 1))
     }
 
-    // ---- errors ------------------------------------------------------------------------
-
     /// Report what was found where something else was expected, then stop the rule. With `gap`
     /// it is reported right after the last token, where the rule was cut short.
     fn fail(&mut self, gap: bool) -> Stop {
@@ -279,8 +277,6 @@ impl Parser<'_> {
             }
         }
     }
-
-    // ---- the shared part -----------------------------------------------------------------
 
     fn header_word(&self) -> &'static str {
         match self.notation {
@@ -377,8 +373,6 @@ impl Parser<'_> {
         Ok(())
     }
 
-    // ---- limits ----------------------------------------------------------------------------
-
     /// `d`, unless its tree is deeper than `maxDepth` levels
     fn deep(&mut self, d: Draft) -> R<Draft> {
         if d.height as usize <= self.max_depth {
@@ -411,8 +405,6 @@ impl Parser<'_> {
         }
         Ok(())
     }
-
-    // ---- IR ------------------------------------------------------------------------------
 
     fn ir_expression(&mut self) -> R<Draft> {
         self.start_element()?;
@@ -460,8 +452,6 @@ impl Parser<'_> {
         }
         Ok(items)
     }
-
-    // ---- shared by EBNF, ABNF and PEG ------------------------------------------------------
 
     /// a primary: a string, a name, a notation's own atom, or a group
     fn primary_atom(&mut self, want: &[u8], extra: impl Fn(&mut Self, u8, usize, u32) -> Option<Draft>) -> R<Draft> {
@@ -514,8 +504,6 @@ impl Parser<'_> {
         };
         self.deep(d)
     }
-
-    // ---- EBNF ----------------------------------------------------------------------------
 
     fn eb_choice(&mut self) -> R<Draft> {
         let mut items = vec![self.eb_sequence()?];
@@ -579,8 +567,6 @@ impl Parser<'_> {
         })
     }
 
-    // ---- ABNF ----------------------------------------------------------------------------
-
     fn ab_alternation(&mut self) -> R<Draft> {
         let mut items = vec![self.ab_concatenation()?];
         while self.k() == SLASH {
@@ -625,8 +611,6 @@ impl Parser<'_> {
             Some(leaf(Ty::Terminal, p.txt(j).to_string(), s))
         })
     }
-
-    // ---- PEG -----------------------------------------------------------------------------
 
     fn pg_choice(&mut self) -> R<Draft> {
         let mut items = vec![self.pg_sequence()?];

@@ -177,8 +177,6 @@ impl<'a> Parser<'a> {
         Cow::Owned(s)
     }
 
-    // ---- errors ---------------------------------------------------------------------------
-
     fn found(&self, j: usize) -> String {
         match self.kind(j) {
             K::Eos | K::Eof => "the end of the text".into(),
@@ -216,8 +214,6 @@ impl<'a> Parser<'a> {
         self.i += 1;
         Ok(())
     }
-
-    // ---- token runs -----------------------------------------------------------------------
 
     fn run(&mut self, part: fn(K) -> bool, want: &str) -> R<Cow<'a, str>> {
         if !part(self.k()) {
@@ -280,8 +276,6 @@ impl<'a> Parser<'a> {
         let l = self.label_run(is_none, LabelType::String, "a quoted string")?;
         Ok(l.text)
     }
-
-    // ---- vertices and chains --------------------------------------------------------------
 
     /// a node mention: an id, an optional shape with its label
     fn vertex(&mut self) -> R<Mention<'a>> {
@@ -534,8 +528,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // ---- other statements -----------------------------------------------------------------
-
     fn style(&mut self) -> R<Cow<'a, str>> {
         self.run(is_style_part, "a style")
     }
@@ -753,8 +745,6 @@ impl<'a> Parser<'a> {
         Ok(Some(DocItem::One(sid)))
     }
 
-    // ---- flows and globals ----------------------------------------------------------------
-
     /// `flow`, `flow id`, `flow id[title]`, each of the named ones with optional metadata, then a
     /// separator
     fn flow_header(&mut self) -> R<()> {
@@ -833,8 +823,6 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-
-    // ---- the document and the header ------------------------------------------------------
 
     pub fn document(&mut self) -> R<()> {
         loop {
@@ -917,7 +905,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // v12's `stripLineTrailingCommas`: the multi-line `@{ … }` body without the commas that end its
 // lines, for the one retry v12 made when the body failed as block YAML
 
@@ -1006,7 +993,6 @@ fn strip_line_trailing_commas(body: &str) -> String {
     out.join("\n")
 }
 
-// ---------------------------------------------------------------------------------------------
 // agentflow's `destructLink`: `--+[x>]` and `-.+-`, or `-- text --+[x>]`
 
 pub(crate) fn destruct_link(end: &str, start: Option<&str>) -> LinkInfo {

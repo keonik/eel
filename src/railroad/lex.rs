@@ -194,8 +194,6 @@ impl Lexer<'_> {
         Some(end)
     }
 
-    // ---- rules every grammar has -------------------------------------------------------
-
     /// `word(?:(?=%%)|(?!\S))`
     fn header(&mut self, word: &str, p: usize) -> Option<usize> {
         if !self.has(p, word) {
@@ -442,8 +440,6 @@ impl Lexer<'_> {
         }
         None
     }
-
-    // ---- the notations ------------------------------------------------------------------
 
     fn scan(&mut self, p: usize) -> Option<usize> {
         let c = self.b[p];

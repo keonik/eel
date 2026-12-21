@@ -248,8 +248,6 @@ impl<'a> Parser<'a> {
         Ok(Value::Array { items, path: p.path.to_string(), ast: p.ast.to_string() })
     }
 
-    // ---- statements ------------------------------------------------------------------------
-
     /// the statement at the cursor, if one starts there; whether one did
     fn statement(&mut self) -> R<bool> {
         match self.k() {
@@ -382,8 +380,6 @@ impl<'a> Parser<'a> {
         self.i += 1;
         Ok(styles)
     }
-
-    // ---- the model -------------------------------------------------------------------------
 
     fn model(self, root: Value, title: Option<String>) -> Document {
         let st = self.st;

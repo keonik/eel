@@ -68,9 +68,6 @@ pub fn key_of(sets: &[String]) -> String {
     sets.join("\u{0}")
 }
 
-// ---------------------------------------------------------------------------------------------
-// helpers
-
 /// whether `k` is a JS array index (such keys come first in a JS object's key order)
 fn array_index(k: &str) -> Option<u32> {
     let b = k.as_bytes();
@@ -147,9 +144,6 @@ fn seeded_random(seed: u32) -> impl FnMut() -> f64 {
         f64::from(t ^ (t >> 14)) / 4_294_967_296.0
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// circle geometry (venn.js circleintersection.js)
 
 pub fn distance(a: Pt, b: Pt) -> f64 {
     ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt()
@@ -293,9 +287,6 @@ pub fn intersection_stats(circles: &[Circle]) -> AreaStats {
 pub fn intersection_area(circles: &[Circle]) -> f64 {
     intersection_stats(circles).area
 }
-
-// ---------------------------------------------------------------------------------------------
-// optimisers (fmin)
 
 fn bisect(f: impl Fn(f64) -> f64, from: f64, b: f64) -> Result<f64, String> {
     let max_iterations = 100;
@@ -524,9 +515,6 @@ fn conjugate_gradient(f: &mut GradLoss, initial: &[f64], max_iterations: usize) 
     }
     (current.x, current.fx)
 }
-
-// ---------------------------------------------------------------------------------------------
-// the layout (venn.js layout.js)
 
 /// an area with its sets as indexes into the solve's ids
 #[derive(Clone)]
@@ -815,7 +803,6 @@ fn fit_circles(p: &Prob, areas: &[Area], rng: &mut dyn FnMut() -> f64) -> Result
     Ok(circles)
 }
 
-// ---------------------------------------------------------------------------------------------
 // normalising and scaling (venn.js layout.js)
 
 #[derive(Clone)]
@@ -1020,9 +1007,6 @@ fn scale_solution(circles: &[SetCircle], box_w: f64, box_h: f64, padding: f64) -
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------
-// text centres (venn.js diagram.js)
-
 fn circle_margin(current: Pt, interior: &[Circle], exterior: &[Circle]) -> f64 {
     let mut margin = interior[0].radius - distance(pt(&interior[0]), current);
     for c in &interior[1..] {
@@ -1109,8 +1093,6 @@ fn overlapping_circles(ids: &[String], circles: &[Circle]) -> Vec<Vec<usize>> {
     }
     ret
 }
-
-// ---------------------------------------------------------------------------------------------
 
 /// the box a solution is scaled into
 pub struct SolveBox {

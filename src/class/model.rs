@@ -163,9 +163,6 @@ pub struct Document {
     pub callbacks: Vec<Callback>,
 }
 
-// ---------------------------------------------------------------------------------------------
-// members
-
 fn is_visibility(b: u8) -> bool {
     matches!(b, b'#' | b'+' | b'~' | b'-')
 }
@@ -295,9 +292,6 @@ pub(crate) fn read_member(line: &str) -> MemberLine {
     }
     if text.is_empty() { MemberLine::Empty } else { MemberLine::Member(attribute(text)) }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the builder
 
 /// `A~T~` -> (`A`, `T`); a `~` at index 0 does not split
 pub(crate) fn split_class_name(raw: &str) -> (&str, &str) {

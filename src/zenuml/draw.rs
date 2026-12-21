@@ -15,7 +15,6 @@ use super::parse_unlimited;
 use crate::look::{self, Look};
 use crate::text::Metrics;
 
-// ---- Mermaid's px metrics ------------------------------------------------------------------
 const ACTOR_MARGIN: f32 = 50.0;
 const PARTICIPANT_MIN_W: f32 = 110.0;
 const PARTICIPANT_MIN_H: f32 = 44.0;
@@ -169,9 +168,6 @@ fn label(tm: &Tm, text: &str, font: Font, max: f32) -> Label {
     let w = lines.iter().map(|l| tm.w(l, font)).fold(0.0, f32::max);
     Label { h: lh * lines.len() as f32, lines, w, lh }
 }
-
-// ---------------------------------------------------------------------------------------------
-// columns
 
 struct Col {
     id: String,
@@ -375,9 +371,6 @@ fn layout_columns(doc: &Document, tm: &Tm, show_numbers: bool, actor_margin: f32
     let group_header_h = if groups.is_empty() { 0.0 } else { GROUP_PAD_TOP + if max_label_h > 0.0 { max_label_h + GROUP_LABEL_GAP } else { 0.0 } };
     Columns { cols, by_id, groups, header_h, group_header_h }
 }
-
-// ---------------------------------------------------------------------------------------------
-// rows
 
 #[derive(Clone, Copy)]
 struct R {
@@ -801,9 +794,6 @@ impl<'a> Walker<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// drawing
-
 fn esc(s: &str, o: &mut String) {
     for c in s.chars() {
         match c {
@@ -1016,7 +1006,6 @@ pub fn render(src: &str, theme: &str, _fast: bool) -> Result<Rendered, String> {
     let vh = ((y1 - y0) + 2.0 * MARGIN_Y).ceil().max(1.0);
     let t2 = t0.elapsed();
 
-    // ---- the SVG
     let p = Paint::new(&look);
     let mut o = String::with_capacity(2048 + w.msgs.len() * 700 + cols.cols.len() * 1200);
     let _ = write!(o, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{vx} {vy} {vw} {vh}\" width=\"{vw}\" height=\"{vh}\" role=\"img\" aria-roledescription=\"zenuml\" font-family=\"{}\" font-size=\"{FONT}\">", look.font);

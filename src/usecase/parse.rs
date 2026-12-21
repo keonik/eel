@@ -139,8 +139,6 @@ impl Parser<'_> {
         Ok(out)
     }
 
-    // ---- statements ---------------------------------------------------------------------
-
     fn document(&mut self) -> R<()> {
         loop {
             match self.cur() {
@@ -443,8 +441,6 @@ impl Parser<'_> {
         Ok(())
     }
 
-    // ---- names and items ----------------------------------------------------------------
-
     /// a quoted or Markdown token's label: the text between the quotes, and where it starts
     fn quoted(&self, j: usize) -> (Label, usize) {
         let markdown = self.kind(j) == K::MarkdownString;
@@ -594,8 +590,6 @@ impl Parser<'_> {
         self.i += 1;
         self.comma_list(|p| p.ident())
     }
-
-    // ---- relations ----------------------------------------------------------------------
 
     fn relation_tail(&mut self) -> R<Tail> {
         let mut edge_id = None;

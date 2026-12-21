@@ -417,9 +417,6 @@ fn is_block_header(s: &[char]) -> bool {
     i >= s.len() || s[i] == '#'
 }
 
-// ---------------------------------------------------------------------------------------------
-// the tree
-
 /// a scalar as the reader reads it
 #[derive(Debug, Clone, PartialEq)]
 pub enum Scalar {
@@ -771,8 +768,6 @@ impl Reader {
         key_string(v, &mut HashSet::new())
     }
 
-    // ---- anchors and aliases -------------------------------------------------------------
-
     fn ref_name_end(&self, pos: usize, limit: usize) -> usize {
         let mut end = pos + 1;
         while end < limit && !is_sob(Some(self.src[end])) && !is_flow_indicator(self.src[end]) {
@@ -816,8 +811,6 @@ impl Reader {
         self.node = Some(n);
         Ok((value, end))
     }
-
-    // ---- flow ---------------------------------------------------------------------------
 
     /// tree mode: open a collection node at `start` before its entries are read
     fn open_col(&mut self, value: Val, seq: bool, start: usize) -> usize {
@@ -1067,8 +1060,6 @@ impl Reader {
         let line = self.line(j);
         leading(line) as isize > indent && split_key(trim(line)).is_some()
     }
-
-    // ---- block --------------------------------------------------------------------------
 
     fn inline_alias(&mut self, at: usize) -> R<Val> {
         let (value, end) = self.resolve_alias(at, self.end)?;

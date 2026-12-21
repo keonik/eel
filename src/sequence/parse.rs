@@ -16,7 +16,6 @@ use crate::shared::entities::decode_placeholders;
 
 type R<T> = Result<T, String>;
 
-// ---------------------------------------------------------------------------------------------
 // value conversion (v12 `SequenceDB`: wrap prefixes, message text, box data, menu texts)
 
 pub(crate) fn js_trim(s: &str) -> &str {
@@ -407,9 +406,6 @@ fn section_of(fragment: &str) -> Option<K> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// the builder
-
 enum Frame {
     Fragment { fragment: &'static str, sections: Vec<Section> },
     Rect { color: String, statements: Vec<Statement> },
@@ -588,9 +584,6 @@ impl Builder {
         Document { participants: self.participants, boxes: self.boxes, statements: self.top, title: self.title, acc_title: self.acc_title, acc_descr: self.acc_descr }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the parser
 
 pub(crate) struct Parser<'a> {
     text: &'a str,
@@ -925,8 +918,6 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-
-    // ---- blocks ----
 
     fn open(&mut self) -> R<()> {
         let k = self.k();

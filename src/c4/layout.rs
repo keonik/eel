@@ -74,9 +74,6 @@ impl Outline {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// shapes
-
 pub(crate) fn cap_ry(w: f64) -> f64 {
     (w / 14.0).clamp(6.0, 12.0)
 }
@@ -342,9 +339,6 @@ fn inside_along(o: &Outline, p: (f64, f64), n: (f64, f64)) -> (f64, f64) {
     let neg: Vec<(f64, f64)> = spans.iter().map(|&(lo, hi)| (-hi, -lo)).collect();
     (reach(&neg), reach(&spans))
 }
-
-// ---------------------------------------------------------------------------------------------
-// routing
 
 pub(crate) struct Route {
     /// a loop (cubic) or a polyline
@@ -842,9 +836,6 @@ fn loop_route(a: &Outline, nth: usize, count: usize) -> Route {
         room: 64.0,
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the grid
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GBox {

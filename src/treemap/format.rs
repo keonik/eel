@@ -13,9 +13,6 @@ const PREFIXES: [&str; 17] = ["y", "z", "a", "f", "p", "n", "µ", "m", "", "k", 
 /// padding wider than this is cut (JS would throw `Invalid string length` far past it)
 const MAX_WIDTH: usize = 1 << 16;
 
-// ---------------------------------------------------------------------------------------------
-// JS number to text
-
 /// the exact significant digits of a finite positive double and its decimal exponent
 /// (`x = 0.d0d1d2... * 10^(exp + 1)`, so `exp` is the exponent of the first digit)
 fn exact(x: f64) -> (Vec<u8>, i32) {
@@ -231,9 +228,6 @@ fn radix_string(x: f64, base: u32) -> String {
     }
     out.iter().rev().collect()
 }
-
-// ---------------------------------------------------------------------------------------------
-// d3-format
 
 /// d3's `formatDecimalParts`: the coefficient digits and the exponent, with `p` significant
 /// digits (None: as many as it takes); None for zero and non-finite

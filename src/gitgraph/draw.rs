@@ -34,9 +34,6 @@ pub struct Rendered {
     pub phases: (f64, f64, f64),
 }
 
-// ---------------------------------------------------------------------------------------------
-// metrics (Mermaid's `GIT_METRICS`)
-
 /// one commit to the next along the axis, and the offset added to each
 const STEP: f64 = 40.0;
 const OFFSET: f64 = 10.0;
@@ -230,9 +227,6 @@ impl Geo {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// text
-
 const NAMED: &[(&str, char)] = &[
     ("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"'), ("nbsp", '\u{a0}'), ("shy", '\u{ad}'), ("copy", '©'), ("reg", '®'), ("deg", '°'), ("plusmn", '±'),
     ("times", '×'), ("divide", '÷'), ("middot", '·'), ("sect", '§'), ("para", '¶'), ("pound", '£'), ("yen", '¥'), ("cent", '¢'), ("laquo", '«'), ("raquo", '»'),
@@ -425,9 +419,6 @@ impl<'a> Txt<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// geometry helpers
-
 #[derive(Clone, Copy)]
 struct Pt {
     x: f64,
@@ -563,9 +554,6 @@ fn flag(conf: &serde_json::Map<String, serde_json::Value>, key: &str, default: b
     conf.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
 }
 
-// ---------------------------------------------------------------------------------------------
-// colours
-
 /// the colours of one lane
 struct LaneInk {
     ink: String,
@@ -659,8 +647,6 @@ fn make_lane(look: &Look, geo: &Geo, vars: &serde_json::Map<String, serde_json::
         LaneInk { highlight_fill: ink.clone(), highlight_stroke: ink.clone(), box_fill: fill, box_stroke: Some(ink.clone()), name, ink }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
 
 /// where a commit is: its centre, and `pos`, v12's place along the axis before the offset
 struct Placed {

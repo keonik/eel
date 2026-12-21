@@ -34,9 +34,6 @@ pub struct Rendered {
     pub phases: (f64, f64, f64),
 }
 
-// ---------------------------------------------------------------------------------------------
-// metrics (Mermaid's `GANTT_METRICS`)
-
 const TICK_FONT: f64 = 10.0;
 const TITLE_FONT: f64 = 18.0;
 const VERT_FONT: f64 = 15.0;
@@ -60,7 +57,6 @@ const EXCLUDE_SPAN_MONTHS: f64 = 72.0;
 const ASCENT: f64 = 0.905;
 const LINE_HEIGHT: f64 = 1.15;
 
-// ---------------------------------------------------------------------------------------------
 // configuration: `gantt.*` of the front matter's `config` and `%%{init}%%`
 
 struct Cfg {
@@ -152,9 +148,6 @@ fn config(src: &str, notes: &mut Vec<String>) -> Cfg {
         },
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// text
 
 /// Mermaid's font tables for Arimo (thousandths of an em, two base-36 digits each) for U+0020 to
 /// U+007E and U+00A0 to U+00FF: regular, then bold
@@ -546,9 +539,6 @@ fn measure(tm: &Tm, raw: &str, size: f64, bold: bool, section: bool, md: bool) -
     // a line with no text still takes its row
     Label { height: lines.len() as f64 * line_height, lines, width, line_height, baseline: ASCENT * size }
 }
-
-// ---------------------------------------------------------------------------------------------
-// layout
 
 #[derive(Default)]
 struct Bounds {
@@ -1156,9 +1146,6 @@ fn unit_name(u: TickUnit) -> &'static str {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// colours
-
 struct Paint {
     bg: String,
     text: String,
@@ -1210,9 +1197,6 @@ impl Paint {
         (fill, stroke)
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// output
 
 fn num(o: &mut String, v: f64) {
     if !v.is_finite() {
@@ -1718,9 +1702,6 @@ fn bar_label(o: &mut String, doc: &Document, b: &Bar, p: &Paint, look: &Look, cf
     }
     text_el(o, &b.label.lines, lx, b.ly, b.label.line_height, size, &extra);
 }
-
-// ---------------------------------------------------------------------------------------------
-// entry points
 
 fn now_ms() -> Ms {
     crate::clock::unix_millis()

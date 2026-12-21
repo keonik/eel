@@ -165,8 +165,6 @@ impl<'a> Parser<'a> {
         Cow::Owned(s)
     }
 
-    // ---- errors ---------------------------------------------------------------------------
-
     fn found(&self, j: usize) -> String {
         match self.kind(j) {
             K::Eos | K::Eof => "the end of the text".into(),
@@ -204,8 +202,6 @@ impl<'a> Parser<'a> {
         self.i += 1;
         Ok(())
     }
-
-    // ---- token runs -----------------------------------------------------------------------
 
     fn run(&mut self, part: fn(K) -> bool, want: &str) -> R<Cow<'a, str>> {
         if !part(self.k()) {
@@ -268,8 +264,6 @@ impl<'a> Parser<'a> {
         let l = self.label_run(is_none, LabelType::String, "a quoted string")?;
         Ok(l.text)
     }
-
-    // ---- vertices and chains --------------------------------------------------------------
 
     /// a node mention: an id, an optional shape with its label
     fn vertex(&mut self) -> R<Mention<'a>> {
@@ -511,8 +505,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // ---- other statements -----------------------------------------------------------------
-
     fn style(&mut self) -> R<Cow<'a, str>> {
         self.run(is_style_part, "a style")
     }
@@ -737,8 +729,6 @@ impl<'a> Parser<'a> {
         Ok(Some(DocItem::Many(vec![name.into_owned()])))
     }
 
-    // ---- subgraphs ------------------------------------------------------------------------
-
     fn subgraph_header(&mut self) -> R<()> {
         self.i += 1;
         let mut id = None;
@@ -787,8 +777,6 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-
-    // ---- the document and the header ------------------------------------------------------
 
     pub fn document(&mut self) -> R<()> {
         loop {
@@ -864,9 +852,6 @@ impl<'a> Parser<'a> {
         Ok(kw)
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// v12's `destructLink`
 
 fn arrow_type(c: u8) -> &'static str {
     match c {

@@ -38,9 +38,6 @@ const CL_PAD: f32 = 20.0;
 const REGION_PAD: f32 = 10.0;
 const SW: &str = "2";
 
-// ---------------------------------------------------------------------------------------------
-// small helpers
-
 /// text widths at the state font, with a table for ASCII
 struct Meas<'a> {
     ascii: [f32; 128],
@@ -122,9 +119,6 @@ fn lines_of(text: &str, markdown: bool) -> Vec<String> {
     let kind = if markdown { LabelType::Markdown } else { LabelType::Text };
     crate::flow::plain_label(&t, kind).split('\n').map(str::to_string).collect()
 }
-
-// ---------------------------------------------------------------------------------------------
-// the drawable diagram
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sh {
@@ -587,9 +581,6 @@ fn style_of(d: &mut Drawing, classes: &FxMap<&str, &super::model::Class>, cls: &
     (d.styles.len() - 1) as u32
 }
 
-// ---------------------------------------------------------------------------------------------
-// geometry
-
 /// a path through `pts` with rounded corners
 fn smooth(o: &mut String, pts: &[(f32, f32)]) {
     let r = 5.0f32;
@@ -631,7 +622,6 @@ fn smooth(o: &mut String, pts: &[(f32, f32)]) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // edge routes: the layout's routes as right-angled lines with rounded corners, leaving and
 // entering the boxes at spread-out points
 
@@ -957,9 +947,6 @@ fn seg_dist(p: P, a: P, b: P) -> f32 {
     let t = if l2 < 1e-9 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) };
     (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
 }
-
-// ---------------------------------------------------------------------------------------------
-// the drawing
 
 struct Geo {
     pos: Vec<(f32, f32)>,
@@ -1415,7 +1402,6 @@ fn draw(doc: &Document, d: &Drawing, g: &Geo, p: &Palette, me: &Meas) -> String 
     o
 }
 
-// ---------------------------------------------------------------------------------------------
 // the same drawing as shapes, for the other file formats
 
 fn dash_of(d: &Option<String>) -> Dash {
@@ -1631,9 +1617,6 @@ fn text_line(o: &mut String, x: f32, y: f32, color: Option<&str>, text: &str) {
     esc(o, text);
     o.push_str("</text>");
 }
-
-// ---------------------------------------------------------------------------------------------
-// the entry point
 
 /// Parse, lay out and draw a state diagram. `theme` is a preset name or a theme file (see
 /// [`crate::look`]); the diagram's own `themeVariables` apply on top. `fast` trades layout

@@ -353,8 +353,6 @@ impl Builder {
         }
     }
 
-    // ---- fields ---------------------------------------------------------------------------
-
     fn set(&mut self, item: Item, name: &str, value: &str, arg: Option<&Arg>, last: Last) {
         match name_route(item, name, last) {
             Route::Again | Route::Offset => {}
@@ -535,8 +533,6 @@ impl Builder {
             }
         }
     }
-
-    // ---- statements -----------------------------------------------------------------------
 
     pub fn element(&mut self, kind: &'static str, techn: bool, args: &[Arg], parent: i64) {
         let written = Self::alias_of(args.first());

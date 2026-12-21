@@ -2,8 +2,6 @@
 
 use eel::layered::{layout, Cluster, Direction, Edge, Layout, Node, Params};
 
-// ---------------------------------------------------------------- generators
-
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -159,8 +157,6 @@ fn nested_system(n: usize, r: &mut Rng) -> Graph {
     cl.push(Cluster { nodes: vec![], children: ch, pad: 12.0, title: (90.0, 18.0) });
     Graph { nodes: sizes(n, r), edges, clusters: cl, dag: false }
 }
-
-// ---------------------------------------------------------------- checks
 
 type Box4 = (f32, f32, f32, f32);
 
@@ -616,4 +612,81 @@ fn long_edge_dags_take_the_big_graph_paths() {
     // with clusters on top of enough items to relabel
     let g = with_clusters(long_edge_dag(1500, &mut r), 25, &mut r);
     check(&g, &Params::default(), "long-edge dag with clusters");
+}
+
+#[test]
+fn output_is_identical_whatever_the_thread_count() {
+    let mut r = Rng(77);
+    let g = with_clusters(random_dag(120, 1.5, 20, &mut r), 8, &mut r);
+    let mut g2 = random_dag(60, 1.2, 0, &mut r);
+    let offset = g.nodes.len();
+    let off_edges: Vec<Edge> = g2.edges.drain(..).map(|e| Edge { from: e.from + offset, to: e.to + offset, ..e }).collect();
+    let mut nodes = g.nodes.clone();
+    nodes.extend(g2.nodes.iter().copied());
+    let mut edges = g.edges.clone();
+    edges.extend(off_edges);
+    let run = |threads: usize| layout(&nodes, &edges, &g.clusters, &Params { threads, ..Params::default() });
+    let one = run(1);
+    for threads in [0, 2, 4] {
+        let many = run(threads);
+        assert_eq!(one.pos, many.pos, "threads={threads}");
+        assert_eq!(one.routes, many.routes, "threads={threads}");
+        assert_eq!(one.clusters, many.clusters, "threads={threads}");
+    }
+}
+
+#[test]
+fn a_cluster_is_at_least_as_wide_as_its_title_plus_padding() {
+    let nodes = vec![Node { w: 20.0, h: 20.0 }; 2];
+    let edges = vec![Edge { from: 0, to: 1, label: None, min_len: 0 }];
+    let clusters = vec![Cluster { nodes: vec![0, 1], children: vec![], pad: 10.0, title: (300.0, 16.0) }];
+    for (name, p) in all_params() {
+        let l = layout(&nodes, &edges, &clusters, &p);
+        let (w, h) = (l.clusters[0].2, l.clusters[0].3);
+        assert!(w >= 300.0 + 20.0 - 0.5, "{name}: cluster {w}x{h}");
+    }
+}
+
+#[test]
+fn a_node_listed_in_two_clusters_belongs_to_the_last() {
+    let nodes = vec![Node { w: 20.0, h: 20.0 }; 3];
+    let edges = vec![Edge { from: 0, to: 1, label: None, min_len: 0 }, Edge { from: 1, to: 2, label: None, min_len: 0 }];
+    let clusters = vec![
+        Cluster { nodes: vec![0, 1], children: vec![], pad: 6.0, title: (10.0, 10.0) },
+        Cluster { nodes: vec![1, 2], children: vec![], pad: 6.0, title: (10.0, 10.0) },
+    ];
+    for (name, p) in all_params() {
+        let l = layout(&nodes, &edges, &clusters, &p);
+        let b = (l.pos[1].0, l.pos[1].1, 20.0, 20.0);
+        let c = l.clusters[1];
+        assert!(contains((c.0, c.1, c.2, c.3), b, 0.5), "{name}: node 1 outside its last cluster");
+    }
+}
+
+#[test]
+fn a_reversed_edge_keeps_its_min_len_in_its_drawn_direction() {
+    let nodes = vec![Node { w: 40.0, h: 20.0 }; 3];
+    let e = |from, to, min_len| Edge { from, to, label: None, min_len };
+    let edges = vec![e(0, 1, 1), e(1, 2, 1), e(2, 0, 4)];
+    for (name, p) in all_params() {
+        let l = layout(&nodes, &edges, &[], &p);
+        let axis = |v: usize| match p.direction {
+            Direction::TB | Direction::BT => l.pos[v].1,
+            _ => l.pos[v].0,
+        };
+        assert!((axis(2) - axis(0)).abs() >= 4.0 * 20.0 + 3.0 * 25.0 - 0.5, "{name}: {}", (axis(2) - axis(0)).abs());
+    }
+}
+
+#[test]
+fn a_cluster_listed_under_two_parents_keeps_the_first() {
+    let nodes = vec![Node { w: 20.0, h: 20.0 }; 3];
+    let edges = vec![Edge { from: 0, to: 1, label: None, min_len: 0 }, Edge { from: 1, to: 2, label: None, min_len: 0 }];
+    let leaf = Cluster { nodes: vec![0], children: vec![], pad: 6.0, title: (10.0, 10.0) };
+    let parent = |nodes: Vec<usize>| Cluster { nodes, children: vec![2], pad: 6.0, title: (10.0, 10.0) };
+    let clusters = vec![parent(vec![1]), parent(vec![2]), leaf];
+    for (name, p) in all_params() {
+        let l = layout(&nodes, &edges, &clusters, &p);
+        assert!(contains(l.clusters[0], l.clusters[2], 0.5), "{name}: first parent does not hold the child");
+    }
 }

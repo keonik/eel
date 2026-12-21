@@ -212,8 +212,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // ---- statements ---------------------------------------------------------------------
-
     /// a statement led by a class name: a relationship, `A : member`, or a bare name
     fn name_statement(&mut self) -> R<()> {
         let first = self.class_name()?;
@@ -493,8 +491,6 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-
-    // ---- namespaces and the document ----------------------------------------------------
 
     /// jison `namespaceIdentifier STRUCT_START`: opens a namespace body
     fn namespace_header(&mut self) -> R<()> {

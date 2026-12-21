@@ -191,9 +191,6 @@ fn scan_header(src: &str, start: usize, directives: &HashMap<usize, usize>) -> R
     Ok((start, end))
 }
 
-// ---------------------------------------------------------------------------------------------
-// statements
-
 #[derive(Default)]
 struct Styles {
     defs: Vec<(String, Vec<String>)>,
@@ -472,9 +469,6 @@ impl<'a> Statements<'a> {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the body
 
 struct Line {
     start: usize,

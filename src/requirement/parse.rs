@@ -164,8 +164,6 @@ impl<'a> Parser<'a> {
         is_boundary(self.kind())
     }
 
-    // ---- document
-
     pub fn document(&mut self) -> R<()> {
         self.header()?;
         loop {
@@ -231,8 +229,6 @@ impl<'a> Parser<'a> {
         self.fail("a statement")
     }
 
-    // ---- names
-
     fn name(&mut self) -> R<Text> {
         if !self.is(is_name) {
             return self.fail("a name");
@@ -279,8 +275,6 @@ impl<'a> Parser<'a> {
         }
         self.name()
     }
-
-    // ---- requirements and elements
 
     fn boxed(&mut self, element: bool) -> R<()> {
         let kw = self.consume();
@@ -386,8 +380,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // ---- relations and the class shorthand
-
     fn name_statement(&mut self) -> R<()> {
         let a = self.name()?;
         if self.is(|k| k == K::StyleSeparator) {
@@ -416,8 +408,6 @@ impl<'a> Parser<'a> {
         };
         self.b.add_relationship(kind, src, dst)
     }
-
-    // ---- accessibility and direction
 
     fn accessible(&mut self, k: K) -> R<()> {
         let title = k == K::AccTitle;
@@ -464,8 +454,6 @@ impl<'a> Parser<'a> {
         }
         Err("A direction statement ends its line.".into())
     }
-
-    // ---- style, classDef, class
 
     fn style(&mut self) -> R<String> {
         let j = self.take(is_style_part, "a style")?;

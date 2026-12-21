@@ -43,9 +43,6 @@ pub struct Rendered {
     pub phases: (f64, f64, f64),
 }
 
-// ---------------------------------------------------------------------------------------------
-// text
-
 struct Tm<'a> {
     asc: [f32; 128],
     m: &'a Metrics<'a>,
@@ -334,7 +331,6 @@ fn num(o: &mut String, v: f64) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // outlines of the cloud and the bang: absolute elliptical arcs from the frame's top-left corner
 
 #[derive(Clone, Copy)]
@@ -486,9 +482,6 @@ fn outline_box(o: &Outline) -> [f64; 4] {
     bx
 }
 
-// ---------------------------------------------------------------------------------------------
-// measuring
-
 struct IconView {
     text: String,
     size: f64,
@@ -621,7 +614,6 @@ fn measure(node: &Node, tm: &Tm, cfg: &Cfg) -> View {
     View { shape, label, w: bw, h: bh, fw: w, fh: h, dx, dy, label_at, point, outline, icon }
 }
 
-// ---------------------------------------------------------------------------------------------
 // the tree engine: a two-sided tidy tree
 
 struct Placed {
@@ -751,9 +743,6 @@ fn layout(doc: &Document, views: &[View]) -> Placed {
     }
     Placed { x, y, side, bounds }
 }
-
-// ---------------------------------------------------------------------------------------------
-// painting
 
 /// Mermaid's edge width by the parent's indent: thick near the root, 2 px at the thinnest
 fn edge_width(depth: usize) -> f64 {

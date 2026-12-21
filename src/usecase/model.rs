@@ -133,7 +133,6 @@ pub struct Document {
     pub title: Option<String>,
 }
 
-// ---------------------------------------------------------------------------------------------
 // text as Mermaid draws it
 
 /// the HTML named references Mermaid decodes (`core/text/entities.ts`)

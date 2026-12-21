@@ -252,9 +252,6 @@ impl<'a> Lexer<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// values
-
 /// `#name;` read as the character reference Mermaid decodes (`&name;`), or left as written
 fn cook(s: &str) -> Cow<'_, str> {
     if !s.contains('#') {
@@ -538,9 +535,6 @@ fn class_def_parts(image: &str) -> (&str, Option<&str>) {
     let styles = &image[from..i];
     (name, if styles.is_empty() { None } else { Some(styles) })
 }
-
-// ---------------------------------------------------------------------------------------------
-// the parser
 
 struct Row {
     indent: usize,

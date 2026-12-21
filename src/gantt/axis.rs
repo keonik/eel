@@ -281,9 +281,6 @@ pub fn unit_ms(unit: TickUnit) -> f64 {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// d3-time-format
-
 fn pad(value: i64, fill: &str, width: usize) -> String {
     let neg = value < 0;
     let digits = value.unsigned_abs().to_string();

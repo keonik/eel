@@ -87,3 +87,10 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --check || true
       - run: cargo clippy --release -- -D warnings || true
+  comments:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install ast-grep-cli
+      - run: scripts/comments.test.sh
+      - run: scripts/comments.sh check

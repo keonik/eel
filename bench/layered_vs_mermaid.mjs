@@ -75,7 +75,6 @@ function toMermaidText(g) {
   return lines.join('\n');
 }
 
-// ---- metrics on polylines
 function crossings(routes, ends) {
   const segs = [];
   routes.forEach((r, e) => {

@@ -146,8 +146,6 @@ export function edgeKeys(ends: { from: string; to: string }[]): string[] {
   });
 }
 
-// ---- flowchart -------------------------------------------------------------------------------
-
 export type Stroke = "normal" | "dotted" | "thick";
 export type End = "none" | "arrow" | "cross" | "circle";
 export interface FlowType {
@@ -179,8 +177,6 @@ export function flowOp(t: FlowType): string {
   return TAIL_CH[t.tail] + run + (t.head === "none" ? open : END_CH[t.head]);
 }
 
-// ---- class diagrams --------------------------------------------------------------------------
-
 export type Relation = "inheritance" | "composition" | "aggregation" | "association" | "link";
 export interface ClassType {
   relation: Relation;
@@ -209,8 +205,6 @@ export function classOp(t: ClassType): string {
   return t.side === "left" ? left[t.relation] + line : line + right[t.relation];
 }
 
-// ---- ER diagrams -----------------------------------------------------------------------------
-
 export const ER_LEFT = [
   ["||", "exactly one"],
   ["|o", "zero or one"],
@@ -237,8 +231,6 @@ export function erType(op: string): ErType {
 }
 
 export const erOp = (t: ErType) => t.left + (t.identifying ? "--" : "..") + t.right;
-
-// ---- the edit --------------------------------------------------------------------------------
 
 /** `src` with the operator of `edge` replaced by `op` */
 export function replaceOp(src: string, edge: TextEdge, op: string): string {

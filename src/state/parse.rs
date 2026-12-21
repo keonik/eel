@@ -176,8 +176,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // ---- document ----
-
     pub fn header(&mut self) -> R<()> {
         while matches!(self.k(), Some(K::Newline) | Some(K::EndOfInput)) {
             self.i += 1;

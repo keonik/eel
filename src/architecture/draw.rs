@@ -37,9 +37,6 @@ pub struct Rendered {
     pub phases: (f64, f64, f64),
 }
 
-// ---------------------------------------------------------------------------------------------
-// text
-
 /// Arimo's regular advances in 1/1000 em for U+0020-U+007E and U+00A0-U+00FF (Mermaid's table)
 const ARIMO: &str = "7q7q9vfgfgopij5b9999atg87q997q7qfgfgfgfgfgfgfgfgfgfg7q7qg8g8g8fgs7ijijk2k2ijgzlmk27qdwijfgn5k2lmijlmk2ijgzk2ijq8ijijgz7q7q7qd1fg99fgfgdwfgfg7qfgfg6666dw66n5fgfgfgfg99dw7qfgdwk2dwdwdw9a789ag87q99fgfgfgfg78fg99khaafgg800khfcb4f9999999g0ex999999a5fgn6n6n6gzijijijijijijrsk2ijijijij7q7q7q7qk2k2lmlmlmlmlmg8lmk2k2k2k2ijijgzfgfgfgfgfgfgopdwfgfgfgfg7q7q7q7qfgfgfgfgfgfgfgf9gzfgfgfgfgdwfgdw";
 
@@ -285,9 +282,6 @@ fn ellipsis(tm: &Tm, t: &str, room: f64, force: bool) -> (String, f64) {
     (keep, w)
 }
 
-// ---------------------------------------------------------------------------------------------
-// numbers and escapes
-
 fn num(o: &mut String, v: f64) {
     let r = (v * 100.0).round() / 100.0;
     if r == r.trunc() {
@@ -314,9 +308,6 @@ fn esc(s: &str, out: &mut String) {
     }
     out.push_str(&s[done..]);
 }
-
-// ---------------------------------------------------------------------------------------------
-// the picture
 
 #[derive(Clone, Copy)]
 struct Sizes {

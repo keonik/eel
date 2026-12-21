@@ -11,9 +11,6 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use crate::shared::entities::{PH_OPEN, PH_OPEN_DIGITS, PH_CLOSE, known_entity};
 
-// ---------------------------------------------------------------------------------------------
-// the model
-
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Attribute {
@@ -103,7 +100,6 @@ pub struct Document {
     pub acc_descr: String,
 }
 
-// ---------------------------------------------------------------------------------------------
 // character classes (JavaScript's, which the grammar is written in)
 
 fn is_word(c: char) -> bool {
@@ -123,7 +119,6 @@ fn lower(c: char) -> char {
     c.to_ascii_lowercase()
 }
 
-// ---------------------------------------------------------------------------------------------
 // text preparation: what Mermaid 12 did to the text before its lexer saw it
 
 pub fn decode_placeholders(text: &str) -> String {
@@ -484,9 +479,6 @@ fn entities_to_placeholders(text: &str) -> String {
     }
     out
 }
-
-// ---------------------------------------------------------------------------------------------
-// lexer
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum K {
@@ -973,9 +965,6 @@ fn is_attr_part(c: char) -> bool {
     c as u32 >= 0xc0 || c.is_ascii_alphanumeric() || c == '\u{b5}' || "-_[]().,*".contains(c)
 }
 
-// ---------------------------------------------------------------------------------------------
-// parser
-
 const ENTITY_NAME: &[K] = &[K::EntityName, K::UnicodeText, K::Num, K::DecimalNum, K::EntityOne];
 const CARDINALITY: &[K] = &[K::ZeroOrOne, K::ZeroOrMore, K::OneOrMore, K::OnlyOne, K::MdParent];
 const REL_TYPE: &[K] = &[K::Identifying, K::NonIdentifying];
@@ -1096,8 +1085,6 @@ impl Parser {
         }
     }
 
-    // -- builder
-
     fn add_entity(&mut self, name: &str, alias: &str, name_md: bool, alias_md: bool) {
         match self.entity_index.get(name) {
             None => {
@@ -1164,8 +1151,6 @@ impl Parser {
             }
         }
     }
-
-    // -- grammar
 
     fn parse_all(&mut self) -> R<()> {
         self.take(&[K::ErDiagram], "`erDiagram`")?;

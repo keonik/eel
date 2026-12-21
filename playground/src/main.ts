@@ -27,8 +27,6 @@ let boxes = new Map<string, Pt>();
 for (const t of THEMES) themeEl.add(new Option(t, t));
 for (const k of Object.keys(SAMPLES)) sampleEl.add(new Option(k, k));
 
-// ---- rendering -------------------------------------------------------------------------------
-
 function layoutJson(pins: Pins, vias: Vias = doc.vias): string {
   const list = Object.entries(pins).map(([id, [x, y]]) => ({ id, x, y }));
   const edges = Object.entries(vias).map(([id, via]) => ({ id, via }));
@@ -92,8 +90,6 @@ function draw(): void {
   hintEl.textContent = err ? "Showing the last drawing that worked." : draggable ? "Drag a box to move it, or drag a line to reshape it; tap a line to change its kind. Your link keeps it all." : "This diagram type is drawn as laid out (boxes can't be moved).";
 }
 
-// ---- the link --------------------------------------------------------------------------------
-
 let saveTimer = 0;
 function scheduleSave(): void {
   clearTimeout(saveTimer);
@@ -117,8 +113,6 @@ $("copy").addEventListener("click", async () => {
     prompt("Copy this link", location.href);
   }
 });
-
-// ---- editing ---------------------------------------------------------------------------------
 
 function changed(): void {
   draw();
@@ -149,8 +143,6 @@ resetEl.addEventListener("click", () => {
   selected = null;
   changed();
 });
-
-// ---- dragging --------------------------------------------------------------------------------
 
 interface BoxDrag { kind: "box"; id: string; from: Pt; x0: number; y0: number; scale: number }
 /** a line being reshaped: the points it had when the grab began, and what moves */
@@ -294,8 +286,6 @@ addEventListener("keydown", (ev) => {
     showLineBar();
   }
 });
-
-// ---- lines -----------------------------------------------------------------------------------
 
 const NS = "http://www.w3.org/2000/svg";
 function svgEl(name: string, attrs: Record<string, string | number>): SVGElement {
@@ -544,8 +534,6 @@ $("lineclose").addEventListener("click", () => {
   showLineBar();
 });
 
-// ---- export ----------------------------------------------------------------------------------
-
 function download(name: string, blob: Blob): void {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -596,8 +584,6 @@ document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((b) =>
     document.querySelectorAll("#tabs button").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
   }),
 );
-
-// ---- start -----------------------------------------------------------------------------------
 
 async function load(): Promise<void> {
   const fromLink = await decode(location.hash);

@@ -240,9 +240,6 @@ pub struct Document {
     pub embeds: Vec<Embed>,
 }
 
-// ---------------------------------------------------------------------------------------------
-// shape names
-
 const SHAPE_GROUPS: &[&[&str]] = &[
     &["rect", "proc", "process", "rectangle", "squareRect", "note"],
     &["rounded", "event", "roundedRect", "state"],
@@ -305,9 +302,6 @@ fn static_shape(name: &str) -> Option<&'static str> {
     shape_names().find(|n| *n == name)
 }
 
-// ---------------------------------------------------------------------------------------------
-// limits
-
 /// Resource limits, with Mermaid 13's defaults (`DEFAULT_LIMITS`): a breach rejects the diagram.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -334,7 +328,6 @@ impl Default for Limits {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // a small fast hasher (FxHash), for the id maps
 
 #[derive(Default, Clone, Copy)]
@@ -430,9 +423,6 @@ impl IdMap {
         self.slots[i] = vi as u32 + 1;
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the builder
 
 type R<T> = Result<T, String>;
 
@@ -594,8 +584,6 @@ impl Builder {
             inherit_dir,
         }
     }
-
-    // ---- vertices -------------------------------------------------------------------------
 
     fn vertex_index(&self, id: &str) -> Option<usize> {
         self.vmap.get(&self.vertices, id, IdMap::hash(id))
@@ -759,8 +747,6 @@ impl Builder {
         }
         Ok(Some(vi))
     }
-
-    // ---- edges ----------------------------------------------------------------------------
 
     /// the index of the edge `id` names (the first one given it), if any
     fn edge_named(&mut self, id: &str) -> Option<usize> {
@@ -929,8 +915,6 @@ impl Builder {
         Ok(())
     }
 
-    // ---- classes, clicks and the rest -----------------------------------------------------
-
     pub fn add_class(&mut self, ids: &str, styles: &[String]) {
         let joined = styles.join(",");
         let style: Vec<String> = if joined.contains("\\,") || joined.contains("§§§") {
@@ -1044,8 +1028,6 @@ impl Builder {
         self.acc_descr = out;
     }
 
-    // ---- subgraphs ------------------------------------------------------------------------
-
     /// v12 `addSubGraph`; returns the subgraph id.
     pub fn add_subgraph(&mut self, id_text: Option<&Label>, title_is_id: bool, list: &[DocItem], title: Option<&Label>) -> R<String> {
         let mut id: Option<String> = id_text.map(|l| trim(&l.text).to_string());
@@ -1104,8 +1086,6 @@ impl Builder {
         }
         Ok(id)
     }
-
-    // ---- embedded blocks ------------------------------------------------------------------
 
     pub fn add_embed(&mut self, id: &str, title: Option<String>, body: &str) -> R<()> {
         if self.embeds.iter().any(|b| b.id == id) {

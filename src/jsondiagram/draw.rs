@@ -47,9 +47,6 @@ pub struct Rendered {
     pub phases: (f64, f64, f64),
 }
 
-// ---------------------------------------------------------------------------------------------
-// boxes of rows
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     String,
@@ -314,9 +311,6 @@ fn json_boxes(doc: &Document, collapse_depth: Option<usize>, cells: &Cells) -> V
     out
 }
 
-// ---------------------------------------------------------------------------------------------
-// measuring
-
 /// text widths from the real font; ASCII is looked up in a table
 struct Tm<'a> {
     asc: [f32; 128],
@@ -496,9 +490,6 @@ fn measure(b: &JBox, boxed: &HashSet<&str>, tm: &Tm, max_value: f32, styles: &mu
     let w = (value_x + value_w).max(key_x + header_w + if b.stub { FOLD_AFTER } else { 0.0 }) + PAD_X;
     BoxView { w, h: y, header_h, key_x, value_x, rows, style }
 }
-
-// ---------------------------------------------------------------------------------------------
-// layout
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dir {
@@ -791,9 +782,6 @@ fn route_aliases(boxes: &[JBox], views: &[BoxView], at: &[Placed], dir: Dir, lef
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// drawing
 
 fn esc(s: &str, o: &mut String) {
     for c in s.chars() {

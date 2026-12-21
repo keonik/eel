@@ -212,7 +212,6 @@ pub(crate) fn lex(text: &str) -> R<Vec<Tok>> {
 }
 
 impl<'a> Lexer<'a> {
-    // --- output ---
 
     fn emit(&mut self, k: K, a: usize, b: usize) {
         self.toks.push(Tok { k, a: a as u32, b: b as u32 });
@@ -253,8 +252,6 @@ impl<'a> Lexer<'a> {
         }
         self.state = *self.stack.last().unwrap_or(&S::Initial);
     }
-
-    // --- scanning helpers ---
 
     fn code(&self, i: usize) -> u8 {
         self.b.get(i).copied().unwrap_or(0)
@@ -450,8 +447,6 @@ impl<'a> Lexer<'a> {
         let s = self.spaces(e);
         if s > e { Some(s) } else { None }
     }
-
-    // --- rules per start condition ---
 
     fn step(&mut self) -> R<()> {
         match self.state {
@@ -744,8 +739,6 @@ impl<'a> Lexer<'a> {
         }
         self.error("unexpected character")
     }
-
-    // --- embedded diagram blocks ---
 
     /// `mermaid <id>["Title"] {` opening a block: `mermaid` first on its line, a blank, and the
     /// line ends in `{`; the body is one token, never lexed as state syntax.

@@ -157,9 +157,6 @@ pub(crate) struct Layout {
     pub notes: Vec<String>,
 }
 
-// ---------------------------------------------------------------------------------------------
-// text
-
 struct Measurer<'a> {
     m: &'a Metrics<'a>,
     /// the lines of a label as drawn (entities decoded, tags dropped), by text and markdown flag
@@ -410,9 +407,6 @@ fn place_centred(text: Measured, x: f64, y: f64) -> Placed {
     Placed { r: Rect { x: x - text.width / 2.0, y: y - text.height / 2.0, w: text.width, h: text.height }, text }
 }
 
-// ---------------------------------------------------------------------------------------------
-// areas
-
 #[derive(Clone)]
 struct Datum {
     sets: Vec<String>,
@@ -536,8 +530,6 @@ pub(crate) fn parse_float(s: &str) -> Option<f64> {
     }
     t[..i].parse::<f64>().ok()
 }
-
-// ---------------------------------------------------------------------------------------------
 
 pub(crate) fn layout(doc: &Document, cfg: &Cfg, ms_metrics: &Metrics) -> Result<Layout, String> {
     let ms = Measurer { m: ms_metrics, read: RefCell::new(HashMap::new()) };
@@ -725,9 +717,6 @@ impl BoxUnion {
         Rect { x: self.x0, y: self.y0, w: self.x1 - self.x0, h: self.y1 - self.y0 }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// the text grid
 
 struct GridCells<'a> {
     inner: Circle,

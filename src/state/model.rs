@@ -62,9 +62,6 @@ impl Default for Limits {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// the public model
-
 /// One state: a node of the diagram.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct State {
@@ -173,7 +170,6 @@ pub struct Document {
     pub embeds: Vec<Embed>,
 }
 
-// ---------------------------------------------------------------------------------------------
 // the statements the parser reads
 
 pub(crate) fn js_trim(s: &str) -> &str {
@@ -250,9 +246,6 @@ pub(crate) struct BlockRec {
     pub title: Option<String>,
     pub folded: bool,
 }
-
-// ---------------------------------------------------------------------------------------------
-// building
 
 #[derive(Default)]
 struct TableEntry {
@@ -417,8 +410,6 @@ impl Builder {
         })
     }
 
-    // ---- docTranslator ----
-
     fn translate(&mut self, scope: &str, item: &mut StateItem, first: bool) {
         if item.id == "[*]" {
             item.id = format!("{scope}{}", if first { "_start" } else { "_end" });
@@ -483,8 +474,6 @@ impl Builder {
         }
         item.doc = Some(doc);
     }
-
-    // ---- extract ----
 
     fn add_state(&mut self, id: &str, classes: &[String]) -> &mut TableEntry {
         let key = js_trim(id).to_string();
@@ -562,8 +551,6 @@ impl Builder {
             c.styles.push(fixed);
         }
     }
-
-    // ---- dataFetcher ----
 
     fn fetch(&mut self, item: &StateItem, parent: Option<&str>) -> R<()> {
         if item.id != "root" {

@@ -66,9 +66,6 @@ fn rect_of(k: &Kind) -> Option<(f32, f32, f32, f32)> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// draw.io
-
 fn dash_style(d: Dash) -> &'static str {
     match d {
         Dash::Solid => "",
@@ -176,9 +173,6 @@ pub fn drawio(s: &Scene) -> String {
     o.push_str("</root></mxGraphModel></diagram></mxfile>");
     o
 }
-
-// ---------------------------------------------------------------------------------------------
-// Excalidraw
 
 fn seed(s: &str) -> u32 {
     let mut h: u32 = 2166136261;
@@ -334,9 +328,6 @@ pub fn excalidraw(s: &Scene) -> String {
     }
     serde_json::to_string(&json!({"type": "excalidraw", "version": 2, "source": "eel", "elements": els, "appState": {"viewBackgroundColor": s.bg, "gridSize": null}, "files": {}})).expect("excalidraw json")
 }
-
-// ---------------------------------------------------------------------------------------------
-// tldraw
 
 const BASE_FONT: f32 = 18.0;
 

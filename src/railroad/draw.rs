@@ -334,9 +334,6 @@ impl<'a> Layout<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// output
-
 /// a number as Mermaid prints one: two decimals at most, none when whole
 fn num(o: &mut String, v: f64) {
     let v = if v.is_finite() { v } else { 0.0 };

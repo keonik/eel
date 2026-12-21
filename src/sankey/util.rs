@@ -147,9 +147,6 @@ pub(crate) fn length(v: &Value, min: f64) -> Option<f64> {
 /// the largest length a config may ask for: a drawing past it could not be shown anyway
 pub(crate) const MAX_LEN: f64 = 100_000.0;
 
-// ---------------------------------------------------------------------------------------------
-// entities
-
 /// the named references Mermaid reads, in its order (the first twenty are the ones HTML also reads
 /// without a `;`)
 const NAMED: [(&str, &str); 70] = [
