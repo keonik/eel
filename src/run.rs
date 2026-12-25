@@ -163,12 +163,25 @@ pub fn run_flow(src: &str, job: &Job) -> Result<Done, String> {
     let t = Instant::now();
     let doc = crate::flowchart::parse_with(src, &crate::flowchart::Limits::NONE)?;
     let built = crate::flow::build(&doc, &metrics);
-    let t_parse = t.elapsed();
+    draw_flow(&built, &metrics, Some(src), t.elapsed(), job)
+}
+
+pub fn run_dot(src: &[u8], job: &Job) -> Result<Done, String> {
+    let metrics = text::Metrics::new(FONT_DATA);
+    let t = Instant::now();
+    let graph = crate::dot::parse(src).map_err(|e| format!("parse error: {e}"))?;
+    let (built, notes) = crate::dot::built(&graph, &metrics);
+    let mut done = draw_flow(&built, &metrics, None, t.elapsed(), job)?;
+    done.summary = notes.into_iter().chain([done.summary]).collect::<Vec<_>>().join("\n");
+    Ok(done)
+}
+
+fn draw_flow(built: &crate::flow::Built, metrics: &text::Metrics, src: Option<&str>, t_parse: std::time::Duration, job: &Job) -> Result<Done, String> {
     let format = crate::flow::Format::from_path(&job.output).unwrap_or(crate::flow::Format::Svg);
-    let look = crate::look::Look::resolve(job.theme.as_deref(), Some(src), "paper")?;
+    let look = crate::look::Look::resolve(job.theme.as_deref(), src, "paper")?;
     // asked for a layout (to read or to write): pins, possibly none; the SVG then carries its layout
     let pins = read_pins(job)?;
-    let flowed = crate::flow::render_pinned(&built, &look, job.fast, &metrics, format, pins.as_ref())?;
+    let flowed = crate::flow::render_pinned(built, &look, job.fast, metrics, format, pins.as_ref())?;
     let (svg, phases) = (flowed.out, flowed.phases);
     if let (Some(j), Some(layout)) = (&job.json_out, &flowed.layout) {
         let pretty: serde_json::Value = serde_json::from_str(layout).map_err(|e| e.to_string())?;
@@ -180,7 +193,7 @@ pub fn run_flow(src: &str, job: &Job) -> Result<Done, String> {
     if job.output.ends_with(".png") {
         write_png(&svg, job)?;
     } else if crate::excalidraw_svg::is_path(&job.output) {
-        let scene = crate::flow::render_pinned(&built, &look, job.fast, &metrics, crate::flow::Format::Excalidraw, pins.as_ref())?.out;
+        let scene = crate::flow::render_pinned(built, &look, job.fast, metrics, crate::flow::Format::Excalidraw, pins.as_ref())?.out;
         std::fs::write(&job.output, crate::excalidraw_svg::embed(&svg, &scene)).map_err(|e| format!("{}: {e}", job.output))?;
     } else if crate::flow::Format::from_path(&job.output).is_some() {
         std::fs::write(&job.output, &svg).map_err(|e| format!("{}: {e}", job.output))?;
@@ -191,7 +204,7 @@ pub fn run_flow(src: &str, job: &Job) -> Result<Done, String> {
     if let Some(n) = crate::pins::unknown_note(&flowed.unknown) {
         summary += &format!("warning: {n}\n");
     }
-    let report = if job.do_check { Some(serde_json::to_string_pretty(&crate::flow::check(&built, &metrics, job.fast, pins.as_ref())).map_err(|e| e.to_string())?) } else { None };
+    let report = if job.do_check { Some(serde_json::to_string_pretty(&crate::flow::check(built, metrics, job.fast, pins.as_ref())).map_err(|e| e.to_string())?) } else { None };
     if built.skipped > 0 {
         summary += &format!("note: {} in style lines are not drawn (fill, stroke, stroke-width, color and stroke-dasharray are)\n", built.skipped);
     }

@@ -1,0 +1,7 @@
+digraph {
+	graph [splines = ortho];
+	A;
+	B;
+	C;
+	{ A; B;C; } -> D:n;
+}

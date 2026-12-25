@@ -1,0 +1,5 @@
+[
+  {"id": "graphviz/2282.dot", "why": "the file sets layout=fdp, which overrides the oracle's -Kosage and lets fdp replace the cluster_ edge endpoints, so the oracle's model is not the parsed one"},
+  {"id": "graphviz/2773.dot", "why": "a node sets an attribute called name, which json0 writes under the same key as the node name"},
+  {"id": "ts-graphviz/fdpclust.dot", "why": "the file sets layout=fdp, which lets fdp drop the cluster_ edge endpoints from the oracle model"}
+]

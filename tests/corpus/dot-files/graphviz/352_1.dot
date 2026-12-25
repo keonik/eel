@@ -1,0 +1,9 @@
+digraph G {
+    splines = ortho;
+    
+    a [shape=record,label="<a1>a1|<a2>a2|<a3>a3|<a4>a4|<a5>a5"]
+    b [shape=record,label="<b1>b1|<b2>b2|<b3>b3|<b4>b4|<b5>b5"]
+    
+    a:a1 -> b:b2
+    b:b1 -> a:a3
+}

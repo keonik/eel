@@ -1,0 +1,6 @@
+digraph {
+  {rank=same; a; c; b}
+  a -> b;
+  a -> c;
+  b -> a [label=y];
+}
