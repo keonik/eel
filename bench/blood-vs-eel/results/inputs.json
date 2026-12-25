@@ -1,0 +1,54 @@
+{
+ "flowchart-small": {
+  "id": "v12-docs/flowchart.md#17",
+  "bytes": 52
+ },
+ "flowchart-medium": {
+  "id": "v12-docs/flowchart.md#103",
+  "bytes": 474
+ },
+ "flowchart-large": {
+  "id": "e2e/visual-check/7-should-render-a-flowchart-full-of-icons.mmd",
+  "bytes": 5343
+ },
+ "sequence-small": {
+  "id": "v12-docs/sequenceDiagram.md#25",
+  "bytes": 178
+ },
+ "sequence-medium": {
+  "id": "v12-docs/sequenceDiagram.md#33",
+  "bytes": 446
+ },
+ "sequence-large": {
+  "id": "e2e/nightly-check/should-render-a-sequence-diagram-with-actor-creation-and-destruction-coupled-with-backgrounds-loops-and-notes.mmd",
+  "bytes": 1613
+ },
+ "state-small": {
+  "id": "v12-docs/stateDiagram.md#19",
+  "bytes": 173
+ },
+ "state-medium": {
+  "id": "v12-docs/stateDiagram.md#17",
+  "bytes": 504
+ },
+ "state-large": {
+  "id": "e2e/state-diagram-v2/nightly-check/label-syntax-compat.mmd",
+  "bytes": 1815
+ },
+ "gen-layers-100": {
+  "id": "scripts/gen_flowcharts.py layers 100 1",
+  "bytes": 3263
+ },
+ "gen-layers-500": {
+  "id": "scripts/gen_flowcharts.py layers 500 1",
+  "bytes": 18887
+ },
+ "gen-layers-1500": {
+  "id": "scripts/gen_flowcharts.py layers 1500 1",
+  "bytes": 59991
+ },
+ "gen-layers-2000": {
+  "id": "scripts/gen_flowcharts.py layers 2000 1",
+  "bytes": 81695
+ }
+}

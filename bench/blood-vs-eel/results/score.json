@@ -1,0 +1,145 @@
+{
+ "flowchart-large": {
+  "blood": {
+   "hidden_behind_boxes": 7,
+   "crossings": 7,
+   "edge_length": 9669,
+   "width": 2296,
+   "height": 864
+  },
+  "eel": {
+   "crossings": 14,
+   "edge_length": 12950,
+   "width": 2249,
+   "height": 960
+  }
+ },
+ "flowchart-medium": {
+  "blood": {
+   "hidden_behind_boxes": 0,
+   "crossings": 0,
+   "edge_length": 388,
+   "width": 542,
+   "height": 266
+  },
+  "eel": {
+   "crossings": 0,
+   "edge_length": 351,
+   "width": 464,
+   "height": 294
+  }
+ },
+ "flowchart-small": {
+  "blood": {
+   "hidden_behind_boxes": 0,
+   "crossings": 0,
+   "edge_length": 0,
+   "width": 284,
+   "height": 76
+  },
+  "eel": {
+   "crossings": 0,
+   "edge_length": 0,
+   "width": 231,
+   "height": 60
+  }
+ },
+ "gen-layers-100": {
+  "blood": {
+   "hidden_behind_boxes": 30,
+   "crossings": 119,
+   "edge_length": 23004,
+   "width": 1594,
+   "height": 1312
+  },
+  "eel": {
+   "crossings": 118,
+   "edge_length": 69663,
+   "width": 3954,
+   "height": 1826
+  }
+ },
+ "gen-layers-1500": {
+  "blood": {
+   "hidden_behind_boxes": 3046,
+   "crossings": 8249,
+   "edge_length": 1163085,
+   "width": 7164,
+   "height": 5710
+  },
+  "eel": {
+   "crossings": 12472,
+   "edge_length": 9815717,
+   "width": 70089,
+   "height": 8328
+  }
+ },
+ "gen-layers-2000": {
+  "eel": {
+   "crossings": 19693,
+   "edge_length": 18677794,
+   "width": 103846,
+   "height": 10242
+  }
+ },
+ "gen-layers-500": {
+  "blood": {
+   "hidden_behind_boxes": 477,
+   "crossings": 1445,
+   "edge_length": 220819,
+   "width": 4094,
+   "height": 3202
+  },
+  "eel": {
+   "crossings": 2112,
+   "edge_length": 1151128,
+   "width": 21604,
+   "height": 4701
+  }
+ },
+ "state-large": {
+  "blood": {
+   "hidden_behind_boxes": 0,
+   "crossings": 0,
+   "edge_length": 697,
+   "width": 2036,
+   "height": 416
+  },
+  "eel": {
+   "crossings": 0,
+   "edge_length": 777,
+   "width": 1184,
+   "height": 884
+  }
+ },
+ "state-medium": {
+  "blood": {
+   "hidden_behind_boxes": 0,
+   "crossings": 0,
+   "edge_length": 465,
+   "width": 1320,
+   "height": 322
+  },
+  "eel": {
+   "crossings": 0,
+   "edge_length": 1105,
+   "width": 1106,
+   "height": 360
+  }
+ },
+ "state-small": {
+  "blood": {
+   "hidden_behind_boxes": 0,
+   "crossings": 0,
+   "edge_length": 401,
+   "width": 139,
+   "height": 357
+  },
+  "eel": {
+   "crossings": 0,
+   "edge_length": 535,
+   "width": 208,
+   "height": 368
+  }
+ }
+}

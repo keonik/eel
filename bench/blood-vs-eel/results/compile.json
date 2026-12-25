@@ -1,0 +1,134 @@
+{
+ "blood/clean": [
+  {
+   "s": 1.667,
+   "load5_before": 4.67
+  },
+  {
+   "s": 1.808,
+   "load5_before": 5.31
+  },
+  {
+   "s": 1.664,
+   "load5_before": 5.16
+  },
+  {
+   "s": 1.666,
+   "load5_before": 4.63
+  },
+  {
+   "s": 1.954,
+   "load5_before": 5.78
+  }
+ ],
+ "eel/clean": [
+  {
+   "s": 93.264,
+   "load5_before": 4.67
+  },
+  {
+   "s": 89.388,
+   "load5_before": 5.31
+  },
+  {
+   "s": 90.095,
+   "load5_before": 5.16
+  },
+  {
+   "s": 105.536,
+   "load5_before": 4.7
+  },
+  {
+   "s": 96.889,
+   "load5_before": 5.78
+  }
+ ],
+ "blood/rebuild-cli": [
+  {
+   "s": 0.649,
+   "load5_before": 5.17
+  },
+  {
+   "s": 0.501,
+   "load5_before": 5.13
+  },
+  {
+   "s": 0.544,
+   "load5_before": 5.17
+  },
+  {
+   "s": 0.537,
+   "load5_before": 5.22
+  },
+  {
+   "s": 0.481,
+   "load5_before": 5.93
+  }
+ ],
+ "eel/rebuild-cli": [
+  {
+   "s": 43.476,
+   "load5_before": 5.17
+  },
+  {
+   "s": 39.454,
+   "load5_before": 5.13
+  },
+  {
+   "s": 43.038,
+   "load5_before": 5.17
+  },
+  {
+   "s": 42.703,
+   "load5_before": 5.22
+  },
+  {
+   "s": 40.962,
+   "load5_before": 5.93
+  }
+ ],
+ "blood/rebuild-layout": [
+  {
+   "s": 1.293,
+   "load5_before": 4.97
+  },
+  {
+   "s": 0.942,
+   "load5_before": 4.79
+  },
+  {
+   "s": 1.038,
+   "load5_before": 4.94
+  },
+  {
+   "s": 0.896,
+   "load5_before": 5.82
+  },
+  {
+   "s": 0.977,
+   "load5_before": 5.75
+  }
+ ],
+ "eel/rebuild-layout": [
+  {
+   "s": 84.71,
+   "load5_before": 4.97
+  },
+  {
+   "s": 83.368,
+   "load5_before": 4.79
+  },
+  {
+   "s": 76.803,
+   "load5_before": 4.94
+  },
+  {
+   "s": 86.59,
+   "load5_before": 5.82
+  },
+  {
+   "s": 85.722,
+   "load5_before": 5.75
+  }
+ ]
+}

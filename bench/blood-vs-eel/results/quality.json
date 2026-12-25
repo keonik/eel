@@ -1,0 +1,128 @@
+{
+ "corpus-flowchart": {
+  "cases": 507,
+  "eel_crossings": 210,
+  "eel_fewer_crossings": 28,
+  "blood_crossings": 200,
+  "blood_fewer_crossings": 7,
+  "blood_cases_with_hidden_lines": 21,
+  "eel_cases_with_lines_through_boxes": 0
+ },
+ "corpus-state": {
+  "cases": 198,
+  "eel_crossings": 1,
+  "eel_fewer_crossings": 2,
+  "blood_crossings": 11,
+  "blood_fewer_crossings": 0,
+  "blood_cases_with_hidden_lines": 0,
+  "eel_cases_with_lines_through_boxes": 5
+ },
+ "gen-layers-100": {
+  "eel": {
+   "crossings": 118,
+   "edge_length": 69663,
+   "width": 3954,
+   "height": 1826
+  },
+  "blood": {
+   "hidden_behind_boxes": 30,
+   "crossings": 119,
+   "edge_length": 23004,
+   "width": 1594,
+   "height": 1312
+  }
+ },
+ "gen-layers-500": {
+  "eel": {
+   "crossings": 2112,
+   "edge_length": 1151128,
+   "width": 21604,
+   "height": 4701
+  },
+  "blood": {
+   "hidden_behind_boxes": 477,
+   "crossings": 1445,
+   "edge_length": 220819,
+   "width": 4094,
+   "height": 3202
+  }
+ },
+ "gen-dag-100": {
+  "eel": {
+   "crossings": 240,
+   "edge_length": 104779,
+   "width": 5412,
+   "height": 1603
+  },
+  "blood": {
+   "hidden_behind_boxes": 45,
+   "crossings": 126,
+   "edge_length": 36567,
+   "width": 2759,
+   "height": 1470
+  }
+ },
+ "gen-dag-500": {
+  "eel": {
+   "crossings": 4563,
+   "edge_length": 1966503,
+   "width": 20272,
+   "height": 6694
+  },
+  "blood": {
+   "hidden_behind_boxes": 633,
+   "crossings": 4434,
+   "edge_length": 656611,
+   "width": 5675,
+   "height": 5380
+  }
+ },
+ "gen-tree-100": {
+  "eel": {
+   "crossings": 0,
+   "edge_length": 26014,
+   "width": 8213,
+   "height": 812
+  },
+  "blood": {
+   "hidden_behind_boxes": 40,
+   "crossings": 18,
+   "edge_length": 30629,
+   "width": 8065,
+   "height": 603
+  }
+ },
+ "gen-tree-500": {
+  "eel": {
+   "crossings": 0,
+   "edge_length": 173229,
+   "width": 44564,
+   "height": 1252
+  },
+  "blood": {
+   "hidden_behind_boxes": 955,
+   "crossings": 112,
+   "edge_length": 275862,
+   "width": 41557,
+   "height": 892
+  }
+ },
+ "gen-clusters-100": {
+  "eel": {
+   "crossings": 0,
+   "edge_length": 15147,
+   "width": 407,
+   "height": 10416
+  },
+  "blood": {
+   "hidden_behind_boxes": 0,
+   "crossings": 1,
+   "edge_length": 12641,
+   "width": 362,
+   "height": 9662
+  }
+ },
+ "gen-clusters-500": {
+  "failed": "mmd2svg"
+ }
+}

@@ -1,0 +1,41 @@
+namespace mmd2svg
+
+pub fn convert(src: str) -> str fails { mermaid.Error } {
+    let limits = mermaid.Limits { max_input_bytes: 1_048_576, max_nodes: 1_500, max_edges: 4_000, max_subgraphs: 400, max_depth: 32 }
+    let style = mermaid.Style.light()
+    let diagram = mermaid.parse_with_limits(src, limits)?
+    let scene = mermaid.layout(diagram, style)?
+    mermaid.to_svg(scene, style)
+}
+
+pub fn describe(e: mermaid.Error) -> str {
+    match e {
+        .Empty => "empty input",
+        .UnsupportedDiagram { header, line, .. } => "line $line: unsupported diagram $header",
+        .Syntax { line, col, message } => "line $line col $col: $message",
+        .LimitExceeded { limit, line, .. } => "line $line: limit $limit exceeded",
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let input = std.bytes.Bytes.new()
+    let src = try {
+        while std.sys.Stdio.read_in(mut input)? > 0 {}
+        input.to_str()?
+    } catch {
+        std.sys.IoError { .. } => return 3,
+        std.Malformed { .. } => return 3,
+    }
+    let svg = convert(src) catch {
+        e => {
+            std.sys.Stdio.eprintln(describe(e))
+            return 1
+        }
+    }
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str(svg))?
+    } catch {
+        std.sys.IoError { .. } => return 3,
+    }
+    0
+}
