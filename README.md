@@ -23,12 +23,12 @@ cargo install --git https://github.com/keonik/eel
 ## Use
 
 ```sh
-eel <in.mmd | in.sql | migrations/ | in.json | -> [--from mermaid|sql|json] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
+eel <in.mmd | in.sql | migrations/ | in.dbml | in.json | -> [--from mermaid|sql|json|dbml] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
 ```
 
 | option | |
 |---|---|
-| `--from mermaid\|sql\|json` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), a folder is [SQL migrations](#using-eel-with-prisma-drizzle-and-migration-folders), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
+| `--from mermaid\|sql\|json\|dbml` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), a folder is [SQL migrations](#using-eel-with-prisma-drizzle-and-migration-folders), `.dbml` is [DBML](#using-eel-with-dbml), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
 | `--theme NAME\|FILE.json` | a [theme](#themes): a preset (default `paper`) or a company theme file |
 | `--fast` | one layout start and a short polish: about 3x quicker on big schemas, somewhat more crossings |
 | `--scale N` | PNG zoom, default 2 (capped near 50 megapixels) |
@@ -91,6 +91,22 @@ PostgreSQL, MySQL/MariaDB and SQLite schemas are read, hand-written or dumped. T
 | a referenced table the file does not define | an empty table, with a note |
 
 Comments, `"x"`, `` `x` `` and `[x]` quoting, `COPY` data and MySQL's `DELIMITER` are understood. Everything else is skipped: other indexes, views, functions, triggers, `INSERT`, `GRANT` and `DEFAULT` values.
+
+## Using eel with DBML
+
+```sh
+eel schema.dbml -o ERD.svg
+```
+
+A file ending in `.dbml`, or any input with `--from dbml`, is read as [DBML](https://dbml.dbdiagram.io), the language of dbdiagram.io, and drawn as an ER diagram in any output format except `.md`:
+
+- Tables are named `schema.name` outside the `public` schema. Columns carry `PK`, `FK` and `UK`; a composite primary key marks each of its columns.
+- Refs, inline or standalone, become relations with crow's feet for `1`, `0..1`, `0..*` and `*`, labelled with the ref's name or its child columns.
+- A column's note is its comment; a column of an enum type without a note lists the enum's values.
+- Table partials are expanded into the tables that inject them.
+- Table groups, sticky notes, table notes and header colours are not drawn.
+
+The parser is checked against `@dbml/core` 13.1.1's `dbmlv2` parser: it accepts and rejects the same input and reads the same model on all 1163 cases taken from DBML's own tests. `use` imports, which need a second file, are rejected.
 
 ## Using eel with Prisma, Drizzle and migration folders
 
