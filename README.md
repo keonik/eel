@@ -23,12 +23,12 @@ cargo install --git https://github.com/keonik/eel
 ## Use
 
 ```sh
-eel <in.mmd | in.sql | migrations/ | in.dbml | in.json | -> [--from mermaid|sql|json|dbml] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
+eel <in.mmd | in.sql | migrations/ | in.dbml | in.dot | in.gv | in.json | -> [--from mermaid|sql|json|dbml|dot] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
 ```
 
 | option | |
 |---|---|
-| `--from mermaid\|sql\|json\|dbml` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), a folder is [SQL migrations](#using-eel-with-prisma-drizzle-and-migration-folders), `.dbml` is [DBML](#using-eel-with-dbml), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
+| `--from mermaid\|sql\|json\|dbml\|dot` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), a folder is [SQL migrations](#using-eel-with-prisma-drizzle-and-migration-folders), `.dbml` is [DBML](#using-eel-with-dbml), `.dot` and `.gv` are [Graphviz DOT](#using-eel-with-graphviz-dot), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
 | `--theme NAME\|FILE.json` | a [theme](#themes): a preset (default `paper`) or a company theme file |
 | `--fast` | one layout start and a short polish: about 3x quicker on big schemas, somewhat more crossings |
 | `--scale N` | PNG zoom, default 2 (capped near 50 megapixels) |
@@ -63,6 +63,29 @@ The `.drawio` output was checked by rendering it with draw.io's own viewer, and 
 ### Not just tables
 
 `eel graph.json -o graph.svg` draws any boxes-and-arrows graph. See [docs/NOTES.md](docs/NOTES.md#generic-box-and-edge-input) for the format.
+
+## Using eel with Graphviz DOT
+
+```sh
+eel deps.dot -o deps.svg
+terraform graph | eel - --from dot -o infra.svg
+```
+
+A `.dot` or `.gv` file, or any input with `--from dot`, is parsed as Graphviz's DOT language and laid out by eel's own flowchart layout, not by Graphviz's, so the picture differs from `dot`'s. Output is SVG, PNG, `.excalidraw`, `.excalidraw.svg`, `.drawio` or `.tldr`.
+
+| in the DOT | in the drawing |
+|---|---|
+| `digraph`, `graph`, `strict` | arrows or plain lines; `strict` merges repeated edges |
+| `rankdir` | the direction of the layout |
+| `shape`, `style`, `color`, `fillcolor`, `fontcolor`, `penwidth` | eel's nearest shape and style; X11 colour names SVG lacks fall back to the closest base name or the theme's colour |
+| `record` and `Mrecord` labels | one line per field; the field grid is not drawn |
+| HTML-like labels | their text, one line per row |
+| `subgraph cluster…` | a box around its nodes; `lhead` and `ltail` with `compound=true` |
+| `dir`, `arrowhead`, `arrowtail`, `minlen` | arrow ends (arrow, circle, cross or none) and minimum edge length |
+| `rank=same` and the other rank constraints | not applied, with a note |
+| ports, `constraint`, `headlabel`, `taillabel`, positions and sizes | ignored |
+
+Only the first graph of a file is drawn. The parser is checked against Graphviz 14.1.2 on its own test files: see [`tests/conformance_dot.rs`](tests/conformance_dot.rs).
 
 ## Using eel with SQL
 

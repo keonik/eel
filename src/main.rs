@@ -1,6 +1,6 @@
 use eel::{dbml, graph, parse, run, sql};
 
-const FORMATS: [&str; 4] = ["mermaid", "sql", "json", "dbml"];
+const FORMATS: [&str; 5] = ["mermaid", "sql", "json", "dbml", "dot"];
 const SQL_AS_MARKDOWN: &str = "SQL input cannot be written as .md yet; use .svg, .png or a drawing format";
 
 fn main() {
@@ -24,7 +24,7 @@ fn main() {
         }
     }
     let (Some(input), Some(output)) = (input, output) else {
-        eprintln!("usage: eel <in.mmd|in.sql|migrations/|in.dbml|in.json|-> [--from mermaid|sql|json|dbml] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
+        eprintln!("usage: eel <in.mmd|in.sql|migrations/|in.dbml|in.dot|in.gv|in.json|-> [--from mermaid|sql|json|dbml|dot] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
         std::process::exit(2);
     };
     job.output = output;
@@ -53,6 +53,12 @@ fn main() {
     }
     if from.is_none() && extension.eq_ignore_ascii_case("dbml") {
         from = Some("dbml".into());
+    }
+    if from.is_none() && ["dot", "gv"].iter().any(|e| extension.eq_ignore_ascii_case(e)) {
+        from = Some("dot".into());
+    }
+    if from.as_deref() == Some("dot") {
+        return draw_dot(&input, &job);
     }
     let src = read_input(&input, from.as_deref() == Some("sql")).unwrap_or_else(|e| {
         eprintln!("{input}: {e}");
@@ -209,14 +215,40 @@ fn draw_model(model: &eel::parse::Model, job: &run::Job) {
     }
 }
 
-fn read_input(input: &str, any_bytes: bool) -> std::io::Result<String> {
-    let bytes = if input == "-" {
+fn draw_dot(input: &str, job: &run::Job) {
+    if job.output.ends_with(".md") {
+        eprintln!("DOT input cannot be written as .md; use .svg, .png or a drawing format");
+        std::process::exit(1);
+    }
+    let src = read_bytes(input).unwrap_or_else(|e| {
+        eprintln!("{input}: {e}");
+        std::process::exit(1)
+    });
+    match run::run_dot(&src, job) {
+        Ok(done) => {
+            if let Some(r) = done.report {
+                println!("{r}");
+            }
+            eprintln!("{}", done.summary);
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn read_bytes(input: &str) -> std::io::Result<Vec<u8>> {
+    if input == "-" {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes)?;
-        bytes
-    } else {
-        std::fs::read(input)?
-    };
+        return Ok(bytes);
+    }
+    std::fs::read(input)
+}
+
+fn read_input(input: &str, any_bytes: bool) -> std::io::Result<String> {
+    let bytes = read_bytes(input)?;
     match String::from_utf8(bytes) {
         Ok(text) => Ok(text),
         Err(e) if any_bytes => Ok(String::from_utf8_lossy(e.as_bytes()).into_owned()),

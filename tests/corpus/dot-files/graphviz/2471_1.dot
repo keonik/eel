@@ -1,0 +1,29 @@
+digraph G {
+  subgraph cluster_0 {
+    n5;
+    n7;
+  }
+  subgraph cluster_1 {
+    subgraph cluster_2 {
+      n8;
+      n2;
+      n9;
+    }
+    n3;
+    n0;
+  }
+  n0 -> n9
+  n4 -> n0
+  n8 -> n3
+  n8 -> n5
+  n7 -> n9
+  n5 -> n6 [constraint=false]
+  n4 -> n7 [constraint=false]
+  n7 -> n2
+  n2 -> n9 [constraint=false,label="x"]
+  n9 -> n4 [label="xxxxxxxx"]
+  n4 -> n1
+  n6 -> n1
+  n8 -> n5
+  n6 -> n3
+}

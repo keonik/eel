@@ -1,0 +1,12 @@
+digraph {
+  subgraph cluster_b {
+    subgraph cluster_c {
+      { rank=sink; a; b; c; }
+      a -> b -> c;
+      inner;
+    }
+    q;
+  }
+  a -> x;
+  b -> q [label="L"];
+}

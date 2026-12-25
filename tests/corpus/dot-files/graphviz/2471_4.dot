@@ -1,0 +1,25 @@
+digraph G {
+  newrank=true;
+  subgraph cluster_0 {
+    n9;
+    n2;
+    n14;
+  }
+  subgraph cluster_1 {
+    n1;
+    n3;
+  }
+  n1 -> n9 [label="x"];
+  n3 -> n14;
+  n10 -> n2;
+  n10 -> n1 [label="x"];
+  n14 -> n12;
+  {
+    rank=same;
+    n12;
+    n9;
+    n10;
+    n1;
+    n3;
+  }
+}

@@ -18,6 +18,7 @@ pub(crate) mod chartkit;
 pub mod class;
 pub mod dbml;
 pub mod diagrams;
+pub mod dot;
 pub mod drawio;
 pub mod er;
 pub mod eventmodeling;
