@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/keonik/eel/compare/v0.6.0...v0.7.0) (2026-12-25)
+
+
+### Features
+
+* draw ER diagrams from SQL schema files ([#22](https://github.com/keonik/eel/issues/22)) ([d8a37dc](https://github.com/keonik/eel/commit/d8a37dc5f2b1d40b6d98390c3cde14f87de1231f))
+* draw the schema a folder of SQL migrations ends at ([#24](https://github.com/keonik/eel/issues/24)) ([6882adf](https://github.com/keonik/eel/commit/6882adfa26e1c602119f04194a352d3d4f63cc5a))
+
 ## [0.6.0](https://github.com/keonik/eel/compare/v0.5.0...v0.6.0) (2026-12-18)
 
 
