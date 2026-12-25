@@ -1,0 +1,6 @@
+Package {
+    name: "mmd2svg"
+    version: "0.1.0"
+    entry: "mmd2svg.main"
+    deps: [Dep { name: "mermaid" }]
+}

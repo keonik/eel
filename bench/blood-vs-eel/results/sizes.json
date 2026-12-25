@@ -1,0 +1,27 @@
+{
+ "note": "bytes; stripped binaries re-signed ad hoc",
+ "blood": {
+  "raw": 831060,
+  "stripped": 826400,
+  "gzip9": 400224,
+  "xz9": 302532,
+  "zstd19": 348993
+ },
+ "blood-git-dependency-build": {
+  "raw": 913620
+ },
+ "eel": {
+  "raw": 7894240,
+  "stripped": 7848544,
+  "gzip9": 4051316,
+  "xz9": 2756684,
+  "zstd19": 3184783
+ },
+ "eel-no-default-features": {
+  "raw": 5924320,
+  "stripped": 5890032,
+  "gzip9": 3066367,
+  "xz9": 2079400,
+  "zstd19": 2391635
+ }
+}
