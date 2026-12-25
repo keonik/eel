@@ -1,6 +1,7 @@
 use eel::{graph, parse, run, sql};
 
 const FORMATS: [&str; 3] = ["mermaid", "sql", "json"];
+const SQL_AS_MARKDOWN: &str = "SQL input cannot be written as .md yet; use .svg, .png or a drawing format";
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -23,13 +24,28 @@ fn main() {
         }
     }
     let (Some(input), Some(output)) = (input, output) else {
-        eprintln!("usage: eel <in.mmd|in.sql|in.json|-> [--from mermaid|sql|json] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
+        eprintln!("usage: eel <in.mmd|in.sql|migrations/|in.json|-> [--from mermaid|sql|json] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
         std::process::exit(2);
     };
     job.output = output;
     if let Some(f) = from.as_deref().filter(|f| !FORMATS.contains(f)) {
         eprintln!("unknown input format `{f}`; --from takes {}", FORMATS.join(", "));
         std::process::exit(2);
+    }
+    if std::path::Path::new(&input).is_dir() {
+        if from.as_deref().is_some_and(|f| f != "sql") {
+            eprintln!("{input} is a folder; only SQL migrations are read from one");
+            std::process::exit(2);
+        }
+        let model = sql::parse_dir(std::path::Path::new(&input)).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1)
+        });
+        if job.output.ends_with(".md") {
+            eprintln!("{SQL_AS_MARKDOWN}");
+            std::process::exit(1);
+        }
+        return draw_model(&model, &job);
     }
     let extension = std::path::Path::new(&input).extension().and_then(|e| e.to_str()).unwrap_or_default();
     if from.is_none() && extension.eq_ignore_ascii_case("sql") {
@@ -50,7 +66,7 @@ fn main() {
     let (is_graph, is_sql) = (from == "json", from == "sql");
     if job.output.ends_with(".md") {
         let done = if is_sql {
-            Err("SQL input cannot be written as .md yet; use .svg, .png or a drawing format".to_string())
+            Err(SQL_AS_MARKDOWN.to_string())
         } else if is_graph {
             Err("a JSON graph has no Mermaid text, so it cannot be written as .md".to_string())
         } else {
@@ -167,7 +183,11 @@ fn main() {
     if from == "mermaid" {
         job.source = Some(src.clone());
     }
-    match run::run(&model, &job) {
+    draw_model(&model, &job);
+}
+
+fn draw_model(model: &eel::parse::Model, job: &run::Job) {
+    match run::run(model, job) {
         Ok(done) => {
             if let Some(r) = done.report {
                 println!("{r}");

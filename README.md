@@ -23,12 +23,12 @@ cargo install --git https://github.com/keonik/eel
 ## Use
 
 ```sh
-eel <in.mmd | in.sql | in.json | -> [--from mermaid|sql|json] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
+eel <in.mmd | in.sql | migrations/ | in.json | -> [--from mermaid|sql|json] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
 ```
 
 | option | |
 |---|---|
-| `--from mermaid\|sql\|json` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
+| `--from mermaid\|sql\|json` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), a folder is [SQL migrations](#using-eel-with-prisma-drizzle-and-migration-folders), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
 | `--theme NAME\|FILE.json` | a [theme](#themes): a preset (default `paper`) or a company theme file |
 | `--fast` | one layout start and a short polish: about 3x quicker on big schemas, somewhat more crossings |
 | `--scale N` | PNG zoom, default 2 (capped near 50 megapixels) |
@@ -92,9 +92,39 @@ PostgreSQL, MySQL/MariaDB and SQLite schemas are read, hand-written or dumped. T
 
 Comments, `"x"`, `` `x` `` and `[x]` quoting, `COPY` data and MySQL's `DELIMITER` are understood. Everything else is skipped: other indexes, views, functions, triggers, `INSERT`, `GRANT` and `DEFAULT` values.
 
-## Using eel with Prisma
+## Using eel with Prisma, Drizzle and migration folders
 
-eel does not read Prisma schemas. [prisma-erd-generator](https://github.com/keonik/prisma-erd-generator) turns a Prisma schema into Mermaid ER text and can hand it to eel to draw:
+Give eel the folder your migrations live in. It replays them in order and draws the schema they end at, with no database.
+
+```sh
+eel prisma/migrations -o erd.svg
+eel drizzle/ -o erd.svg
+eel supabase/ -o erd.svg
+```
+
+| layout | order | left out |
+|---|---|---|
+| a `meta/_journal.json` (Drizzle) | the journal's `idx` | `.sql` files the journal does not list |
+| `V1__x.sql`, `V2.1__y.sql` (Flyway) | version number, then `R__` files by description; the newest `B` baseline replaces the versions up to it | `U` undo scripts and other files |
+| anything else: Prisma's `<timestamp>_name/migration.sql`, Supabase, golang-migrate, dbmate, Knex- or Rails-style timestamped files | file path, numbers compared as numbers | `*.down.sql`, `down.sql`, and everything under a `-- migrate:down`, `-- +goose Down` or `-- +migrate Down` line |
+
+If the folder you name has a `migrations` folder inside, that is read, so `prisma/` and `supabase/` work and a seed script beside it is ignored. Folders called `meta`, `node_modules` or `target` and hidden ones are skipped.
+
+On top of [what one SQL file can say](#using-eel-with-sql), the changes migrations make are applied: `ADD`, `DROP`, `RENAME`, `ALTER`, `MODIFY` and `CHANGE COLUMN`; `ADD`, `DROP` and `RENAME CONSTRAINT`, keys and indexes; `RENAME` and `DROP TABLE`; `CREATE`, `ALTER` and `DROP TYPE`; `DROP SCHEMA … CASCADE`. Only the schema is replayed: a change made by code (a Knex or Rails migration written in JavaScript or Ruby) or built as a string inside a function is not seen.
+
+**Drizzle without migrations** (`drizzle-kit push`): export the schema your code declares and pipe it in.
+
+```sh
+npx drizzle-kit export | eel - --from sql -o erd.svg
+```
+
+**Prisma without migrations** (`prisma db push`), with Prisma 6:
+
+```sh
+npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script | eel - --from sql -o erd.svg
+```
+
+eel does not read `schema.prisma` itself. To draw a diagram on every `prisma generate`, use [prisma-erd-generator](https://github.com/keonik/prisma-erd-generator), which turns the schema into Mermaid ER text and can hand it to eel:
 
 ```prisma
 generator erd {

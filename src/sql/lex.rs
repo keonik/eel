@@ -35,7 +35,7 @@ impl Tok<'_> {
     }
 }
 
-fn looks_like_mysql(src: &str) -> bool {
+pub fn looks_like_mysql(src: &str) -> bool {
     !src.contains("PostgreSQL database dump")
         && ["/*!", "CREATE TABLE `", "INSERT INTO `", ") ENGINE=", "MySQL dump", "MariaDB dump"].iter().any(|m| src.contains(m))
 }
@@ -52,9 +52,9 @@ pub struct Lexer<'a> {
 }
 
 impl<'a> Lexer<'a> {
-    pub fn new(src: &'a str) -> Self {
+    pub fn new(src: &'a str, mysql: bool) -> Self {
         let src = src.strip_prefix('\u{feff}').unwrap_or(src);
-        Lexer { src, pos: 0, backslash_escapes: looks_like_mysql(src), delimiter: ";" }
+        Lexer { src, pos: 0, backslash_escapes: mysql, delimiter: ";" }
     }
 
     pub fn source(&self) -> &'a str {
@@ -153,7 +153,12 @@ impl<'a> Lexer<'a> {
                 }
                 return Ok(true);
             }
-            if c.is_whitespace() {
+            if rest.starts_with("--> statement-breakpoint") {
+                self.line();
+                if !out.is_empty() {
+                    return Ok(true);
+                }
+            } else if c.is_whitespace() {
                 self.pos += c.len_utf8();
             } else if (out.is_empty() && c == '\\') || rest.starts_with("--") || (c == '#' && self.at_line_start()) {
                 self.line();
@@ -191,6 +196,8 @@ impl<'a> Lexer<'a> {
             } else if c.is_ascii_digit() {
                 let len = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '.')).unwrap_or(rest.len());
                 self.take(out, Kind::Num, len);
+            } else if rest.starts_with("${") && let Some(end) = rest.find('}') {
+                self.take(out, Kind::Word, end + 1);
             } else if c == '$' {
                 match self.dollar_quoted_len()? {
                     Some(len) => self.take(out, Kind::Str, len),
