@@ -95,6 +95,41 @@ fn composite_keys_and_unique_sets_decide_one_to_one() {
 }
 
 #[test]
+fn unique_indexes_count_as_unique_constraints() {
+    let m = model(
+        "CREATE TABLE public.p (id int PRIMARY KEY);
+         CREATE TABLE \"One\" (\"pId\" int NOT NULL REFERENCES p);
+         CREATE TABLE two (a int REFERENCES p, b int, email text);
+         CREATE TABLE `my` (`p_id` int NOT NULL, FOREIGN KEY (`p_id`) REFERENCES `p` (`id`));
+         CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS \"One_pId_key\" ON public.\"One\" USING btree (\"pId\" DESC NULLS LAST);
+         CREATE UNIQUE INDEX two_ab ON ONLY public.two (a, b) INCLUDE (email);
+         CREATE UNIQUE INDEX `my_key` USING BTREE ON `my` (`p_id`(10));",
+    );
+    assert_eq!(m.rels.iter().map(|r| r.cb).collect::<Vec<_>>(), [Card::ZeroOne, Card::ZeroMany, Card::ZeroOne]);
+    assert_eq!(columns(&m, 1), [("int", "pId", "FK, UK")]);
+    assert_eq!(columns(&m, 2)[0], ("int", "a", "FK"));
+}
+
+#[test]
+fn a_composite_unique_index_makes_a_composite_key_one_to_one() {
+    let m = model("CREATE TABLE p (a int, b int, PRIMARY KEY (a, b)); CREATE TABLE c (x int, y int, FOREIGN KEY (x, y) REFERENCES p); CREATE UNIQUE INDEX ON c (x, y);");
+    assert_eq!(ends(&m), [("p", Card::ZeroOne, Card::ZeroOne, "c", "x, y")]);
+}
+
+#[test]
+fn partial_expression_and_plain_indexes_are_not_unique_constraints() {
+    let m = model(
+        "CREATE TABLE p (id int PRIMARY KEY);
+         CREATE TABLE c (p_id int REFERENCES p, deleted boolean, name text);
+         CREATE UNIQUE INDEX a ON c (p_id) WHERE (deleted = false);
+         CREATE UNIQUE INDEX b ON c (lower(name), p_id);
+         CREATE UNIQUE INDEX d ON c ((p_id + 1));
+         CREATE INDEX e ON c (p_id);",
+    );
+    assert_eq!(m.rels[0].cb, Card::ZeroMany);
+}
+
+#[test]
 fn alter_table_adds_keys_and_columns() {
     let m = model(
         "CREATE TABLE ONE_ (id int NOT NULL);
@@ -141,7 +176,7 @@ it's (unbalanced; CREATE TABLE ghost2 (a int);
          DELIMITER ;;
          CREATE PROCEDURE p() BEGIN SELECT 1; CREATE TABLE ghost3 (a int); END ;;
          DELIMITER ;
-         CREATE UNIQUE INDEX i ON t (a);
+         CREATE INDEX i ON t (a);
          CREATE VIEW v AS SELECT 1;
          INSERT INTO t VALUES ('C:\\');
          GRANT ALL ON t TO someone;

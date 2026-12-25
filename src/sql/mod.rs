@@ -152,6 +152,15 @@ fn split_commas<'t, 'a>(toks: &'t [Tok<'a>]) -> impl Iterator<Item = &'t [Tok<'a
     .filter(|part| !part.is_empty())
 }
 
+fn plain_columns(toks: &[Tok]) -> Option<Vec<String>> {
+    split_commas(toks)
+        .map(|part| {
+            let expression = part.get(1).is_some_and(|t| t.is("(")) && part.get(2).is_none_or(|t| t.kind != Kind::Num);
+            Cursor::new(part).ident().filter(|_| !expression)
+        })
+        .collect()
+}
+
 fn ends_type(c: &Cursor) -> bool {
     const WORDS: [&str; 17] = ["not", "null", "default", "primary", "unique", "references", "check", "constraint", "collate", "generated", "as", "auto_increment", "autoincrement", "comment", "key", "on", "charset"];
     WORDS.iter().any(|w| c.peek_is(0, w)) || (c.peek_is(0, "character") && c.peek_is(1, "set"))
@@ -186,7 +195,9 @@ fn strings(toks: &[Tok]) -> Vec<String> {
 impl Schema {
     fn statement(&mut self, toks: &[Tok], src: &str) -> Result<(), String> {
         let mut c = Cursor::new(toks);
-        if c.eat(&["create"]) {
+        if c.eat(&["create", "unique", "index"]) {
+            self.unique_index(c);
+        } else if c.eat(&["create"]) {
             c.eat(&["or", "replace"]);
             while ["global", "local", "temporary", "temp", "unlogged"].iter().any(|w| c.eat(&[w])) {}
             if c.eat(&["table"]) {
@@ -202,6 +213,22 @@ impl Schema {
             self.column_comment(c);
         }
         Ok(())
+    }
+
+    fn unique_index(&mut self, mut c: Cursor) {
+        while !c.done() && !c.eat(&["on"]) {
+            c.i += 1;
+        }
+        c.eat(&["only"]);
+        let Some(table) = c.name() else { return };
+        while !c.done() && !c.peek_is(0, "(") {
+            c.i += 1;
+        }
+        let Some(columns) = c.group().and_then(plain_columns) else { return };
+        let partial = c.toks[c.i..].iter().any(|t| t.is("where"));
+        if let Some(at) = self.find(&table, "").filter(|_| !partial) {
+            self.tables[at].unique.push(columns);
+        }
     }
 
     fn create_table(&mut self, mut c: Cursor) -> Result<(), String> {

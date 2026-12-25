@@ -2,6 +2,8 @@
 
 Schema dumps of three public sample databases, each written by the database's own dump tool.
 
+`prisma/` holds `prisma migrate diff` output (Prisma 6.19) for a schema written for these tests.
+
 | file | sample database | licence | made with |
 |---|---|---|---|
 | `pagila-pg_dump.sql` | [Pagila](https://github.com/devrimgunduz/pagila), Devrim Gündüz | PostgreSQL License | `pg_dump --schema-only`, PostgreSQL 18 without pgvector, so its `film_embedding` table is missing |

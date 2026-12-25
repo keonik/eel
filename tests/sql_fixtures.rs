@@ -56,6 +56,16 @@ fn sqlite_schema_of_chinook() {
     assert_eq!(marks(&m, "PlaylistTrack", "TrackId"), ("INTEGER", "PK, FK"));
 }
 
+#[test]
+fn prisma_migration_draws_its_unique_indexes_as_one_to_one() {
+    let m = model("prisma/migrations/20260105120000_init/migration.sql");
+    assert_eq!((m.entities.len(), m.rels.len()), (6, 4));
+    assert_eq!(rel(&m, "User", "Profile", "userId"), (Card::One, Card::ZeroOne));
+    assert_eq!(rel(&m, "User", "Post", "authorId"), (Card::One, Card::ZeroMany));
+    assert_eq!(marks(&m, "User", "email"), ("TEXT", "UK"));
+    assert_eq!(marks(&m, "Profile", "userId"), ("INTEGER", "FK, UK"));
+}
+
 fn eel(args: &[&str], stdin: &[u8]) -> (bool, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_eel")).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(stdin);

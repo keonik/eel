@@ -80,16 +80,17 @@ PostgreSQL, MySQL/MariaDB and SQLite schemas are read, hand-written or dumped. T
 | in the SQL | in the diagram |
 |---|---|
 | `CREATE TABLE` | a table with its columns and their types; `schema.table` only when two tables share a name (`public`, `dbo` and `main` count as no schema) |
+| `CREATE UNIQUE INDEX` on plain columns | the same as `UNIQUE`; partial (`WHERE`) and expression indexes are skipped |
 | `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE` on one column | `PK`, `FK`, `UK` marks. Inline, table-level, or added by `ALTER TABLE` |
 | a foreign key whose columns are all `NOT NULL` or in the primary key | a relation from exactly one parent, labelled with the column names |
 | any other foreign key | a relation from zero or one parent |
-| a foreign key whose columns are unique (a primary key or `UNIQUE` set) | one-to-one, otherwise one-to-many |
+| a foreign key whose columns are unique (a primary key, `UNIQUE` set or unique index) | one-to-one, otherwise one-to-many |
 | `CREATE TYPE … AS ENUM`, MySQL `enum(…)` and `set(…)` | the values in the column's comment, shortened when long |
 | `COMMENT ON COLUMN`, MySQL `COMMENT '…'` | the column's comment |
 | table partitions | not drawn; their foreign keys are drawn on the parent table |
 | a referenced table the file does not define | an empty table, with a note |
 
-Comments, `"x"`, `` `x` `` and `[x]` quoting, `COPY` data and MySQL's `DELIMITER` are understood. Everything else is skipped: indexes, views, functions, triggers, `INSERT`, `GRANT` and `DEFAULT` values. A uniqueness declared only by `CREATE UNIQUE INDEX` is therefore not seen, and such a key draws as one-to-many.
+Comments, `"x"`, `` `x` `` and `[x]` quoting, `COPY` data and MySQL's `DELIMITER` are understood. Everything else is skipped: other indexes, views, functions, triggers, `INSERT`, `GRANT` and `DEFAULT` values.
 
 ## Using eel with Prisma
 
