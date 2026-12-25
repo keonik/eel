@@ -1,6 +1,6 @@
 # eel
 
-A small, fast diagram engine for [Mermaid](https://mermaid.js.org) syntax: Mermaid's diagram text in, SVG, PNG or editable drawing files out, with no browser. Install it to draw diagrams from a script, or plug it into other tools. Not affiliated with the Mermaid project.
+A small, fast diagram engine for [Mermaid](https://mermaid.js.org) syntax: Mermaid's diagram text or a SQL schema in, SVG, PNG or editable drawing files out, with no browser. Install it to draw diagrams from a script, or plug it into other tools. Not affiliated with the Mermaid project.
 
 A small, fast diagram engine in a single 3 MB binary, for Mermaid's diagram types: entity-relationship, flowchart, class, state, sequence, gantt, git graph, charts, mind maps and more (every type in Mermaid 13, listed [below](#every-diagram-type)). No Node, no Puppeteer, no Chromium. It draws Mermaid text of any of those types, and any boxes-and-arrows graph from JSON; the layout and routing core is not tied to ER diagrams.
 
@@ -23,11 +23,12 @@ cargo install --git https://github.com/keonik/eel
 ## Use
 
 ```sh
-eel <in.mmd | in.json | -> -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
+eel <in.mmd | in.sql | in.json | -> [--from mermaid|sql|json] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
 ```
 
 | option | |
 |---|---|
+| `--from mermaid\|sql\|json` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
 | `--theme NAME\|FILE.json` | a [theme](#themes): a preset (default `paper`) or a company theme file |
 | `--fast` | one layout start and a short polish: about 3x quicker on big schemas, somewhat more crossings |
 | `--scale N` | PNG zoom, default 2 (capped near 50 megapixels) |
@@ -62,6 +63,33 @@ The `.drawio` output was checked by rendering it with draw.io's own viewer, and 
 ### Not just tables
 
 `eel graph.json -o graph.svg` draws any boxes-and-arrows graph. See [docs/NOTES.md](docs/NOTES.md#generic-box-and-edge-input) for the format.
+
+## Using eel with SQL
+
+```sh
+eel schema.sql -o ERD.svg
+pg_dump --schema-only mydb | eel - --from sql -o ERD.svg
+mysqldump --no-data mydb    | eel - --from sql -o ERD.svg
+sqlite3 app.db .schema      | eel - --from sql -o ERD.svg
+```
+
+![the Pagila sample database, drawn from its pg_dump](docs/images/sql-pagila.png)
+
+PostgreSQL, MySQL/MariaDB and SQLite schemas are read, hand-written or dumped. The diagram is the one the same tables would give as Mermaid `erDiagram` text, so every output format but `.md`, and `--theme`, `--layout` and `--check`, work as they do there.
+
+| in the SQL | in the diagram |
+|---|---|
+| `CREATE TABLE` | a table with its columns and their types; `schema.table` only when two tables share a name (`public`, `dbo` and `main` count as no schema) |
+| `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE` on one column | `PK`, `FK`, `UK` marks. Inline, table-level, or added by `ALTER TABLE` |
+| a foreign key whose columns are all `NOT NULL` or in the primary key | a relation from exactly one parent, labelled with the column names |
+| any other foreign key | a relation from zero or one parent |
+| a foreign key whose columns are unique (a primary key or `UNIQUE` set) | one-to-one, otherwise one-to-many |
+| `CREATE TYPE … AS ENUM`, MySQL `enum(…)` and `set(…)` | the values in the column's comment, shortened when long |
+| `COMMENT ON COLUMN`, MySQL `COMMENT '…'` | the column's comment |
+| table partitions | not drawn; their foreign keys are drawn on the parent table |
+| a referenced table the file does not define | an empty table, with a note |
+
+Comments, `"x"`, `` `x` `` and `[x]` quoting, `COPY` data and MySQL's `DELIMITER` are understood. Everything else is skipped: indexes, views, functions, triggers, `INSERT`, `GRANT` and `DEFAULT` values. A uniqueness declared only by `CREATE UNIQUE INDEX` is therefore not seen, and such a key draws as one-to-many.
 
 ## Using eel with Prisma
 
@@ -203,6 +231,7 @@ Known gaps are in each module's docs: markdown inside labels is drawn as plain t
 
 ## Limits
 
+- SQL input is the command line only for now: the string and WebAssembly API take Mermaid text.
 - The Mermaid parser is a port of Mermaid's own ER grammar. It builds the same model as Mermaid 13's parser on all 861 cases of Mermaid's test corpus (accepting and rejecting the same text), and on about 33,000 mutated inputs, except that front matter is not validated as YAML: it reads only `title`. It draws everything Mermaid's ER diagrams contain except what is listed here.
 - Drawn: entities, aliases, attributes with `PK`, `FK`, `UK` keys and comments, every cardinality and line form, relationship labels, and the `fill`, `stroke`, `stroke-width` and `color` of `classDef`, `class`, `style` and `:::`. Read but not drawn (the command says so): `direction` (the layout has no direction), subgraph grouping (tables are drawn ungrouped; relations to a subgraph are skipped), the front matter `title`, `accTitle`/`accDescr`, other style properties, and `config` other than `theme` and `themeVariables`.
 - No PDF. Of Mermaid's config, only `theme` and `themeVariables` are read (`fontSize` is ignored).

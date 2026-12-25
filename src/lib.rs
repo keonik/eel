@@ -54,6 +54,7 @@ pub mod scene;
 pub mod scene_export;
 pub mod sequence;
 pub mod sankey;
+pub mod sql;
 pub mod state;
 pub mod usecase;
 pub mod text;

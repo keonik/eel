@@ -1,14 +1,18 @@
-use eel::{graph, parse, run};
+use eel::{graph, parse, run, sql};
+
+const FORMATS: [&str; 3] = ["mermaid", "sql", "json"];
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut job = run::Job::default();
     let mut input = None;
     let mut output = None;
+    let mut from = None;
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => output = it.next().cloned(),
+            "--from" => from = Some(it.next().cloned().unwrap_or_default()),
             "--json" => job.json_out = it.next().cloned(),
             "--layout" => job.layout_in = it.next().cloned(),
             "--check" => job.do_check = true,
@@ -19,23 +23,35 @@ fn main() {
         }
     }
     let (Some(input), Some(output)) = (input, output) else {
-        eprintln!("usage: eel <in.mmd> -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
+        eprintln!("usage: eel <in.mmd|in.sql|in.json|-> [--from mermaid|sql|json] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
         std::process::exit(2);
     };
     job.output = output;
-    let src = if input == "-" {
-        std::io::read_to_string(std::io::stdin())
-    } else {
-        std::fs::read_to_string(&input)
+    if let Some(f) = from.as_deref().filter(|f| !FORMATS.contains(f)) {
+        eprintln!("unknown input format `{f}`; --from takes {}", FORMATS.join(", "));
+        std::process::exit(2);
     }
-    .unwrap_or_else(|e| {
+    let extension = std::path::Path::new(&input).extension().and_then(|e| e.to_str()).unwrap_or_default();
+    if from.is_none() && extension.eq_ignore_ascii_case("sql") {
+        from = Some("sql".into());
+    }
+    let src = read_input(&input, from.as_deref() == Some("sql")).unwrap_or_else(|e| {
         eprintln!("{input}: {e}");
         std::process::exit(1)
     });
     // `.json` (or stdin starting with `{`) is the generic box-and-edge graph, anything else Mermaid text
-    let is_graph = input.ends_with(".json") || (input == "-" && src.trim_start().starts_with('{'));
+    let from = from.unwrap_or_else(|| {
+        if input.ends_with(".json") || (input == "-" && src.trim_start().starts_with('{')) {
+            "json".into()
+        } else {
+            "mermaid".into()
+        }
+    });
+    let (is_graph, is_sql) = (from == "json", from == "sql");
     if job.output.ends_with(".md") {
-        let done = if is_graph {
+        let done = if is_sql {
+            Err("SQL input cannot be written as .md yet; use .svg, .png or a drawing format".to_string())
+        } else if is_graph {
             Err("a JSON graph has no Mermaid text, so it cannot be written as .md".to_string())
         } else {
             eel::flow::detect(&src).and_then(|_| eel::markdown::write(&src, &job.output))
@@ -46,7 +62,7 @@ fn main() {
         }
         return;
     }
-    if !is_graph {
+    if from == "mermaid" {
         match eel::flow::detect(&src) {
             Ok(eel::flow::Kind::Flowchart) => {
                 return match run::run_flow(&src, &job) {
@@ -137,12 +153,18 @@ fn main() {
             }
         }
     }
-    let parsed = if is_graph { graph::parse(&src) } else { parse::parse(&src) };
+    let parsed = if is_graph {
+        graph::parse(&src)
+    } else if is_sql {
+        sql::parse(&src)
+    } else {
+        parse::parse(&src)
+    };
     let model = parsed.unwrap_or_else(|e| {
         eprintln!("parse error: {e}");
         std::process::exit(1)
     });
-    if !is_graph {
+    if from == "mermaid" {
         job.source = Some(src.clone());
     }
     match run::run(&model, &job) {
@@ -156,6 +178,21 @@ fn main() {
             eprintln!("{e}");
             std::process::exit(1);
         }
+    }
+}
+
+fn read_input(input: &str, any_bytes: bool) -> std::io::Result<String> {
+    let bytes = if input == "-" {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes)?;
+        bytes
+    } else {
+        std::fs::read(input)?
+    };
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(e) if any_bytes => Ok(String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        Err(_) => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8")),
     }
 }
 
