@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1798181129045,
+      "tag": "0000_purple_puma",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1798181129376,
+      "tag": "0001_square_tony_stark",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1798181129704,
+      "tag": "0002_grey_thanos",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1798181130057,
+      "tag": "0003_serious_rage",
+      "breakpoints": true
+    }
+  ]
+}

@@ -209,9 +209,118 @@ fn errors_name_the_line() {
 
 #[test]
 fn truncated_and_odd_input_does_not_panic() {
-    let src = "CREATE TABLE \"é\" (\"ü\" int REFERENCES x(y), k [t] DEFAULT E'\\n', $tag$ z $tag$); ALTER TABLE é ADD FOREIGN KEY (ü) REFERENCES; COMMENT ON COLUMN é.ü IS 'n'; /* x";
+    let src = "CREATE TABLE \"é\" (\"ü\" int REFERENCES x(y), k [t] DEFAULT E'\\n', $tag$ z $tag$); ALTER TABLE é ADD FOREIGN KEY (ü) REFERENCES; ALTER TABLE é RENAME ü TO, DROP, ALTER, MODIFY, CHANGE, SET SCHEMA; DROP TABLE; DROP INDEX x ON; ALTER TYPE t ADD VALUE; RENAME TABLE é TO; DO $a$ alter $a$; COMMENT ON COLUMN é.ü IS 'n'; /* x";
     for (i, _) in src.char_indices() {
         let _ = parse(&src[..i]);
         let _ = parse(&src[i..]);
     }
+}
+
+#[test]
+fn columns_are_added_dropped_renamed_and_retyped() {
+    let m = model(
+        "CREATE TABLE p (id int PRIMARY KEY);
+         CREATE TABLE c (a int, gone int REFERENCES p, b int NOT NULL, note text);
+         ALTER TABLE c ADD COLUMN d int REFERENCES p, DROP COLUMN gone, RENAME COLUMN a TO z;
+         ALTER TABLE c ALTER COLUMN b DROP NOT NULL, ALTER COLUMN z SET NOT NULL, ALTER COLUMN note SET DATA TYPE varchar(9) USING note::varchar, ALTER COLUMN note SET DEFAULT 'x';
+         ALTER TABLE c RENAME b TO y;",
+    );
+    assert_eq!(columns(&m, 1), [("int", "z", ""), ("int", "y", ""), ("varchar(9)", "note", ""), ("int", "d", "FK")]);
+    assert_eq!(ends(&m), [("p", Card::ZeroOne, Card::ZeroMany, "c", "d")]);
+}
+
+#[test]
+fn mysql_modify_and_change_replace_the_definition_and_keep_the_keys() {
+    let m = model(
+        "CREATE TABLE `p` (`id` int PRIMARY KEY);
+         CREATE TABLE `c` (`p_id` int, `s` enum('a'), FOREIGN KEY (`p_id`) REFERENCES `p` (`id`));
+         ALTER TABLE `c` MODIFY COLUMN `p_id` bigint NOT NULL, CHANGE `s` `state` enum('a','b') NOT NULL;",
+    );
+    assert_eq!(columns(&m, 1), [("bigint", "p_id", "FK"), ("enum", "state", "")]);
+    assert_eq!(m.entities[1].attrs[1].comment, "a, b");
+    assert_eq!(ends(&m), [("p", Card::One, Card::ZeroMany, "c", "p_id")]);
+}
+
+#[test]
+fn constraints_are_dropped_by_their_given_or_default_names() {
+    let tables = "CREATE TABLE p (id int PRIMARY KEY);
+         CREATE TABLE c (a int REFERENCES p, b int CONSTRAINT by_b REFERENCES p, d int UNIQUE, e int, FOREIGN KEY (e) REFERENCES p);
+         CREATE UNIQUE INDEX only_a ON c (a);";
+    let m = model(&format!("{tables} ALTER TABLE c DROP CONSTRAINT c_a_fkey, DROP CONSTRAINT IF EXISTS by_b, DROP CONSTRAINT c_d_key; DROP INDEX public.only_a; ALTER TABLE p DROP CONSTRAINT p_pkey;"));
+    assert_eq!(columns(&m, 1), [("int", "a", ""), ("int", "b", ""), ("int", "d", ""), ("int", "e", "FK")]);
+    assert_eq!(columns(&m, 0), [("int", "id", "")]);
+    let m = model(&format!("{tables} ALTER TABLE c DROP FOREIGN KEY c_ibfk_2, DROP INDEX d, DROP PRIMARY KEY; DROP INDEX only_a ON c;"));
+    assert_eq!(m.rels.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["a", "e"]);
+    assert_eq!(columns(&m, 1)[2], ("int", "d", ""));
+}
+
+#[test]
+fn renaming_a_table_takes_its_references_along() {
+    let m = model(
+        "CREATE TABLE users (id int PRIMARY KEY);
+         CREATE TABLE posts (author int REFERENCES users);
+         ALTER TABLE users RENAME TO accounts;
+         RENAME TABLE posts TO articles;
+         CREATE TABLE users (id int);",
+    );
+    assert_eq!(names(&m), ["accounts", "articles", "users"]);
+    assert_eq!(ends(&m)[0].0, "accounts");
+}
+
+#[test]
+fn rebuilding_a_table_keeps_what_points_at_it() {
+    let m = model(
+        "CREATE TABLE u (id int PRIMARY KEY);
+         CREATE TABLE p (u_id int REFERENCES u);
+         CREATE TABLE new_u (id int PRIMARY KEY, name text);
+         DROP TABLE u;
+         ALTER TABLE new_u RENAME TO u;",
+    );
+    assert_eq!(ends(&m), [("u", Card::ZeroOne, Card::ZeroMany, "p", "u_id")]);
+    assert_eq!(columns(&m, 1).len(), 2);
+}
+
+#[test]
+fn dropping_with_cascade_removes_the_references() {
+    let m = model("CREATE TABLE a (id int PRIMARY KEY); CREATE TABLE b (a int REFERENCES a); CREATE TABLE s.c (x int); DROP TABLE IF EXISTS a, nothing CASCADE; DROP SCHEMA s CASCADE;");
+    assert_eq!(names(&m), ["b"]);
+    assert_eq!(columns(&m, 0), [("int", "a", "")]);
+    assert!(m.rels.is_empty());
+}
+
+#[test]
+fn enums_follow_the_values_and_names_a_migration_gives_them() {
+    let m = model(
+        "CREATE TYPE r AS ENUM ('a', 'c');
+         CREATE TABLE t (x r, y r[]);
+         ALTER TYPE r ADD VALUE IF NOT EXISTS 'b' BEFORE 'c';
+         ALTER TYPE r ADD VALUE 'd';
+         ALTER TYPE r RENAME VALUE 'a' TO 'z';
+         ALTER TYPE r RENAME TO role;",
+    );
+    let got: Vec<_> = m.entities[0].attrs.iter().map(|a| (a.ty.as_str(), a.comment.as_str())).collect();
+    assert_eq!(got, [("role", "z, b, c, d"), ("role[]", "z, b, c, d")]);
+}
+
+#[test]
+fn down_sections_are_not_replayed() {
+    for (up, down) in [("-- migrate:up", "-- migrate:down"), ("-- +goose Up", "-- +goose Down")] {
+        let m = model(&format!("{up}\nCREATE TABLE a (x int);\n{down}\nDROP TABLE a;\n{up}\nCREATE TABLE b (x int);\n"));
+        assert_eq!(names(&m), ["a", "b"]);
+    }
+}
+
+#[test]
+fn statement_breakpoints_blocks_and_placeholders_from_migration_tools() {
+    let m = model(
+        "CREATE TABLE ${schema}.a (id int PRIMARY KEY)\n--> statement-breakpoint\nCREATE TABLE b (a int)\n--> statement-breakpoint\nDO $$ BEGIN\n ALTER TABLE b ADD FOREIGN KEY (a) REFERENCES a;\nEXCEPTION WHEN duplicate_object THEN null;\nEND $$;",
+    );
+    assert_eq!(names(&m), ["a", "b"]);
+    assert_eq!(m.rels.len(), 1);
+}
+
+#[test]
+fn the_preamble_drizzle_kit_export_prints_does_not_hide_the_first_table() {
+    let m = model("Reading config file '/app/drizzle.config.ts'\nReading schema files:\n/app/src/schema.ts\n\nCREATE TABLE \"a\" (\"x\" int);\nCREATE TABLE \"b\" (\"x\" int);");
+    assert_eq!(names(&m), ["a", "b"]);
 }

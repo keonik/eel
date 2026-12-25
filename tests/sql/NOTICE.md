@@ -2,7 +2,7 @@
 
 Schema dumps of three public sample databases, each written by the database's own dump tool.
 
-`prisma/` holds `prisma migrate diff` output (Prisma 6.19) for a schema written for these tests.
+`prisma-*/` holds `prisma migrate diff` output (Prisma 6.19) and `drizzle-*/` holds `drizzle-kit generate` output (drizzle-kit 0.31) for four versions of a schema written for these tests. `expected/` is the same tool's single script for the last version (`migrate diff --from-empty`, `drizzle-kit export`).
 
 | file | sample database | licence | made with |
 |---|---|---|---|
