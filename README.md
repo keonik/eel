@@ -23,12 +23,12 @@ cargo install --git https://github.com/keonik/eel
 ## Use
 
 ```sh
-eel <in.mmd | in.sql | migrations/ | in.dbml | in.dot | in.gv | in.json | -> [--from mermaid|sql|json|dbml|dot] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
+eel <in.mmd | in.sql | migrations/ | in.dbml | in.dot | in.gv | in.graphql | in.json | -> [--from mermaid|sql|json|dbml|dot|graphql] -o <out.svg | out.png | out.excalidraw | out.excalidraw.svg | out.drawio | out.tldr | out.md> [options]
 ```
 
 | option | |
 |---|---|
-| `--from mermaid\|sql\|json\|dbml\|dot` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), a folder is [SQL migrations](#using-eel-with-prisma-drizzle-and-migration-folders), `.dbml` is [DBML](#using-eel-with-dbml), `.dot` and `.gv` are [Graphviz DOT](#using-eel-with-graphviz-dot), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
+| `--from mermaid\|sql\|json\|dbml\|dot\|graphql` | what the input is; by default `.sql` is [SQL](#using-eel-with-sql), a folder is [SQL migrations](#using-eel-with-prisma-drizzle-and-migration-folders), `.dbml` is [DBML](#using-eel-with-dbml), `.dot` and `.gv` are [Graphviz DOT](#using-eel-with-graphviz-dot), `.graphql`, `.graphqls` and `.gql` are [GraphQL](#using-eel-with-graphql), `.json` (or stdin starting with `{`) a [graph](#not-just-tables), anything else Mermaid |
 | `--theme NAME\|FILE.json` | a [theme](#themes): a preset (default `paper`) or a company theme file |
 | `--fast` | one layout start and a short polish: about 3x quicker on big schemas, somewhat more crossings |
 | `--scale N` | PNG zoom, default 2 (capped near 50 megapixels) |
@@ -86,6 +86,28 @@ A `.dot` or `.gv` file, or any input with `--from dot`, is parsed as Graphviz's 
 | ports, `constraint`, `headlabel`, `taillabel`, positions and sizes | ignored |
 
 Only the first graph of a file is drawn. The parser is checked against Graphviz 14.1.2 on its own test files: see [`tests/conformance_dot.rs`](tests/conformance_dot.rs).
+
+## Using eel with GraphQL
+
+```sh
+eel schema.graphql -o schema.svg
+```
+
+A `.graphql`, `.graphqls` or `.gql` file, or any input with `--from graphql`, is read as GraphQL's schema definition language and drawn as an ER diagram, in any output format except `.md`:
+
+| in the schema | in the diagram |
+|---|---|
+| `type`, `interface`, `input`, `union` | a table; all but `type` are labelled with their kind |
+| a field | a row with its type, name and the first line of its description |
+| a field whose type is drawn | a relation: `T!` exactly one, `T` zero or one, any list zero or more. Fields of one kind between the same two types share a line |
+| `implements`, union members | dashed arrows |
+| `enum` | its values beside the fields that use it |
+| `extend` | merged into the type, or drawn on its own when the type is defined elsewhere |
+| scalars, arguments, directives, queries, mutations and fragments | not drawn |
+
+The parser accepts and rejects what `graphql-js` 17.1.0's `parse` does and builds the same syntax tree on the sources of its 141 lexer and parser tests; see [`tests/conformance_graphql.rs`](tests/conformance_graphql.rs). Documents nested more than 500 deep are refused.
+
+Large schemas are slow: around 500 types take a few seconds and around 950 about 10 s, and GitHub's full public schema (1,585 types) takes about two minutes.
 
 ## Using eel with SQL
 

@@ -27,6 +27,7 @@ pub mod excalidraw_svg;
 pub mod flow;
 pub mod flow_export;
 pub mod flowchart;
+pub mod graphql;
 pub mod flowdraw;
 pub mod gantt;
 pub mod gitgraph;
