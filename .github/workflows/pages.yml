@@ -29,6 +29,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: playground/package-lock.json
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
       - run: npm ci
         working-directory: playground
       - run: npm run wasm
