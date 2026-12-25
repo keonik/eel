@@ -1,6 +1,6 @@
-use eel::{dbml, graph, parse, run, sql};
+use eel::{dbml, graph, graphql, parse, run, sql};
 
-const FORMATS: [&str; 5] = ["mermaid", "sql", "json", "dbml", "dot"];
+const FORMATS: [&str; 6] = ["mermaid", "sql", "json", "dbml", "dot", "graphql"];
 const SQL_AS_MARKDOWN: &str = "SQL input cannot be written as .md yet; use .svg, .png or a drawing format";
 
 fn main() {
@@ -24,7 +24,7 @@ fn main() {
         }
     }
     let (Some(input), Some(output)) = (input, output) else {
-        eprintln!("usage: eel <in.mmd|in.sql|migrations/|in.dbml|in.dot|in.gv|in.json|-> [--from mermaid|sql|json|dbml|dot] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
+        eprintln!("usage: eel <in.mmd|in.sql|migrations/|in.dbml|in.dot|in.gv|in.graphql|in.json|-> [--from mermaid|sql|json|dbml|dot|graphql] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
         std::process::exit(2);
     };
     job.output = output;
@@ -60,6 +60,9 @@ fn main() {
     if from.as_deref() == Some("dot") {
         return draw_dot(&input, &job);
     }
+    if from.is_none() && ["graphql", "graphqls", "gql"].iter().any(|e| extension.eq_ignore_ascii_case(e)) {
+        from = Some("graphql".into());
+    }
     let src = read_input(&input, from.as_deref() == Some("sql")).unwrap_or_else(|e| {
         eprintln!("{input}: {e}");
         std::process::exit(1)
@@ -73,10 +76,12 @@ fn main() {
         }
     });
     let (is_graph, is_sql) = (from == "json", from == "sql");
-    let is_dbml = from == "dbml";
+    let (is_dbml, is_graphql) = (from == "dbml", from == "graphql");
     if job.output.ends_with(".md") {
         let done = if is_dbml {
             Err("DBML input cannot be written as .md; use .svg, .png or a drawing format".to_string())
+        } else if is_graphql {
+            Err("GraphQL input cannot be written as .md; use .svg, .png or a drawing format".to_string())
         } else if is_sql {
             Err(SQL_AS_MARKDOWN.to_string())
         } else if is_graph {
@@ -187,6 +192,8 @@ fn main() {
         sql::parse(&src)
     } else if is_dbml {
         dbml::read(&src)
+    } else if is_graphql {
+        graphql::read(&src)
     } else {
         parse::parse(&src)
     };
