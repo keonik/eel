@@ -1,13 +1,16 @@
-# Which input syntax should eel take on next?
+# Why eel took on DBML, DOT and GraphQL
 
-Research dated 2026-12-25. No parser was written.
+Research dated 2026-12-25, done before any of the three parsers was written. It asked which input syntax eel should take on
+next. It is kept as the record of why these were picked: DBML (#27), Graphviz DOT (#30) and GraphQL SDL (#31) have since
+been added, with corpora of 1,163, 951 and 278 cases in `tests/corpus/`. The text below is what was known at the time, so
+"eel" means eel 0.6.0, before any of them.
 
 The rule: eel only takes on a new input syntax if there is a good test suite to validate against, the way it matches
 Mermaid 13 on all 861 ER and 1,209 flowchart corpus cases. That parity rests on three things: many inputs, a
 machine-readable model per input (accept/reject included), and a reference parser that can be run on mutated inputs.
 The candidates are judged on those three.
 
-## Recommendation
+## Recommendation at the time
 
 1. **DBML**: a small grammar that maps straight onto eel's ER model, with checked-in expected models and a reference
    library that is easy to run.
@@ -215,9 +218,9 @@ the owning tool prints the graph, so a converter beats a parser.
 There is no syntax or conformance suite, only Excalidraw's own restore tests. eel already reads positions from
 `.excalidraw` files.
 
-## Plans for the top three
+## Plans proposed for the top three
 
-All three follow the pattern already in the repository: `tests/corpus/<name>.json` holds `{id, source, ok, model}`
+These are the plans as proposed, not a description of the harnesses as built. All three follow the pattern already in the repository: `tests/corpus/<name>.json` holds `{id, source, ok, model}`
 records built by the reference implementation, `scripts/<name>_oracle.mjs` builds them, `tests/conformance_<name>.rs`
 compares, `tests/corpus/<name>-divergences.json` records deliberate differences, `scripts/fuzz_parity_<name>.sh` mutates
 the corpus, and `tests/render_<name>_corpus.rs` fails on overlaps and lines through boxes. Reference versions are pinned.
@@ -256,7 +259,7 @@ the corpus, and `tests/render_<name>_corpus.rs` fails on overlaps and lines thro
 - **Licence:** MIT. Add the notice to `tests/corpus/NOTICE.md`.
 - **Before starting:** confirm someone wants the diagram. This is the softest demand number of the three.
 
-## What was not checked
+## What the research did not check
 
 - Counts come from shallow clones on 2026-12-25 and count files or test declarations, not assertions that were run. No
   upstream suite was executed, apart from `nop -p` over the Graphviz files.
