@@ -31,6 +31,9 @@ python3 bench/flow_bench.py                # eel alone; set MERMAID_NODE_DIR to 
 python3 bench/class_bench.py               # also bench/state_bench.py; both need `cargo build --release --examples`
 ```
 
+`bench/gallery/README.md` regenerates `docs/images/gallery/`, `docs/mermaid-types.md` and the timings against other renderers;
+rerun it when a change to drawing would show there.
+
 A speed, memory or size number you add or change in a doc must come from a file committed in `bench/`: measure, commit
 the result, then quote it.
 

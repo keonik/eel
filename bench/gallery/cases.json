@@ -1,0 +1,530 @@
+{
+ "repositories": {
+  "documenso": {
+   "url": "https://github.com/documenso/documenso",
+   "commit": "1af80278910157ec04783552cfeafd2ce017fbad",
+   "paths": [
+    "/packages/prisma/"
+   ]
+  },
+  "calcom": {
+   "url": "https://github.com/calcom/cal.com",
+   "commit": "ae027bb70e694e2d2c44569f398d6cbcee0389b1",
+   "paths": [
+    "/packages/prisma/",
+    "package.json"
+   ]
+  },
+  "openstatus": {
+   "url": "https://github.com/openstatusHQ/openstatus",
+   "commit": "705729fb6278f25c3e3d457abef384975a259e70",
+   "paths": [
+    "/packages/db/drizzle/"
+   ]
+  },
+  "mattermost": {
+   "url": "https://github.com/mattermost/mattermost",
+   "commit": "9af3ac39243bc34db1b46cc40e199031cba0856a",
+   "paths": [
+    "/server/channels/db/migrations/postgres/"
+   ]
+  },
+  "vaultwarden": {
+   "url": "https://github.com/dani-garcia/vaultwarden",
+   "commit": "7a10c27a9591567906f90071b7bf0f6370a3a64f",
+   "paths": [
+    "/migrations/"
+   ]
+  },
+  "sakila": {
+   "url": "https://github.com/jOOQ/sakila",
+   "commit": "e089a5b1ec9af0df7a9c6a5d47d49fa1736a4e84",
+   "paths": [
+    "/mysql-sakila-db/mysql-sakila-schema.sql"
+   ]
+  },
+  "chinook": {
+   "url": "https://github.com/lerocha/chinook-database",
+   "commit": "7f67772503d71ba90f19283c38e93923addb43fa",
+   "paths": [
+    "/ChinookDatabase/DataSources/Chinook_Sqlite.sql"
+   ]
+  },
+  "discourse": {
+   "url": "https://github.com/discourse/discourse",
+   "commit": "0251c030af58829c98771eb4434427f2b7f71fde",
+   "paths": [
+    "/db/structure.sql"
+   ]
+  },
+  "musicbrainz": {
+   "url": "https://github.com/metabrainz/musicbrainz-server",
+   "commit": "4ce1fbd44e5c35a605a66fb9063833d5cff817b7",
+   "paths": [
+    "/admin/sql/Create*.sql"
+   ]
+  },
+  "peopledepot": {
+   "url": "https://github.com/hackforla/peopledepot",
+   "commit": "aea20dafda3169e9333a7fd1baed60db98642f85",
+   "paths": [
+    "/schema.dbml"
+   ]
+  },
+  "sourcegraph": {
+   "url": "https://github.com/sourcegraph/sourcegraph-public-snapshot",
+   "commit": "c864f15af264f0f456a6d8a83290b5c940715349",
+   "paths": [
+    "/cmd/frontend/graphqlbackend/schema.graphql"
+   ]
+  },
+  "graphviz": {
+   "url": "https://gitlab.com/graphviz/graphviz.git",
+   "commit": "26e85fcc578400319fe0cd0235bea5d25b897580",
+   "paths": [
+    "/graphs/directed/"
+   ]
+  },
+  "gitlab": {
+   "url": "https://github.com/gitlabhq/gitlabhq",
+   "commit": "d7b9a6176ab4e279465ba3ee09922cde2b74de47",
+   "paths": [
+    "/doc/development/",
+    "/doc/user/project/repository/branches/strategies/"
+   ]
+  },
+  "refactor-platform": {
+   "url": "https://github.com/refactor-group/refactor-platform-rs",
+   "commit": "23530ea319e0a4e228f2500218b2d6d532b5a4e7",
+   "paths": [
+    "/docs/db/refactor_platform_rs.dbml"
+   ]
+  }
+ },
+ "cases": [
+  {
+   "id": "documenso-migrations",
+   "kind": "migrations",
+   "path": "src/documenso/packages/prisma/migrations",
+   "reference": null
+  },
+  {
+   "id": "calcom-migrations",
+   "kind": "migrations",
+   "path": "src/calcom/packages/prisma/migrations",
+   "reference": null
+  },
+  {
+   "id": "openstatus-migrations",
+   "kind": "migrations",
+   "path": "src/openstatus/packages/db/drizzle",
+   "reference": null
+  },
+  {
+   "id": "mattermost-migrations",
+   "kind": "migrations",
+   "path": "src/mattermost/server/channels/db/migrations/postgres",
+   "reference": null
+  },
+  {
+   "id": "vaultwarden-migrations",
+   "kind": "migrations",
+   "path": "src/vaultwarden/migrations/sqlite",
+   "reference": null
+  },
+  {
+   "id": "discourse-postgres",
+   "kind": "sql",
+   "path": "src/discourse/db/structure.sql",
+   "reference": null
+  },
+  {
+   "id": "musicbrainz-postgres",
+   "kind": "sql",
+   "path": "in/musicbrainz.sql",
+   "reference": null
+  },
+  {
+   "id": "sakila-mysql",
+   "kind": "sql",
+   "path": "src/sakila/mysql-sakila-db/mysql-sakila-schema.sql",
+   "reference": null
+  },
+  {
+   "id": "chinook-sqlite",
+   "kind": "sql",
+   "path": "src/chinook/ChinookDatabase/DataSources/Chinook_Sqlite.sql",
+   "reference": null
+  },
+  {
+   "id": "peopledepot-dbml",
+   "kind": "dbml",
+   "path": "src/peopledepot/schema.dbml",
+   "reference": "dbml-renderer"
+  },
+  {
+   "id": "refactor-platform-dbml",
+   "kind": "dbml",
+   "path": "src/refactor-platform/docs/db/refactor_platform_rs.dbml",
+   "reference": "dbml-renderer"
+  },
+  {
+   "id": "sourcegraph-graphql",
+   "kind": "graphql",
+   "path": "src/sourcegraph/cmd/frontend/graphqlbackend/schema.graphql",
+   "reference": null
+  },
+  {
+   "id": "graphviz-unix-dot",
+   "kind": "dot",
+   "path": "src/graphviz/graphs/directed/unix.gv",
+   "reference": "dot"
+  },
+  {
+   "id": "graphviz-world-dot",
+   "kind": "dot",
+   "path": "src/graphviz/graphs/directed/world.gv",
+   "reference": "dot"
+  },
+  {
+   "id": "calcom-workspace-json",
+   "kind": "json",
+   "path": "in/calcom-workspace.json",
+   "reference": null
+  },
+  {
+   "id": "documenso-er",
+   "kind": "mermaid",
+   "path": "in/documenso-er.mmd",
+   "reference": "mermaid"
+  },
+  {
+   "id": "calcom-er",
+   "kind": "mermaid",
+   "path": "in/calcom-er.mmd",
+   "reference": "mermaid"
+  },
+  {
+   "id": "gitlab-flowchart",
+   "kind": "mermaid",
+   "path": "in/gitlab-flowchart.mmd",
+   "reference": "mermaid",
+   "block": [
+    "src/gitlab/doc/development/architecture.md",
+    1
+   ]
+  },
+  {
+   "id": "gitlab-sequence",
+   "kind": "mermaid",
+   "path": "in/gitlab-sequence.mmd",
+   "reference": "mermaid",
+   "block": [
+    "src/gitlab/doc/development/merge_request_concepts/diffs/development.md",
+    4
+   ]
+  },
+  {
+   "id": "gitlab-class",
+   "kind": "mermaid",
+   "path": "in/gitlab-class.mmd",
+   "reference": "mermaid",
+   "block": [
+    "src/gitlab/doc/development/wikis.md",
+    0
+   ]
+  },
+  {
+   "id": "gitlab-state",
+   "kind": "mermaid",
+   "path": "in/gitlab-state.mmd",
+   "reference": "mermaid",
+   "block": [
+    "src/gitlab/doc/development/user_contribution_mapping.md",
+    2
+   ]
+  },
+  {
+   "id": "gitlab-gantt",
+   "kind": "mermaid",
+   "path": "in/gitlab-gantt.mmd",
+   "reference": "mermaid",
+   "block": [
+    "src/gitlab/doc/development/multi_version_compatibility.md",
+    1
+   ]
+  },
+  {
+   "id": "gitlab-gitgraph",
+   "kind": "mermaid",
+   "path": "in/gitlab-gitgraph.mmd",
+   "reference": "mermaid",
+   "block": [
+    "src/gitlab/doc/user/project/repository/branches/strategies/_index.md",
+    1
+   ]
+  },
+  {
+   "id": "gitlab-er",
+   "kind": "mermaid",
+   "path": "in/gitlab-er.mmd",
+   "reference": "mermaid",
+   "block": [
+    "src/gitlab/doc/development/packages/structure.md",
+    1
+   ]
+  },
+  {
+   "id": "type-er",
+   "kind": "mermaid",
+   "path": "in/type-er.mmd",
+   "reference": "mermaid",
+   "corpus": "er"
+  },
+  {
+   "id": "type-flowchart",
+   "kind": "mermaid",
+   "path": "in/type-flowchart.mmd",
+   "reference": "mermaid",
+   "corpus": "flowchart"
+  },
+  {
+   "id": "type-class",
+   "kind": "mermaid",
+   "path": "in/type-class.mmd",
+   "reference": "mermaid",
+   "corpus": "class"
+  },
+  {
+   "id": "type-state",
+   "kind": "mermaid",
+   "path": "in/type-state.mmd",
+   "reference": "mermaid",
+   "corpus": "state"
+  },
+  {
+   "id": "type-sequence",
+   "kind": "mermaid",
+   "path": "in/type-sequence.mmd",
+   "reference": "mermaid",
+   "corpus": "sequence"
+  },
+  {
+   "id": "type-gantt",
+   "kind": "mermaid",
+   "path": "in/type-gantt.mmd",
+   "reference": "mermaid",
+   "corpus": "gantt"
+  },
+  {
+   "id": "type-gitgraph",
+   "kind": "mermaid",
+   "path": "in/type-gitgraph.mmd",
+   "reference": "mermaid",
+   "corpus": "gitgraph"
+  },
+  {
+   "id": "type-requirement",
+   "kind": "mermaid",
+   "path": "in/type-requirement.mmd",
+   "reference": "mermaid",
+   "corpus": "requirement"
+  },
+  {
+   "id": "type-c4",
+   "kind": "mermaid",
+   "path": "in/type-c4.mmd",
+   "reference": "mermaid",
+   "corpus": "c4"
+  },
+  {
+   "id": "type-c4beta",
+   "kind": "mermaid",
+   "path": "in/type-c4beta.mmd",
+   "reference": "mermaid",
+   "corpus": "c4beta"
+  },
+  {
+   "id": "type-architecture",
+   "kind": "mermaid",
+   "path": "in/type-architecture.mmd",
+   "reference": "mermaid",
+   "corpus": "architecture"
+  },
+  {
+   "id": "type-block",
+   "kind": "mermaid",
+   "path": "in/type-block.mmd",
+   "reference": "mermaid",
+   "corpus": "block"
+  },
+  {
+   "id": "type-packet",
+   "kind": "mermaid",
+   "path": "in/type-packet.mmd",
+   "reference": "mermaid",
+   "corpus": "packet"
+  },
+  {
+   "id": "type-jsondiagram",
+   "kind": "mermaid",
+   "path": "in/type-jsondiagram.mmd",
+   "reference": "mermaid",
+   "corpus": "jsondiagram"
+  },
+  {
+   "id": "type-yaml",
+   "kind": "mermaid",
+   "path": "in/type-yaml.mmd",
+   "reference": "mermaid",
+   "corpus": "yaml"
+  },
+  {
+   "id": "type-usecase",
+   "kind": "mermaid",
+   "path": "in/type-usecase.mmd",
+   "reference": "mermaid",
+   "corpus": "usecase"
+  },
+  {
+   "id": "type-journey",
+   "kind": "mermaid",
+   "path": "in/type-journey.mmd",
+   "reference": "mermaid",
+   "corpus": "journey"
+  },
+  {
+   "id": "type-timeline",
+   "kind": "mermaid",
+   "path": "in/type-timeline.mmd",
+   "reference": "mermaid",
+   "corpus": "timeline"
+  },
+  {
+   "id": "type-kanban",
+   "kind": "mermaid",
+   "path": "in/type-kanban.mmd",
+   "reference": "mermaid",
+   "corpus": "kanban"
+  },
+  {
+   "id": "type-eventmodeling",
+   "kind": "mermaid",
+   "path": "in/type-eventmodeling.mmd",
+   "reference": "mermaid",
+   "corpus": "eventmodeling"
+  },
+  {
+   "id": "type-agentflow",
+   "kind": "mermaid",
+   "path": "in/type-agentflow.mmd",
+   "reference": "mermaid",
+   "corpus": "agentflow"
+  },
+  {
+   "id": "type-sankey",
+   "kind": "mermaid",
+   "path": "in/type-sankey.mmd",
+   "reference": "mermaid",
+   "corpus": "sankey"
+  },
+  {
+   "id": "type-zenuml",
+   "kind": "mermaid",
+   "path": "in/type-zenuml.mmd",
+   "reference": "mermaid",
+   "corpus": "zenuml"
+  },
+  {
+   "id": "type-pie",
+   "kind": "mermaid",
+   "path": "in/type-pie.mmd",
+   "reference": "mermaid",
+   "corpus": "pie"
+  },
+  {
+   "id": "type-quadrant",
+   "kind": "mermaid",
+   "path": "in/type-quadrant.mmd",
+   "reference": "mermaid",
+   "corpus": "quadrant"
+  },
+  {
+   "id": "type-xychart",
+   "kind": "mermaid",
+   "path": "in/type-xychart.mmd",
+   "reference": "mermaid",
+   "corpus": "xychart"
+  },
+  {
+   "id": "type-radar",
+   "kind": "mermaid",
+   "path": "in/type-radar.mmd",
+   "reference": "mermaid",
+   "corpus": "radar"
+  },
+  {
+   "id": "type-mindmap",
+   "kind": "mermaid",
+   "path": "in/type-mindmap.mmd",
+   "reference": "mermaid",
+   "corpus": "mindmap"
+  },
+  {
+   "id": "type-treemap",
+   "kind": "mermaid",
+   "path": "in/type-treemap.mmd",
+   "reference": "mermaid",
+   "corpus": "treemap"
+  },
+  {
+   "id": "type-treeview",
+   "kind": "mermaid",
+   "path": "in/type-treeview.mmd",
+   "reference": "mermaid",
+   "corpus": "treeview"
+  },
+  {
+   "id": "type-ishikawa",
+   "kind": "mermaid",
+   "path": "in/type-ishikawa.mmd",
+   "reference": "mermaid",
+   "corpus": "ishikawa"
+  },
+  {
+   "id": "type-wardley",
+   "kind": "mermaid",
+   "path": "in/type-wardley.mmd",
+   "reference": "mermaid",
+   "corpus": "wardley"
+  },
+  {
+   "id": "type-venn",
+   "kind": "mermaid",
+   "path": "in/type-venn.mmd",
+   "reference": "mermaid",
+   "corpus": "venn"
+  },
+  {
+   "id": "type-cynefin",
+   "kind": "mermaid",
+   "path": "in/type-cynefin.mmd",
+   "reference": "mermaid",
+   "corpus": "cynefin"
+  },
+  {
+   "id": "type-railroad",
+   "kind": "mermaid",
+   "path": "in/type-railroad.mmd",
+   "reference": "mermaid",
+   "corpus": "railroad"
+  },
+  {
+   "id": "type-info",
+   "kind": "mermaid",
+   "path": "in/type-info.mmd",
+   "reference": "mermaid",
+   "corpus": "info"
+  }
+ ]
+}
