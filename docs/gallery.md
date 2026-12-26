@@ -274,7 +274,7 @@ Different layouts of the same 16 entities.
 eel diagram.mmd --theme default -o diagram.svg
 ```
 
-Source: [gitlabhq/gitlabhq @ `d7b9a61`](https://github.com/gitlabhq/gitlabhq/blob/d7b9a6176ab4e279465ba3ee09922cde2b74de47/doc/development/wikis.md). Drawn: class; `--check` counts 0 crossings.
+Source: [gitlabhq/gitlabhq @ `d7b9a61`](https://github.com/gitlabhq/gitlabhq/blob/d7b9a6176ab4e279465ba3ee09922cde2b74de47/doc/development/wikis.md). `--check` counts 0 crossings.
 
 Same structure.
 
@@ -286,7 +286,7 @@ Same structure.
 eel diagram.mmd --theme default -o diagram.svg
 ```
 
-Source: [gitlabhq/gitlabhq @ `d7b9a61`](https://github.com/gitlabhq/gitlabhq/blob/d7b9a6176ab4e279465ba3ee09922cde2b74de47/doc/development/user_contribution_mapping.md). Drawn: state; `--check` counts 1 crossings.
+Source: [gitlabhq/gitlabhq @ `d7b9a61`](https://github.com/gitlabhq/gitlabhq/blob/d7b9a6176ab4e279465ba3ee09922cde2b74de47/doc/development/user_contribution_mapping.md). `--check` counts 1 crossing.
 
 Same structure.
 
