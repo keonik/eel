@@ -1,0 +1,725 @@
+{
+ "documenso-migrations": {
+  "ok": true,
+  "messages": [
+   "note: replayed 174 migration files"
+  ],
+  "summary": "58 entities, 73 relations",
+  "check": {
+   "entities": 58,
+   "relations": 73,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 83,
+   "crossings": 20,
+   "box_density_pct": 25.04,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "calcom-migrations": {
+  "ok": true,
+  "messages": [
+   "note: replayed 595 migration files"
+  ],
+  "summary": "102 entities, 179 relations",
+  "check": {
+   "entities": 102,
+   "relations": 179,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 99,
+   "crossings": 364,
+   "box_density_pct": 32.77,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "openstatus-migrations": {
+  "ok": true,
+  "messages": [
+   "note: replayed 107 migration files"
+  ],
+  "summary": "75 entities, 137 relations",
+  "check": {
+   "entities": 75,
+   "relations": 137,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 92,
+   "crossings": 181,
+   "box_density_pct": 27.68,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "mattermost-migrations": {
+  "ok": true,
+  "messages": [
+   "note: replayed 247 migration files"
+  ],
+  "summary": "89 entities, 4 relations",
+  "check": {
+   "entities": 89,
+   "relations": 4,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 0,
+   "crossings": 0,
+   "box_density_pct": 52.35,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "vaultwarden-migrations": {
+  "ok": true,
+  "messages": [
+   "note: replayed 71 migration files"
+  ],
+  "summary": "31 entities, 36 relations",
+  "check": {
+   "entities": 31,
+   "relations": 36,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 13,
+   "crossings": 2,
+   "box_density_pct": 26.81,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "discourse-postgres": {
+  "ok": true,
+  "messages": [],
+  "summary": "417 entities, 35 relations",
+  "check": {
+   "entities": 417,
+   "relations": 35,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 44,
+   "crossings": 0,
+   "box_density_pct": 34.71,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "musicbrainz-postgres": {
+  "ok": true,
+  "messages": [],
+  "summary": "371 entities, 764 relations",
+  "check": {
+   "entities": 371,
+   "relations": 764,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 107,
+   "crossings": 19605,
+   "box_density_pct": 19.46,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "sakila-mysql": {
+  "ok": true,
+  "messages": [],
+  "summary": "16 entities, 22 relations",
+  "check": {
+   "entities": 16,
+   "relations": 22,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 3,
+   "crossings": 2,
+   "box_density_pct": 18.64,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "chinook-sqlite": {
+  "ok": true,
+  "messages": [],
+  "summary": "11 entities, 11 relations",
+  "check": {
+   "entities": 11,
+   "relations": 11,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 0,
+   "crossings": 0,
+   "box_density_pct": 22.31,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "peopledepot-dbml": {
+  "ok": true,
+  "messages": [
+   "note: table notes and header colours are not drawn (2 tables)"
+  ],
+  "summary": "55 entities, 79 relations",
+  "check": {
+   "entities": 55,
+   "relations": 79,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 86,
+   "crossings": 20,
+   "box_density_pct": 23.03,
+   "canvas": 2
+  },
+  "reference_failure": "ENOENT: no such file or directory, open '/tmp/eel-gallery-clean.HlHwKT/out/peopledepot-dbml.ref.svg'"
+ },
+ "refactor-platform-dbml": {
+  "ok": true,
+  "messages": [],
+  "summary": "27 entities, 45 relations",
+  "check": {
+   "entities": 27,
+   "relations": 45,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 3,
+   "crossings": 12,
+   "box_density_pct": 30.22,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "sourcegraph-graphql": {
+  "ok": true,
+  "messages": [],
+  "summary": "273 entities, 507 relations",
+  "check": {
+   "entities": 273,
+   "relations": 507,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 58,
+   "crossings": 4374,
+   "box_density_pct": 13.7,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "graphviz-unix-dot": {
+  "ok": true,
+  "messages": [],
+  "summary": "41 nodes, 49 edges",
+  "check": {
+   "nodes": 41,
+   "edges": 49,
+   "overlaps": 0,
+   "through_boxes": 0,
+   "loose_ends": 0,
+   "border_hugs": 0,
+   "shared_ports": 4,
+   "parallel_overlaps": 0,
+   "crossings": 6,
+   "bends": 16,
+   "excess_length_pct": 5.3549647,
+   "worst_excess_pct": 46.49918
+  },
+  "reference_failure": null
+ },
+ "graphviz-world-dot": {
+  "ok": true,
+  "messages": [
+   "note: 9 rank constraints are not applied"
+  ],
+  "summary": "48 nodes, 69 edges",
+  "check": {
+   "nodes": 48,
+   "edges": 69,
+   "overlaps": 0,
+   "through_boxes": 0,
+   "loose_ends": 0,
+   "border_hugs": 0,
+   "shared_ports": 15,
+   "parallel_overlaps": 1,
+   "crossings": 90,
+   "bends": 48,
+   "excess_length_pct": 8.275175,
+   "worst_excess_pct": 37.198627
+  },
+  "reference_failure": null
+ },
+ "calcom-workspace-json": {
+  "ok": true,
+  "messages": [],
+  "summary": "114 entities, 282 relations",
+  "check": {
+   "entities": 114,
+   "relations": 282,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 0,
+   "crossings": 2702,
+   "box_density_pct": 6.78,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "documenso-er": {
+  "ok": true,
+  "messages": [],
+  "summary": "58 entities, 73 relations",
+  "check": {
+   "entities": 58,
+   "relations": 73,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 74,
+   "crossings": 15,
+   "box_density_pct": 33.9,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "calcom-er": {
+  "ok": true,
+  "messages": [],
+  "summary": "100 entities, 177 relations",
+  "check": {
+   "entities": 100,
+   "relations": 177,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 102,
+   "crossings": 372,
+   "box_density_pct": 31.78,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "gitlab-flowchart": {
+  "ok": true,
+  "messages": [],
+  "summary": "40 nodes, 84 edges",
+  "check": {
+   "nodes": 40,
+   "edges": 84,
+   "overlaps": 0,
+   "through_boxes": 0,
+   "loose_ends": 0,
+   "border_hugs": 0,
+   "shared_ports": 89,
+   "parallel_overlaps": 23,
+   "crossings": 306,
+   "bends": 428,
+   "excess_length_pct": 24.373901,
+   "worst_excess_pct": 91.73106
+  },
+  "reference_failure": null
+ },
+ "gitlab-sequence": {
+  "ok": true,
+  "messages": [],
+  "summary": "sequence",
+  "check": {},
+  "reference_failure": null
+ },
+ "gitlab-class": {
+  "ok": true,
+  "messages": [],
+  "summary": "class",
+  "check": {
+   "nodes": 3,
+   "edges": 2,
+   "overlaps": 0,
+   "through_boxes": 0,
+   "loose_ends": 0,
+   "border_hugs": 0,
+   "shared_ports": 0,
+   "parallel_overlaps": 0,
+   "crossings": 0,
+   "bends": 0,
+   "excess_length_pct": 0.0,
+   "worst_excess_pct": 0.0
+  },
+  "reference_failure": null
+ },
+ "gitlab-state": {
+  "ok": true,
+  "messages": [],
+  "summary": "state",
+  "check": {
+   "nodes": 8,
+   "edges": 11,
+   "overlaps": 0,
+   "through_boxes": 0,
+   "loose_ends": 0,
+   "border_hugs": 0,
+   "shared_ports": 0,
+   "parallel_overlaps": 2,
+   "crossings": 1,
+   "bends": 39,
+   "excess_length_pct": 2.7592897,
+   "worst_excess_pct": 9.086132
+  },
+  "reference_failure": null
+ },
+ "gitlab-gantt": {
+  "ok": true,
+  "messages": [],
+  "summary": "gantt",
+  "check": {},
+  "reference_failure": null
+ },
+ "gitlab-gitgraph": {
+  "ok": true,
+  "messages": [
+   "note: the drop shadow behind branch labels and tags is not drawn"
+  ],
+  "summary": "gitgraph",
+  "check": {},
+  "reference_failure": null
+ },
+ "gitlab-er": {
+  "ok": true,
+  "messages": [],
+  "summary": "16 entities, 20 relations",
+  "check": {
+   "entities": 16,
+   "relations": 20,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 0,
+   "crossings": 2,
+   "box_density_pct": 13.42,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "type-er": {
+  "ok": true,
+  "messages": [],
+  "summary": "4 entities, 3 relations",
+  "check": {
+   "entities": 4,
+   "relations": 3,
+   "overlaps": 0,
+   "through_tables": 0,
+   "through_by_table": 0,
+   "label_collisions": 0,
+   "crossings": 0,
+   "box_density_pct": 36.45,
+   "canvas": 2
+  },
+  "reference_failure": null
+ },
+ "type-flowchart": {
+  "ok": true,
+  "messages": [],
+  "summary": "6 nodes, 6 edges",
+  "check": {
+   "nodes": 6,
+   "edges": 6,
+   "overlaps": 0,
+   "through_boxes": 0,
+   "loose_ends": 0,
+   "border_hugs": 0,
+   "shared_ports": 0,
+   "parallel_overlaps": 0,
+   "crossings": 0,
+   "bends": 5,
+   "excess_length_pct": 6.178093,
+   "worst_excess_pct": 8.465338
+  },
+  "reference_failure": null
+ },
+ "type-class": {
+  "ok": true,
+  "messages": [],
+  "summary": "class",
+  "check": {
+   "nodes": 4,
+   "edges": 3,
+   "overlaps": 0,
+   "through_boxes": 0,
+   "loose_ends": 0,
+   "border_hugs": 0,
+   "shared_ports": 0,
+   "parallel_overlaps": 0,
+   "crossings": 0,
+   "bends": 6,
+   "excess_length_pct": 0.0,
+   "worst_excess_pct": 0.0
+  },
+  "reference_failure": null
+ },
+ "type-state": {
+  "ok": true,
+  "messages": [
+   "note: 3 style properties were not understood (only fill, stroke, stroke-width, color and stroke-dasharray are drawn)"
+  ],
+  "summary": "state",
+  "check": {
+   "nodes": 5,
+   "edges": 6,
+   "overlaps": 0,
+   "through_boxes": 0,
+   "loose_ends": 0,
+   "border_hugs": 0,
+   "shared_ports": 1,
+   "parallel_overlaps": 1,
+   "crossings": 1,
+   "bends": 10,
+   "excess_length_pct": 2.256906,
+   "worst_excess_pct": 24.0
+  },
+  "reference_failure": null
+ },
+ "type-sequence": {
+  "ok": true,
+  "messages": [],
+  "summary": "sequence",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-gantt": {
+  "ok": true,
+  "messages": [],
+  "summary": "gantt",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-gitgraph": {
+  "ok": true,
+  "messages": [
+   "note: the drop shadow behind branch labels and tags is not drawn"
+  ],
+  "summary": "gitgraph",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-requirement": {
+  "ok": true,
+  "messages": [],
+  "summary": "requirement",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-c4": {
+  "ok": true,
+  "messages": [],
+  "summary": "c4",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-c4beta": {
+  "ok": true,
+  "messages": [],
+  "summary": "c4beta",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-architecture": {
+  "ok": true,
+  "messages": [],
+  "summary": "architecture",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-block": {
+  "ok": true,
+  "messages": [],
+  "summary": "block",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-packet": {
+  "ok": true,
+  "messages": [],
+  "summary": "packet",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-jsondiagram": {
+  "ok": true,
+  "messages": [
+   "note: the box drop shadow of Mermaid's redux themes is not drawn"
+  ],
+  "summary": "json",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-yaml": {
+  "ok": true,
+  "messages": [
+   "note: the box drop shadow of Mermaid's redux themes is not drawn",
+   "note: alias edges are dashed lines that go round the boxes in the gaps between ranks; Mermaid's router also steers clear of the boxes in between"
+  ],
+  "summary": "yaml",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-usecase": {
+  "ok": true,
+  "messages": [],
+  "summary": "usecase",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-journey": {
+  "ok": true,
+  "messages": [],
+  "summary": "journey",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-timeline": {
+  "ok": true,
+  "messages": [],
+  "summary": "timeline",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-kanban": {
+  "ok": true,
+  "messages": [],
+  "summary": "kanban",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-eventmodeling": {
+  "ok": true,
+  "messages": [],
+  "summary": "eventmodeling",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-agentflow": {
+  "ok": true,
+  "messages": [],
+  "summary": "agentflow",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-sankey": {
+  "ok": true,
+  "messages": [],
+  "summary": "sankey",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-zenuml": {
+  "ok": true,
+  "messages": [
+   "note: the participant drop shadows of Mermaid's redux themes are not drawn"
+  ],
+  "summary": "zenuml",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-pie": {
+  "ok": true,
+  "messages": [],
+  "summary": "pie",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-quadrant": {
+  "ok": true,
+  "messages": [],
+  "summary": "quadrant",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-xychart": {
+  "ok": true,
+  "messages": [],
+  "summary": "xychart",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-radar": {
+  "ok": true,
+  "messages": [],
+  "summary": "radar",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-mindmap": {
+  "ok": true,
+  "messages": [],
+  "summary": "mindmap",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-treemap": {
+  "ok": true,
+  "messages": [],
+  "summary": "treemap",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-treeview": {
+  "ok": true,
+  "messages": [
+   "note: icons not drawn (no icon packs): material-icon-theme:react-ts, material-icon-theme:typescript, material-icon-theme:docker; each shows as a `?` square, as in Mermaid with no icons extension"
+  ],
+  "summary": "treeview",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-ishikawa": {
+  "ok": true,
+  "messages": [],
+  "summary": "ishikawa",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-wardley": {
+  "ok": true,
+  "messages": [],
+  "summary": "wardley",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-venn": {
+  "ok": true,
+  "messages": [],
+  "summary": "venn",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-cynefin": {
+  "ok": true,
+  "messages": [],
+  "summary": "cynefin",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-railroad": {
+  "ok": true,
+  "messages": [],
+  "summary": "railroad",
+  "check": {},
+  "reference_failure": null
+ },
+ "type-info": {
+  "ok": true,
+  "messages": [],
+  "summary": "info",
+  "check": {},
+  "reference_failure": null
+ }
+}
