@@ -1,0 +1,26 @@
+Table users {
+  id int [pk]
+  email varchar [unique]
+}
+
+Table products {
+  id int [pk]
+  name varchar
+}
+
+Table orders {
+  id int [pk]
+  user_id int [ref: > users.id]
+}
+
+Table reviews {
+  user_id int [ref: > users.id]
+  product_id int [ref: > products.id]
+  stars int
+}
+
+Table order_items {
+  order_id int [ref: > orders.id]
+  product_id int [ref: > products.id]
+  quantity int
+}
