@@ -52,6 +52,7 @@ jobs:
           EXT=""; [ "${{ matrix.os }}" = "windows-latest" ] && EXT=".exe"
           cp target/${{ matrix.target }}/release/eel$EXT dist/
           cp LICENSE README.md dist/
+          cp src/dbml/LICENSE-APACHE dist/
           cd dist && tar czf ../eel-${{ needs.release-please.outputs.tag_name }}-${{ matrix.name }}.tar.gz *
       - uses: actions/upload-artifact@v4
         with:
@@ -124,6 +125,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ""
         run: |
+          cp ../src/dbml/LICENSE-APACHE .
           # npm checks repository.url against the GitHub repo. Older tags (v0.4.0) have it as a string, so write the
           # object form in the checkout before packing; this is a no-op once package.json already has it.
           node -e '
