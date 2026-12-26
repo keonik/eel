@@ -1,0 +1,19 @@
+type Post {
+  id: ID!
+  title: String!
+  author: Author!
+  comments: [Comment!]!
+  status: Status!
+}
+
+type Author {
+  id: ID!
+  name: String!
+}
+
+type Comment {
+  id: ID!
+  body: String!
+}
+
+enum Status { DRAFT PUBLISHED }

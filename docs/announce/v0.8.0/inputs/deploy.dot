@@ -1,0 +1,14 @@
+digraph deploy {
+  rankdir=LR
+  push -> lint
+  push -> test
+  push -> build
+  lint -> gate
+  test -> gate
+  build -> gate
+  gate [shape=diamond]
+  gate -> staging [label="pass"]
+  gate -> fix [label="fail"]
+  fix -> push
+  staging -> production
+}

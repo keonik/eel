@@ -1,0 +1,341 @@
+namespace bloodshot.eel_launch
+
+priv const REG: u8 = 16u8
+priv const BOLD: u8 = 17u8
+priv const MONO_ADVANCE: f32 = 0.6
+
+priv const BG: ui.Color = ui.Color.srgb(13u8, 18u8, 32u8, 1.0)
+priv const PANEL: ui.Color = ui.Color.srgb(22u8, 30u8, 50u8, 1.0)
+priv const TRACK: ui.Color = ui.Color.srgb(34u8, 44u8, 70u8, 1.0)
+priv const INK: ui.Color = ui.Color.srgb(236u8, 240u8, 250u8, 1.0)
+priv const MUTED: ui.Color = ui.Color.srgb(160u8, 172u8, 200u8, 1.0)
+priv const EEL: ui.Color = ui.Color.srgb(45u8, 212u8, 191u8, 1.0)
+priv const OTHER: ui.Color = ui.Color.srgb(251u8, 146u8, 90u8, 1.0)
+
+priv const EEL_MS: u64 = 111
+priv const OTHER_MS: u64 = 2240
+priv const EEL_MB: f32 = 7.0
+priv const OTHER_MB: f32 = 1403.0
+priv const EEL_INSTALL_MB: f32 = 8.4
+priv const OTHER_INSTALL_MB: f32 = 1112.0
+
+priv const RACE: u64 = 3000
+priv const GO: u64 = 4200
+priv const MEMORY: u64 = 6900
+priv const DIAGRAM: u64 = 10000
+priv const INPUTS: u64 = 15400
+priv const INPUT_EACH: u64 = 2400
+priv const END: u64 = 22600
+priv const INFOGRAPHIC_AFTER_THE_MP4_ENDS: u64 = 26000
+priv const LAST: u64 = 27000
+
+priv const CAL_W: f32 = 7730.0
+priv const CAL_H: f32 = 5788.0
+
+pub struct Launch { pub codes: Vec<Vec<str>> }
+
+priv fn txt(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, key: str, s: str, x: f32, y: f32, size: f32, face: u8, ink: ui.Color) {
+    bloodshot.draw_text_spec(mut v, mut st, key, s, bloodshot.TextSpec { x, y, size_pt: size, face, ink })
+}
+
+priv fn mono_w(s: str, size: f32) -> f32 { s.grapheme_count().to_f32() * size * MONO_ADVANCE }
+
+priv fn box(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: ui.Color) {
+    let _ = bloodshot.draw_panel_spec(mut v, key, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec { radius, fill })
+}
+
+priv fn out(t: u64, start_ms: u64, dur_ms: u64) -> f32 {
+    bloodshot.ease_at(bloodshot.Ease.CubicOut, bloodshot.ramp(t, bloodshot.ms(start_ms), bloodshot.ms(dur_ms)))
+}
+
+priv fn contain(st: bloodshot.Stage, w: f32, h: f32, area: ui.Rect) -> ui.Rect {
+    let k = std.num.min<f32>(area.w / w, area.h / h)
+    ui.Rect.new(area.x + (area.w - w * k) * 0.5, area.y + (area.h - h * k) * 0.5, w * k, h * k)
+}
+
+priv fn seconds_label(ms: u64) -> str {
+    let hundredths = ms / 10
+    let cents = hundredths % 100
+    let pad = if cents < 10 { "0" } else { "" }
+    "${hundredths / 100}.${pad}${cents} s"
+}
+
+priv fn metric(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, key: str, title: str, x: f32, y: f32, w: f32, size: f32,
+               ours: f32, theirs: f32, ours_label: str, theirs_label: str, ours_on: f32, theirs_on: f32) {
+    let bar = size * 1.25
+    let room = w - mono_w(theirs_label, size) - 10.0
+    let ours_w = room * ours / theirs
+    txt(mut v, mut st, "${key}_t", title, x, y, size, REG, MUTED)
+    let y1 = y + size * 1.65
+    let y2 = y1 + bar + 5.0
+    box(mut v, "${key}_a", x, y1, std.num.max<f32>(ours_w * ours_on, 1.5), bar, 0.0, EEL)
+    box(mut v, "${key}_b", x, y2, std.num.max<f32>(room * theirs_on, 1.5), bar, 0.0, OTHER)
+    if ours_on >= 1.0 { txt(mut v, mut st, "${key}_al", ours_label, x + ours_w + 8.0, y1, size, BOLD, EEL) }
+    if theirs_on >= 1.0 { txt(mut v, mut st, "${key}_bl", theirs_label, x + room + 8.0, y2, size, BOLD, OTHER) }
+}
+
+priv fn hook(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
+    let m: f32 = if tall { 32.0 } else { 72.0 }
+    let big: f32 = if tall { 48.0 } else { 80.0 }
+    let small: f32 = if tall { 17.0 } else { 24.0 }
+    let y = h * 0.5 - big * 1.7
+    txt(mut v, mut st, "h1", "595 migrations", m, y, big, BOLD, INK)
+    txt(mut v, mut st, "h2", "in the cal.com repo. No database running.", m, y + big * 1.35, small, REG, MUTED)
+    let command = "eel packages/prisma/migrations -o erd.svg"
+    let size: f32 = if tall { 16.5 } else { 24.0 }
+    let cy = y + big * 1.35 + small * 3.2
+    box(mut v, "h_box", m, cy, w - 2.0 * m, size * 2.6, 10.0, PANEL)
+    let typed = (bloodshot.ramp(t, bloodshot.ms(500), bloodshot.ms(1500)) * command.len.to_f32()).to_u64()
+    txt(mut v, mut st, "h_d", "$", m + 16.0, cy + size * 0.68, size, BOLD, EEL)
+    if typed > 0 { txt(mut v, mut st, "h_c", command[0..typed], m + 16.0 + size * 1.2, cy + size * 0.68, size, REG, INK) }
+}
+
+priv fn runner(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, key: str, x: f32, y: f32, w: f32, h: f32,
+               name: str, detail: str, done: str, t: u64, total_ms: u64, ink: ui.Color) {
+    box(mut v, "${key}_p", x, y, w, h, 12.0, PANEL)
+    let start = bloodshot.ms(GO)
+    let elapsed = if t <= start { 0 } else { std.num.min<u64>((t - start) / 1000000, total_ms) }
+    let finished = elapsed >= total_ms
+    txt(mut v, mut st, "${key}_n", name, x + 20.0, y + 14.0, 15.0, BOLD, ink)
+    txt(mut v, mut st, "${key}_d", detail, x + 20.0, y + 36.0, 11.0, REG, MUTED)
+    let clock = h * 0.32
+    txt(mut v, mut st, "${key}_c", seconds_label(elapsed), x + 20.0, y + 54.0, clock, BOLD, if finished { ink } else { INK })
+    let status = if finished { done } else if t < start { "ready" } else { "running" }
+    txt(mut v, mut st, "${key}_s", status, x + 20.0, y + h - 30.0, 13.0, REG, INK)
+}
+
+priv fn race(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
+    let m: f32 = if tall { 28.0 } else { 48.0 }
+    let gap: f32 = if tall { 12.0 } else { 24.0 }
+    let pw = if tall { w - 2.0 * m } else { (w - 2.0 * m - gap) * 0.5 }
+    let ph: f32 = if tall { 140.0 } else { 168.0 }
+    let py: f32 = if tall { 74.0 } else { 88.0 }
+    txt(mut v, mut st, "r_h", "Same schema, same laptop", m, if tall { 26.0 } else { 34.0 }, if tall { 24.0 } else { 28.0 }, BOLD, INK)
+    runner(mut v, mut st, "r_a", m, py, pw, ph, "eel", "reads the 595 migration files", "done: 102 tables", t, EEL_MS, EEL)
+    let bx = if tall { m } else { m + pw + gap }
+    let by = if tall { py + ph + gap } else { py }
+    runner(mut v, mut st, "r_b", bx, by, pw, ph, "prisma-erd-generator + Mermaid CLI", "prisma generate, reads schema.prisma", "done: 100 tables", t, OTHER_MS, OTHER)
+    let my = by + ph + (if tall { 20.0 } else { 22.0 })
+    let size: f32 = if tall { 13.0 } else { 15.0 }
+    metric(mut v, mut st, "r_t", "Time", m, my, w - 2.0 * m, size, EEL_MS.to_f32(), OTHER_MS.to_f32(), "0.11 s", "2.24 s",
+        bloodshot.ramp(t, bloodshot.ms(GO), bloodshot.ms(EEL_MS)), bloodshot.ramp(t, bloodshot.ms(GO), bloodshot.ms(OTHER_MS)))
+    let grow = out(t, MEMORY, 600)
+    if t >= bloodshot.ms(MEMORY) {
+        metric(mut v, mut st, "r_m", "Peak memory", m, my + size * 5.6, w - 2.0 * m, size, EEL_MB, OTHER_MB, "7 MB", "1.4 GB", grow, grow)
+    }
+    let c: f32 = 10.0
+    if tall {
+        txt(mut v, mut st, "r_c1", "Animated from measured medians of 7 runs, at real speed.", m, h - 54.0, c, REG, MUTED)
+        txt(mut v, mut st, "r_c2", "Not a screen recording. Apple M4 Max, eel 0.7.0.", m, h - 40.0, c, REG, MUTED)
+        txt(mut v, mut st, "r_c3", "Re-run with eel 0.8.0: 0.10 s against 2.22 s.", m, h - 26.0, c, REG, MUTED)
+    } else {
+        txt(mut v, mut st, "r_c1", "Animated from measured medians of 7 runs, at real speed. Not a screen recording. Apple M4 Max, eel 0.7.0.", m, h - 44.0, c, REG, MUTED)
+        txt(mut v, mut st, "r_c2", "Re-run with eel 0.8.0: 0.10 s against 2.22 s.", m, h - 29.0, c, REG, MUTED)
+    }
+}
+
+priv fn cal(mut st: bloodshot.Stage, r: ui.Rect, clip: ui.Rect) {
+    let shown_px = r.w * st.output.scale.factor().to_f32()
+    let halvings = std.num.clamp(std.f32.log2(CAL_W / shown_px), 0.0, 2.0)
+    let fine: u32 = if halvings >= 2.0 { 2u32 } else if halvings >= 1.0 { 1u32 } else { 0u32 }
+    st.image_clipped(fine + 1u32, r, clip, 1.0, false)
+    if fine < 2u32 { st.image_clipped(fine + 2u32, r, clip, halvings - fine.to_f32(), false) }
+}
+
+priv fn diagram(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
+    let strip: f32 = if tall { 92.0 } else { 64.0 }
+    let area = ui.Rect.new(0.0, 0.0, w, h - strip)
+    let fit = contain(st, CAL_W, CAL_H, ui.Rect.new(12.0, 12.0, w - 24.0, h - strip - 18.0))
+    let u = bloodshot.ease_at(bloodshot.Ease.CubicInOut, bloodshot.ramp(t, bloodshot.ms(DIAGRAM + 1500), bloodshot.ms(2400)))
+    let k0 = fit.w / CAL_W
+    let k = k0 * std.f32.pow(0.62 / k0, u)
+    let fx: f32 = 2780.0
+    let fy: f32 = 2060.0
+    let sx = fit.x + fx * k0
+    let sy = fit.y + fy * k0
+    let cx = sx + (area.w * 0.5 - sx) * u
+    let cy = sy + (area.h * 0.5 - sy) * u
+    cal(mut st, ui.Rect.new(cx - fx * k, cy - fy * k, CAL_W * k, CAL_H * k), area)
+    let m: f32 = if tall { 28.0 } else { 48.0 }
+    txt(mut v, mut st, "d_1", "102 tables, 179 foreign keys", m, h - strip + 14.0, if tall { 20.0 } else { 22.0 }, BOLD, INK)
+    if tall {
+        txt(mut v, mut st, "d_2", "cal.com, drawn by eel 0.8.0 from its migrations", m, h - strip + 48.0, 13.0, REG, MUTED)
+    } else {
+        let s = "cal.com, drawn by eel 0.8.0"
+        txt(mut v, mut st, "d_2", s, w - m - mono_w(s, 15.0), h - strip + 19.0, 15.0, REG, MUTED)
+    }
+}
+
+priv fn code(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, lines: Vec<str>, x: f32, y: f32, size: f32, alpha: f32) {
+    for i in 0..lines.len() {
+        if lines[i].len > 0 {
+            let head = !lines[i].starts_with(" ")
+            let ink = if head { INK } else { MUTED }
+            txt(mut v, mut st, "code$i", lines[i], x, y + i.to_f32() * size * 1.3, size, REG, bloodshot.with_alpha(ink, alpha))
+        }
+    }
+}
+
+priv fn inputs(r: Launch, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
+    let i = std.num.min<u64>((t - bloodshot.ms(INPUTS)) / bloodshot.ms(INPUT_EACH), 2)
+    let at = INPUTS + i * INPUT_EACH
+    let names: [str; 3] = ["DBML", "GraphQL", "Graphviz DOT"]
+    let commands: [str; 3] = ["eel shop.dbml -o shop.svg", "eel blog.graphql -o blog.svg", "eel deploy.dot -o deploy.svg"]
+    let widths: [f32; 3] = [462.0, 386.0, 745.0]
+    let heights: [f32; 3] = [481.0, 603.0, 305.0]
+    let m: f32 = if tall { 28.0 } else { 48.0 }
+    txt(mut v, mut st, "i_k", "New in 0.8.0", m, 28.0, 14.0, REG, EEL)
+    txt(mut v, mut st, "i_n", names[i], m, 46.0, 32.0, BOLD, INK)
+    let size: f32 = if tall { 14.0 } else { 16.0 }
+    let command = commands[i]
+    let cx = if tall { m } else { w - m - mono_w(command, size) - 2.0 * size }
+    let cy: f32 = if tall { 96.0 } else { 52.0 }
+    txt(mut v, mut st, "i_d", "$", cx, cy, size, BOLD, EEL)
+    txt(mut v, mut st, "i_c", command, cx + size * 1.2, cy, size, REG, INK)
+    let top: f32 = if tall { 136.0 } else { 108.0 }
+    let stacked = tall && i == 2
+    let code_size: f32 = if stacked { 13.0 } else if tall { 10.0 } else if i == 0 { 10.4 } else { 13.0 }
+    code(mut v, mut st, r.codes[i], m, top, code_size, 1.0)
+    let shown = out(t, at + 350, 350)
+    let area = if stacked {
+        ui.Rect.new(m, 400.0, w - 2.0 * m, h - 424.0)
+    } else {
+        let left: f32 = if tall { 250.0 } else { 350.0 }
+        ui.Rect.new(left, top, w - left - (if tall { 16.0 } else { m }), h - top - 24.0)
+    }
+    st.image((4 + i).to_u32(), contain(st, widths[i], heights[i], area), shown)
+}
+
+priv fn end_card(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, w: f32, h: f32, tall: bool) {
+    let m: f32 = if tall { 32.0 } else { 72.0 }
+    let big: f32 = if tall { 52.0 } else { 72.0 }
+    let line: f32 = if tall { 25.0 } else { 34.0 }
+    let small: f32 = if tall { 14.0 } else { 18.0 }
+    let y = h * 0.5 - (if tall { 170.0 } else { 175.0 })
+    txt(mut v, mut st, "e_1", "eel 0.8.0", m, y, big, BOLD, EEL)
+    txt(mut v, mut st, "e_2", "Schema in, diagram out.", m, y + big * 1.5, line, BOLD, INK)
+    txt(mut v, mut st, "e_3", "One binary. No Node, no browser.", m, y + big * 1.5 + line * 1.45, line * 0.92, REG, INK)
+    let y2 = y + big * 1.5 + line * 3.6
+    if tall {
+        txt(mut v, mut st, "e_4", "Reads Mermaid, SQL, migration folders,", m, y2, small, REG, MUTED)
+        txt(mut v, mut st, "e_5", "DBML, GraphQL schemas and Graphviz DOT.", m, y2 + small * 1.5, small, REG, MUTED)
+    } else {
+        txt(mut v, mut st, "e_4", "Reads Mermaid, SQL, migration folders,", m, y2, small, REG, MUTED)
+        txt(mut v, mut st, "e_5", "DBML, GraphQL schemas and Graphviz DOT.", m, y2 + small * 1.5, small, REG, MUTED)
+    }
+    txt(mut v, mut st, "e_6", "github.com/keonik/eel", m, y2 + small * 4.2, small * 1.25, BOLD, EEL)
+}
+
+priv fn card(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, w: f32, h: f32) {
+    let square = h > w * 0.8
+    let m: f32 = 30.0
+    let mw = if square { w - 2.0 * m } else { 320.0 }
+    let size: f32 = if square { 13.0 } else { 10.0 }
+    let title: f32 = if square { 27.0 } else { 19.5 }
+    let y0: f32 = if square { 26.0 } else { 18.0 }
+    txt(mut v, mut st, "k_1", "cal.com: 595 migrations", m, y0, title, BOLD, INK)
+    txt(mut v, mut st, "k_2", "to 102 tables in 0.11 s", m, y0 + title * 1.25, title, BOLD, EEL)
+    let ky = y0 + title * 2.75
+    box(mut v, "k_a", m, ky + 1.0, size, size, 2.0, EEL)
+    txt(mut v, mut st, "k_al", "eel", m + size * 1.5, ky - 1.0, size, BOLD, INK)
+    let bx = m + size * 4.6
+    box(mut v, "k_b", bx, ky + 1.0, size, size, 2.0, OTHER)
+    txt(mut v, mut st, "k_bl", "prisma-erd-generator + Mermaid CLI", bx + size * 1.5, ky - 1.0, size, BOLD, INK)
+    let gy = ky + size * 2.2
+    let step = size * 5.5
+    metric(mut v, mut st, "k_t", "Time", m, gy, mw, size, EEL_MS.to_f32(), OTHER_MS.to_f32(), "0.11 s", "2.24 s", 1.0, 1.0)
+    metric(mut v, mut st, "k_m", "Peak memory", m, gy + step, mw, size, EEL_MB, OTHER_MB, "7 MB", "1.4 GB", 1.0, 1.0)
+    metric(mut v, mut st, "k_i", "Installed size (555 MB node_modules + 557 MB Chrome)", m, gy + step * 2.0, mw, size,
+        EEL_INSTALL_MB, OTHER_INSTALL_MB, "8.4 MB", "1.1 GB", 1.0, 1.0)
+    let ay = gy + step * 3.0 + (if square { 4.0 } else { 0.0 })
+    let bottom = if square { h - 52.0 } else { h - 42.0 }
+    let thumb = if square { ui.Rect.new(w - m - 262.0, ay, 262.0, bottom - ay - 8.0) } else { ui.Rect.new(372.0, 18.0, w - 372.0 - 14.0, 160.0) }
+    cal(mut st, contain(st, CAL_W, CAL_H, thumb), ui.Rect.new(0.0, 0.0, w, h))
+    let tx = if square { m } else { 376.0 }
+    let ty: f32 = if square { ay } else { 188.0 }
+    let s: f32 = if square { 11.5 } else { 9.4 }
+    let facts: [str; 8] = [
+        "documenso, 174 migrations:", "0.041 s and 6 MB, against", "1.61 s and 1.05 GB", "",
+        "0.8.0 also reads DBML,", "GraphQL and Graphviz DOT.", "One binary. No Node,", "no browser.",
+    ]
+    for i in 0..8 {
+        if facts[i].len > 0 {
+            txt(mut v, mut st, "k_f$i", facts[i], tx, ty + i.to_f32() * s * 1.4, s, REG, if i == 0 || i == 4 { INK } else { MUTED })
+        }
+    }
+    let f: f32 = if square { 8.6 } else { 7.6 }
+    txt(mut v, mut st, "k_n1", "Median of 7 runs, Apple M4 Max, eel 0.7.0 (0.8.0 re-run: 0.10 s). The generator", m, bottom + 2.0, f, REG, MUTED)
+    txt(mut v, mut st, "k_n2", "reads schema.prisma and draws 100 tables. Method: bench/announce-v070.md", m, bottom + 2.0 + f * 1.4, f, REG, MUTED)
+    let link = "github.com/keonik/eel"
+    if square {
+        txt(mut v, mut st, "k_l", link, w - m - mono_w(link, 11.0), h - 24.0, 11.0, BOLD, EEL)
+    } else {
+        txt(mut v, mut st, "k_l", link, w - m - mono_w(link, 10.0), h - 26.0, 10.0, BOLD, EEL)
+    }
+}
+
+impl bloodshot.Painter for Launch {
+    fn draw(r: Launch, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let w = stage.canvas.w
+        let h = stage.canvas.h
+        let tall = h > w
+        let root = v.style(ui.Style { bg: .Some(BG) })
+        v.stack("root", ui.Box { style: root, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if t < bloodshot.ms(RACE) { hook(mut v, mut stage, t, w, h, tall) }
+            else if t < bloodshot.ms(DIAGRAM) { race(mut v, mut stage, t, w, h, tall) }
+            else if t < bloodshot.ms(INPUTS) { diagram(mut v, mut stage, t, w, h, tall) }
+            else if t < bloodshot.ms(END) { inputs(r, mut v, mut stage, t, w, h, tall) }
+            else if t < bloodshot.ms(INFOGRAPHIC_AFTER_THE_MP4_ENDS) { end_card(mut v, mut stage, w, h, tall) }
+            else { card(mut v, mut stage, w, h) }
+        }
+    }
+}
+
+priv fn source(path: str) -> Vec<str> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        _ => fail bloodshot.err(bloodshot.ErrorKind.Io, "cannot read $path")
+    }
+    text.lines()
+}
+
+pub fn eel_launch_scene() -> bloodshot.Scene<Launch> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let cuts: [u64; 7] = [RACE, DIAGRAM, INPUTS, INPUTS + INPUT_EACH, INPUTS + INPUT_EACH * 2, END, INFOGRAPHIC_AFTER_THE_MP4_ENDS]
+    let names: [str; 7] = ["Race", "Diagram", "DBML", "GraphQL", "DOT", "End", "Card"]
+    let _ = seq.beat("Hook")
+    let at: Vec<u64> = []
+    for i in 0..7 {
+        seq.seek(bloodshot.ms(cuts[i]))
+        let _ = seq.beat(names[i])
+        at.push(bloodshot.ms(cuts[i]))
+    }
+    seq.seek(bloodshot.ms(LAST))
+    bloodshot.Scene<Launch> {
+        title: "eel 0.8.0", duration_ns: bloodshot.ms(LAST), tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec.hd1080p60()
+        rig: Launch { codes: [source("target/eel/shop.dbml")?, source("target/eel/blog.graphql")?, source("target/eel/deploy.dot")?] }
+        audio: []
+        cuts: at
+        fonts: [
+            bloodshot.FontSpec { slot: REG, spec: "target/eel/IBMPlexMono-Regular.ttf" },
+            bloodshot.FontSpec { slot: BOLD, spec: "target/eel/IBMPlexMono-SemiBold.ttf" },
+        ]
+        images: [
+            bloodshot.ImageSpec { slot: 1u32, path: "target/eel/cal-7730.png" },
+            bloodshot.ImageSpec { slot: 2u32, path: "target/eel/cal-3865.png" },
+            bloodshot.ImageSpec { slot: 3u32, path: "target/eel/cal-1933.png" },
+            bloodshot.ImageSpec { slot: 4u32, path: "target/eel/shop.png" },
+            bloodshot.ImageSpec { slot: 5u32, path: "target/eel/blog.png" },
+            bloodshot.ImageSpec { slot: 6u32, path: "target/eel/deploy.png" },
+        ]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(eel_launch_scene()?) } catch {
+            e => { std.sys.Stdio.eprintln("eel launch: ${e.detail}"); 1u8 }
+        }
+    }
+}
