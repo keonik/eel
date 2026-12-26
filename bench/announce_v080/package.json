@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "dependencies": {
+    "@mermaid-js/mermaid-cli": "12.2.0",
+    "mermaid": "12.4.1",
+    "mermaid13": "npm:mermaid@13.0.0",
+    "puppeteer": "25.19.0"
+  }
+}

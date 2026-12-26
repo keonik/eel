@@ -12,8 +12,10 @@ priv const MUTED: ui.Color = ui.Color.srgb(160u8, 172u8, 200u8, 1.0)
 priv const EEL: ui.Color = ui.Color.srgb(45u8, 212u8, 191u8, 1.0)
 priv const OTHER: ui.Color = ui.Color.srgb(251u8, 146u8, 90u8, 1.0)
 
-priv const EEL_MS: u64 = 101
-priv const OTHER_MS: u64 = 2218
+priv const MIGRATIONS_MS: u64 = 100
+priv const EEL_MS: u64 = 83
+priv const MERMAID_13_MS: u64 = 99
+priv const MERMAID_CLI_MS: u64 = 1653
 
 priv const BEAT_US: u64 = 569475
 
@@ -24,10 +26,10 @@ priv const INPUT_EACH: u64 = 8
 priv const REPO: u64 = 36
 priv const DIAGRAM: u64 = 44
 priv const COMPARE: u64 = 52
-priv const WRITES: u64 = 60
-priv const END: u64 = 68
-priv const INFOGRAPHIC_AFTER_THE_MP4_ENDS: u64 = 76
-priv const LAST: u64 = 78
+priv const WRITES: u64 = 64
+priv const END: u64 = 72
+priv const INFOGRAPHIC_AFTER_THE_MP4_ENDS: u64 = 80
+priv const LAST: u64 = 82
 
 priv const MUSIC: str = "target/eel/music.wav"
 priv const MUSIC_GAIN_DB: f32 = -5.0
@@ -113,7 +115,7 @@ priv fn repo(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u
     let number: f32 = if tall { 76.0 } else { 96.0 }
     let start = beat(REPO + 2)
     if t >= start {
-        let elapsed = std.num.min<u64>((t - start) / 1000000, EEL_MS)
+        let elapsed = std.num.min<u64>((t - start) / 1000000, MIGRATIONS_MS)
         txt(mut v, mut st, "p_t", seconds_label(elapsed), m, ny, number, BOLD, EEL)
         txt(mut v, mut st, "p_tl", "to a diagram", m, ny + number * 1.28, small, REG, MUTED)
     }
@@ -124,14 +126,14 @@ priv fn repo(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u
     txt(mut v, mut st, "p_n", "Animated from the median of 7 runs, M4 Max", m, h - 36.0, 12.0, REG, MUTED)
 }
 
-priv fn racer(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, key: str, name: str, m: f32, y: f32, w: f32, size: f32, total_ms: u64, ink: ui.Color) {
+priv fn racer(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, key: str, name: str, m: f32, y: f32, w: f32, size: f32, total_ms: u64, result: str, ink: ui.Color) {
     let start = beat(COMPARE + 1)
-    let room = w - 2.0 * m - size * 4.2
-    let full = room * total_ms.to_f32() / OTHER_MS.to_f32()
+    let room = w - 2.0 * m - size * 11.8
+    let full = room * total_ms.to_f32() / MERMAID_CLI_MS.to_f32()
     let u = bloodshot.ramp(t, start, bloodshot.ms(total_ms))
     txt(mut v, mut st, "${key}_n", name, m, y, size, REG, INK)
     box(mut v, "${key}_b", m, y + size * 1.6, std.num.max<f32>(full * u, 1.5), size * 1.5, 0.0, ink)
-    enter(mut v, mut st, t, start + bloodshot.ms(total_ms), "${key}_v", seconds_label(total_ms), m + full + 12.0, y + size * 1.65, size * 1.15, BOLD, ink)
+    enter(mut v, mut st, t, start + bloodshot.ms(total_ms), "${key}_v", result, m + full + 12.0, y + size * 1.65, size * 1.15, BOLD, ink)
 }
 
 priv fn compare(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
@@ -139,10 +141,12 @@ priv fn compare(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t
     let size: f32 = if tall { 20.0 } else { 26.0 }
     let y: f32 = if tall { 150.0 } else { 70.0 }
     txt(mut v, mut st, "c_h", "cal.com, at real speed", m, y, if tall { 32.0 } else { 44.0 }, BOLD, INK)
-    let top = y + (if tall { 90.0 } else { 100.0 })
-    racer(mut v, mut st, t, "c_a", "eel", m, top, w, size, EEL_MS, EEL)
-    racer(mut v, mut st, t, "c_b", "prisma-erd-generator + Mermaid CLI", m, top + size * 4.4, w, size, OTHER_MS, OTHER)
-    txt(mut v, mut st, "c_n", "The generator draws 100 tables, from schema.prisma", m, h - 36.0, 12.0, REG, MUTED)
+    let top = y + (if tall { 90.0 } else { 88.0 })
+    let step = size * (if tall { 4.8 } else { 4.1 })
+    racer(mut v, mut st, t, "c_a", "eel 0.8.0", m, top, w, size, EEL_MS, "83 ms, 6 MB", EEL)
+    racer(mut v, mut st, t, "c_b", "Mermaid 13.0.0 in Node", m, top + step, w, size, MERMAID_13_MS, "99 ms, 101 MB", OTHER)
+    racer(mut v, mut st, t, "c_c", "mermaid-cli 12.2.0", m, top + step * 2.0, w, size, MERMAID_CLI_MS, "1,653 ms, 932 MB", OTHER)
+    txt(mut v, mut st, "c_n", "100 tables as Mermaid text, to SVG. 7-run medians, M4 Max", m, h - 36.0, 12.0, REG, MUTED)
 }
 
 priv fn writes(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, h: f32, tall: bool) {
@@ -256,18 +260,18 @@ priv fn card(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, w: f
     }
     let cap = sy + number * 1.28 + small * 2.2
     let f: f32 = if square { 9.0 } else { 7.8 }
-    let foot = h - (if square { 46.0 } else { 58.0 })
+    let foot = h - (if square { 53.0 } else { 58.0 })
     let area = if square { ui.Rect.new(m, cap + 22.0, w - 2.0 * m, foot - cap - 30.0) } else { ui.Rect.new(338.0, 16.0, w - 338.0 - 12.0, 262.0) }
     if square { st.image(5u32, contain(st, 462.0, 481.0, ui.Rect.new(370.0, 18.0, 206.0, 206.0)), 1.0) }
     let pic = contain(st, CAL_W, CAL_H, area)
     cal(mut st, pic, ui.Rect.new(0.0, 0.0, w, h))
     txt(mut v, mut st, "k_c", if square { "cal.com: 595 migrations, 102 tables, 179 foreign keys" } else { "cal.com: 595 migrations, 102 tables" }, m, cap, if square { 13.0 } else { 10.0 }, BOLD, EEL)
-    let notes: [str; 2] = ["Medians of 7 runs, eel 0.8.0, Apple M4 Max. For scale: prisma-erd-generator", "with Mermaid CLI took 2.22 s and 1.4 GB (100 tables, from schema.prisma)."]
+    let notes: [str; 2] = ["Medians of 7 runs, eel 0.8.0, Apple M4 Max. The same schema as Mermaid text to SVG (100 tables):", "eel 83 ms, 6 MB; Mermaid 13.0.0 in Node 99 ms, 101 MB; mermaid-cli 12.2.0 1,653 ms, 932 MB."]
     let ny = if square { foot } else { cap + 34.0 }
     if square {
         for i in 0..2 { txt(mut v, mut st, "k_f$i", notes[i], m, ny + i.to_f32() * f * 1.45, f, REG, MUTED) }
     } else {
-        let short: [str; 4] = ["Medians of 7 runs, eel 0.8.0, Apple M4 Max.", "For scale: prisma-erd-generator with Mermaid CLI", "took 2.22 s and 1.4 GB (100 tables, from", "schema.prisma)."]
+        let short: [str; 4] = ["Medians of 7 runs, Apple M4 Max. As Mermaid text, 100 tables:", "eel 0.8.0: 83 ms, 6 MB", "Mermaid 13.0.0 in Node: 99 ms, 101 MB", "mermaid-cli 12.2.0: 1,653 ms, 932 MB"]
         for i in 0..4 { txt(mut v, mut st, "k_f$i", short[i], m, ny + i.to_f32() * f * 1.45, f, REG, MUTED) }
     }
     let link = "github.com/keonik/eel"
@@ -341,10 +345,10 @@ priv fn soundtrack(film_ns: u64) -> audio.Buffer needs { std.sys.Fs } fails { bl
     tick(mut track, beat(HOOK + 1), 0)
     for i in 0..6 { tick(mut track, beat(READS + 1 + i), i) }
     for i in 0..3 { tick(mut track, beat(INPUTS + i * INPUT_EACH + 3), 3 + i) }
-    number_hit(mut track, landing(REPO, 2, EEL_MS))
+    number_hit(mut track, landing(REPO, 2, MIGRATIONS_MS))
     number_hit(mut track, beat(REPO + 4))
     tick(mut track, landing(COMPARE, 1, EEL_MS), 5)
-    tick(mut track, landing(COMPARE, 1, OTHER_MS), 0)
+    tick(mut track, landing(COMPARE, 1, MERMAID_CLI_MS), 0)
     for i in 0..5 { tick(mut track, beat(WRITES + 1 + i), i) }
     number_hit(mut track, beat(END + 1))
     tick(mut track, beat(END + 2), 2)

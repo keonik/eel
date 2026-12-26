@@ -9,8 +9,8 @@ calcom_commit=ae027bb70e694e2d2c44569f398d6cbcee0389b1
 music=https://opengameart.org/sites/default/files/ChillLofiR_0.mp3
 music_sha256=1796a480e3db0c02d5e58059b2ae7cfbeab344f95e0443496790da022cbe91b5
 music_first_downbeat=0.052
-film_seconds=43.28
-infographic_at=43.9s
+film_seconds=45.55
+infographic_at=46.2s
 fonts=https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexmono
 
 here=$(cd "$(dirname "$0")" && pwd)
