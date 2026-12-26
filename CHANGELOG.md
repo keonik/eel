@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/keonik/eel/compare/v0.7.0...v0.8.0) (2026-12-26)
+
+
+### Features
+
+* draw GraphQL schemas ([#31](https://github.com/keonik/eel/issues/31)) ([5ea1608](https://github.com/keonik/eel/commit/5ea160871d3d26ad3366a20f90169b6826ab384c))
+* draw Graphviz DOT graphs ([#30](https://github.com/keonik/eel/issues/30)) ([1b211c8](https://github.com/keonik/eel/commit/1b211c82cc6cedd5ee1c997a9f3d7df46ba4dfed))
+* read DBML schemas as ER diagrams ([#27](https://github.com/keonik/eel/issues/27)) ([309edff](https://github.com/keonik/eel/commit/309edff9858dc0158dd31a288ca962ba7bb69582))
+
+
+### Bug Fixes
+
+* declare the DBML parser's Apache-2.0 licence and ship it with releases ([#33](https://github.com/keonik/eel/issues/33)) ([b471bed](https://github.com/keonik/eel/commit/b471bed7c0be0c401ac5c3044a386cd7a0d1426f))
+* refuse DBML architecture diagrams instead of misreading them ([#34](https://github.com/keonik/eel/issues/34)) ([cccb0a5](https://github.com/keonik/eel/commit/cccb0a58e97d8228f9385f7b0b8d3e8acff746be))
+
 ## [0.7.0](https://github.com/keonik/eel/compare/v0.6.0...v0.7.0) (2026-12-25)
 
 

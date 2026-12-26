@@ -1,6 +1,6 @@
 {
   "name": "@keonik/eel",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A small, fast diagram engine for Mermaid syntax: every Mermaid 13 diagram type to SVG, PNG, Excalidraw, draw.io and tldraw. Install it, call it or plug it into other tools. No browser.",
   "license": "MIT AND Apache-2.0",
   "repository": {
