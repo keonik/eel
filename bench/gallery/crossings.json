@@ -1,0 +1,38 @@
+{
+ "documenso-er": {
+  "eel": {
+   "boxes": 58,
+   "edges": 73,
+   "box_density_pct": 34.86,
+   "edge_len_per_sqrt_box_area": 7.34,
+   "crossings": 15,
+   "edges_through_other_boxes": 0
+  },
+  "mermaid13": {
+   "boxes": 58,
+   "edges": 73,
+   "box_density_pct": 10.69,
+   "edge_len_per_sqrt_box_area": 64.24,
+   "crossings": 29,
+   "edges_through_other_boxes": 0
+  }
+ },
+ "calcom-er": {
+  "eel": {
+   "boxes": 100,
+   "edges": 177,
+   "box_density_pct": 32.4,
+   "edge_len_per_sqrt_box_area": 32.28,
+   "crossings": 372,
+   "edges_through_other_boxes": 0
+  },
+  "mermaid13": {
+   "boxes": 100,
+   "edges": 177,
+   "box_density_pct": 4.93,
+   "edge_len_per_sqrt_box_area": 310.71,
+   "crossings": 581,
+   "edges_through_other_boxes": 0
+  }
+ }
+}

@@ -1,0 +1,1483 @@
+{
+ "eel": "v0.8.0",
+ "machine": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+ "repeats": 5,
+ "cases": {
+  "documenso-migrations": {
+   "eel": {
+    "seconds": 0.029,
+    "spread": [
+     0.028,
+     0.029
+    ],
+    "mb": 6,
+    "load": 3.2
+   }
+  },
+  "calcom-migrations": {
+   "eel": {
+    "seconds": 0.096,
+    "spread": [
+     0.092,
+     0.099
+    ],
+    "mb": 7,
+    "load": 3.2
+   }
+  },
+  "openstatus-migrations": {
+   "eel": {
+    "seconds": 0.041,
+    "spread": [
+     0.04,
+     0.043
+    ],
+    "mb": 6,
+    "load": 3.2
+   }
+  },
+  "mattermost-migrations": {
+   "eel": {
+    "seconds": 0.017,
+    "spread": [
+     0.016,
+     0.018
+    ],
+    "mb": 5,
+    "load": 3.2
+   }
+  },
+  "vaultwarden-migrations": {
+   "eel": {
+    "seconds": 0.018,
+    "spread": [
+     0.018,
+     0.019
+    ],
+    "mb": 4,
+    "load": 3.2
+   }
+  },
+  "discourse-postgres": {
+   "eel": {
+    "seconds": 0.151,
+    "spread": [
+     0.15,
+     0.152
+    ],
+    "mb": 9,
+    "load": 3.2
+   }
+  },
+  "musicbrainz-postgres": {
+   "eel": {
+    "seconds": 2.087,
+    "spread": [
+     2.031,
+     2.291
+    ],
+    "mb": 12,
+    "load": 3.5
+   }
+  },
+  "sakila-mysql": {
+   "eel": {
+    "seconds": 0.011,
+    "spread": [
+     0.01,
+     0.011
+    ],
+    "mb": 4,
+    "load": 3.5
+   }
+  },
+  "chinook-sqlite": {
+   "eel": {
+    "seconds": 0.01,
+    "spread": [
+     0.01,
+     0.01
+    ],
+    "mb": 5,
+    "load": 3.5
+   }
+  },
+  "peopledepot-dbml": {
+   "eel": {
+    "seconds": 0.03,
+    "spread": [
+     0.027,
+     0.03
+    ],
+    "mb": 6,
+    "load": 3.5
+   },
+   "dbml-renderer": {
+    "error": "no diagram",
+    "load": 3.5
+   }
+  },
+  "refactor-platform-dbml": {
+   "eel": {
+    "seconds": 0.022,
+    "spread": [
+     0.019,
+     0.025
+    ],
+    "mb": 5,
+    "load": 3.5
+   },
+   "dbml-renderer": {
+    "seconds": 0.223,
+    "spread": [
+     0.207,
+     0.24
+    ],
+    "mb": 108,
+    "load": 3.5
+   }
+  },
+  "sourcegraph-graphql": {
+   "eel": {
+    "seconds": 0.87,
+    "spread": [
+     0.813,
+     0.881
+    ],
+    "mb": 17,
+    "load": 3.6
+   }
+  },
+  "graphviz-unix-dot": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 3.6
+   },
+   "dot": {
+    "seconds": 0.046,
+    "spread": [
+     0.046,
+     0.053
+    ],
+    "mb": 22,
+    "load": 3.6
+   }
+  },
+  "graphviz-world-dot": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 3.6
+   },
+   "dot": {
+    "seconds": 0.046,
+    "spread": [
+     0.045,
+     0.048
+    ],
+    "mb": 23,
+    "load": 3.6
+   }
+  },
+  "calcom-workspace-json": {
+   "eel": {
+    "seconds": 0.24,
+    "spread": [
+     0.208,
+     0.242
+    ],
+    "mb": 5,
+    "load": 3.6
+   }
+  },
+  "documenso-er": {
+   "eel": {
+    "seconds": 0.03,
+    "spread": [
+     0.028,
+     0.032
+    ],
+    "mb": 5,
+    "load": 3.6
+   },
+   "mmdc": {
+    "seconds": 0.898,
+    "spread": [
+     0.886,
+     0.899
+    ],
+    "mb": 598,
+    "load": 4.0
+   },
+   "mermaid13-node": {
+    "seconds": 0.125,
+    "spread": [
+     0.123,
+     0.132
+    ],
+    "mb": 76,
+    "load": 4.0
+   }
+  },
+  "calcom-er": {
+   "eel": {
+    "seconds": 0.088,
+    "spread": [
+     0.087,
+     0.09
+    ],
+    "mb": 6,
+    "load": 4.0
+   },
+   "mmdc": {
+    "seconds": 1.332,
+    "spread": [
+     1.325,
+     1.352
+    ],
+    "mb": 727,
+    "load": 4.9
+   },
+   "mermaid13-node": {
+    "seconds": 0.129,
+    "spread": [
+     0.12,
+     0.135
+    ],
+    "mb": 82,
+    "load": 4.9
+   }
+  },
+  "gitlab-flowchart": {
+   "eel": {
+    "seconds": 0.007,
+    "spread": [
+     0.007,
+     0.007
+    ],
+    "mb": 4,
+    "load": 4.9
+   },
+   "mmdc": {
+    "seconds": 0.602,
+    "spread": [
+     0.586,
+     0.619
+    ],
+    "mb": 481,
+    "load": 6.2
+   },
+   "mermaid13-node": {
+    "seconds": 0.134,
+    "spread": [
+     0.123,
+     0.159
+    ],
+    "mb": 73,
+    "load": 6.2
+   }
+  },
+  "gitlab-sequence": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.008
+    ],
+    "mb": 3,
+    "load": 6.2
+   },
+   "mmdc": {
+    "seconds": 0.467,
+    "spread": [
+     0.439,
+     0.474
+    ],
+    "mb": 433,
+    "load": 6.4
+   },
+   "mermaid13-node": {
+    "seconds": 0.093,
+    "spread": [
+     0.091,
+     0.13
+    ],
+    "mb": 57,
+    "load": 6.4
+   }
+  },
+  "gitlab-class": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 6.4
+   },
+   "mmdc": {
+    "seconds": 0.47,
+    "spread": [
+     0.459,
+     0.473
+    ],
+    "mb": 434,
+    "load": 6.4
+   },
+   "mermaid13-node": {
+    "seconds": 0.093,
+    "spread": [
+     0.085,
+     0.132
+    ],
+    "mb": 56,
+    "load": 6.2
+   }
+  },
+  "gitlab-state": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.005
+    ],
+    "mb": 3,
+    "load": 6.2
+   },
+   "mmdc": {
+    "seconds": 0.467,
+    "spread": [
+     0.465,
+     0.48
+    ],
+    "mb": 433,
+    "load": 6.2
+   },
+   "mermaid13-node": {
+    "seconds": 0.127,
+    "spread": [
+     0.096,
+     0.135
+    ],
+    "mb": 57,
+    "load": 6.2
+   }
+  },
+  "gitlab-gantt": {
+   "eel": {
+    "seconds": 0.006,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 6.2
+   },
+   "mmdc": {
+    "seconds": 0.417,
+    "spread": [
+     0.381,
+     0.423
+    ],
+    "mb": 412,
+    "load": 6.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.089,
+    "spread": [
+     0.087,
+     0.123
+    ],
+    "mb": 56,
+    "load": 6.3
+   }
+  },
+  "gitlab-gitgraph": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.008
+    ],
+    "mb": 3,
+    "load": 6.3
+   },
+   "mmdc": {
+    "seconds": 0.475,
+    "spread": [
+     0.464,
+     0.494
+    ],
+    "mb": 454,
+    "load": 6.1
+   },
+   "mermaid13-node": {
+    "seconds": 0.092,
+    "spread": [
+     0.085,
+     0.123
+    ],
+    "mb": 55,
+    "load": 6.1
+   }
+  },
+  "gitlab-er": {
+   "eel": {
+    "seconds": 0.009,
+    "spread": [
+     0.009,
+     0.01
+    ],
+    "mb": 4,
+    "load": 6.1
+   },
+   "mmdc": {
+    "seconds": 0.44,
+    "spread": [
+     0.439,
+     0.466
+    ],
+    "mb": 440,
+    "load": 6.1
+   },
+   "mermaid13-node": {
+    "seconds": 0.126,
+    "spread": [
+     0.089,
+     0.131
+    ],
+    "mb": 56,
+    "load": 6.1
+   }
+  },
+  "type-er": {
+   "eel": {
+    "seconds": 0.007,
+    "spread": [
+     0.006,
+     0.007
+    ],
+    "mb": 3,
+    "load": 6.1
+   },
+   "mmdc": {
+    "seconds": 0.446,
+    "spread": [
+     0.429,
+     0.478
+    ],
+    "mb": 433,
+    "load": 6.1
+   },
+   "mermaid13-node": {
+    "seconds": 0.088,
+    "spread": [
+     0.084,
+     0.118
+    ],
+    "mb": 57,
+    "load": 6.1
+   }
+  },
+  "type-flowchart": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.005
+    ],
+    "mb": 3,
+    "load": 6.1
+   },
+   "mmdc": {
+    "seconds": 0.427,
+    "spread": [
+     0.416,
+     0.445
+    ],
+    "mb": 438,
+    "load": 6.0
+   },
+   "mermaid13-node": {
+    "seconds": 0.126,
+    "spread": [
+     0.09,
+     0.131
+    ],
+    "mb": 58,
+    "load": 6.0
+   }
+  },
+  "type-class": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.005
+    ],
+    "mb": 3,
+    "load": 6.0
+   },
+   "mmdc": {
+    "seconds": 0.44,
+    "spread": [
+     0.43,
+     0.465
+    ],
+    "mb": 439,
+    "load": 6.0
+   },
+   "mermaid13-node": {
+    "seconds": 0.091,
+    "spread": [
+     0.086,
+     0.124
+    ],
+    "mb": 56,
+    "load": 6.0
+   }
+  },
+  "type-state": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.005
+    ],
+    "mb": 3,
+    "load": 6.0
+   },
+   "mmdc": {
+    "seconds": 0.438,
+    "spread": [
+     0.431,
+     0.463
+    ],
+    "mb": 437,
+    "load": 6.1
+   },
+   "mermaid13-node": {
+    "seconds": 0.122,
+    "spread": [
+     0.086,
+     0.125
+    ],
+    "mb": 56,
+    "load": 6.1
+   }
+  },
+  "type-sequence": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 6.1
+   },
+   "mmdc": {
+    "seconds": 0.423,
+    "spread": [
+     0.414,
+     0.435
+    ],
+    "mb": 428,
+    "load": 5.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.085,
+    "spread": [
+     0.082,
+     0.09
+    ],
+    "mb": 57,
+    "load": 5.8
+   }
+  },
+  "type-gantt": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.8
+   },
+   "mmdc": {
+    "seconds": 0.406,
+    "spread": [
+     0.379,
+     0.409
+    ],
+    "mb": 423,
+    "load": 5.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.086,
+    "spread": [
+     0.078,
+     0.087
+    ],
+    "mb": 57,
+    "load": 5.8
+   }
+  },
+  "type-gitgraph": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.8
+   },
+   "mmdc": {
+    "seconds": 0.473,
+    "spread": [
+     0.469,
+     0.504
+    ],
+    "mb": 460,
+    "load": 5.7
+   },
+   "mermaid13-node": {
+    "seconds": 0.084,
+    "spread": [
+     0.08,
+     0.092
+    ],
+    "mb": 55,
+    "load": 5.7
+   }
+  },
+  "type-requirement": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.7
+   },
+   "mmdc": {
+    "seconds": 0.424,
+    "spread": [
+     0.416,
+     0.426
+    ],
+    "mb": 437,
+    "load": 5.7
+   },
+   "mermaid13-node": {
+    "seconds": 0.084,
+    "spread": [
+     0.081,
+     0.124
+    ],
+    "mb": 56,
+    "load": 5.8
+   }
+  },
+  "type-c4": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.8
+   },
+   "mmdc": {
+    "seconds": 0.417,
+    "spread": [
+     0.413,
+     0.43
+    ],
+    "mb": 424,
+    "load": 5.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.091,
+    "spread": [
+     0.086,
+     0.128
+    ],
+    "mb": 57,
+    "load": 5.8
+   }
+  },
+  "type-c4beta": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 5.8
+   },
+   "mmdc": {
+    "error": "UnknownDiagramError: No diagram type detected matching given configuration for text: c4-beta container",
+    "load": 5.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.121,
+    "spread": [
+     0.116,
+     0.133
+    ],
+    "mb": 71,
+    "load": 5.8
+   }
+  },
+  "type-architecture": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 5.8
+   },
+   "mmdc": {
+    "seconds": 0.552,
+    "spread": [
+     0.527,
+     0.558
+    ],
+    "mb": 478,
+    "load": 5.7
+   },
+   "mermaid13-node": {
+    "seconds": 0.09,
+    "spread": [
+     0.081,
+     0.121
+    ],
+    "mb": 56,
+    "load": 5.7
+   }
+  },
+  "type-block": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.7
+   },
+   "mmdc": {
+    "seconds": 0.41,
+    "spread": [
+     0.409,
+     0.419
+    ],
+    "mb": 432,
+    "load": 5.6
+   },
+   "mermaid13-node": {
+    "seconds": 0.114,
+    "spread": [
+     0.086,
+     0.124
+    ],
+    "mb": 57,
+    "load": 5.6
+   }
+  },
+  "type-packet": {
+   "eel": {
+    "seconds": 0.006,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 5.6
+   },
+   "mmdc": {
+    "seconds": 0.47,
+    "spread": [
+     0.464,
+     0.472
+    ],
+    "mb": 449,
+    "load": 5.6
+   },
+   "mermaid13-node": {
+    "seconds": 0.089,
+    "spread": [
+     0.084,
+     0.09
+    ],
+    "mb": 57,
+    "load": 5.3
+   }
+  },
+  "type-jsondiagram": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.3
+   },
+   "mmdc": {
+    "error": "UnknownDiagramError: No diagram type detected matching given configuration for text: json",
+    "load": 5.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.089,
+    "spread": [
+     0.085,
+     0.131
+    ],
+    "mb": 56,
+    "load": 5.3
+   }
+  },
+  "type-yaml": {
+   "eel": {
+    "seconds": 0.006,
+    "spread": [
+     0.006,
+     0.006
+    ],
+    "mb": 3,
+    "load": 5.3
+   },
+   "mmdc": {
+    "error": "UnknownDiagramError: No diagram type detected matching given configuration for text: yaml",
+    "load": 5.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.124,
+    "spread": [
+     0.1,
+     0.13
+    ],
+    "mb": 67,
+    "load": 5.3
+   }
+  },
+  "type-usecase": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.3
+   },
+   "mmdc": {
+    "error": "UnknownDiagramError: No diagram type detected matching given configuration for text: usecase-beta",
+    "load": 5.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.128,
+    "spread": [
+     0.091,
+     0.131
+    ],
+    "mb": 58,
+    "load": 5.3
+   }
+  },
+  "type-journey": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.3
+   },
+   "mmdc": {
+    "seconds": 0.388,
+    "spread": [
+     0.38,
+     0.418
+    ],
+    "mb": 422,
+    "load": 5.1
+   },
+   "mermaid13-node": {
+    "seconds": 0.087,
+    "spread": [
+     0.087,
+     0.094
+    ],
+    "mb": 57,
+    "load": 5.1
+   }
+  },
+  "type-timeline": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.1
+   },
+   "mmdc": {
+    "seconds": 0.4,
+    "spread": [
+     0.38,
+     0.415
+    ],
+    "mb": 424,
+    "load": 5.1
+   },
+   "mermaid13-node": {
+    "seconds": 0.085,
+    "spread": [
+     0.082,
+     0.091
+    ],
+    "mb": 55,
+    "load": 5.1
+   }
+  },
+  "type-kanban": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.1
+   },
+   "mmdc": {
+    "seconds": 0.431,
+    "spread": [
+     0.419,
+     0.45
+    ],
+    "mb": 432,
+    "load": 4.9
+   },
+   "mermaid13-node": {
+    "seconds": 0.089,
+    "spread": [
+     0.085,
+     0.095
+    ],
+    "mb": 56,
+    "load": 4.9
+   }
+  },
+  "type-eventmodeling": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 4.9
+   },
+   "mmdc": {
+    "seconds": 0.456,
+    "spread": [
+     0.447,
+     0.466
+    ],
+    "mb": 456,
+    "load": 4.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.118,
+    "spread": [
+     0.09,
+     0.124
+    ],
+    "mb": 58,
+    "load": 4.8
+   }
+  },
+  "type-agentflow": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 4,
+    "load": 4.8
+   },
+   "mmdc": {
+    "error": "UnknownDiagramError: No diagram type detected matching given configuration for text: agentflow-beta TB",
+    "load": 4.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.125,
+    "spread": [
+     0.086,
+     0.127
+    ],
+    "mb": 57,
+    "load": 4.8
+   }
+  },
+  "type-sankey": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 4.8
+   },
+   "mmdc": {
+    "seconds": 0.394,
+    "spread": [
+     0.374,
+     0.408
+    ],
+    "mb": 423,
+    "load": 4.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.084,
+    "spread": [
+     0.08,
+     0.091
+    ],
+    "mb": 56,
+    "load": 4.8
+   }
+  },
+  "type-zenuml": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 4.8
+   },
+   "mmdc": {
+    "seconds": 0.576,
+    "spread": [
+     0.553,
+     0.598
+    ],
+    "mb": 503,
+    "load": 4.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.087,
+    "spread": [
+     0.085,
+     0.119
+    ],
+    "mb": 57,
+    "load": 4.8
+   }
+  },
+  "type-pie": {
+   "eel": {
+    "seconds": 0.004,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 4.8
+   },
+   "mmdc": {
+    "seconds": 0.451,
+    "spread": [
+     0.432,
+     0.473
+    ],
+    "mb": 452,
+    "load": 4.6
+   },
+   "mermaid13-node": {
+    "seconds": 0.093,
+    "spread": [
+     0.089,
+     0.125
+    ],
+    "mb": 55,
+    "load": 4.6
+   }
+  },
+  "type-quadrant": {
+   "eel": {
+    "seconds": 0.006,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 4.6
+   },
+   "mmdc": {
+    "seconds": 0.426,
+    "spread": [
+     0.401,
+     0.432
+    ],
+    "mb": 421,
+    "load": 4.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.094,
+    "spread": [
+     0.081,
+     0.12
+    ],
+    "mb": 56,
+    "load": 4.8
+   }
+  },
+  "type-xychart": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.004,
+     0.005
+    ],
+    "mb": 3,
+    "load": 4.8
+   },
+   "mmdc": {
+    "seconds": 0.427,
+    "spread": [
+     0.406,
+     0.437
+    ],
+    "mb": 413,
+    "load": 4.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.096,
+    "spread": [
+     0.089,
+     0.125
+    ],
+    "mb": 56,
+    "load": 4.8
+   }
+  },
+  "type-radar": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 4.8
+   },
+   "mmdc": {
+    "seconds": 0.471,
+    "spread": [
+     0.465,
+     0.5
+    ],
+    "mb": 453,
+    "load": 5.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.09,
+    "spread": [
+     0.083,
+     0.096
+    ],
+    "mb": 57,
+    "load": 5.3
+   }
+  },
+  "type-mindmap": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.3
+   },
+   "mmdc": {
+    "seconds": 0.476,
+    "spread": [
+     0.467,
+     0.502
+    ],
+    "mb": 452,
+    "load": 5.1
+   },
+   "mermaid13-node": {
+    "seconds": 0.092,
+    "spread": [
+     0.086,
+     0.12
+    ],
+    "mb": 55,
+    "load": 5.1
+   }
+  },
+  "type-treemap": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 5.1
+   },
+   "mmdc": {
+    "seconds": 0.488,
+    "spread": [
+     0.471,
+     0.501
+    ],
+    "mb": 448,
+    "load": 5.1
+   },
+   "mermaid13-node": {
+    "seconds": 0.096,
+    "spread": [
+     0.091,
+     0.128
+    ],
+    "mb": 56,
+    "load": 5.1
+   }
+  },
+  "type-treeview": {
+   "eel": {
+    "seconds": 0.006,
+    "spread": [
+     0.006,
+     0.006
+    ],
+    "mb": 3,
+    "load": 5.1
+   },
+   "mmdc": {
+    "seconds": 0.487,
+    "spread": [
+     0.482,
+     0.499
+    ],
+    "mb": 448,
+    "load": 5.4
+   },
+   "mermaid13-node": {
+    "seconds": 0.115,
+    "spread": [
+     0.089,
+     0.124
+    ],
+    "mb": 55,
+    "load": 5.4
+   }
+  },
+  "type-ishikawa": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.4
+   },
+   "mmdc": {
+    "seconds": 0.421,
+    "spread": [
+     0.41,
+     0.443
+    ],
+    "mb": 411,
+    "load": 5.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.088,
+    "spread": [
+     0.076,
+     0.095
+    ],
+    "mb": 56,
+    "load": 5.3
+   }
+  },
+  "type-wardley": {
+   "eel": {
+    "seconds": 0.005,
+    "spread": [
+     0.005,
+     0.005
+    ],
+    "mb": 3,
+    "load": 5.3
+   },
+   "mmdc": {
+    "seconds": 0.501,
+    "spread": [
+     0.465,
+     0.528
+    ],
+    "mb": 454,
+    "load": 5.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.123,
+    "spread": [
+     0.096,
+     0.13
+    ],
+    "mb": 67,
+    "load": 5.5
+   }
+  },
+  "type-venn": {
+   "eel": {
+    "seconds": 0.006,
+    "spread": [
+     0.006,
+     0.007
+    ],
+    "mb": 3,
+    "load": 5.5
+   },
+   "mmdc": {
+    "seconds": 0.445,
+    "spread": [
+     0.428,
+     0.447
+    ],
+    "mb": 424,
+    "load": 5.5
+   },
+   "mermaid13-node": {
+    "seconds": 0.127,
+    "spread": [
+     0.096,
+     0.135
+    ],
+    "mb": 55,
+    "load": 5.5
+   }
+  },
+  "type-cynefin": {
+   "eel": {
+    "seconds": 0.006,
+    "spread": [
+     0.005,
+     0.006
+    ],
+    "mb": 3,
+    "load": 5.5
+   },
+   "mmdc": {
+    "seconds": 0.48,
+    "spread": [
+     0.457,
+     0.499
+    ],
+    "mb": 452,
+    "load": 5.8
+   },
+   "mermaid13-node": {
+    "seconds": 0.092,
+    "spread": [
+     0.088,
+     0.094
+    ],
+    "mb": 56,
+    "load": 5.8
+   }
+  },
+  "type-railroad": {
+   "eel": {
+    "seconds": 0.006,
+    "spread": [
+     0.006,
+     0.006
+    ],
+    "mb": 3,
+    "load": 5.8
+   },
+   "mmdc": {
+    "seconds": 0.48,
+    "spread": [
+     0.479,
+     0.529
+    ],
+    "mb": 458,
+    "load": 6.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.138,
+    "spread": [
+     0.095,
+     0.143
+    ],
+    "mb": 67,
+    "load": 6.3
+   }
+  },
+  "type-info": {
+   "eel": {
+    "seconds": 0.009,
+    "spread": [
+     0.008,
+     0.009
+    ],
+    "mb": 3,
+    "load": 6.3
+   },
+   "mmdc": {
+    "seconds": 0.599,
+    "spread": [
+     0.561,
+     0.605
+    ],
+    "mb": 448,
+    "load": 6.3
+   },
+   "mermaid13-node": {
+    "seconds": 0.103,
+    "spread": [
+     0.094,
+     0.143
+    ],
+    "mb": 55,
+    "load": 7.4
+   }
+  }
+ }
+}

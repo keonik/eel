@@ -1,0 +1,14 @@
+{
+  "name": "eel-gallery-references",
+  "private": true,
+  "dependencies": {
+    "@mermaid-js/mermaid-cli": "11.17.1",
+    "@prisma/client": "6.19.3",
+    "@resvg/resvg-js": "2.6.2",
+    "@softwaretechnik/dbml-renderer": "1.0.31",
+    "mermaid13": "npm:mermaid@13.0.0",
+    "prisma": "6.19.3",
+    "prisma-erd-generator": "3.4.0",
+    "puppeteer": "24.43.1"
+  }
+}
