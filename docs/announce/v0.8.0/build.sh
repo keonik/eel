@@ -37,7 +37,7 @@ done
 "$eel" "$work/cal.com/packages/prisma/migrations" -o "$assets/cal-7730.png" --theme midnight --scale 1
 magick "$assets/cal-7730.png" -resize 50% "$assets/cal-3865.png"
 magick "$assets/cal-7730.png" -resize 25% "$assets/cal-1933.png"
-for input in shop.dbml blog.graphql deploy.dot; do
+for input in login.mmd shop.dbml blog.graphql deploy.dot; do
   "$eel" "$here/inputs/$input" -o "$assets/${input%.*}.png" --theme midnight --scale 2
 done
 
@@ -48,13 +48,13 @@ cp "$here/eel_launch.blood" src/examples/flagship/
 
 film=target/eel_launch
 video() {
-  "$film" -o "target/$1.mp4" --size "$2" --to 26s --no-verify
+  "$film" -o "target/$1.mp4" --size "$2" --to 28s --no-verify
   ffmpeg -v error -y -i "target/$1.mp4" -an -c:v libx264 -preset slow -crf 19 -pix_fmt yuv420p \
     -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart "$out/$1.mp4"
 }
 video eel-0.8.0-1920x1080 1920x1080
 video eel-0.8.0-1080x1350 1080x1350
 
-"$film" --size 1200x1200 --still "$out/eel-0.8.0-linkedin-1200x1200.png" --at 26.5s --no-verify
-"$film" --size 1200x676 --still target/x-card.png --at 26.5s --no-verify
+"$film" --size 1200x1200 --still "$out/eel-0.8.0-linkedin-1200x1200.png" --at 28.5s --no-verify
+"$film" --size 1200x676 --still target/x-card.png --at 28.5s --no-verify
 magick target/x-card.png -gravity north -crop 1200x675+0+0 +repage "$out/eel-0.8.0-x-1200x675.png"

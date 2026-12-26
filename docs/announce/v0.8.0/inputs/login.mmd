@@ -1,0 +1,15 @@
+sequenceDiagram
+  actor User
+  participant App
+  participant Auth
+  participant DB
+  User->>App: Sign in
+  App->>Auth: Check password
+  Auth->>DB: Find user
+  DB-->>Auth: Row
+  alt valid
+    Auth-->>App: Session
+    App-->>User: Dashboard
+  else wrong
+    Auth-->>App: Denied
+  end
