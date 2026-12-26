@@ -1,24 +1,32 @@
 # eel
 
-A small, fast diagram engine for [Mermaid](https://mermaid.js.org) syntax: Mermaid's diagram text or a SQL schema in, SVG, PNG or editable drawing files out, with no browser. Install it to draw diagrams from a script, or plug it into other tools. Not affiliated with the Mermaid project.
+ER and other diagrams from the schema, migrations or diagram text you already have, drawn without a browser or a database. eel is a single binary; it is not affiliated with the [Mermaid](https://mermaid.js.org) project.
 
-A small, fast diagram engine in a single 3 MB binary, for Mermaid's diagram types: entity-relationship, flowchart, class, state, sequence, gantt, git graph, charts, mind maps and more (every type in Mermaid 13, listed [below](#every-diagram-type)). No Node, no Puppeteer, no Chromium. It draws Mermaid text of any of those types, and any boxes-and-arrows graph from JSON; the layout and routing core is not tied to ER diagrams.
+## What it solves
+
+A schema diagram drawn by hand goes stale, and regenerating one often means a Node toolchain or a headless browser. eel is for developers who want that diagram rebuilt from source in CI, in the docs or for a pull request.
+
+- **Start from what you have:** a [migrations folder](#using-eel-with-prisma-drizzle-and-migration-folders) (Prisma, Drizzle, Flyway, Supabase, plain SQL), a [SQL dump](#using-eel-with-sql), [DBML](#using-eel-with-dbml), [GraphQL](#using-eel-with-graphql), [Graphviz DOT](#using-eel-with-graphviz-dot), [boxes and arrows as JSON](#not-just-tables), or Mermaid text of [any type in Mermaid 13](#every-diagram-type).
+- **Get a file you can commit or attach:** SVG, PNG, `.excalidraw`, `.excalidraw.svg`, `.drawio` or `.tldr`; for Mermaid input also `.md`, which the viewer draws. ([What each type supports](#use).)
+- **Skip the browser:** no Puppeteer or Chromium. On four public projects, eel 0.7.0 drew the SVG from their migrations in 6 to 111 ms with 3 to 7 MB peak memory; `prisma generate` with prisma-erd-generator's default Mermaid CLI renderer took 1.6 to 2.2 s and 1.1 to 1.4 GB on the two Prisma ones. It is an 8.1 MB binary on macOS arm64, against 555 MB of `node_modules` and 557 MB of Chrome ([method](bench/announce-v070.md)).
+
+AI coding agents: see [Using eel from an AI agent](#using-eel-from-an-ai-agent).
 
 ![shop schema, paper theme](docs/images/shop-paper.png)
 
 ```sh
+eel prisma/migrations -o erd.svg   # the schema your migrations end at
 eel schema.mmd -o ERD.svg          # also .png, .excalidraw, .excalidraw.svg, .drawio, .tldr and .md
 ```
 
-It exists because the usual path to a rendered Mermaid diagram is a headless browser: about 450 MB of packages plus about 600 MB of Chromium, 0.7 to 2.3 s per diagram and 650 MB to 1 GB of memory. This does the same job in 4 to 135 ms and 3 to 5 MB for SVG.
-
 ## Install
 
-Prebuilt binaries for Linux, macOS and Windows are attached to each [release](https://github.com/keonik/eel/releases). Or build from source:
-
 ```sh
-cargo install --git https://github.com/keonik/eel
+npm i -g @keonik/eel     # or run it once with: npx -y @keonik/eel
+cargo install eel        # builds from source
 ```
+
+Prebuilt binaries for Linux, macOS and Windows are also attached to each [release](https://github.com/keonik/eel/releases).
 
 ## Use
 
@@ -34,7 +42,7 @@ eel <in.mmd | in.sql | migrations/ | in.dbml | in.dot | in.gv | in.graphql | in.
 | `--scale N` | PNG zoom, default 2 (capped near 50 megapixels) |
 | `--layout FILE` | pin table (or, for flowcharts, class and state diagrams, node) positions from a layout JSON, a previous SVG or an `.excalidraw` / `.excalidraw.svg` file |
 | `--json FILE` | also write the layout as JSON |
-| `--check` | print a JSON report: overlaps, edges through tables, crossings, density |
+| `--check` | print a JSON layout report (overlaps, edges through boxes, crossings) for ER, flowchart, DOT, class and state diagrams |
 
 ### Layout as data
 
@@ -52,7 +60,7 @@ Every SVG carries its own layout: `data-*` attributes on each table and relation
 | `.excalidraw.svg` | GitHub Markdown and browsers (as an image); [excalidraw.com](https://excalidraw.com), the VS Code and Obsidian Excalidraw tools (as the editable drawing) | eel's normal SVG with the `.excalidraw` scene embedded the way Excalidraw's own "embed scene" export does; ER, flowchart, class and state diagrams, other types are refused |
 | `.drawio` | [draw.io / diagrams.net](https://app.diagrams.net), Confluence, VS Code, and tools that import its files | each table is one container with a cell per row and column; relations use draw.io's own ER arrow heads. Export only, no `--layout` round trip yet |
 | `.tldr` | [tldraw](https://tldraw.com) | each table is a group; relations are arrows following the routed path, bound to their tables at both ends. Colours are the nearest of tldraw's 13 and the heads are tldraw's (`bar`, `dot`, `inverted`), not crow's feet; the exact cardinality is in each arrow's `meta`. Export only. Written for tldraw 5.7's schema, which older versions migrate |
-| `.md` | GitHub, GitLab and other Markdown viewers that draw Mermaid | the diagram's Mermaid text in a code block, for any type. The viewer draws it, so `--theme`, `--layout` and the other drawing options do nothing |
+| `.md` | GitHub, GitLab and other Markdown viewers that draw Mermaid | Mermaid input only, of any type: its text in a code block, not checked for syntax errors. The viewer draws it, so `--theme`, `--layout` and the other drawing options do nothing |
 
 ![flowchart sample](docs/images/sample-flow.excalidraw.svg)
 
@@ -63,6 +71,40 @@ The `.drawio` output was checked by rendering it with draw.io's own viewer, and 
 ### Not just tables
 
 `eel graph.json -o graph.svg` draws any boxes-and-arrows graph. See [docs/NOTES.md](docs/NOTES.md#generic-box-and-edge-input) for the format.
+
+## Using eel from an AI agent
+
+For requests such as "draw my schema", "diagram this migrations folder" or "turn this GraphQL schema into an ERD". If `eel` is not installed, use `npx -y @keonik/eel` in its place.
+
+| the user has | run |
+|---|---|
+| a migrations folder | `eel path/to/migrations -o erd.svg` |
+| a `.sql` schema file or dump | `eel schema.sql -o erd.svg` |
+| Drizzle schema, no migrations | `npx drizzle-kit export \| eel - --from sql -o erd.svg` |
+| Prisma schema, no migrations (`prisma db push`) | `prisma migrate diff`, [piped into eel](#using-eel-with-prisma-drizzle-and-migration-folders) |
+| `.graphql`, `.graphqls`, `.gql` | `eel schema.graphql -o erd.svg` |
+| `.dbml` | `eel schema.dbml -o erd.svg` |
+| `.dot`, `.gv` | `eel deps.dot -o deps.svg` |
+| Mermaid text (`.mmd`) | `eel diagram.mmd -o diagram.svg` |
+| nothing in these formats, only boxes and arrows | write [graph JSON](#not-just-tables), then `eel graph.json -o graph.svg` |
+
+On standard input (`-`), pass `--from sql`, `dbml`, `graphql` or `dot`.
+
+- **Read the output.** A failure exits non-zero with the reason on standard error. On success, pass on any `note:` or `warning:` line, for example a referenced table that was not defined and is drawn empty.
+- **Check the layout** with `--check` and `-o x.svg`. The report goes to standard output and the exit status stays 0 whatever it finds, so read `overlaps`, plus `through_tables` (ER) or `through_boxes` (flowchart, DOT, class, state). Other diagram types print no report.
+- **If the viewer draws Mermaid itself** (a GitHub README or PR) and the input is Mermaid, `-o diagram.md` writes the fenced block. It does not parse the diagram, so render an `.svg` first. SQL, migrations, DBML, GraphQL, DOT and JSON cannot be written as `.md`: use the `.svg`.
+- **Use a listed extension.** For an ER diagram, an unknown one such as `.pdf` gets SVG text.
+
+Tell the user about these instead of working around them:
+
+| what you see | what it means |
+|---|---|
+| `DBML architecture diagrams (diagram_type: arch) are not supported` | the file describes servers, not tables; do not rewrite it as tables |
+| `` `use` imports are not supported `` | the DBML needs a second file; do not drop the line |
+| views, functions or triggers are missing, with no message | eel does not draw them from SQL or migrations |
+| `no .sql migrations found` | no SQL to replay: `prisma db push` (use `prisma migrate diff`) or migrations written in code |
+| tables or columns added by code migrations are missing | only SQL is replayed, not JavaScript or Ruby, nor SQL built as a string inside a function |
+| `` `model` diagrams are not supported yet `` | you passed `schema.prisma`, which eel does not read; use `prisma migrate diff` |
 
 ## Using eel with Graphviz DOT
 
@@ -323,7 +365,7 @@ Known gaps are in each module's docs: markdown inside labels is drawn as plain t
 
 ## Limits
 
-- SQL input is the command line only for now: the string and WebAssembly API take Mermaid text.
+- SQL, DBML, GraphQL, DOT and JSON input are command line only for now: the string and WebAssembly API take Mermaid text.
 - The Mermaid parser is a port of Mermaid's own ER grammar. It builds the same model as Mermaid 13's parser on all 861 cases of Mermaid's test corpus (accepting and rejecting the same text), and on about 33,000 mutated inputs, except that front matter is not validated as YAML: it reads only `title`. It draws everything Mermaid's ER diagrams contain except what is listed here.
 - Drawn: entities, aliases, attributes with `PK`, `FK`, `UK` keys and comments, every cardinality and line form, relationship labels, and the `fill`, `stroke`, `stroke-width` and `color` of `classDef`, `class`, `style` and `:::`. Read but not drawn (the command says so): `direction` (the layout has no direction), subgraph grouping (tables are drawn ungrouped; relations to a subgraph are skipped), the front matter `title`, `accTitle`/`accDescr`, other style properties, and `config` other than `theme` and `themeVariables`.
 - No PDF. Of Mermaid's config, only `theme` and `themeVariables` are read (`fontSize` is ignored).
