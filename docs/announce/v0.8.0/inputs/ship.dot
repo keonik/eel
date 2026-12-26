@@ -1,0 +1,6 @@
+digraph {
+  push -> lint
+  push -> test
+  lint -> ship
+  test -> ship
+}

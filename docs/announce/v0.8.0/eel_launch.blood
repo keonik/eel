@@ -13,19 +13,26 @@ priv const EEL: ui.Color = ui.Color.srgb(45u8, 212u8, 191u8, 1.0)
 priv const OTHER: ui.Color = ui.Color.srgb(251u8, 146u8, 90u8, 1.0)
 
 priv const EEL_MS: u64 = 101
-priv const OTHER_MS: f32 = 2218.0
-priv const EEL_MB: f32 = 7.0
-priv const OTHER_MB: f32 = 1413.0
+priv const OTHER_MS: u64 = 2218
 
-priv const INPUTS: u64 = 3200
-priv const INPUT_EACH: u64 = 2500
-priv const REPO: u64 = 13200
-priv const GO: u64 = 14900
-priv const DIAGRAM: u64 = 16800
-priv const COMPARE: u64 = 22000
-priv const END: u64 = 25000
-priv const INFOGRAPHIC_AFTER_THE_MP4_ENDS: u64 = 28000
-priv const LAST: u64 = 29000
+priv const BEAT_MS: u64 = 580
+priv const BPM: f64 = 60000.0 / 580.0
+priv const BEATS_PER_BAR: u64 = 4
+
+priv const HOOK: u64 = 0
+priv const READS: u64 = 4
+priv const INPUTS: u64 = 12
+priv const INPUT_EACH: u64 = 8
+priv const REPO: u64 = 36
+priv const DIAGRAM: u64 = 44
+priv const COMPARE: u64 = 52
+priv const WRITES: u64 = 60
+priv const END: u64 = 68
+priv const INFOGRAPHIC_AFTER_THE_MP4_ENDS: u64 = 76
+priv const LAST: u64 = 78
+
+priv const MUSIC_GAIN_DB: f32 = -8.0
+priv const SOUNDTRACK: str = "target/eel/soundtrack.wav"
 
 priv const CAL_W: f32 = 7730.0
 priv const CAL_H: f32 = 5788.0
@@ -42,8 +49,8 @@ priv fn box(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, w: f
     let _ = bloodshot.draw_panel_spec(mut v, key, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec { radius, fill })
 }
 
-priv fn out(t: u64, start_ms: u64, dur_ms: u64) -> f32 {
-    bloodshot.ease_at(bloodshot.Ease.CubicOut, bloodshot.ramp(t, bloodshot.ms(start_ms), bloodshot.ms(dur_ms)))
+priv fn out(t: u64, start_ns: u64, dur_ms: u64) -> f32 {
+    bloodshot.ease_at(bloodshot.Ease.CubicOut, bloodshot.ramp(t, start_ns, bloodshot.ms(dur_ms)))
 }
 
 priv fn contain(st: bloodshot.Stage, w: f32, h: f32, area: ui.Rect) -> ui.Rect {
@@ -52,93 +59,104 @@ priv fn contain(st: bloodshot.Stage, w: f32, h: f32, area: ui.Rect) -> ui.Rect {
 }
 
 priv fn seconds_label(ms: u64) -> str {
-    let hundredths = ms / 10
+    let hundredths = (ms + 5) / 10
     let cents = hundredths % 100
     let pad = if cents < 10 { "0" } else { "" }
     "${hundredths / 100}.${pad}${cents} s"
 }
 
-priv fn metric(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, key: str, title: str, x: f32, y: f32, w: f32, size: f32,
-               ours: f32, theirs: f32, ours_label: str, theirs_label: str, ours_on: f32, theirs_on: f32) {
-    let bar = size * 1.25
-    let room = w - mono_w(theirs_label, size) - 10.0
-    let ours_w = room * ours / theirs
-    txt(mut v, mut st, "${key}_t", title, x, y, size, REG, MUTED)
-    let y1 = y + size * 1.65
-    let y2 = y1 + bar + 5.0
-    box(mut v, "${key}_a", x, y1, std.num.max<f32>(ours_w * ours_on, 1.5), bar, 0.0, EEL)
-    box(mut v, "${key}_b", x, y2, std.num.max<f32>(room * theirs_on, 1.5), bar, 0.0, OTHER)
-    if ours_on >= 1.0 { txt(mut v, mut st, "${key}_al", ours_label, x + ours_w + 8.0, y1, size, BOLD, EEL) }
-    if theirs_on >= 1.0 { txt(mut v, mut st, "${key}_bl", theirs_label, x + room + 8.0, y2, size, BOLD, OTHER) }
+priv fn beat(n: u64) -> u64 { bloodshot.ms(n * BEAT_MS) }
+
+priv fn landing(scene_beat: u64, start: u64, after_ms: u64) -> u64 { beat(scene_beat + start) + bloodshot.ms(after_ms) }
+
+priv fn enter(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, at_ns: u64, key: str, s: str, x: f32, y: f32, size: f32, face: u8, ink: ui.Color) {
+    if t < at_ns { return }
+    let u = out(t, at_ns, 260)
+    txt(mut v, mut st, key, s, x, y + (1.0 - u) * size * 0.35, size, face, bloodshot.with_alpha(ink, 0.05 + 0.95 * u))
 }
 
-priv fn prompt(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, key: str, command: str, x: f32, y: f32, w: f32, size: f32, typed: f32) {
-    box(mut v, "${key}_box", x, y, w, size * 2.6, 10.0, PANEL)
-    let n = (typed * command.len.to_f32()).to_u64()
-    txt(mut v, mut st, "${key}_d", "$", x + 16.0, y + size * 0.68, size, BOLD, EEL)
-    if n > 0 { txt(mut v, mut st, "${key}_c", command[0..n], x + 16.0 + size * 1.2, y + size * 0.68, size, REG, INK) }
-}
-
-priv fn hook(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
+priv fn hook(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, h: f32, tall: bool) {
     let m: f32 = if tall { 32.0 } else { 72.0 }
-    let big: f32 = if tall { 88.0 } else { 120.0 }
-    let line: f32 = if tall { 30.0 } else { 40.0 }
-    let small: f32 = if tall { 15.0 } else { 21.0 }
-    let y = h * 0.5 - (if tall { 175.0 } else { 205.0 })
+    let big: f32 = if tall { 110.0 } else { 150.0 }
+    let line: f32 = if tall { 34.0 } else { 52.0 }
+    let y = h * 0.5 - big * 0.95
     txt(mut v, mut st, "h1", "eel", m, y, big, BOLD, EEL)
-    txt(mut v, mut st, "h2", "Text in, diagram out.", m, y + big * 1.35, line, BOLD, INK)
-    txt(mut v, mut st, "h3", "A small, fast diagram engine. No browser.", m, y + big * 1.35 + line * 1.5, small, REG, MUTED)
-    let size: f32 = if tall { 18.0 } else { 24.0 }
-    prompt(mut v, mut st, "h", "eel login.mmd -o login.svg", m, y + big * 1.35 + line * 1.5 + small * 3.0, w - 2.0 * m, size,
-        bloodshot.ramp(t, bloodshot.ms(700), bloodshot.ms(1300)))
+    enter(mut v, mut st, t, beat(HOOK + 1), "h2", "Text in, diagram out.", m, y + big * 1.35, line, BOLD, INK)
 }
 
-priv fn repo(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
+priv fn reads(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, tall: bool) {
     let m: f32 = if tall { 32.0 } else { 72.0 }
-    let big: f32 = if tall { 46.0 } else { 64.0 }
-    let small: f32 = if tall { 15.0 } else { 21.0 }
-    let y: f32 = if tall { 110.0 } else { 62.0 }
+    let head: f32 = if tall { 24.0 } else { 28.0 }
+    let size: f32 = if tall { 38.0 } else { 40.0 }
+    let step = size * 1.6
+    let top: f32 = if tall { 70.0 } else { 120.0 }
+    let old: [str; 3] = ["Mermaid", "SQL", "Migrations"]
+    let new: [str; 3] = ["DBML", "GraphQL", "Graphviz DOT"]
+    txt(mut v, mut st, "i_h", "Reads", m, top, head, REG, MUTED)
+    let x2 = if tall { m } else { w * 0.5 + 10.0 }
+    let y2 = if tall { top + head * 1.9 + step * 3.4 } else { top }
+    enter(mut v, mut st, t, beat(READS + 4), "i_n", "New in 0.8.0", x2, y2, head, REG, EEL)
+    for i in 0..3 {
+        let y = head * 1.9 + i.to_f32() * step
+        enter(mut v, mut st, t, beat(READS + 1 + i), "i_o$i", old[i], m, top + y, size, BOLD, INK)
+        enter(mut v, mut st, t, beat(READS + 4 + i), "i_w$i", new[i], x2, y2 + y, size, BOLD, EEL)
+    }
+}
+
+priv fn repo(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, h: f32, tall: bool) {
+    let m: f32 = if tall { 32.0 } else { 72.0 }
+    let big: f32 = if tall { 50.0 } else { 72.0 }
+    let small: f32 = if tall { 18.0 } else { 24.0 }
+    let y: f32 = if tall { 110.0 } else { 76.0 }
     txt(mut v, mut st, "p_1", "595 migrations", m, y, big, BOLD, INK)
-    txt(mut v, mut st, "p_2", "The cal.com repo. No database running.", m, y + big * 1.35, small, REG, MUTED)
-    let size: f32 = if tall { 16.5 } else { 24.0 }
-    let cy = y + big * 1.35 + small * 2.6
-    prompt(mut v, mut st, "p", "eel packages/prisma/migrations -o erd.svg", m, cy, w - 2.0 * m, size,
-        bloodshot.ramp(t, bloodshot.ms(REPO + 300), bloodshot.ms(1200)))
-    let start = bloodshot.ms(GO)
+    txt(mut v, mut st, "p_2", "the cal.com repo", m, y + big * 1.35, small, REG, MUTED)
+    let ny = y + big * 1.35 + small * 4.0
+    let number: f32 = if tall { 76.0 } else { 96.0 }
+    let start = beat(REPO + 2)
     if t >= start {
         let elapsed = std.num.min<u64>((t - start) / 1000000, EEL_MS)
-        let ny = cy + size * 2.6 + (if tall { 40.0 } else { 34.0 })
-        let number: f32 = if tall { 54.0 } else { 72.0 }
         txt(mut v, mut st, "p_t", seconds_label(elapsed), m, ny, number, BOLD, EEL)
-        txt(mut v, mut st, "p_tl", "median of 7 runs", m, ny + number * 1.3, small, REG, MUTED)
-        if elapsed >= EEL_MS {
-            let mx = if tall { m } else { m + 420.0 }
-            let my = if tall { ny + number * 2.2 } else { ny }
-            txt(mut v, mut st, "p_m", "7 MB", mx, my, number, BOLD, EEL)
-            txt(mut v, mut st, "p_ml", "peak memory", mx, my + number * 1.3, small, REG, MUTED)
-        }
+        txt(mut v, mut st, "p_tl", "to a diagram", m, ny + number * 1.28, small, REG, MUTED)
     }
-    txt(mut v, mut st, "p_n", "Animated from measurements, not a screen recording. eel 0.8.0, Apple M4 Max.", m, h - 32.0, if tall { 9.8 } else { 11.0 }, REG, MUTED)
+    let mx = if tall { m } else { 520.0 }
+    let my = if tall { ny + number * 2.0 } else { ny }
+    enter(mut v, mut st, t, beat(REPO + 4), "p_m", "7 MB", mx, my, number, BOLD, EEL)
+    enter(mut v, mut st, t, beat(REPO + 4), "p_ml", "peak memory", mx, my + number * 1.28, small, REG, MUTED)
+    txt(mut v, mut st, "p_n", "Animated from the median of 7 runs, M4 Max", m, h - 36.0, 12.0, REG, MUTED)
+}
+
+priv fn racer(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, key: str, name: str, m: f32, y: f32, w: f32, size: f32, total_ms: u64, ink: ui.Color) {
+    let start = beat(COMPARE + 1)
+    let room = w - 2.0 * m - size * 4.2
+    let full = room * total_ms.to_f32() / OTHER_MS.to_f32()
+    let u = bloodshot.ramp(t, start, bloodshot.ms(total_ms))
+    txt(mut v, mut st, "${key}_n", name, m, y, size, REG, INK)
+    box(mut v, "${key}_b", m, y + size * 1.6, std.num.max<f32>(full * u, 1.5), size * 1.5, 0.0, ink)
+    enter(mut v, mut st, t, start + bloodshot.ms(total_ms), "${key}_v", seconds_label(total_ms), m + full + 12.0, y + size * 1.65, size * 1.15, BOLD, ink)
 }
 
 priv fn compare(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
-    let m: f32 = if tall { 28.0 } else { 72.0 }
-    let size: f32 = if tall { 14.0 } else { 20.0 }
-    let y: f32 = if tall { 130.0 } else { 52.0 }
-    txt(mut v, mut st, "c_h", "Next to the browser route", m, y, if tall { 27.0 } else { 36.0 }, BOLD, INK)
-    let ky: f32 = y + (if tall { 52.0 } else { 66.0 })
-    box(mut v, "c_a", m, ky + 1.0, size, size, 2.0, EEL)
-    txt(mut v, mut st, "c_al", "eel", m + size * 1.5, ky - 2.0, size, BOLD, INK)
-    let bx = m + size * 4.6
-    box(mut v, "c_b", bx, ky + 1.0, size, size, 2.0, OTHER)
-    txt(mut v, mut st, "c_bl", "prisma-erd-generator + Mermaid CLI", bx + size * 1.5, ky - 2.0, size, BOLD, INK)
-    let grow = out(t, COMPARE + 250, 600)
-    let gy = ky + size * 2.6
-    metric(mut v, mut st, "c_t", "Time, cal.com schema", m, gy, w - 2.0 * m, size, EEL_MS.to_f32(), OTHER_MS, "0.10 s", "2.22 s", grow, grow)
-    metric(mut v, mut st, "c_m", "Peak memory", m, gy + size * 5.8, w - 2.0 * m, size, EEL_MB, OTHER_MB, "7 MB", "1.4 GB", grow, grow)
-    let n: f32 = if tall { 9.8 } else { 11.0 }
-    txt(mut v, mut st, "c_n1", "eel reads the migrations (102 tables), the generator", m, h - 60.0, n, REG, MUTED)
-    txt(mut v, mut st, "c_n2", "reads schema.prisma (100). Medians of 7 runs, M4 Max.", m, h - 60.0 + n * 1.5, n, REG, MUTED)
+    let m: f32 = if tall { 32.0 } else { 72.0 }
+    let size: f32 = if tall { 20.0 } else { 26.0 }
+    let y: f32 = if tall { 150.0 } else { 70.0 }
+    txt(mut v, mut st, "c_h", "cal.com, at real speed", m, y, if tall { 32.0 } else { 44.0 }, BOLD, INK)
+    let top = y + (if tall { 90.0 } else { 100.0 })
+    racer(mut v, mut st, t, "c_a", "eel", m, top, w, size, EEL_MS, EEL)
+    racer(mut v, mut st, t, "c_b", "prisma-erd-generator + Mermaid CLI", m, top + size * 4.4, w, size, OTHER_MS, OTHER)
+    txt(mut v, mut st, "c_n", "The generator draws 100 tables, from schema.prisma", m, h - 36.0, 12.0, REG, MUTED)
+}
+
+priv fn writes(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, h: f32, tall: bool) {
+    let m: f32 = if tall { 32.0 } else { 72.0 }
+    let head: f32 = if tall { 24.0 } else { 28.0 }
+    let size: f32 = if tall { 46.0 } else { 44.0 }
+    let step = size * 1.55
+    let names: [str; 5] = ["SVG", "PNG", "Excalidraw", "draw.io", "tldraw"]
+    let top = (h - head * 1.9 - step * 5.0) * 0.5
+    txt(mut v, mut st, "w_h", "Writes", m, top, head, REG, MUTED)
+    for i in 0..5 {
+        enter(mut v, mut st, t, beat(WRITES + 1 + i), "w_$i", names[i], m, top + head * 1.9 + i.to_f32() * step, size, BOLD, INK)
+    }
 }
 
 priv fn cal(mut st: bloodshot.Stage, r: ui.Rect, clip: ui.Rect) {
@@ -153,7 +171,7 @@ priv fn diagram(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t
     let strip: f32 = if tall { 92.0 } else { 64.0 }
     let area = ui.Rect.new(0.0, 0.0, w, h - strip)
     let fit = contain(st, CAL_W, CAL_H, ui.Rect.new(12.0, 12.0, w - 24.0, h - strip - 18.0))
-    let u = bloodshot.ease_at(bloodshot.Ease.CubicInOut, bloodshot.ramp(t, bloodshot.ms(DIAGRAM + 1500), bloodshot.ms(2400)))
+    let u = bloodshot.ease_at(bloodshot.Ease.CubicInOut, bloodshot.ramp(t, beat(DIAGRAM + 3), beat(3)))
     let k0 = fit.w / CAL_W
     let k = k0 * std.f32.pow(0.62 / k0, u)
     let fx: f32 = 2780.0
@@ -164,74 +182,44 @@ priv fn diagram(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t
     let cy = sy + (area.h * 0.5 - sy) * u
     cal(mut st, ui.Rect.new(cx - fx * k, cy - fy * k, CAL_W * k, CAL_H * k), area)
     let m: f32 = if tall { 28.0 } else { 48.0 }
-    txt(mut v, mut st, "d_1", "102 tables, 179 foreign keys", m, h - strip + 14.0, if tall { 20.0 } else { 22.0 }, BOLD, INK)
-    if tall {
-        txt(mut v, mut st, "d_2", "cal.com, drawn by eel 0.8.0 from its migrations", m, h - strip + 48.0, 13.0, REG, MUTED)
-    } else {
-        let s = "cal.com, drawn by eel 0.8.0"
-        txt(mut v, mut st, "d_2", s, w - m - mono_w(s, 15.0), h - strip + 19.0, 15.0, REG, MUTED)
-    }
+    txt(mut v, mut st, "d_1", "102 tables", m, h - strip + 12.0, if tall { 40.0 } else { 30.0 }, BOLD, INK)
 }
 
-priv fn code(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, lines: Vec<str>, x: f32, y: f32, size: f32, alpha: f32) {
+priv fn code(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, lines: Vec<str>, x: f32, y: f32, size: f32) {
     for i in 0..lines.len() {
         if lines[i].len > 0 {
-            let head = !lines[i].starts_with(" ")
-            let ink = if head { INK } else { MUTED }
-            txt(mut v, mut st, "code$i", lines[i], x, y + i.to_f32() * size * 1.3, size, REG, bloodshot.with_alpha(ink, alpha))
+            txt(mut v, mut st, "code$i", lines[i], x, y + i.to_f32() * size * 1.4, size, REG, if lines[i].starts_with(" ") { MUTED } else { INK })
         }
     }
 }
 
 priv fn inputs(r: Launch, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, w: f32, h: f32, tall: bool) {
-    let i = std.num.min<u64>((t - bloodshot.ms(INPUTS)) / bloodshot.ms(INPUT_EACH), 3)
-    let at = INPUTS + i * INPUT_EACH
-    let names: [str; 4] = ["Mermaid", "DBML", "GraphQL", "Graphviz DOT"]
-    let commands: [str; 4] = ["eel login.mmd -o login.svg", "eel shop.dbml -o shop.svg", "eel blog.graphql -o blog.svg", "eel deploy.dot -o deploy.svg"]
-    let widths: [f32; 4] = [850.0, 462.0, 386.0, 745.0]
-    let heights: [f32; 4] = [611.0, 481.0, 603.0, 305.0]
-    let m: f32 = if tall { 28.0 } else { 48.0 }
-    txt(mut v, mut st, "i_k", if i == 0 { "Every Mermaid 13 diagram type" } else { "New in 0.8.0" }, m, 28.0, 14.0, REG, EEL)
-    txt(mut v, mut st, "i_n", names[i], m, 46.0, 32.0, BOLD, INK)
-    let size: f32 = if tall { 14.0 } else { 16.0 }
-    let command = commands[i]
-    let cx = if tall { m } else { w - m - mono_w(command, size) - 2.0 * size }
-    let cy: f32 = if tall { 96.0 } else { 52.0 }
-    txt(mut v, mut st, "i_d", "$", cx, cy, size, BOLD, EEL)
-    txt(mut v, mut st, "i_c", command, cx + size * 1.2, cy, size, REG, INK)
-    let top: f32 = if tall { 136.0 } else { 108.0 }
-    let stacked = tall && (i == 0 || i == 3)
-    let code_size: f32 = if stacked { 13.0 } else if tall { 10.0 } else if i == 1 { 10.4 } else { 13.0 }
-    code(mut v, mut st, r.codes[i], m, top, code_size, 1.0)
-    let shown = out(t, at + 350, 350)
-    let area = if stacked {
-        ui.Rect.new(m, 400.0, w - 2.0 * m, h - 424.0)
-    } else {
-        let left: f32 = if tall { 250.0 } else { 350.0 }
-        ui.Rect.new(left, top, w - left - (if tall { 16.0 } else { m }), h - top - 24.0)
-    }
-    st.image((4 + i).to_u32(), contain(st, widths[i], heights[i], area), shown)
+    let i = std.num.min<u64>((t - beat(INPUTS)) / beat(INPUT_EACH), 2)
+    let names: [str; 3] = ["DBML", "GraphQL", "Graphviz DOT"]
+    let widths: [f32; 3] = [952.0, 832.0, 824.0]
+    let heights: [f32; 3] = [1228.0, 1104.0, 1080.0]
+    let m: f32 = if tall { 32.0 } else { 72.0 }
+    txt(mut v, mut st, "i_n", names[i], m, if tall { 34.0 } else { 40.0 }, if tall { 40.0 } else { 44.0 }, BOLD, INK)
+    let top: f32 = if tall { 100.0 } else { 136.0 }
+    code(mut v, mut st, r.codes[i], m, top, if tall { 14.5 } else { 18.0 })
+    let area = if tall { ui.Rect.new(m, 306.0, w - 2.0 * m, h - 322.0) } else { ui.Rect.new(520.0, 36.0, w - 520.0 - 48.0, h - 72.0) }
+    let u = out(t, beat(INPUTS + i * INPUT_EACH + 3), 320)
+    let shown = contain(st, widths[i], heights[i], area)
+    let k = 0.94 + 0.06 * u
+    st.image((6 + i).to_u32(), ui.Rect.new(shown.x + shown.w * (1.0 - k) * 0.5, shown.y + shown.h * (1.0 - k) * 0.5, shown.w * k, shown.h * k), u)
 }
 
-priv fn end_card(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, w: f32, h: f32, tall: bool) {
+priv fn end_card(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, t: u64, tall: bool) {
     let m: f32 = if tall { 32.0 } else { 72.0 }
-    let big: f32 = if tall { 52.0 } else { 72.0 }
-    let line: f32 = if tall { 25.0 } else { 34.0 }
-    let small: f32 = if tall { 14.0 } else { 18.0 }
-    let y = h * 0.5 - (if tall { 170.0 } else { 175.0 })
-    txt(mut v, mut st, "e_1", "eel 0.8.0", m, y, big, BOLD, EEL)
-    txt(mut v, mut st, "e_2", "Text in, diagram out.", m, y + big * 1.5, line, BOLD, INK)
-    txt(mut v, mut st, "e_3", "One binary. No Node, no browser.", m, y + big * 1.5 + line * 1.45, line * 0.92, REG, INK)
-    let y2 = y + big * 1.5 + line * 3.6
-    if tall {
-        txt(mut v, mut st, "e_4", "Reads Mermaid, SQL, migration folders,", m, y2, small, REG, MUTED)
-        txt(mut v, mut st, "e_5", "DBML, GraphQL schemas and Graphviz DOT.", m, y2 + small * 1.5, small, REG, MUTED)
-    } else {
-        txt(mut v, mut st, "e_4", "Reads Mermaid, SQL, migration folders,", m, y2, small, REG, MUTED)
-        txt(mut v, mut st, "e_5", "DBML, GraphQL schemas and Graphviz DOT.", m, y2 + small * 1.5, small, REG, MUTED)
-    }
-    txt(mut v, mut st, "e_7", "Writes SVG, PNG, Excalidraw, draw.io, tldraw.", m, y2 + small * 3.0, small, REG, MUTED)
-    txt(mut v, mut st, "e_6", "github.com/keonik/eel", m, y2 + small * 5.4, small * 1.25, BOLD, EEL)
+    let big: f32 = if tall { 92.0 } else { 120.0 }
+    let line: f32 = if tall { 28.0 } else { 36.0 }
+    let y: f32 = if tall { 120.0 } else { 54.0 }
+    txt(mut v, mut st, "e_1", "eel 0.8.0", m, y, line, BOLD, EEL)
+    enter(mut v, mut st, t, beat(END + 1), "e_2", "8.4 MB", m, y + line * 1.7, big, BOLD, INK)
+    enter(mut v, mut st, t, beat(END + 1), "e_3", "one binary (macOS arm64)", m, y + line * 1.7 + big * 1.3, line * 0.7, REG, MUTED)
+    let y2 = y + line * 1.7 + big * 1.3 + line * 2.1
+    enter(mut v, mut st, t, beat(END + 2), "e_4", "No Node. No browser.", m, y2, line, BOLD, INK)
+    enter(mut v, mut st, t, beat(END + 4), "e_5", "github.com/keonik/eel", m, y2 + line * 2.2, line, BOLD, EEL)
 }
 
 priv fn card(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, w: f32, h: f32) {
@@ -296,12 +284,14 @@ impl bloodshot.Painter for Launch {
         let tall = h > w
         let root = v.style(ui.Style { bg: .Some(BG) })
         v.stack("root", ui.Box { style: root, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            if t < bloodshot.ms(INPUTS) { hook(mut v, mut stage, t, w, h, tall) }
-            else if t < bloodshot.ms(REPO) { inputs(r, mut v, mut stage, t, w, h, tall) }
-            else if t < bloodshot.ms(DIAGRAM) { repo(mut v, mut stage, t, w, h, tall) }
-            else if t < bloodshot.ms(COMPARE) { diagram(mut v, mut stage, t, w, h, tall) }
-            else if t < bloodshot.ms(END) { compare(mut v, mut stage, t, w, h, tall) }
-            else if t < bloodshot.ms(INFOGRAPHIC_AFTER_THE_MP4_ENDS) { end_card(mut v, mut stage, w, h, tall) }
+            if t < beat(READS) { hook(mut v, mut stage, t, h, tall) }
+            else if t < beat(INPUTS) { reads(mut v, mut stage, t, w, tall) }
+            else if t < beat(REPO) { inputs(r, mut v, mut stage, t, w, h, tall) }
+            else if t < beat(DIAGRAM) { repo(mut v, mut stage, t, h, tall) }
+            else if t < beat(COMPARE) { diagram(mut v, mut stage, t, w, h, tall) }
+            else if t < beat(WRITES) { compare(mut v, mut stage, t, w, h, tall) }
+            else if t < beat(END) { writes(mut v, mut stage, t, h, tall) }
+            else if t < beat(INFOGRAPHIC_AFTER_THE_MP4_ENDS) { end_card(mut v, mut stage, t, tall) }
             else { card(mut v, mut stage, w, h) }
         }
     }
@@ -314,24 +304,98 @@ priv fn source(path: str) -> Vec<str> needs { std.sys.Fs } fails { bloodshot.Err
     text.lines()
 }
 
+priv fn music(film_ns: u64) -> audio.Buffer {
+    let key = audio.Key.major(2u8)
+    let score = audio.Score.new(audio.Groove.straight(BPM), key, film_ns)
+    let pad = audio.Rack.glass_fm_pluck().tight(0.1).warm(0.9).room(0.7).bright(0.15)
+    let pluck = audio.Rack.glass_fm_pluck().tight(0.6).warm(0.7).room(0.5).bright(0.25)
+    let bass = audio.Rack.warm_analog_sub()
+    let roots: [i32; 4] = [1, 5, 6, 4]
+    let bars = INFOGRAPHIC_AFTER_THE_MP4_ENDS / BEATS_PER_BAR
+    for bar in 0..bars {
+        let at = beat(bar * BEATS_PER_BAR)
+        let degree: i32 = if bar + 1 == bars { 1 } else { roots[bar % 4] }
+        let chord = audio.Chord.open_studio(key, degree, 3)
+        score.pluck_chord_ns(pad, at, chord, 0.6, 14.0)
+        score.pluck_chord_ns(pad, at + beat(2), chord, 0.42, 14.0)
+        score.bass_note_ns(bass, at, bloodshot.ms(BEAT_MS * 9 / 2), key.degree_midi(degree, 2).to_f32(), 0.26, 0.0)
+    }
+    score.pluck(pluck, 2u32, (bars - 1).to_u32(), "1...3...5...3...", "3...2...3...2...", 4)
+    score.drums(audio.Rack.braun_kit().punch(0.3).bright(0.2), .Kick, 4u32, (bars - 2).to_u32(), "x.......x.......", "4.......3.......")
+    score.bounce_raw(audio.KitBank.empty())
+}
+
+priv fn fade(mut buf: audio.Buffer, in_ms: u64, out_ms: u64) {
+    let frames = buf.frames()
+    let rise = audio.ns_to_frame(bloodshot.ms(in_ms), buf.sample_rate)
+    let fall = audio.ns_to_frame(bloodshot.ms(out_ms), buf.sample_rate)
+    for i in 0..frames {
+        let a = std.num.min<f32>(1.0, i.to_f32() / rise.to_f32())
+        let z = std.num.min<f32>(1.0, (frames - 1 - i).to_f32() / fall.to_f32())
+        let g = a * a * z * z
+        buf.samples[i * 2] = buf.samples[i * 2] * g
+        buf.samples[i * 2 + 1] = buf.samples[i * 2 + 1] * g
+    }
+}
+
+priv const D_PENTATONIC: [f64; 6] = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66]
+
+priv fn tick(mut track: audio.sfx.Track, at_ns: u64, step: u64) {
+    track.add_harmonic_tick(at_ns.to_f64() / 1000000000.0, D_PENTATONIC[step], 0.0, -19.5)
+}
+
+priv fn number_hit(mut track: audio.sfx.Track, at_ns: u64) {
+    track.sub_lock(at_ns, 110.0, 55.0, 260.0, 0.3)
+    track.add_harmonic_tick(at_ns.to_f64() / 1000000000.0, D_PENTATONIC[0], -0.2, -16.5)
+    track.add_harmonic_tick(at_ns.to_f64() / 1000000000.0, D_PENTATONIC[3], 0.2, -17.5)
+}
+
+priv fn soundtrack(film_ns: u64) -> audio.Buffer {
+    let track = audio.sfx.Track.new(film_ns, audio.SR)
+    let bed = music(film_ns)
+    fade(mut bed, 1500, 3500)
+    track.mix_buffer(bed, 0, MUSIC_GAIN_DB)
+    let scenes: [u64; 9] = [READS, INPUTS, INPUTS + INPUT_EACH, INPUTS + INPUT_EACH * 2, REPO, DIAGRAM, COMPARE, WRITES, END]
+    for i in 0..9 {
+        let side: f32 = if i % 2 == 0 { 0.4 } else { -0.4 }
+        track.sweep(beat(scenes[i]) - bloodshot.ms(180), 420.0, 500.0, 1900.0, 1.2, -side, side, 0.05)
+    }
+    tick(mut track, beat(HOOK + 1), 0)
+    for i in 0..6 { tick(mut track, beat(READS + 1 + i), i) }
+    for i in 0..3 { tick(mut track, beat(INPUTS + i * INPUT_EACH + 3), 3 + i) }
+    number_hit(mut track, landing(REPO, 2, EEL_MS))
+    number_hit(mut track, beat(REPO + 4))
+    tick(mut track, landing(COMPARE, 1, EEL_MS), 5)
+    tick(mut track, landing(COMPARE, 1, OTHER_MS), 0)
+    for i in 0..5 { tick(mut track, beat(WRITES + 1 + i), i) }
+    number_hit(mut track, beat(END + 1))
+    tick(mut track, beat(END + 2), 2)
+    tick(mut track, beat(END + 4), 5)
+    let mastered = track.master_clean(-19.0, -2.0)
+    fade(mut mastered, 5, 400)
+    mastered
+}
+
 pub fn eel_launch_scene() -> bloodshot.Scene<Launch> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
     let seq = bloodshot.Seq.new()
-    let cuts: [u64; 9] = [INPUTS, INPUTS + INPUT_EACH, INPUTS + INPUT_EACH * 2, INPUTS + INPUT_EACH * 3, REPO, DIAGRAM, COMPARE, END, INFOGRAPHIC_AFTER_THE_MP4_ENDS]
-    let names: [str; 9] = ["Mermaid", "DBML", "GraphQL", "DOT", "Repo", "Diagram", "Compare", "End", "Card"]
+    let cuts: [u64; 10] = [READS, INPUTS, INPUTS + INPUT_EACH, INPUTS + INPUT_EACH * 2, REPO, DIAGRAM, COMPARE, WRITES, END, INFOGRAPHIC_AFTER_THE_MP4_ENDS]
+    let names: [str; 10] = ["Reads", "DBML", "GraphQL", "DOT", "Repo", "Diagram", "Compare", "Writes", "End", "Card"]
     let _ = seq.beat("Hook")
     let at: Vec<u64> = []
-    for i in 0..9 {
-        seq.seek(bloodshot.ms(cuts[i]))
+    for i in 0..10 {
+        seq.seek(beat(cuts[i]))
         let _ = seq.beat(names[i])
-        at.push(bloodshot.ms(cuts[i]))
+        at.push(beat(cuts[i]))
     }
-    seq.seek(bloodshot.ms(LAST))
+    seq.seek(beat(LAST))
+    bloodshot.write_wav_i16(SOUNDTRACK, soundtrack(beat(INFOGRAPHIC_AFTER_THE_MP4_ENDS)))?
     bloodshot.Scene<Launch> {
-        title: "eel 0.8.0", duration_ns: bloodshot.ms(LAST), tl: seq.compile_timeline()?
+        title: "eel 0.8.0", duration_ns: beat(LAST), tl: seq.compile_timeline()?
         spec: bloodshot.CanvasSpec.hd1080p60()
-        rig: Launch { codes: [source("target/eel/login.mmd")?, source("target/eel/shop.dbml")?, source("target/eel/blog.graphql")?, source("target/eel/deploy.dot")?] }
-        audio: []
+        rig: Launch { codes: [source("target/eel/orders.dbml")?, source("target/eel/post.graphql")?, source("target/eel/ship.dot")?] }
+        audio: [bloodshot.AudioClip.single(SOUNDTRACK)]
         cuts: at
+        auto_glide: true
         fonts: [
             bloodshot.FontSpec { slot: REG, spec: "target/eel/IBMPlexMono-Regular.ttf" },
             bloodshot.FontSpec { slot: BOLD, spec: "target/eel/IBMPlexMono-SemiBold.ttf" },
@@ -340,10 +404,10 @@ pub fn eel_launch_scene() -> bloodshot.Scene<Launch> needs { std.sys.Fs, bloodsh
             bloodshot.ImageSpec { slot: 1u32, path: "target/eel/cal-7730.png" },
             bloodshot.ImageSpec { slot: 2u32, path: "target/eel/cal-3865.png" },
             bloodshot.ImageSpec { slot: 3u32, path: "target/eel/cal-1933.png" },
-            bloodshot.ImageSpec { slot: 4u32, path: "target/eel/login.png" },
             bloodshot.ImageSpec { slot: 5u32, path: "target/eel/shop.png" },
-            bloodshot.ImageSpec { slot: 6u32, path: "target/eel/blog.png" },
-            bloodshot.ImageSpec { slot: 7u32, path: "target/eel/deploy.png" },
+            bloodshot.ImageSpec { slot: 6u32, path: "target/eel/orders.png" },
+            bloodshot.ImageSpec { slot: 7u32, path: "target/eel/post.png" },
+            bloodshot.ImageSpec { slot: 8u32, path: "target/eel/ship.png" },
         ]
     }
 }

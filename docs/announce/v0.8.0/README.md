@@ -1,15 +1,15 @@
 # eel 0.8.0 launch media
 
-A 28 s silent video about eel in two sizes, and one infographic per platform. The posts are on hold until the main README is reworked. The MP4s are not in git; `build.sh` makes them.
+A 44 s video about eel, with music and sound effects, in two sizes, and one infographic per platform. The posts are on hold until the main README is reworked. The MP4s are not in git; `build.sh` makes them.
 
 | file | for | size |
 |---|---|---|
-| `eel-0.8.0-1920x1080.mp4` | either platform | 28 s, 5.1 MB |
-| `eel-0.8.0-1080x1350.mp4` | mobile feeds | 28 s, 4.0 MB |
+| `eel-0.8.0-1920x1080.mp4` | either platform | 44 s, 5.7 MB |
+| `eel-0.8.0-1080x1350.mp4` | mobile feeds | 44 s, 4.8 MB |
 | [`eel-0.8.0-linkedin-1200x1200.png`](eel-0.8.0-linkedin-1200x1200.png) | LinkedIn | 327 KB |
 | [`eel-0.8.0-x-1200x675.png`](eel-0.8.0-x-1200x675.png) | X | 207 KB |
 
-The video: what eel is, then Mermaid, DBML, GraphQL and DOT each turning into a diagram, then cal.com's 595 migrations with time and memory, a zoom into the result, 3 s against the Mermaid CLI route, and the closing card.
+The video, one point per screen: what eel is; what it reads, one item at a time; a small DBML, GraphQL and DOT file each turning into a diagram; cal.com's 595 migrations with time, then memory; a zoom into the result; the Mermaid CLI route at real speed; what it writes, one item at a time; the closing card.
 
 ```sh
 EEL=/path/to/eel docs/announce/v0.8.0/build.sh /tmp/eel-film ~/Movies/eel-0.8.0
@@ -28,6 +28,16 @@ Every number shown was measured on eel 0.8.0 on 2026-12-26, on an Apple M4 Max. 
 
 Medians of 7 runs with the range in brackets, from the bench's own `measure.py`; raw runs in [`rerun-eel-0.8.0.json`](rerun-eel-0.8.0.json). Node was 22.19.0 where the bench had 24.24.0. "8.4 MB installed" is the macOS arm64 binary, 8,406,848 bytes.
 
+## Sound
+
+All of it is synthesised by code in [`eel_launch.blood`](eel_launch.blood) when the film renders. There are no recordings, samples or downloaded tracks, so there is nothing to credit or license. The synthesiser is Bloodshot's `audio` package, which is MIT.
+
+- **Music** (`music`): soft FM chords, a quiet bass and a light kick on a I-V-vi-IV loop in D major at 103.4 BPM. It fades in over 1.5 s and out over 3.5 s.
+- **Effects** (`soundtrack`): a soft whoosh on each scene change, a small bell for each list item, diagram and bar, and a low hit under 0.10 s, 7 MB and 8.4 MB.
+- **Level**: -19.0 LUFS integrated and -2.1 dBTP, measured in both finished MP4s. The audio is 192 kbit/s AAC.
+
+Picture and sound use the same beat constants (580 ms a beat), so moving a scene moves its cue.
+
 ## Check before posting
 
 - The drafted posts quote the 0.7.0 numbers (0.11 s, 2.24 s). They match the bench file, but this media shows the 0.8.0 ones.
@@ -45,12 +55,12 @@ With [Bloodshot](https://github.com/anomalyco/bloodshot), the Blood team's own r
 
 Not confirmed: no post found says in so many words that the 3:43 BLOOD launch film of Dec 22 used it, though the dates and posts point that way. No official "BUILT WITH BLOOD" title card turned up either; the posts found with that phrase came from other people.
 
-A film is a function from a time to a frame. `Painter.draw` gets `sample.t_ns` and draws text, panels, images or a path-traced 3D scene. It compiles to a native program that renders any frame on its own, so the same source gives the video, a still or another aspect ratio. Sound can be synthesised on the same clock.
+A film is a function from a time to a frame. `Painter.draw` gets `sample.t_ns` and draws text, panels, images or a path-traced 3D scene. It compiles to a native program that renders any frame on its own, so the same source gives the video, a still or another aspect ratio. Sound is synthesised on the same clock.
 
 To reuse it for the next release:
 
 1. Change the numbers, times and text at the top of [`eel_launch.blood`](eel_launch.blood), and the files in `inputs/`.
-2. Run `build.sh`. For quick looks, run `target/eel_launch --still out.png --at 5s` or `--preview` in the work directory's `bloodshot` folder.
-3. Frames after 28 s are the infographic. `--size` picks its shape.
+2. Run `build.sh`. For quick looks, run `target/eel_launch --still out.png --at 5s --no-verify` or `--preview` in the work directory's `bloodshot` folder.
+3. Frames after 44.08 s are the infographic. `--size` picks its shape.
 
-Things that cost time here: Homebrew's clang breaks the build, so Apple's must come first on `PATH`. Images have no mipmaps, so a large diagram needs pre-shrunk copies or it shimmers. `verify` reports 10 "pop-in" findings, which are the typed command and labels that switch on. Bloodshot is 0.1 and promises no backward compatibility, so keep the pinned commit.
+Things that cost time here: Homebrew's clang breaks the build, so Apple's must come first on `PATH`. Images have no mipmaps, so a large diagram needs pre-shrunk copies or it shimmers. `verify` reports 2 "pop-in" findings, which are the time counter switching on. Bloodshot is 0.1 and promises no backward compatibility, so keep the pinned commit.
