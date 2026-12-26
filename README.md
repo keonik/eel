@@ -151,7 +151,7 @@ A file ending in `.dbml`, or any input with `--from dbml`, is read as [DBML](htt
 - Table partials are expanded into the tables that inject them.
 - Table groups, sticky notes, table notes and header colours are not drawn.
 
-The parser is checked against `@dbml/core` 13.1.1's `dbmlv2` parser: it accepts and rejects the same input and reads the same model on all 1163 cases taken from DBML's own tests. `use` imports, which need a second file, are rejected.
+The parser is checked against `@dbml/core` 13.1.1's `dbmlv2` parser: it accepts and rejects the same input and reads the same model on all 1163 cases taken from DBML's own tests. `use` imports, which need a second file, are rejected, and so are DBML architecture diagrams (front matter `diagram_type: arch`), which describe servers rather than tables.
 
 ## Using eel with Prisma, Drizzle and migration folders
 

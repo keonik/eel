@@ -166,7 +166,15 @@ fn is_false(b: &bool) -> bool {
     !b
 }
 
+fn is_architecture_diagram(src: &str) -> bool {
+    let mut lines = src.lines().map(str::trim_end);
+    lines.next() == Some("---") && lines.take_while(|l| *l != "---").any(|l| l.split_once(':').is_some_and(|(key, value)| key.trim() == "diagram_type" && value.trim() == "arch"))
+}
+
 pub fn parse(src: &str) -> Result<Document, String> {
+    if is_architecture_diagram(src) {
+        return Err("DBML architecture diagrams (`diagram_type: arch`) are not supported".into());
+    }
     build::document(&parse::parse(lex::lex(src)?)?)
 }
 

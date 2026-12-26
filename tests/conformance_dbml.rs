@@ -73,3 +73,12 @@ fn matches_dbml_core_on_the_whole_corpus() {
     let shown = std::env::var("EEL_SHOW").ok().and_then(|v| v.parse().ok()).unwrap_or(15);
     assert!(failures.is_empty(), "{}/{checked} differ:\n{}", failures.len(), failures.iter().take(shown).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+#[test]
+fn architecture_diagrams_are_refused_and_other_front_matter_is_not() {
+    for src in ["---\ndiagram_type: arch\n---\nTable users { id int }", "---\ndiagram_type: arch\ndirection: down\n---\n\nServer api1\nDatabase db1\nLink: api1 > db1\n"] {
+        let error = eel::dbml::parse(src).unwrap_err();
+        assert!(error.contains("architecture diagrams"), "{error}");
+    }
+    assert!(eel::dbml::parse("---\ntitle: shop\n---\nTable users { id int }").is_ok());
+}
