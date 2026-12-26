@@ -2,7 +2,7 @@
   "name": "@keonik/eel",
   "version": "0.7.0",
   "description": "A small, fast diagram engine for Mermaid syntax: every Mermaid 13 diagram type to SVG, PNG, Excalidraw, draw.io and tldraw. Install it, call it or plug it into other tools. No browser.",
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/keonik/eel.git",
@@ -27,7 +27,8 @@
     "bin/eel.js",
     "install.js",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "LICENSE-APACHE"
   ],
   "engines": {
     "node": ">=18"
