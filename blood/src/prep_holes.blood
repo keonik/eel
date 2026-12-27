@@ -3,6 +3,7 @@ namespace eel
 struct PhHole {
     start: u64
     end: u64
+    directive: bool
 }
 
 struct PhEnds {
@@ -134,7 +135,7 @@ fn ph_holes(text: str) -> Vec<PhHole> {
         if ph_comment_at(mut h, text, dirs, ls) is .Some(third) {
             let stop = ph_outside(mut od_le, text, mut le, dirs, third)
             let e = ph_skip_cr_lf(text, stop, 0)
-            out.push(PhHole { start: ls, end: e })
+            out.push(PhHole { start: ls, end: e, directive: false })
             ls = e
             continue
         }
@@ -149,26 +150,28 @@ fn ph_holes(text: str) -> Vec<PhHole> {
         let rs = dirs[dir].start
         let re = dirs[dir].end
         while k < out.len() && out[k].end <= rs {
-            all.push(PhHole { start: out[k].start, end: out[k].end })
+            all.push(PhHole { start: out[k].start, end: out[k].end, directive: false })
             k += 1
         }
         if k < out.len() {
             if out[k].start <= rs && re <= out[k].end { continue }
             if out[k].start <= rs {
-                all.push(PhHole { start: out[k].start, end: out[k].end })
+                all.push(PhHole { start: out[k].start, end: out[k].end, directive: false })
                 k += 1
             }
         }
-        all.push(PhHole { start: rs, end: re })
+        all.push(PhHole { start: rs, end: re, directive: true })
     }
     while k < out.len() {
-        all.push(PhHole { start: out[k].start, end: out[k].end })
+        all.push(PhHole { start: out[k].start, end: out[k].end, directive: false })
         k += 1
     }
     all
 }
 
-fn ph_cut(text: str) -> str {
+fn ph_cut(text: str) -> str { ph_cut_marked(text, false) }
+
+fn ph_cut_marked(text: str, mark: bool) -> str {
     let removed = ph_holes(text)
     if removed.is_empty() { return text.clone() }
     let out = ""
@@ -177,7 +180,10 @@ fn ph_cut(text: str) -> str {
         let start = removed[i].start
         let end = removed[i].end
         if start > at { out.push(text[at..start]) }
-        if end > at { at = end }
+        if end > at {
+            if mark && removed[i].directive && ph_after_quote(out, text, end) { out.push(PH_HOLE) }
+            at = end
+        }
     }
     out.push(tail(text, std.num.min<u64>(at, text.len())))
     out
@@ -194,4 +200,13 @@ fn ph_prepare(src: str) -> Prepared fails { Fail } {
     let s = tail(text, spaces(text, 0))
     s.push("\n")
     Prepared { text: s, title: front.title.clone(), front: front.value.clone(), body_start: front.body_start, fence_start: front.fence_start }
+}
+
+const PH_HOLE: str = "\u{f8fd}"
+
+fn ph_after_quote(out: str, text: str, end: u64) -> bool {
+    let n = out.len()
+    while n >= 3 && out.byte(n - 3) == 239 && out.byte(n - 2) == 163 && out.byte(n - 1) == 189 { n -= 3 }
+    let before = slice(out, 0, n)
+    before.ends_with("\"`") || (before.ends_with("\"") && std.num.min<u64>(end, text.len()) < text.len() && text.byte(end) == '`')
 }

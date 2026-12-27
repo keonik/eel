@@ -314,7 +314,9 @@ fn style_semicolon(l: [u32], word: str) -> Option<u64> {
     .None
 }
 
-pub fn drop_style_semicolons(text: str) -> str {
+pub fn drop_style_semicolons(text: str) -> str { drop_style_semicolons_marked(text, false) }
+
+pub fn drop_style_semicolons_marked(text: str, mark: bool) -> str {
     if !text.contains(";") || !(text.contains("style") || text.contains("classDef")) { return text.clone() }
     let out = ""
     let done: u64 = 0
@@ -329,7 +331,7 @@ pub fn drop_style_semicolons(text: str) -> str {
             for w in 0..2 {
                 let word = if w == 0 { "style" } else { "classDef" }
                 if style_semicolon(cs, word) is .Some(m) {
-                    cs.remove(m) ?? 0
+                    if mark && semicolon_after_quote(cs, m) { cs[m] = 63741 } else { let _ = cs.remove(m) ?? 0 }
                     drop_any = true
                 }
             }
@@ -346,6 +348,18 @@ pub fn drop_style_semicolons(text: str) -> str {
     if !changed { return text.clone() }
     out.push(text[done..text.len()])
     out
+}
+
+fn semicolon_after_quote(cs: [u32], m: u64) -> bool {
+    let first: u32 = 0
+    let second: u32 = 0
+    let i = m
+    while i > 0 && second == 0 {
+        i -= 1
+        if cs[i] == 63741 { continue }
+        if first == 0 { first = cs[i] } else { second = cs[i] }
+    }
+    (first == 96 && second == 34) || (first == 34 && m + 1 < cs.len() && cs[m + 1] == 96)
 }
 
 pub const PH_OPEN: str = "ﬂ°"
