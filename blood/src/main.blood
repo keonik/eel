@@ -154,6 +154,12 @@ fn run(job: Job) -> u8 needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } 
         return 0
     }
     let chosen = input_format(job, input)
+    if (chosen.clone() ?? "") == "dot" {
+        if output.ends_with(".md") { fail failure("DOT input cannot be written as .md; use .svg, .png or a drawing format") }
+        let dot = read_input(input) catch { e => fail failure("$input: ${e.message}") }
+        run_dot(job, move dot, output)?
+        return 0
+    }
     let bytes = read_input(input) catch { e => fail failure("$input: ${e.message}") }
     let lossy = chosen.clone() ?? ""
     let src = std.text.from_utf8_slice(bytes) catch {

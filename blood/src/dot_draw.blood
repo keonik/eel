@@ -1,0 +1,527 @@
+namespace eel
+
+const DOT_COLORS: str = " aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen "
+
+fn dot_float(s: str) -> Option<f32> {
+    if s.is_empty() { return .None }
+    let low = std.text.ascii_lower_str(s)
+    let body = low.clone()
+    let negative = body.starts_with("-")
+    if body.starts_with("-") || body.starts_with("+") { body = tail(body, 1).clone() }
+    if body == "inf" || body == "infinity" { return .Some(if negative { std.f32.NEG_INFINITY } else { std.f32.INFINITY }) }
+    if body == "nan" { return .Some(std.f32.from_bits(2143289344)) }
+    let digits: u64 = 0
+    let i: u64 = 0
+    while i < body.len() && dot_is_digit(body.byte(i)) {
+        i += 1
+        digits += 1
+    }
+    if i < body.len() && body.byte(i) == '.' {
+        i += 1
+        while i < body.len() && dot_is_digit(body.byte(i)) {
+            i += 1
+            digits += 1
+        }
+    }
+    if digits == 0 { return .None }
+    if i < body.len() && body.byte(i) == 'e' {
+        i += 1
+        if i < body.len() && (body.byte(i) == '-' || body.byte(i) == '+') { i += 1 }
+        let power: u64 = 0
+        while i < body.len() && dot_is_digit(body.byte(i)) {
+            i += 1
+            power += 1
+        }
+        if power == 0 { return .None }
+    }
+    if i != body.len() { return .None }
+    let value = std.num.parse_f64(low) catch { _ => return .None }
+    .Some(value.to_f32())
+}
+
+fn dot_count(s: str) -> Option<u32> {
+    let i: u64 = if s.starts_with("+") { 1 } else { 0 }
+    if i >= s.len() { return .None }
+    let value: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if !dot_is_digit(c) { return .None }
+        value = value * 10 + (c - '0').to_u64()
+        if value > 4294967295 { return .None }
+        i += 1
+    }
+    .Some(value.to_u32())
+}
+
+fn dot_channel(x: f32) -> u8 {
+    let v = std.f32.round(x * 255.0)
+    if !(v > 0.0) { return 0 }
+    if v >= 255.0 { return 255 }
+    v.to_u32().to_u8()
+}
+
+fn dot_hex(mut out: str, x: f32) {
+    let b = dot_channel(x)
+    out.push_byte(dot_hex_digit(b / 16))
+    out.push_byte(dot_hex_digit(b % 16))
+}
+
+fn dot_unit(x: f32) -> f32 {
+    if x < 0.0 { return 0.0 }
+    if x > 1.0 { return 1.0 }
+    x
+}
+
+fn dot_hsv(hue: f32, saturation: f32, value: f32) -> str {
+    let turn = hue - std.f32.trunc(hue)
+    if turn < 0.0 { turn = turn + 1.0 }
+    let h = turn * 6.0
+    let s = dot_unit(saturation)
+    let v = dot_unit(value)
+    let sector = std.f32.floor(h)
+    let f = h - std.f32.trunc(h)
+    let p = v * (1.0 - s)
+    let q = v * (1.0 - s * f)
+    let t = v * (1.0 - s * (1.0 - f))
+    let which: u32 = if !(sector > 0.0) { 0 } else if sector >= 6.0 { 6 } else { sector.to_u32() }
+    let rgb: Vec<f32> = if which == 0 {
+        [v, t, p]
+    } else if which == 1 {
+        [q, v, p]
+    } else if which == 2 {
+        [p, v, t]
+    } else if which == 3 {
+        [p, q, v]
+    } else if which == 4 {
+        [t, p, v]
+    } else {
+        [v, p, q]
+    }
+    let out = "#"
+    for x in rgb { dot_hex(mut out, x) }
+    out
+}
+
+fn dot_known(name: str) -> bool { !name.is_empty() && !name.contains(" ") && DOT_COLORS.contains(" $name ") }
+
+fn dot_color(spec: str) -> Option<str> {
+    let cut: u64 = 0
+    while cut < spec.len() && spec.byte(cut) != ':' && spec.byte(cut) != ';' { cut += 1 }
+    let first = trim(slice(spec, 0, cut))
+    let base_at: u64 = match rfind(first, "/") {
+        .Some(at) => at + 1,
+        .None => 0,
+    }
+    let name = std.text.ascii_lower_str(tail(first, base_at))
+    if name.starts_with("#") {
+        let digits = name.len() - 1
+        if !(digits == 3 || digits == 6 || digits == 8) { return .None }
+        for i in 1..name.len() {
+            let b = name.byte(i)
+            if !(dot_is_digit(b) || (b >= 'a' && b <= 'f')) { return .None }
+        }
+        return .Some(move name)
+    }
+    if name == "transparent" || name == "none" || name == "invis" { return .Some("none") }
+    let numbers: Vec<f32> = []
+    let spaced = name.replace(",", " ")
+    for part in spaced.split(" ") {
+        if part.is_empty() { continue }
+        if dot_float(part) is .Some(n) { numbers.push(n) }
+    }
+    if numbers.len() == 3 { return .Some(dot_hsv(numbers[0], numbers[1], numbers[2])) }
+    if dot_known(name) { return .Some(move name) }
+    let end = name.len()
+    while end > 0 && dot_is_digit(name.byte(end - 1)) { end -= 1 }
+    let base = slice(name, 0, end).clone()
+    let .Some(level) = dot_float(tail(name, end)) else { return .None }
+    if (base == "gray" || base == "grey") && level <= 100.0 { return .Some(dot_hsv(0.0, 0.0, level / 100.0)) }
+    if dot_known(base) { .Some(move base) } else { .None }
+}
+
+struct DotNames {
+    node: str
+    graph: str
+    edge: str
+    tail: str
+    head: str
+}
+
+fn dot_expand(text: str, names: DotNames) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let w = step_at(text, i)
+        if text.byte(i) != '\\' {
+            out.push(text[i..i + w])
+            i += w
+            continue
+        }
+        i += 1
+        if i >= text.len() {
+            out.push("\\")
+            break
+        }
+        let c = text.byte(i)
+        let size = step_at(text, i)
+        if c == 'n' || c == 'l' || c == 'r' {
+            out.push("\n")
+        } else if c == 'N' {
+            out.push(names.node)
+        } else if c == 'G' {
+            out.push(names.graph)
+        } else if c == 'E' {
+            out.push(names.edge)
+        } else if c == 'T' {
+            out.push(names.tail)
+        } else if c == 'H' {
+            out.push(names.head)
+        } else {
+            out.push(text[i..i + size])
+        }
+        i += size
+    }
+    out
+}
+
+fn dot_record_fields(text: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let in_port = false
+    while i < text.len() {
+        let w = step_at(text, i)
+        let c = text.byte(i)
+        if c == '\\' {
+            i += 1
+            if i >= text.len() { break }
+            let e = text.byte(i)
+            let size = step_at(text, i)
+            if !(e == '{' || e == '}' || e == '|' || e == '<' || e == '>' || e == ' ') { out.push("\\") }
+            out.push(text[i..i + size])
+            i += size
+            continue
+        }
+        if c == '<' {
+            in_port = true
+        } else if c == '>' {
+            in_port = false
+        } else if c == '{' || c == '}' {
+        } else if c == '|' {
+            out.push("\n")
+        } else if !in_port {
+            out.push(text[i..i + w])
+        }
+        i += w
+    }
+    out
+}
+
+fn dot_tidy(text: str) -> str {
+    let out = ""
+    for line in lines(text) {
+        let t = trim(line)
+        if t.is_empty() { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(t)
+    }
+    out
+}
+
+fn dot_squeeze(line: str) -> str {
+    let out = ""
+    let gap = false
+    let i: u64 = 0
+    while i < line.len() {
+        let w = step_at(line, i)
+        if is_unicode_space(char_at(line, i) ?? 0) {
+            gap = true
+        } else {
+            if gap && !out.is_empty() { out.push(" ") }
+            gap = false
+            out.push(line[i..i + w])
+        }
+        i += w
+    }
+    out
+}
+
+fn dot_html(text: str) -> str {
+    let flat = text.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    let broken = ""
+    let done: u64 = 0
+    while find_at(flat, "<", done) is .Some(at) {
+        broken.push(flat[done..at])
+        let end = match find_at(flat, ">", at) {
+            .Some(e) => e + 1,
+            .None => flat.len(),
+        }
+        let low = std.text.ascii_lower_str(slice(flat, at, end))
+        if low.starts_with("</tr") || low.starts_with("<br") || low.starts_with("<hr") {
+            broken.push("<br>")
+        } else if low.starts_with("</td") {
+            broken.push(" ")
+        } else {
+            broken.push(flat[at..end])
+        }
+        done = end
+    }
+    broken.push(flat[done..flat.len()])
+    let tidied = dot_tidy(flow_plain_label(broken, FL_TEXT))
+    let out = ""
+    let first = true
+    for line in tidied.split("\n") {
+        if !first { out.push("\n") }
+        first = false
+        out.push(dot_squeeze(line))
+    }
+    out
+}
+
+fn dot_label(value: DotValue, names: DotNames) -> str {
+    if value.html { dot_html(value.text) } else { dot_tidy(dot_expand(value.text, names)) }
+}
+
+fn dot_has_style(attrs: [DotAttr], wanted: str) -> bool {
+    let style = dot_text(attrs, "style")
+    for s in style.split(",") {
+        if trim(s) == wanted { return true }
+    }
+    false
+}
+
+fn dot_attr_color(attrs: [DotAttr], key: str, mut skipped: Vec<u64>) -> Option<str> {
+    let spec = dot_text(attrs, key)
+    if spec.is_empty() { return .None }
+    let found = dot_color(spec)
+    if found.is_none() { skipped.push(1) }
+    found
+}
+
+fn dot_outline(attrs: [DotAttr], mut skipped: Vec<u64>) -> FlowStyle {
+    let style = flow_style()
+    style.stroke = dot_attr_color(attrs, "color", mut skipped)
+    style.color = dot_attr_color(attrs, "fontcolor", mut skipped)
+    if dot_float(dot_text(attrs, "penwidth")) is .Some(width) {
+        let kept = if width < 0.0 { 0.0 } else if width > 12.0 { 12.0 } else { width }
+        style.stroke_width = .Some(num32(kept))
+    }
+    if dot_has_style(attrs, "dashed") {
+        style.dash = .Some("5 4")
+    } else if dot_has_style(attrs, "dotted") {
+        style.dash = .Some("2 3")
+    }
+    style
+}
+
+fn dot_shape(attrs: [DotAttr]) -> u8 {
+    let rounded = dot_has_style(attrs, "rounded")
+    let name = std.text.ascii_lower_str(dot_text(attrs, "shape"))
+    if name == "box" || name == "rect" || name == "rectangle" || name == "square" || name == "msquare" || name == "record" || name == "folder" || name == "tab" || name == "component" || name == "box3d" { return if rounded { SH_ROUND } else { SH_RECT } }
+    match name {
+        "mrecord" => SH_ROUND,
+        "circle" | "mcircle" => SH_CIRCLE,
+        "doublecircle" => SH_DOUBLE_CIRCLE,
+        "diamond" | "mdiamond" => SH_DIAMOND,
+        "hexagon" | "septagon" | "octagon" | "doubleoctagon" | "tripleoctagon" | "pentagon" => SH_HEXAGON,
+        "parallelogram" => SH_LEAN_RIGHT,
+        "trapezium" => SH_TRAPEZOID,
+        "invtrapezium" => SH_INV_TRAPEZOID,
+        "cylinder" => SH_CYLINDER,
+        "note" => SH_NOTCH_RECT,
+        "cds" | "rarrow" => SH_ODD,
+        "triangle" => SH_TRI,
+        "invtriangle" => SH_FLIP_TRI,
+        "plaintext" | "plain" | "none" | "underline" => SH_TEXT,
+        "point" => SH_FILLED_CIRCLE,
+        _ => SH_ELLIPSE,
+    }
+}
+
+fn dot_head(wanted: bool, name: str) -> u8 {
+    if !wanted { return HEAD_NONE }
+    if name == "none" { return HEAD_NONE }
+    if name == "dot" || name == "odot" { return HEAD_CIRCLE }
+    if name == "tee" { return HEAD_CROSS }
+    HEAD_ARROW
+}
+
+pub struct DotBuilt {
+    built: Built
+    notes: Vec<str>
+}
+
+pub fn build_dot(graph: DotGraph, m: Metrics) -> DotBuilt {
+    let skipped: Vec<u64> = []
+    let graph_name = graph.name.clone() ?? ""
+    let nodes: Vec<FlowNode> = []
+    for n in 0..graph.nodes.len() {
+        let names = DotNames { node: graph.nodes[n].name.clone(), graph: graph_name.clone(), edge: "", tail: "", head: "" }
+        let kind = std.text.ascii_lower_str(dot_text(graph.nodes[n].attrs, "shape"))
+        let is_record = kind == "record" || kind == "mrecord"
+        let text = graph.nodes[n].name.clone()
+        if dot_value(graph.nodes[n].attrs, "label") is .Some(v) {
+            text = if is_record && !v.html { dot_tidy(dot_expand(dot_record_fields(v.text), names)) } else { dot_label(v, names) }
+        }
+        let style = dot_outline(graph.nodes[n].attrs, mut skipped)
+        if dot_has_style(graph.nodes[n].attrs, "filled") {
+            let fill = dot_attr_color(graph.nodes[n].attrs, "fillcolor", mut skipped)
+            if fill.is_none() { fill = style.stroke.clone() }
+            if fill.is_none() { fill = .Some("lightgrey") }
+            style.fill = move fill
+        }
+        let shape = dot_shape(graph.nodes[n].attrs)
+        if shape == SH_FILLED_CIRCLE { text = "" }
+        if dot_has_style(graph.nodes[n].attrs, "invis") {
+            style.stroke = .Some("none")
+            style.fill = .Some("none")
+            text = ""
+        }
+        nodes.push(FlowNode { id: graph.nodes[n].name.clone(), label: move text, shape, style: move style })
+    }
+
+    let found: Vec<u64> = []
+    for i in 0..graph.subgraphs.len() {
+        let named = match graph.subgraphs[i].name {
+            .Some(name) => name.starts_with("cluster"),
+            .None => false,
+        }
+        if (named || dot_text(graph.subgraphs[i].attrs, "cluster") == "true") && !graph.subgraphs[i].nodes.is_empty() { found.push(i) }
+    }
+    let count = found.len()
+    let index: Vec<u64> = []
+    for _i in 0..graph.subgraphs.len() { index.push(FC_NONE) }
+    for new in 0..count { index[found[new]] = new }
+    let parent: Vec<u64> = []
+    for c in 0..count {
+        let at = graph.subgraphs[found[c]].parent
+        let above = FC_NONE
+        loop {
+            match at {
+                .Some(p) => {
+                    if index[p] != FC_NONE {
+                        above = index[p]
+                        break
+                    }
+                    at = graph.subgraphs[p].parent
+                }
+                .None => break,
+            }
+        }
+        parent.push(above)
+    }
+    let depth: Vec<u64> = []
+    for c in 0..count { depth.push(if parent[c] == FC_NONE { 0 } else { depth[parent[c]] + 1 }) }
+    let ranked: Vec<u64> = []
+    for c in 0..count { ranked.push((count - depth[c]) * (count + 1) + c) }
+    ranked.sort()
+    let of_node: Vec<u64> = []
+    for _i in 0..graph.nodes.len() { of_node.push(FC_NONE) }
+    for key in ranked {
+        let c = key % (count + 1)
+        for n in graph.subgraphs[found[c]].nodes {
+            if of_node[n] == FC_NONE { of_node[n] = c }
+        }
+    }
+    let members: Vec<Vec<u64>> = []
+    let children: Vec<Vec<u64>> = []
+    for _c in 0..count {
+        let empty: Vec<u64> = []
+        members.push(move empty)
+        let none: Vec<u64> = []
+        children.push(move none)
+    }
+    for n in 0..graph.nodes.len() {
+        if of_node[n] != FC_NONE { members[of_node[n]].push(n) }
+    }
+    for c in 0..count {
+        if parent[c] != FC_NONE { children[parent[c]].push(c) }
+    }
+    let boxes: Vec<FlowBox> = []
+    let clusters: Vec<LyCluster> = []
+    let named: Map<str, u64> = Map.new()
+    for c in 0..count {
+        let s = found[c]
+        let names = DotNames { node: "", graph: graph_name.clone(), edge: "", tail: "", head: "" }
+        let title = ""
+        if dot_value(graph.subgraphs[s].attrs, "label") is .Some(v) { title = dot_label(v, names) }
+        let width: f32 = 0.0
+        for line in lines(title) { width = max32(width, m.width(line, FLOW_FONT)) }
+        let style = dot_outline(graph.subgraphs[s].attrs, mut skipped)
+        let fill = dot_attr_color(graph.subgraphs[s].attrs, "bgcolor", mut skipped)
+        if fill.is_none() { fill = dot_attr_color(graph.subgraphs[s].attrs, "fillcolor", mut skipped) }
+        if fill.is_none() && dot_has_style(graph.subgraphs[s].attrs, "filled") { fill = style.stroke.clone() }
+        style.fill = move fill
+        let inside: Vec<u64> = []
+        for n in members[c] { inside.push(n) }
+        let below: Vec<u64> = []
+        for n in children[c] { below.push(n) }
+        let height: f32 = if title.is_empty() { 0.0 } else { 22.0 }
+        clusters.push(LyCluster { nodes: move inside, children: move below, pad: 16.0, title: Size { w: width + 8.0, h: height } })
+        boxes.push(FlowBox { title: move title, style: move style })
+        if graph.subgraphs[s].name is .Some(name) { named.insert(name.clone(), c) }
+    }
+
+    let compound = dot_text(graph.attrs, "compound") == "true"
+    let arrow = if graph.directed { "->" } else { "--" }
+    let edges: Vec<FlowEdge> = []
+    for e in 0..graph.edges.len() {
+        let tail_node = graph.edges[e].tail
+        let head_node = graph.edges[e].head
+        let tail_name = graph.nodes[tail_node].name.clone()
+        let to = graph.nodes[head_node].name.clone()
+        let joined = "$tail_name$arrow$to"
+        let names = DotNames { node: "", graph: graph_name.clone(), edge: move joined, tail: move tail_name, head: move to }
+        let dir = dot_text(graph.edges[e].attrs, "dir")
+        if dir.is_empty() { dir = if graph.directed { "forward" } else { "none" } }
+        let thick = dot_has_style(graph.edges[e].attrs, "bold")
+        if dot_float(dot_text(graph.edges[e].attrs, "penwidth")) is .Some(w) {
+            if w >= 2.0 { thick = true }
+        }
+        let stroke = if dot_has_style(graph.edges[e].attrs, "invis") {
+            ST_INVISIBLE
+        } else if dot_has_style(graph.edges[e].attrs, "dashed") || dot_has_style(graph.edges[e].attrs, "dotted") {
+            ST_DOTTED
+        } else if thick {
+            ST_THICK
+        } else {
+            ST_NORMAL
+        }
+        let from_cluster: Option<u64> = .None
+        let to_cluster: Option<u64> = .None
+        if compound {
+            from_cluster = named.lookup(dot_text(graph.edges[e].attrs, "ltail"))
+            to_cluster = named.lookup(dot_text(graph.edges[e].attrs, "lhead"))
+        }
+        let style = dot_outline(graph.edges[e].attrs, mut skipped)
+        style.dash = .None
+        style.stroke_width = .None
+        let start = dot_head(dir == "back" || dir == "both", dot_text(graph.edges[e].attrs, "arrowtail"))
+        let end = dot_head(dir == "forward" || dir == "both", dot_text(graph.edges[e].attrs, "arrowhead"))
+        let label = ""
+        let written = dot_value(graph.edges[e].attrs, "label")
+        if written.is_none() { written = dot_value(graph.edges[e].attrs, "xlabel") }
+        if written is .Some(v) { label = dot_label(v, names) }
+        let span = dot_count(dot_text(graph.edges[e].attrs, "minlen")) ?? 1
+        if span < 1 { span = 1 }
+        if span > 20 { span = 20 }
+        edges.push(FlowEdge { from: tail_node, to: head_node, stroke, start, end, label: move label, style: move style, from_cluster, to_cluster, min_len: span })
+    }
+
+    let rankdir = std.text.ascii_lower_str(dot_text(graph.attrs, "rankdir"))
+    let direction = if rankdir == "lr" { LY_LR } else if rankdir == "rl" { LY_RL } else if rankdir == "bt" { LY_BT } else { LY_TB }
+    let notes: Vec<str> = []
+    let pinned_ranks: u64 = 0
+    for i in 0..graph.subgraphs.len() {
+        if !dot_text(graph.subgraphs[i].attrs, "rank").is_empty() { pinned_ranks += 1 }
+    }
+    if pinned_ranks > 0 { notes.push("note: $pinned_ranks rank constraints are not applied") }
+    let has_html = false
+    for i in 0..graph.nodes.len() {
+        if dot_value(graph.nodes[i].attrs, "label") is .Some(v) {
+            if v.html { has_html = true }
+        }
+    }
+    if has_html { notes.push("note: HTML labels are drawn as plain text") }
+    if !skipped.is_empty() { notes.push("note: ${skipped.len()} colors are not known and use the theme's") }
+    DotBuilt { built: Built { flow: Flow { nodes: move nodes, edges: move edges, boxes: move boxes }, direction, clusters: move clusters, skipped: 0 }, notes: move notes }
+}

@@ -111,7 +111,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] Prisma (as eel does it: through its migration folders and SQL; `schema.prisma` is refused)
 - [x] DBML
 - [x] GraphQL SDL
-- [ ] Graphviz DOT
+- [x] Graphviz DOT
 - [ ] JSON graphs
 
 ### Mermaid diagram types
