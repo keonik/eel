@@ -50,8 +50,8 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | dot | 96 | 35 | 0 | 0 | 0.0% |
 | er | 861 | 861 | 861 | 861 | 100.0% |
 | eventmodeling | 316 | 126 | 1 | 1 | 0.3% |
-| flags | 42 | 18 | 15 | 15 | 35.7% |
-| flowchart | 1209 | 60 | 3 | 3 | 0.2% |
+| flags | 42 | 20 | 17 | 17 | 40.5% |
+| flowchart | 1209 | 1209 | 1209 | 1209 | 100.0% |
 | gantt | 505 | 125 | 0 | 0 | 0.0% |
 | gitgraph | 367 | 61 | 9 | 9 | 2.5% |
 | graphql | 278 | 278 | 278 | 278 | 100.0% |
@@ -62,7 +62,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | kanban | 239 | 62 | 0 | 0 | 0.0% |
 | migrations | 6 | 6 | 6 | 6 | 100.0% |
 | mindmap | 256 | 42 | 0 | 0 | 0.0% |
-| outputs | 48 | 7 | 2 | 2 | 4.2% |
+| outputs | 48 | 8 | 2 | 2 | 4.2% |
 | packet | 219 | 80 | 2 | 2 | 0.9% |
 | pie | 234 | 55 | 2 | 2 | 0.9% |
 | quadrant | 228 | 93 | 14 | 14 | 6.1% |
@@ -73,7 +73,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | sequence | 511 | 26 | 1 | 1 | 0.2% |
 | sql | 3 | 3 | 3 | 3 | 100.0% |
 | state | 445 | 49 | 3 | 3 | 0.7% |
-| themes | 89 | 39 | 34 | 34 | 38.2% |
+| themes | 89 | 49 | 45 | 45 | 50.6% |
 | timeline | 197 | 29 | 1 | 1 | 0.5% |
 | treemap | 319 | 97 | 1 | 1 | 0.3% |
 | treeview | 413 | 94 | 2 | 2 | 0.5% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 134 | 3 | 3 | 1.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 6854 | 2626 | 2626 | 15.7% |
+| **total** | 16686 | 8016 | 3845 | 3845 | 23.0% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -105,7 +105,7 @@ A box is ticked when every scoreboard case for it matches.
 
 ### Inputs
 
-- [ ] Mermaid type detection (front matter, comments, directives, BOM)
+- [x] Mermaid type detection (front matter, comments, directives, BOM)
 - [x] SQL schemas and dumps: PostgreSQL, MySQL/MariaDB, SQLite
 - [x] migration folders: Drizzle journal, Flyway, golang-migrate, dbmate, Diesel, Supabase, Prisma, plain SQL
 - [x] Prisma (as eel does it: through its migration folders and SQL; `schema.prisma` is refused)
@@ -117,7 +117,7 @@ A box is ticked when every scoreboard case for it matches.
 ### Mermaid diagram types
 
 - [x] erDiagram
-- [ ] flowchart / graph / flowchart-elk / swimlane-beta
+- [x] flowchart / graph / flowchart-elk / swimlane-beta
 - [ ] classDiagram
 - [ ] stateDiagram
 - [ ] sequenceDiagram

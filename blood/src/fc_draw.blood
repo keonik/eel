@@ -1,0 +1,935 @@
+namespace eel
+
+const FLOW_FONT: f32 = 14.0
+const FLOW_LINE_H: f32 = 20.0
+const FLOW_PAD_X: f32 = 16.0
+const FLOW_PAD_Y: f32 = 10.0
+const FLOW_WRAP: f32 = 200.0
+
+const SH_RECT: u8 = 0
+const SH_ROUND: u8 = 1
+const SH_STADIUM: u8 = 2
+const SH_SUBROUTINE: u8 = 3
+const SH_CYLINDER: u8 = 4
+const SH_CIRCLE: u8 = 5
+const SH_DOUBLE_CIRCLE: u8 = 6
+const SH_DIAMOND: u8 = 7
+const SH_HEXAGON: u8 = 8
+const SH_LEAN_RIGHT: u8 = 9
+const SH_LEAN_LEFT: u8 = 10
+const SH_TRAPEZOID: u8 = 11
+const SH_INV_TRAPEZOID: u8 = 12
+const SH_ODD: u8 = 13
+const SH_ELLIPSE: u8 = 14
+const SH_TEXT: u8 = 15
+const SH_SMALL_CIRCLE: u8 = 16
+const SH_FRAMED_CIRCLE: u8 = 17
+const SH_FILLED_CIRCLE: u8 = 18
+const SH_FORK: u8 = 19
+const SH_NOTCH_RECT: u8 = 20
+const SH_LIN_RECT: u8 = 21
+const SH_DOC: u8 = 22
+const SH_DELAY: u8 = 23
+const SH_HCYL: u8 = 24
+const SH_TRI: u8 = 25
+const SH_FLIP_TRI: u8 = 26
+const SH_CROSS_CIRC: u8 = 27
+const SH_HOURGLASS: u8 = 28
+const SH_DIV_RECT: u8 = 29
+const SH_WIN_PANE: u8 = 30
+const SH_ST_RECT: u8 = 31
+const SH_SL_RECT: u8 = 32
+const SH_NOTCH_PENT: u8 = 33
+
+fn flow_shape(name: str) -> u8 {
+    match name {
+        "round" | "rounded" | "event" | "roundedRect" | "state" => SH_ROUND,
+        "stadium" | "terminal" | "pill" => SH_STADIUM,
+        "subroutine" | "fr-rect" | "subprocess" | "subproc" | "framed-rectangle" => SH_SUBROUTINE,
+        "cylinder" | "cyl" | "db" | "database" | "lin-cyl" | "disk" | "lined-cylinder" => SH_CYLINDER,
+        "circle" | "circ" => SH_CIRCLE,
+        "doublecircle" | "dbl-circ" | "double-circle" => SH_DOUBLE_CIRCLE,
+        "diamond" | "diam" | "decision" | "question" | "rhombus" => SH_DIAMOND,
+        "hex" | "hexagon" | "prepare" => SH_HEXAGON,
+        "lean_right" | "lean-r" | "lean-right" | "in-out" | "parallelogram" => SH_LEAN_RIGHT,
+        "lean_left" | "lean-l" | "lean-left" | "out-in" => SH_LEAN_LEFT,
+        "trapezoid" | "trap-b" | "priority" | "trapezoid-bottom" => SH_TRAPEZOID,
+        "inv_trapezoid" | "trap-t" | "manual" | "trapezoid-top" | "inv-trapezoid" => SH_INV_TRAPEZOID,
+        "odd" | "rect_left_inv_arrow" | "odd-shape" | "flag" | "paper-tape" => SH_ODD,
+        "ellipse" => SH_ELLIPSE,
+        "text" => SH_TEXT,
+        "sm-circ" | "start" | "small-circle" | "stateStart" => SH_SMALL_CIRCLE,
+        "fr-circ" | "stop" | "framed-circle" | "stateEnd" => SH_FRAMED_CIRCLE,
+        "f-circ" | "junction" | "filled-circle" => SH_FILLED_CIRCLE,
+        "fork" | "join" | "forkJoin" => SH_FORK,
+        "notch-rect" | "card" | "notched-rectangle" => SH_NOTCH_RECT,
+        "lin-rect" | "lined-rectangle" | "lined-process" | "lin-proc" | "shaded-process" => SH_LIN_RECT,
+        "doc" | "document" | "lin-doc" | "lined-document" | "tag-doc" | "tagged-document" => SH_DOC,
+        "delay" | "half-rounded-rectangle" => SH_DELAY,
+        "h-cyl" | "das" | "horizontal-cylinder" => SH_HCYL,
+        "tri" | "extract" | "triangle" => SH_TRI,
+        "flip-tri" | "manual-file" | "flipped-triangle" => SH_FLIP_TRI,
+        "cross-circ" | "summary" | "crossed-circle" => SH_CROSS_CIRC,
+        "hourglass" | "collate" => SH_HOURGLASS,
+        "div-rect" | "div-proc" | "divided-rectangle" | "divided-process" => SH_DIV_RECT,
+        "win-pane" | "internal-storage" | "window-pane" => SH_WIN_PANE,
+        "st-rect" | "procs" | "processes" | "stacked-rectangle" | "docs" | "documents" | "st-doc" | "stacked-document" => SH_ST_RECT,
+        "sl-rect" | "manual-input" | "sloped-rectangle" => SH_SL_RECT,
+        "notch-pent" | "loop-limit" | "notched-pentagon" => SH_NOTCH_PENT,
+        _ => SH_RECT,
+    }
+}
+
+const ST_NORMAL: u8 = 0
+const ST_THICK: u8 = 1
+const ST_DOTTED: u8 = 2
+const ST_INVISIBLE: u8 = 3
+
+const HEAD_NONE: u8 = 0
+const HEAD_ARROW: u8 = 1
+const HEAD_CIRCLE: u8 = 2
+const HEAD_CROSS: u8 = 3
+
+pub struct FlowStyle {
+    fill: Option<str>
+    stroke: Option<str>
+    stroke_width: Option<str>
+    color: Option<str>
+    dash: Option<str>
+}
+
+fn flow_style() -> FlowStyle { FlowStyle { fill: .None, stroke: .None, stroke_width: .None, color: .None, dash: .None } }
+
+fn flow_trim_suffix(s: str, suffix: str) -> str {
+    let out = s.clone()
+    while out.ends_with(suffix) { out = slice(out, 0, out.len() - suffix.len()).clone() }
+    out
+}
+
+fn flow_safe_value(v: str) -> bool {
+    if v.is_empty() || v.len() > 60 { return false }
+    for i in 0..v.len() {
+        let c = v.byte(i)
+        let fine = fc_is_word(c) && c != '_'
+        if !fine && !(c == '#' || c == '(' || c == ')' || c == ',' || c == '.' || c == '%' || c == ' ' || c == '-' || c == '/') { return false }
+    }
+    true
+}
+
+fn FlowStyle.apply(mut s: FlowStyle, lines: [str]) -> u64 {
+    let skipped: u64 = 0
+    for line in lines {
+        let .Some(colon) = find(line, ":") else {
+            skipped += 1
+            continue
+        }
+        let key = trim(slice(line, 0, colon))
+        let v = trim(flow_trim_suffix(trim(tail(line, colon + 1)), "!important"))
+        let safe = flow_safe_value(v)
+        if safe && key == "fill" {
+            s.fill = .Some(v.clone())
+        } else if safe && key == "stroke" {
+            s.stroke = .Some(v.clone())
+        } else if safe && key == "stroke-width" {
+            s.stroke_width = .Some(flow_trim_suffix(v, "px"))
+        } else if safe && key == "color" {
+            s.color = .Some(v.clone())
+        } else if safe && key == "stroke-dasharray" {
+            s.dash = .Some(v.clone())
+        } else {
+            skipped += 1
+        }
+    }
+    skipped
+}
+
+pub struct FlowNode {
+    id: str
+    label: str
+    shape: u8
+    style: FlowStyle
+}
+
+pub struct FlowEdge {
+    from: u64
+    to: u64
+    stroke: u8
+    start: u8
+    end: u8
+    label: str
+    style: FlowStyle
+    from_cluster: Option<u64>
+    to_cluster: Option<u64>
+    min_len: u32
+}
+
+pub struct FlowBox {
+    title: str
+    style: FlowStyle
+}
+
+pub struct Flow {
+    nodes: Vec<FlowNode>
+    edges: Vec<FlowEdge>
+    boxes: Vec<FlowBox>
+}
+
+pub struct Built {
+    flow: Flow
+    direction: u8
+    clusters: Vec<LyCluster>
+    skipped: u64
+}
+
+fn flow_entity(name: str) -> Option<u32> {
+    match name {
+        "amp" => .Some(38),
+        "lt" => .Some(60),
+        "gt" => .Some(62),
+        "quot" => .Some(34),
+        "apos" => .Some(39),
+        "nbsp" => .Some(160),
+        "colon" => .Some(58),
+        "semi" => .Some(59),
+        "num" => .Some(35),
+        "percnt" => .Some(37),
+        "lpar" => .Some(40),
+        "rpar" => .Some(41),
+        _ => {
+            if !name.starts_with("#") { return .None }
+            let i: u64 = if name.len() > 2 && name.byte(1) == '+' { 2 } else { 1 }
+            if i >= name.len() { return .None }
+            let value: u64 = 0
+            while i < name.len() {
+                let c = name.byte(i)
+                if !fc_is_digit(c) { return .None }
+                value = value * 10 + (c - '0').to_u64()
+                if value > 1114111 { return .None }
+                i += 1
+            }
+            if value >= 55296 && value <= 57343 { return .None }
+            .Some(value.to_u32())
+        }
+    }
+}
+
+fn flow_decode_entities(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(s, "&", i) is .Some(at) {
+        i = at + 1
+        let .Some(end) = find_at(s, ";", at) else { continue }
+        if end - at > 8 { continue }
+        if flow_entity(slice(s, at + 1, end)) is .Some(c) {
+            out.push(s[done..at])
+            out.push(text_of([c]))
+            done = end + 1
+            i = end + 1
+        }
+    }
+    out.push(s[done..s.len()])
+    out
+}
+
+fn flow_plain_label(text: str, kind: u8) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '<' {
+            if find_at(text, ">", i) is .Some(end) {
+                let tag = std.text.ascii_lower_str(trim(flow_trim_suffix(trim(slice(text, i + 1, end)), "/")))
+                if tag == "br" {
+                    out.push("\n")
+                    i = end + 1
+                    continue
+                }
+                if !tag.is_empty() {
+                    let c = tag.byte(0)
+                    if (c >= 'a' && c <= 'z') || c == '/' {
+                        i = end + 1
+                        continue
+                    }
+                }
+            }
+        }
+        let w = step_at(text, i)
+        out.push(text[i..i + w])
+        i += w
+    }
+    let decoded = flow_decode_entities(out)
+    if kind == FL_MARKDOWN { return decoded.replace("**", "").replace("__", "").replace("*", "").replace("`", "") }
+    decoded
+}
+
+fn flow_direction(d: str) -> u8 {
+    if d == "LR" { return LY_LR }
+    if d == "RL" { return LY_RL }
+    if d == "BT" { return LY_BT }
+    LY_TB
+}
+
+fn flow_head(base: str) -> u8 {
+    if base == "arrow_point" { return HEAD_ARROW }
+    if base == "arrow_cross" { return HEAD_CROSS }
+    if base == "arrow_circle" { return HEAD_CIRCLE }
+    HEAD_NONE
+}
+
+fn flow_first_node(doc: FcDoc, sg_index: Map<str, u64>, index: Map<str, u64>, id: str) -> Option<u64> {
+    let .Some(cur) = sg_index.lookup(id) else { return .None }
+    for _step in 0..doc.subgraphs.len() + 1 {
+        for member in doc.subgraphs[cur].nodes {
+            if index.lookup(member) is .Some(n) { return .Some(n) }
+        }
+        let next: Option<u64> = .None
+        for member in doc.subgraphs[cur].nodes {
+            if next.is_none() { next = sg_index.lookup(member) }
+        }
+        let .Some(found) = next else { return .None }
+        cur = found
+    }
+    .None
+}
+
+fn flow_depth(parent: [u64], from: u64) -> u64 {
+    let i = from
+    let d: u64 = 0
+    while parent[i] != FC_NONE && d <= parent.len() {
+        i = parent[i]
+        d += 1
+    }
+    d
+}
+
+pub fn build_flow(doc: FcDoc, m: Metrics) -> Built {
+    let skipped: u64 = 0
+    let n_sg = doc.subgraphs.len()
+    let sg_index: Map<str, u64> = Map.new()
+    for i in 0..n_sg { sg_index.insert(doc.subgraphs[i].id.clone(), i) }
+    let sg_vertex: Map<str, u64> = Map.new()
+    let index: Map<str, u64> = Map.new()
+    let classes: Map<str, u64> = Map.new()
+    for i in 0..doc.classes.len() { classes.insert(doc.classes[i].id.clone(), i) }
+    let default_class = classes.lookup("default")
+
+    let nodes: Vec<FlowNode> = []
+    for i in 0..doc.vertices.len() {
+        if sg_index.contains(doc.vertices[i].id) {
+            sg_vertex.insert(doc.vertices[i].id.clone(), i)
+            continue
+        }
+        let style = flow_style()
+        if doc.vertices[i].classes.is_empty() {
+            if default_class is .Some(c) { skipped += style.apply(doc.classes[c].styles) }
+        }
+        for name in doc.vertices[i].classes {
+            if classes.lookup(name) is .Some(c) { skipped += style.apply(doc.classes[c].styles) }
+        }
+        skipped += style.apply(doc.vertices[i].styles)
+        let shape = if doc.vertices[i].typ.is_empty() { SH_RECT } else { flow_shape(doc.vertices[i].typ) }
+        index.insert(doc.vertices[i].id.clone(), nodes.len())
+        nodes.push(FlowNode { id: doc.vertices[i].id.clone(), label: flow_plain_label(doc.vertices[i].text, doc.vertices[i].label_type), shape, style: move style })
+    }
+
+    let parent: Vec<u64> = []
+    for _i in 0..n_sg { parent.push(FC_NONE) }
+    for i in 0..n_sg {
+        for member in doc.subgraphs[i].nodes {
+            if sg_index.lookup(member) is .Some(c) { parent[c] = i }
+        }
+    }
+    let ranked: Vec<u64> = []
+    for i in 0..n_sg { ranked.push(flow_depth(parent, i) * (n_sg + 1) + i) }
+    ranked.sort()
+    let order: Vec<u64> = []
+    for key in ranked { order.push(key % (n_sg + 1)) }
+    let new_of: Vec<u64> = []
+    for _i in 0..n_sg { new_of.push(0) }
+    for i in 0..n_sg { new_of[order[i]] = i }
+
+    let clusters: Vec<LyCluster> = []
+    let boxes: Vec<FlowBox> = []
+    for old in order {
+        let title = flow_plain_label(doc.subgraphs[old].title, doc.subgraphs[old].label_type)
+        let style = flow_style()
+        let from_vertex = sg_vertex.lookup(doc.subgraphs[old].id)
+        for name in doc.subgraphs[old].classes {
+            if classes.lookup(name) is .Some(c) { skipped += style.apply(doc.classes[c].styles) }
+        }
+        if from_vertex is .Some(v) {
+            for name in doc.vertices[v].classes {
+                if classes.lookup(name) is .Some(c) { skipped += style.apply(doc.classes[c].styles) }
+            }
+            skipped += style.apply(doc.vertices[v].styles)
+        }
+        let tw: f32 = 0.0
+        for line in lines(title) { tw = max32(tw, m.width(line, FLOW_FONT)) }
+        let members: Vec<u64> = []
+        let children: Vec<u64> = []
+        for member in doc.subgraphs[old].nodes {
+            if sg_index.lookup(member) is .Some(c) {
+                children.push(new_of[c])
+            } else if index.lookup(member) is .Some(n) {
+                members.push(n)
+            }
+        }
+        let height: f32 = if title.is_empty() { 0.0 } else { 22.0 }
+        clusters.push(LyCluster { nodes: move members, children: move children, pad: 16.0, title: Size { w: tw + 8.0, h: height } })
+        boxes.push(FlowBox { title: move title, style: move style })
+    }
+
+    let edges: Vec<FlowEdge> = []
+    for i in 0..doc.edges.len() {
+        let start_id = doc.edges[i].start.clone()
+        let end_id = doc.edges[i].end.clone()
+        let a: Option<u64> = match index.lookup(start_id) {
+            .Some(n) => .Some(n),
+            .None => flow_first_node(doc, sg_index, index, start_id),
+        }
+        let b: Option<u64> = match index.lookup(end_id) {
+            .Some(n) => .Some(n),
+            .None => flow_first_node(doc, sg_index, index, end_id),
+        }
+        let .Some(from) = a else { continue }
+        let .Some(to) = b else { continue }
+        let from_cluster: Option<u64> = .None
+        if !index.contains(start_id) {
+            if sg_index.lookup(start_id) is .Some(c) { from_cluster = .Some(new_of[c]) }
+        }
+        let to_cluster: Option<u64> = .None
+        if !index.contains(end_id) {
+            if sg_index.lookup(end_id) is .Some(c) { to_cluster = .Some(new_of[c]) }
+        }
+        let kind = doc.edges[i].stroke.clone()
+        let stroke = if kind == "thick" { ST_THICK } else if kind == "dotted" { ST_DOTTED } else if kind == "invisible" { ST_INVISIBLE } else { ST_NORMAL }
+        let ty = doc.edges[i].typ.clone()
+        let double = ty.starts_with("double_")
+        let base = if double { tail(ty, 7) } else { ty.clone() }
+        let end = flow_head(base)
+        let style = flow_style()
+        if doc.edges[i].style is .Some(list) { skipped += style.apply(list) }
+        edges.push(FlowEdge {
+            from,
+            to,
+            stroke,
+            start: if double { end } else { HEAD_NONE },
+            end,
+            label: flow_plain_label(doc.edges[i].text, doc.edges[i].label_type),
+            style: move style,
+            from_cluster,
+            to_cluster,
+            min_len: doc.edges[i].length,
+        })
+    }
+    Built { flow: Flow { nodes: move nodes, edges: move edges, boxes: move boxes }, direction: flow_direction(doc.direction), clusters: move clusters, skipped }
+}
+
+pub struct FlowSized {
+    w: f32
+    h: f32
+    lines: Vec<str>
+}
+
+fn flow_wrap(m: Metrics, text: str, size: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in text.split("\n") {
+        let line = ""
+        let lw: f32 = 0.0
+        let space = m.width(" ", size)
+        for word in para.split(" ") {
+            if word.is_empty() { continue }
+            let ww = m.width(word, size)
+            if !line.is_empty() && lw + space + ww > FLOW_WRAP {
+                out.push(line.clone())
+                line = ""
+                lw = 0.0
+            }
+            if !line.is_empty() {
+                line.push(" ")
+                lw += space
+            }
+            line.push(word)
+            lw += ww
+        }
+        out.push(move line)
+    }
+    if out.is_empty() { out.push("") }
+    out
+}
+
+fn flow_fit(shape: u8, tw: f32, th: f32) -> Size {
+    let w = tw + 2.0 * FLOW_PAD_X
+    let h = th + 2.0 * FLOW_PAD_Y
+    if shape == SH_RECT || shape == SH_ROUND || shape == SH_TEXT { return Size { w: max32(w, 40.0), h: max32(h, 34.0) } }
+    if shape == SH_STADIUM { return Size { w: w + h * 0.5, h: max32(h, 34.0) } }
+    if shape == SH_SUBROUTINE { return Size { w: w + 16.0, h: max32(h, 34.0) } }
+    if shape == SH_CYLINDER { return Size { w: max32(w, 50.0), h: h + 22.0 } }
+    if shape == SH_CIRCLE || shape == SH_CROSS_CIRC {
+        let d = std.f32.hypot(tw, th) + 2.0 * FLOW_PAD_Y
+        return Size { w: max32(d, 40.0), h: max32(d, 40.0) }
+    }
+    if shape == SH_DOUBLE_CIRCLE {
+        let d = std.f32.hypot(tw, th) + 2.0 * FLOW_PAD_Y + 10.0
+        return Size { w: max32(d, 48.0), h: max32(d, 48.0) }
+    }
+    if shape == SH_DIAMOND { return Size { w: max32(w + h, 60.0), h: max32(w + h, 60.0) * 0.62 } }
+    if shape == SH_HEXAGON || shape == SH_LEAN_RIGHT || shape == SH_LEAN_LEFT || shape == SH_TRAPEZOID || shape == SH_INV_TRAPEZOID { return Size { w: w + h * 0.6, h: max32(h, 34.0) } }
+    if shape == SH_ODD { return Size { w: w + h * 0.4, h: max32(h, 34.0) } }
+    if shape == SH_ELLIPSE { return Size { w: w * 1.3, h: h * 1.25 } }
+    if shape == SH_SMALL_CIRCLE || shape == SH_FILLED_CIRCLE { return Size { w: 14.0, h: 14.0 } }
+    if shape == SH_FRAMED_CIRCLE { return Size { w: 20.0, h: 20.0 } }
+    if shape == SH_FORK { return Size { w: 80.0, h: 8.0 } }
+    if shape == SH_DOC { return Size { w: max32(w, 40.0), h: max32(h, 34.0) + 12.0 } }
+    if shape == SH_DELAY { return Size { w: w + h * 0.5, h: max32(h, 34.0) } }
+    if shape == SH_HCYL { return Size { w: w + 24.0, h: max32(h, 34.0) } }
+    if shape == SH_TRI || shape == SH_FLIP_TRI { return Size { w: w * 1.5, h: h * 1.5 } }
+    if shape == SH_HOURGLASS { return Size { w: 60.0, h: 60.0 } }
+    if shape == SH_NOTCH_PENT { return Size { w: w + 12.0, h: max32(h, 34.0) } }
+    Size { w: max32(w, 40.0) + 6.0, h: max32(h, 34.0) + 4.0 }
+}
+
+fn size_flow_nodes(flow: Flow, m: Metrics) -> Vec<FlowSized> {
+    let out: Vec<FlowSized> = []
+    for i in 0..flow.nodes.len() {
+        let wrapped = flow_wrap(m, flow.nodes[i].label, FLOW_FONT)
+        let tw: f32 = 0.0
+        for line in wrapped { tw = max32(tw, m.width(line, FLOW_FONT)) }
+        let th = wrapped.len().to_f32() * FLOW_LINE_H
+        let size = flow_fit(flow.nodes[i].shape, tw, th)
+        out.push(FlowSized { w: size.w, h: size.h, lines: move wrapped })
+    }
+    out
+}
+
+fn flow_label_size(m: Metrics, text: str) -> Size {
+    let wrapped = flow_wrap(m, text, FLOW_FONT - 1.0)
+    let w: f32 = 0.0
+    for line in wrapped { w = max32(w, m.width(line, FLOW_FONT - 1.0)) }
+    Size { w: w + 10.0, h: wrapped.len().to_f32() * (FLOW_LINE_H - 2.0) + 6.0 }
+}
+
+fn layout_flow(built: Built, sized: [FlowSized], m: Metrics, fast: bool) -> LyLayout {
+    let nodes: Vec<LyNode> = []
+    for i in 0..sized.len() { nodes.push(LyNode { w: sized[i].w, h: sized[i].h }) }
+    let edges: Vec<LyEdge> = []
+    for i in 0..built.flow.edges.len() {
+        let label: Option<Size> = .None
+        if !built.flow.edges[i].label.is_empty() { label = .Some(flow_label_size(m, built.flow.edges[i].label)) }
+        edges.push(LyEdge { from: built.flow.edges[i].from, to: built.flow.edges[i].to, label, min_len: built.flow.edges[i].min_len })
+    }
+    let params = LyParams.plain()
+    params.direction = built.direction
+    params.fast = fast
+    ly_layout(nodes, edges, built.clusters, params)
+}
+
+fn flow_esc(s: str, mut out: str) {
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let with = if c == '&' {
+            "&amp;"
+        } else if c == '<' {
+            "&lt;"
+        } else if c == '>' {
+            "&gt;"
+        } else if c == '"' {
+            "&quot;"
+        } else if c < 0x20 && c != '\n' {
+            ""
+        } else {
+            continue
+        }
+        out.push(s[done..i])
+        out.push(with)
+        done = i + 1
+    }
+    out.push(s[done..s.len()])
+}
+
+fn flow_stroke_color(attrs: str) -> str {
+    let .Some(at) = find(attrs, "stroke=\"") else { return "#000" }
+    let rest = tail(attrs, at + 8)
+    let end = find(rest, "\"") ?? rest.len()
+    slice(rest, 0, end).clone()
+}
+
+fn flow_stroke_attrs(attrs: str) -> str {
+    let .Some(at) = find(attrs, "stroke=") else { return "" }
+    tail(attrs, at).clone()
+}
+
+fn flow_shape_svg(mut o: str, shape: u8, x: f32, y: f32, w: f32, h: f32, attrs: str) {
+    let cx = x + w / 2.0
+    let cy = y + h / 2.0
+    let sx = f1(x)
+    let sy = f1(y)
+    let right = f1(x + w)
+    let bottom = f1(y + h)
+    let box = "x=\"$sx\" y=\"$sy\" width=\"${f1(w)}\" height=\"${f1(h)}\""
+    if shape == SH_RECT || shape == SH_TEXT {
+        o.push("<rect $box $attrs/>")
+    } else if shape == SH_ROUND {
+        o.push("<rect $box rx=\"8\" $attrs/>")
+    } else if shape == SH_STADIUM {
+        o.push("<rect $box rx=\"${f1(h / 2.0)}\" $attrs/>")
+    } else if shape == SH_SUBROUTINE {
+        o.push("<rect $box $attrs/><path d=\"M${f1(x + 8.0)},${sy}V${bottom}M${f1(x + w - 8.0)},${sy}V$bottom\" fill=\"none\" ${flow_stroke_attrs(attrs)}/>")
+    } else if shape == SH_CYLINDER {
+        let ry = std.num.clamp<f32>(h * 0.12, 6.0, 12.0)
+        let rx = f1(w / 2.0)
+        let ryt = f1(ry)
+        o.push("<path d=\"M$sx,${f1(y + ry)}A$rx,$ryt 0 0 1 $right,${f1(y + ry)}V${f1(y + h - ry)}A$rx,$ryt 0 0 1 $sx,${f1(y + h - ry)}Z\" $attrs/><path d=\"M$sx,${f1(y + ry)}A$rx,$ryt 0 0 0 $right,${f1(y + ry)}\" fill=\"none\" ${flow_stroke_attrs(attrs)}/>")
+    } else if shape == SH_CIRCLE {
+        o.push("<circle cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" r=\"${f1(min32(w, h) / 2.0)}\" $attrs/>")
+    } else if shape == SH_DOUBLE_CIRCLE {
+        let r = min32(w, h) / 2.0
+        o.push("<circle cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" r=\"${f1(r)}\" $attrs/><circle cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" r=\"${f1(r - 5.0)}\" fill=\"none\" ${flow_stroke_attrs(attrs)}/>")
+    } else if shape == SH_ELLIPSE {
+        o.push("<ellipse cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" rx=\"${f1(w / 2.0)}\" ry=\"${f1(h / 2.0)}\" $attrs/>")
+    } else if shape == SH_DIAMOND {
+        o.push("<polygon points=\"${f1(cx)},$sy $right,${f1(cy)} ${f1(cx)},$bottom $sx,${f1(cy)}\" $attrs/>")
+    } else if shape == SH_HEXAGON {
+        let d = min32(h / 2.0, w / 3.0)
+        o.push("<polygon points=\"${f1(x + d)},$sy ${f1(x + w - d)},$sy $right,${f1(cy)} ${f1(x + w - d)},$bottom ${f1(x + d)},$bottom $sx,${f1(cy)}\" $attrs/>")
+    } else if shape == SH_LEAN_RIGHT || shape == SH_LEAN_LEFT || shape == SH_TRAPEZOID || shape == SH_INV_TRAPEZOID || shape == SH_ODD || shape == SH_TRI || shape == SH_FLIP_TRI || shape == SH_HOURGLASS {
+        let pts = flow_polygon(shape, x, y, w, h)
+        o.push("<polygon points=\"")
+        for i in 0..pts.len() {
+            if i > 0 { o.push(" ") }
+            o.push("${f1(pts[i].x)},${f1(pts[i].y)}")
+        }
+        o.push("\" $attrs/>")
+    } else if shape == SH_SMALL_CIRCLE || shape == SH_FILLED_CIRCLE {
+        o.push("<circle cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" r=\"${f1(min32(w, h) / 2.0)}\" ${flow_stroke_attrs(attrs)} fill=\"${flow_stroke_color(attrs)}\"/>")
+    } else if shape == SH_FRAMED_CIRCLE {
+        let r = min32(w, h) / 2.0
+        o.push("<circle cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" r=\"${f1(r)}\" fill=\"none\" ${flow_stroke_attrs(attrs)}/><circle cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" r=\"${f1(r - 4.0)}\" fill=\"${flow_stroke_color(attrs)}\"/>")
+    } else if shape == SH_FORK {
+        o.push("<rect $box rx=\"2\" fill=\"${flow_stroke_color(attrs)}\"/>")
+    } else if shape == SH_NOTCH_RECT {
+        let d = min32(10.0, h / 3.0)
+        o.push("<polygon points=\"${f1(x + d)},$sy $right,$sy $right,$bottom $sx,$bottom $sx,${f1(y + d)}\" $attrs/>")
+    } else if shape == SH_LIN_RECT {
+        o.push("<rect $box $attrs/><path d=\"M${f1(x + 8.0)},${sy}V$bottom\" fill=\"none\" ${flow_stroke_attrs(attrs)}/>")
+    } else if shape == SH_DIV_RECT {
+        o.push("<rect $box $attrs/><path d=\"M$sx,${f1(y + 8.0)}H$right\" fill=\"none\" ${flow_stroke_attrs(attrs)}/>")
+    } else if shape == SH_WIN_PANE {
+        o.push("<rect $box $attrs/><path d=\"M${f1(x + 8.0)},${sy}V${bottom}M$sx,${f1(y + 8.0)}H$right\" fill=\"none\" ${flow_stroke_attrs(attrs)}/>")
+    } else if shape == SH_ST_RECT {
+        let inner_w = f1(w - 6.0)
+        let inner_h = f1(h - 6.0)
+        o.push("<rect x=\"${f1(x + 6.0)}\" y=\"$sy\" width=\"$inner_w\" height=\"$inner_h\" $attrs/><rect x=\"$sx\" y=\"${f1(y + 6.0)}\" width=\"$inner_w\" height=\"$inner_h\" $attrs/>")
+    } else if shape == SH_SL_RECT {
+        let d = min32(10.0, h / 3.0)
+        o.push("<polygon points=\"$sx,${f1(y + d)} $right,$sy $right,$sy $right,$bottom $sx,$bottom\" $attrs/>")
+    } else if shape == SH_DOC {
+        let b = h - 8.0
+        let yb = f1(y + b)
+        o.push("<path d=\"M$sx,${sy}H${right}V${yb}C${f1(x + w * 0.75)},${f1(y + b - 10.0)} ${f1(x + w * 0.25)},${f1(y + b + 12.0)} $sx,${yb}Z\" $attrs/>")
+    } else if shape == SH_DELAY {
+        let r = f1(h / 2.0)
+        o.push("<path d=\"M$sx,${sy}H${f1(x + w - h / 2.0)}A$r,$r 0 0 1 ${f1(x + w - h / 2.0)},${bottom}H${sx}Z\" $attrs/>")
+    } else if shape == SH_HCYL {
+        let rx = std.num.clamp<f32>(w * 0.1, 6.0, 12.0)
+        let rxt = f1(rx)
+        let ryt = f1(h / 2.0)
+        o.push("<path d=\"M${f1(x + rx)},${sy}H${f1(x + w - rx)}A$rxt,$ryt 0 0 1 ${f1(x + w - rx)},${bottom}H${f1(x + rx)}A$rxt,$ryt 0 0 1 ${f1(x + rx)},${sy}Z\" $attrs/><path d=\"M${f1(x + rx)},${sy}A$rxt,$ryt 0 0 0 ${f1(x + rx)},$bottom\" fill=\"none\" ${flow_stroke_attrs(attrs)}/>")
+    } else if shape == SH_CROSS_CIRC {
+        let r = min32(w, h) / 2.0
+        let k = r * 0.7071
+        o.push("<circle cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" r=\"${f1(r)}\" $attrs/><path d=\"M${f1(cx - k)},${f1(cy - k)}L${f1(cx + k)},${f1(cy + k)}M${f1(cx - k)},${f1(cy + k)}L${f1(cx + k)},${f1(cy - k)}\" fill=\"none\" ${flow_stroke_attrs(attrs)}/>")
+    } else if shape == SH_NOTCH_PENT {
+        let d = min32(10.0, h / 3.0)
+        o.push("<polygon points=\"${f1(x + d)},$sy ${f1(x + w - d)},$sy $right,${f1(y + d)} $right,$bottom $sx,$bottom $sx,${f1(y + d)}\" $attrs/>")
+    }
+}
+
+fn flow_polygon(shape: u8, x: f32, y: f32, w: f32, h: f32) -> Vec<Pt> {
+    let cx = x + w / 2.0
+    let cy = y + h / 2.0
+    let out: Vec<Pt> = []
+    if shape == SH_DIAMOND {
+        out = [Pt { x: cx, y }, Pt { x: x + w, y: cy }, Pt { x: cx, y: y + h }, Pt { x, y: cy }]
+    } else if shape == SH_HEXAGON {
+        let d = min32(h / 2.0, w / 3.0)
+        out = [Pt { x: x + d, y }, Pt { x: x + w - d, y }, Pt { x: x + w, y: cy }, Pt { x: x + w - d, y: y + h }, Pt { x: x + d, y: y + h }, Pt { x, y: cy }]
+    } else if shape == SH_LEAN_RIGHT {
+        let d = min32(h * 0.3, w / 3.0)
+        out = [Pt { x: x + d, y }, Pt { x: x + w, y }, Pt { x: x + w - d, y: y + h }, Pt { x, y: y + h }]
+    } else if shape == SH_LEAN_LEFT {
+        let d = min32(h * 0.3, w / 3.0)
+        out = [Pt { x, y }, Pt { x: x + w - d, y }, Pt { x: x + w, y: y + h }, Pt { x: x + d, y: y + h }]
+    } else if shape == SH_TRAPEZOID {
+        let d = min32(h * 0.3, w / 3.0)
+        out = [Pt { x: x + d, y }, Pt { x: x + w - d, y }, Pt { x: x + w, y: y + h }, Pt { x, y: y + h }]
+    } else if shape == SH_INV_TRAPEZOID {
+        let d = min32(h * 0.3, w / 3.0)
+        out = [Pt { x, y }, Pt { x: x + w, y }, Pt { x: x + w - d, y: y + h }, Pt { x: x + d, y: y + h }]
+    } else if shape == SH_ODD {
+        let d = min32(h * 0.3, w / 3.0)
+        out = [Pt { x, y }, Pt { x: x + w, y }, Pt { x: x + w, y: y + h }, Pt { x, y: y + h }, Pt { x: x + d, y: cy }]
+    } else if shape == SH_TRI {
+        out = [Pt { x: cx, y }, Pt { x: x + w, y: y + h }, Pt { x, y: y + h }]
+    } else if shape == SH_FLIP_TRI {
+        out = [Pt { x, y }, Pt { x: x + w, y }, Pt { x: cx, y: y + h }]
+    } else if shape == SH_HOURGLASS {
+        out = [Pt { x, y }, Pt { x: x + w, y }, Pt { x, y: y + h }, Pt { x: x + w, y: y + h }]
+    }
+    out
+}
+
+fn flow_clip(shape: u8, x: f32, y: f32, w: f32, h: f32, to: Pt) -> Pt {
+    let cx = x + w / 2.0
+    let cy = y + h / 2.0
+    let dx = to.x - cx
+    let dy = to.y - cy
+    if abs32(dx) < 0.001 && abs32(dy) < 0.001 { return Pt { x: cx, y: cy } }
+    if shape == SH_CIRCLE || shape == SH_DOUBLE_CIRCLE || shape == SH_ELLIPSE || shape == SH_SMALL_CIRCLE || shape == SH_FRAMED_CIRCLE || shape == SH_FILLED_CIRCLE || shape == SH_CROSS_CIRC {
+        let rx = if shape == SH_ELLIPSE { w / 2.0 } else { min32(w, h) / 2.0 }
+        let ry = if shape == SH_ELLIPSE { h / 2.0 } else { min32(w, h) / 2.0 }
+        let qx = dx / rx
+        let qy = dy / ry
+        let t = 1.0 / std.f32.sqrt(qx * qx + qy * qy)
+        return Pt { x: cx + dx * t, y: cy + dy * t }
+    }
+    let pts = flow_polygon(shape, x, y, w, h)
+    if pts.is_empty() {
+        let t = min32(w / 2.0 / max32(abs32(dx), 0.000001), h / 2.0 / max32(abs32(dy), 0.000001))
+        return Pt { x: cx + dx * t, y: cy + dy * t }
+    }
+    let best: f32 = std.f32.INFINITY
+    for i in 0..pts.len() {
+        let a = pts[i]
+        let b = pts[(i + 1) % pts.len()]
+        let ex = b.x - a.x
+        let ey = b.y - a.y
+        let den = dx * ey - dy * ex
+        if abs32(den) < 0.000001 { continue }
+        let t = ((a.x - cx) * ey - (a.y - cy) * ex) / den
+        let u = ((a.x - cx) * dy - (a.y - cy) * dx) / den
+        if t > 0.0 && u >= 0.0 && u <= 1.0 && t < best { best = t }
+    }
+    if std.f32.is_finite(best) { Pt { x: cx + dx * best, y: cy + dy * best } } else { to }
+}
+
+fn flow_inside(p: Pt, r: LyRect) -> bool { p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h }
+
+fn flow_leave_rect(pts: [Pt], r: LyRect) -> Vec<Pt> {
+    for i in 0..pts.len() - 1 {
+        let a = pts[i]
+        let b = pts[i + 1]
+        if flow_inside(a, r) && !flow_inside(b, r) {
+            let t: f32 = 1.0
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            for side in 0..4 {
+                let edge = if side == 0 { r.x } else if side == 1 { r.x + r.w } else if side == 2 { r.y } else { r.y + r.h }
+                let d = if side < 2 { dx } else { dy }
+                let lo = if side < 2 { a.x } else { a.y }
+                if abs32(d) > 0.000001 {
+                    let k = (edge - lo) / d
+                    if k > 0.0001 && k < t { t = k }
+                }
+            }
+            let out: Vec<Pt> = []
+            out.push(Pt { x: a.x + dx * t, y: a.y + dy * t })
+            for j in i + 1..pts.len() { out.push(pts[j]) }
+            return out
+        }
+    }
+    let same: Vec<Pt> = []
+    for i in 0..pts.len() { same.push(pts[i]) }
+    same
+}
+
+fn flow_reverse(pts: [Pt]) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    let i = pts.len()
+    while i > 0 {
+        i -= 1
+        out.push(pts[i])
+    }
+    out
+}
+
+fn flow_route(flow: Flow, sized: [FlowSized], lay: LyLayout, k: u64) -> Option<Vec<Pt>> {
+    if k >= lay.routes.len() || lay.routes[k].len() < 2 { return .None }
+    let pts: Vec<Pt> = []
+    for i in 0..lay.routes[k].len() { pts.push(lay.routes[k][i]) }
+    let a = flow.edges[k].from
+    let b = flow.edges[k].to
+    if a != b {
+        pts[0] = flow_clip(flow.nodes[a].shape, lay.pos[a].x, lay.pos[a].y, sized[a].w, sized[a].h, pts[1])
+        let n = pts.len()
+        pts[n - 1] = flow_clip(flow.nodes[b].shape, lay.pos[b].x, lay.pos[b].y, sized[b].w, sized[b].h, pts[n - 2])
+        if flow.edges[k].from_cluster is .Some(c) {
+            if c < lay.clusters.len() { pts = flow_leave_rect(pts, lay.clusters[c]) }
+        }
+        if flow.edges[k].to_cluster is .Some(c) {
+            if c < lay.clusters.len() { pts = flow_reverse(flow_leave_rect(flow_reverse(pts), lay.clusters[c])) }
+        }
+    }
+    if pts.len() >= 2 { .Some(move pts) } else { .None }
+}
+
+fn flow_smooth(mut o: str, pts: [Pt]) {
+    let r: f32 = 10.0
+    o.push("M${f1(pts[0].x)},${f1(pts[0].y)}")
+    for i in 1..pts.len() {
+        if i + 1 == pts.len() {
+            o.push("L${f1(pts[i].x)},${f1(pts[i].y)}")
+            break
+        }
+        let a = pts[i - 1]
+        let b = pts[i]
+        let c = pts[i + 1]
+        let l1 = std.f32.hypot(b.x - a.x, b.y - a.y)
+        let l2 = std.f32.hypot(c.x - b.x, c.y - b.y)
+        let k = min32(min32(r, l1 / 2.0), l2 / 2.0)
+        if l1 < 0.01 || l2 < 0.01 || k < 0.5 {
+            o.push("L${f1(b.x)},${f1(b.y)}")
+            continue
+        }
+        let px = b.x - (b.x - a.x) / l1 * k
+        let py = b.y - (b.y - a.y) / l1 * k
+        let qx = b.x + (c.x - b.x) / l2 * k
+        let qy = b.y + (c.y - b.y) / l2 * k
+        o.push("L${f1(px)},${f1(py)}Q${f1(b.x)},${f1(b.y)} ${f1(qx)},${f1(qy)}")
+    }
+}
+
+fn flow_marker(mut o: str, id: str, head: u8, color: str, start: bool) {
+    let rot = if start { "auto-start-reverse" } else { "auto" }
+    if head == HEAD_ARROW {
+        o.push("<marker id=\"$id\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"9\" markerHeight=\"9\" markerUnits=\"userSpaceOnUse\" orient=\"$rot\"><path d=\"M0,0L10,5L0,10Z\" fill=\"$color\"/></marker>")
+    } else if head == HEAD_CIRCLE {
+        o.push("<marker id=\"$id\" viewBox=\"0 0 10 10\" refX=\"11\" refY=\"5\" markerWidth=\"9\" markerHeight=\"9\" markerUnits=\"userSpaceOnUse\" orient=\"$rot\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"$color\"/></marker>")
+    } else if head == HEAD_CROSS {
+        o.push("<marker id=\"$id\" viewBox=\"0 0 12 12\" refX=\"12\" refY=\"6\" markerWidth=\"11\" markerHeight=\"11\" markerUnits=\"userSpaceOnUse\" orient=\"$rot\"><path d=\"M2,2L10,10M10,2L2,10\" stroke=\"$color\" stroke-width=\"2\" fill=\"none\"/></marker>")
+    }
+}
+
+fn flow_marker_id(head: u8, color: str, start: bool) -> str {
+    let out = "m$head${if start { "s" } else { "e" }}"
+    let i: u64 = 0
+    while i < color.len() && color.byte(i) == '#' { i += 1 }
+    while i < color.len() {
+        let c = color.byte(i)
+        if fc_is_word(c) && c != '_' { out.push_byte(c) }
+        i += 1
+    }
+    out
+}
+
+fn flow_or(set: Option<str>, fallback: str) -> str {
+    match set {
+        .Some(v) => v.clone(),
+        .None => fallback.clone(),
+    }
+}
+
+fn flow_line_color(flow: Flow, k: u64, p: Look) -> str {
+    flow_or(flow.edges[k].style.stroke, p.line)
+}
+
+pub fn flow_svg(flow: Flow, sized: [FlowSized], lay: LyLayout, p: Look, m: Metrics) -> str {
+    let w = fixed((lay.size.x + 20.0).to_f64(), 0)
+    let h = fixed((lay.size.y + 20.0).to_f64(), 0)
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-10 -10 $w $h\" width=\"$w\" height=\"$h\" font-family=\"${p.font}\" font-size=\"14\"><rect x=\"-10\" y=\"-10\" width=\"$w\" height=\"$h\" fill=\"${p.bg}\"/>"
+
+    let defs = ""
+    let made: Set<str> = Set.new()
+    for k in 0..flow.edges.len() {
+        let color = flow_line_color(flow, k, p)
+        for side in 0..2 {
+            let start = side == 0
+            let head = if start { flow.edges[k].start } else { flow.edges[k].end }
+            if head != HEAD_NONE && made.insert("$head${if start { "s" } else { "e" }}$color") { flow_marker(mut defs, flow_marker_id(head, color, start), head, color, start) }
+        }
+    }
+    if !defs.is_empty() { o.push("<defs>$defs</defs>") }
+
+    for i in 0..flow.boxes.len() {
+        if i >= lay.clusters.len() { continue }
+        let r = lay.clusters[i]
+        let fill = flow_or(flow.boxes[i].style.fill, p.cluster_fill)
+        let stroke = flow_or(flow.boxes[i].style.stroke, p.cluster_stroke)
+        let width = flow_or(flow.boxes[i].style.stroke_width, "1")
+        o.push("<rect x=\"${f1(r.x)}\" y=\"${f1(r.y)}\" width=\"${f1(r.w)}\" height=\"${f1(r.h)}\" rx=\"6\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$width\"/>")
+        if !flow.boxes[i].title.is_empty() {
+            let color = flow_or(flow.boxes[i].style.color, p.cluster_text)
+            o.push("<text x=\"${f1(r.x + r.w / 2.0)}\" y=\"${f1(r.y + 19.0)}\" text-anchor=\"middle\" font-weight=\"700\" fill=\"$color\">")
+            flow_esc(flow.boxes[i].title, mut o)
+            o.push("</text>")
+        }
+    }
+
+    for k in 0..flow.edges.len() {
+        if flow.edges[k].stroke == ST_INVISIBLE { continue }
+        let .Some(pts) = flow_route(flow, sized, lay, k) else { continue }
+        let color = flow_line_color(flow, k, p)
+        let width = flow_or(flow.edges[k].style.stroke_width, if flow.edges[k].stroke == ST_THICK { "3.5" } else { "1.8" })
+        o.push("<path d=\"")
+        flow_smooth(mut o, pts)
+        o.push("\" fill=\"none\" stroke=\"$color\" stroke-width=\"$width\"")
+        match flow.edges[k].style.dash {
+            .Some(d) => o.push(" stroke-dasharray=\"$d\""),
+            .None => {
+                if flow.edges[k].stroke == ST_DOTTED { o.push(" stroke-dasharray=\"3 4\"") }
+            }
+        }
+        if flow.edges[k].start != HEAD_NONE { o.push(" marker-start=\"url(#${flow_marker_id(flow.edges[k].start, color, true)})\"") }
+        if flow.edges[k].end != HEAD_NONE { o.push(" marker-end=\"url(#${flow_marker_id(flow.edges[k].end, color, false)})\"") }
+        o.push("/>")
+    }
+
+    for i in 0..flow.nodes.len() {
+        let x = lay.pos[i].x
+        let y = lay.pos[i].y
+        let shape = flow.nodes[i].shape
+        let attrs = "fill=\"none\" stroke=\"none\""
+        if shape != SH_TEXT {
+            let fill = flow_or(flow.nodes[i].style.fill, p.node_fill)
+            let stroke = flow_or(flow.nodes[i].style.stroke, p.node_stroke)
+            let width = flow_or(flow.nodes[i].style.stroke_width, "1.5")
+            attrs = "fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$width\""
+            if flow.nodes[i].style.dash is .Some(d) { attrs.push(" stroke-dasharray=\"$d\"") }
+        }
+        o.push("<g class=\"node\" data-id=\"")
+        flow_esc(flow.nodes[i].id, mut o)
+        o.push("\">")
+        flow_shape_svg(mut o, shape, x, y, sized[i].w, sized[i].h, attrs)
+        let color = flow_or(flow.nodes[i].style.color, p.node_text)
+        let blank = shape == SH_SMALL_CIRCLE || shape == SH_FRAMED_CIRCLE || shape == SH_FILLED_CIRCLE || shape == SH_FORK || shape == SH_CROSS_CIRC || shape == SH_HOURGLASS
+        let shown: u64 = if blank { 0 } else { sized[i].lines.len() }
+        let cx = x + sized[i].w / 2.0
+        let cy = y + sized[i].h / 2.0
+        if shape == SH_CYLINDER { cy = cy + 5.0 }
+        let top = cy - shown.to_f32() * FLOW_LINE_H / 2.0
+        for j in 0..shown {
+            if sized[i].lines[j].is_empty() { continue }
+            o.push("<text x=\"${f1(cx)}\" y=\"${f1(top + FLOW_LINE_H * j.to_f32() + FLOW_LINE_H * 0.72)}\" text-anchor=\"middle\" fill=\"$color\">")
+            flow_esc(sized[i].lines[j], mut o)
+            o.push("</text>")
+        }
+        o.push("</g>")
+    }
+
+    for k in 0..flow.edges.len() {
+        if k >= lay.labels.len() || flow.edges[k].label.is_empty() { continue }
+        let .Some(spot) = lay.labels[k] else { continue }
+        let wrapped = flow_wrap(m, flow.edges[k].label, FLOW_FONT - 1.0)
+        let size = flow_label_size(m, flow.edges[k].label)
+        o.push("<rect x=\"${f1(spot.x)}\" y=\"${f1(spot.y)}\" width=\"${f1(size.w)}\" height=\"${f1(size.h)}\" rx=\"3\" fill=\"${p.label_bg}\" fill-opacity=\"0.92\"/>")
+        for j in 0..wrapped.len() {
+            o.push("<text x=\"${f1(spot.x + size.w / 2.0)}\" y=\"${f1(spot.y + 3.0 + (FLOW_LINE_H - 2.0) * (j.to_f32() + 0.75))}\" text-anchor=\"middle\" font-size=\"13\" fill=\"${p.text}\">")
+            flow_esc(wrapped[j], mut o)
+            o.push("</text>")
+        }
+    }
+    o.push("</svg>")
+    o
+}

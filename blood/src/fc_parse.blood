@@ -1,0 +1,799 @@
+namespace eel
+
+const FP_ID: u8 = 0
+const FP_ALPHANUM: u8 = 1
+const FP_NO_TAGS: u8 = 2
+const FP_STYLE: u8 = 3
+const FP_TEXT: u8 = 4
+const FP_EDGE: u8 = 5
+const FP_NONE: u8 = 6
+
+fn fc_is_part(part: u8, k: u8) -> bool {
+    if part == FP_ID {
+        return k == FK_NUM || k == FK_NODE_STRING || k == FK_DOWN || k == FK_MINUS || k == FK_DEFAULT || k == FK_COMMA || k == FK_COLON || k == FK_AMP || k == FK_BRKT || k == FK_MULT || k == FK_UNICODE_TEXT
+    }
+    if part == FP_ALPHANUM {
+        return k == FK_NUM || k == FK_UNICODE_TEXT || k == FK_NODE_STRING || k == FK_DIR || k == FK_DOWN || k == FK_MINUS || k == FK_COMMA || k == FK_COLON || k == FK_AMP || k == FK_BRKT || k == FK_MULT
+    }
+    if part == FP_NO_TAGS {
+        return k == FK_NUM || k == FK_NODE_STRING || k == FK_SPACE || k == FK_MINUS || k == FK_AMP || k == FK_UNICODE_TEXT || k == FK_COLON || k == FK_MULT || k == FK_BRKT || k == FK_STYLE || k == FK_LINK_STYLE || k == FK_CLASS_DEF || k == FK_CLASS || k == FK_CLICK || k == FK_GRAPH || k == FK_DIR || k == FK_SUBGRAPH || k == FK_END || k == FK_DOWN || k == FK_UP || k == FK_START_LINK
+    }
+    if part == FP_STYLE { return k == FK_NUM || k == FK_NODE_STRING || k == FK_COLON || k == FK_SPACE || k == FK_BRKT || k == FK_STYLE }
+    if part == FP_TEXT { return k == FK_TEXT || k == FK_TAG_START || k == FK_TAG_END || k == FK_UNICODE_TEXT }
+    if part == FP_EDGE { return k == FK_EDGE_TEXT || k == FK_UNICODE_TEXT }
+    false
+}
+
+fn fc_cook(s: str) -> str {
+    if !s.contains("#") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let changed = false
+    let i: u64 = 0
+    while find_at(s, "#", i) is .Some(at) {
+        let j = word_end(s, at + 1)
+        if j > at + 1 && byte_at(s, j) == ';' {
+            let name = slice(s, at + 1, j)
+            changed = true
+            out.push(s[done..at])
+            let digits = true
+            for k in 0..name.len() {
+                if !(name.byte(k) >= '0' && name.byte(k) <= '9') { digits = false }
+            }
+            let first = name.byte(0)
+            let letter = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
+            if digits {
+                out.push("&#")
+            } else if letter && known_entity(name) {
+                out.push("&")
+            } else {
+                out.push("#")
+            }
+            out.push(name)
+            out.push(";")
+            done = j + 1
+            i = j + 1
+        } else {
+            i = at + 1
+        }
+    }
+    if !changed { return s.clone() }
+    out.push(s[done..s.len()])
+    out
+}
+
+pub struct FcFrame {
+    id: Option<FcLabel>
+    title: Option<FcLabel>
+    title_is_id: bool
+    list: Vec<str>
+    collect: bool
+}
+
+pub struct FcParser {
+    text: str
+    toks: Vec<FcTok>
+    i: u64
+    b: FcDoc
+    frames: Vec<FcFrame>
+    list: Vec<str>
+    collect: bool
+    has_hash: bool
+}
+
+fn FcParser.kind(p: FcParser, j: u64) -> u8 { if j < p.toks.len() { p.toks[j].k } else { FK_EOS } }
+
+fn FcParser.k(p: FcParser) -> u8 { p.kind(p.i) }
+
+fn FcParser.slice_of(p: FcParser, j: u64) -> str {
+    let t = p.toks[j]
+    slice(p.text, t.s.to_u64(), t.e.to_u64())
+}
+
+fn FcParser.raw(p: FcParser, j: u64) -> str {
+    if p.has_hash { fc_cook(p.slice_of(j)) } else { p.slice_of(j) }
+}
+
+fn FcParser.run_text(p: FcParser, from: u64, to: u64) -> str {
+    if to - from == 1 { return p.raw(from) }
+    let contiguous = true
+    for j in from + 1..to {
+        if p.toks[j].s != p.toks[j - 1].e { contiguous = false }
+    }
+    if contiguous {
+        let whole = slice(p.text, p.toks[from].s.to_u64(), p.toks[to - 1].e.to_u64())
+        if !p.has_hash || !whole.contains("#") { return whole }
+    }
+    let out = ""
+    for j in from..to { out.push(p.raw(j)) }
+    out
+}
+
+fn FcParser.found(p: FcParser, j: u64) -> str {
+    let k = p.kind(j)
+    if k == FK_EOS || k == FK_EOF { return "the end of the text" }
+    if k == FK_NEWLINE { return "a line break" }
+    if k == FK_SPACE { return "a space" }
+    let t = trim(p.slice_of(j))
+    let cut: u64 = 0
+    let count: u64 = 0
+    while cut < t.len() && count < 24 {
+        cut += step_at(t, cut)
+        count += 1
+    }
+    "`${slice(t, 0, cut)}`"
+}
+
+fn FcParser.line_of(p: FcParser, j: u64) -> u64 {
+    let at = if j < p.toks.len() { p.toks[j].s.to_u64() } else { p.text.len() }
+    let line: u64 = 1
+    for i in 0..std.num.min<u64>(at, p.text.len()) {
+        if p.text.byte(i) == '\n' { line += 1 }
+    }
+    line
+}
+
+fn FcParser.wanted(p: FcParser, want: str) -> Fail {
+    failure("Error at line ${p.line_of(p.i)}: Expected $want, got ${p.found(p.i)}")
+}
+
+fn FcParser.expect(mut p: FcParser, k: u8, want: str) -> u64 fails { Fail } {
+    if p.k() != k { fail p.wanted(want) }
+    p.i += 1
+    p.i - 1
+}
+
+fn FcParser.at_separator(p: FcParser) -> bool {
+    let k = p.k()
+    k == FK_NEWLINE || k == FK_SEMI || k == FK_EOF
+}
+
+fn FcParser.separator(mut p: FcParser) fails { Fail } {
+    if !p.at_separator() { fail p.wanted("a line break or `;` or the end of the text") }
+    p.i += 1
+}
+
+fn FcParser.run_of(mut p: FcParser, part: u8, want: str) -> str fails { Fail } {
+    if !fc_is_part(part, p.k()) { fail p.wanted(want) }
+    let from = p.i
+    p.i += 1
+    while fc_is_part(part, p.k()) { p.i += 1 }
+    p.run_text(from, p.i)
+}
+
+fn FcParser.id_string(mut p: FcParser) -> str fails { Fail } { p.run_of(FP_ID, "a node id")? }
+
+fn FcParser.label_run(mut p: FcParser, part: u8, str_type: u8, want: str) -> FcLabel fails { Fail } {
+    let from = p.i
+    let k = p.k()
+    let ty = if k == FK_STR {
+        str_type
+    } else if k == FK_MD_STR {
+        FL_MARKDOWN
+    } else if fc_is_part(part, k) {
+        FL_TEXT
+    } else {
+        fail p.wanted(want)
+    }
+    p.i += 1
+    while fc_is_part(part, p.k()) { p.i += 1 }
+    FcLabel { text: p.run_text(from, p.i), ty }
+}
+
+fn FcParser.text_label(mut p: FcParser) -> FcLabel fails { Fail } { p.label_run(FP_TEXT, FL_STRING, "label text")? }
+
+fn FcParser.expect_str(mut p: FcParser) -> str fails { Fail } {
+    if p.k() != FK_STR { fail p.wanted("a quoted string") }
+    let l = p.label_run(FP_NONE, FL_STRING, "a quoted string")?
+    l.text.clone()
+}
+
+fn FcParser.vertex(mut p: FcParser) -> FcMention fails { Fail } {
+    let name = p.id_string()?
+    let parts = p.shape_parts()?
+    let vi = p.b.add_vertex(name, parts)?
+    FcMention { name: move name, vi }
+}
+
+fn fc_shaped(move label: FcLabel, typ: str) -> FcParts {
+    FcParts { label: .Some(move label), typ: typ.clone(), styles: .None, data: .None }
+}
+
+fn FcParser.closed(mut p: FcParser, typ: str, close: u8, what: str) -> FcParts fails { Fail } {
+    p.i += 1
+    let label = p.text_label()?
+    p.expect(close, what)?
+    fc_shaped(move label, typ)
+}
+
+fn FcParser.shape_parts(mut p: FcParser) -> FcParts fails { Fail } {
+    let k = p.k()
+    if k == FK_SQS { return p.closed("square", FK_SQE, "`]`")? }
+    if k == FK_DOUBLE_CIRCLE_START { return p.closed("doublecircle", FK_DOUBLE_CIRCLE_END, "`)))`")? }
+    if k == FK_ELLIPSE_START { return p.closed("ellipse", FK_ELLIPSE_END, "`-)`")? }
+    if k == FK_STADIUM_START { return p.closed("stadium", FK_STADIUM_END, "`])`")? }
+    if k == FK_SUBROUTINE_START { return p.closed("subroutine", FK_SUBROUTINE_END, "`]]`")? }
+    if k == FK_CYLINDER_START { return p.closed("cylinder", FK_CYLINDER_END, "`)]`")? }
+    if k == FK_TAG_END { return p.closed("odd", FK_SQE, "`]`")? }
+    if k == FK_PS || k == FK_DIAMOND_START {
+        let round = k == FK_PS
+        let close = if round { FK_PE } else { FK_DIAMOND_STOP }
+        let what = if round { "`)`" } else { "`}`" }
+        p.i += 1
+        if p.k() != k {
+            let label = p.text_label()?
+            p.expect(close, what)?
+            return fc_shaped(move label, if round { "round" } else { "diamond" })
+        }
+        p.i += 1
+        let label = p.text_label()?
+        p.expect(close, what)?
+        p.expect(close, what)?
+        return fc_shaped(move label, if round { "circle" } else { "hexagon" })
+    }
+    if k == FK_PROPS_START {
+        p.i += 1
+        p.expect(FK_NODE_STRING, "a field name")?
+        p.expect(FK_COLON, "`:`")?
+        p.expect(FK_NODE_STRING, "a value")?
+        p.expect(FK_PIPE, "`|`")?
+        let label = p.text_label()?
+        p.expect(FK_SQE, "`]`")?
+        return fc_shaped(move label, "rect")
+    }
+    if k == FK_TRAP_START || k == FK_INV_TRAP_START {
+        let trap = k == FK_TRAP_START
+        p.i += 1
+        let label = p.text_label()?
+        let own = if trap { FK_INV_TRAP_END } else { FK_TRAP_END }
+        let other = if trap { FK_TRAP_END } else { FK_INV_TRAP_END }
+        if p.k() != own {
+            p.expect(other, "`\\]` or `/]`")?
+            return fc_shaped(move label, if trap { "trapezoid" } else { "inv_trapezoid" })
+        }
+        p.i += 1
+        return fc_shaped(move label, if trap { "lean_right" } else { "lean_left" })
+    }
+    fc_parts()
+}
+
+fn FcParser.styled_vertex(mut p: FcParser) -> FcMention fails { Fail } {
+    let m = p.vertex()?
+    if p.k() == FK_STYLE_SEP {
+        p.i += 1
+        let cls = p.id_string()?
+        p.b.set_class(m.name, cls)
+    }
+    m
+}
+
+fn FcParser.node(mut p: FcParser, mut out: Vec<FcMention>) fails { Fail } {
+    let first = p.styled_vertex()?
+    out.push(move first)
+    loop {
+        if p.k() == FK_SPACE && p.kind(p.i + 1) == FK_SHAPE_DATA { p.i += 1 }
+        let data: Option<Json> = .None
+        let has_data = false
+        if p.k() == FK_SHAPE_DATA {
+            data = p.shape_data_value()?
+            has_data = true
+        }
+        let next: Option<FcMention> = .None
+        if p.k() == FK_SPACE {
+            if p.ampersand()? {
+                let found = p.styled_vertex()?
+                next = .Some(move found)
+            }
+        }
+        if has_data {
+            let name = out[out.len() - 1].name.clone()
+            p.b.add_vertex(name, FcParts { label: .None, typ: "", styles: .None, data: move data })?
+        }
+        match next {
+            .None => return,
+            .Some(n) => out.push(FcMention { name: n.name.clone(), vi: n.vi }),
+        }
+    }
+}
+
+fn FcParser.ampersand(mut p: FcParser) -> bool fails { Fail } {
+    loop {
+        p.i += 1
+        if p.k() != FK_SPACE { break }
+    }
+    if p.k() != FK_AMP { return false }
+    p.i += 1
+    if p.k() != FK_SPACE { fail p.wanted("a space") }
+    while p.k() == FK_SPACE { p.i += 1 }
+    true
+}
+
+fn fc_break_lines(piece: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < piece.len() {
+        if piece.byte(i) == '\n' {
+            out.push("<br/>")
+            i = spaces(piece, i + 1)
+        } else {
+            let w = step_at(piece, i)
+            out.push(piece[i..i + w])
+            i += w
+        }
+    }
+    out
+}
+
+fn FcParser.shape_data_value(mut p: FcParser) -> Option<Json> fails { Fail } {
+    p.i += 1
+    let built = ""
+    let in_string = false
+    loop {
+        while p.k() == FK_SHAPE_DATA {
+            let piece = p.raw(p.i)
+            if piece == "\"" {
+                in_string = !in_string
+                built.push("\"")
+            } else if in_string {
+                built.push(fc_break_lines(piece))
+            } else {
+                built.push(piece)
+            }
+            p.i += 1
+        }
+        if p.k() != FK_SHAPE_DATA_END { fail p.wanted("`}`") }
+        p.i += 1
+        if p.k() != FK_SHAPE_DATA { break }
+        p.i += 1
+    }
+    let document = if built.contains("\n") { "$built\n" } else { "{\n$built\n}" }
+    let value = yaml_parse(document, "") catch { e => fail failure("Invalid YAML: ${e.message}") }
+    if value.is_object() { .Some(move value) } else { .None }
+}
+
+fn fc_arrow_type(c: u8) -> str {
+    if c == '<' { return "arrow_point" }
+    if c == 'x' { return "arrow_cross" }
+    "arrow_circle"
+}
+
+fn fc_double(ty: str) -> str {
+    if ty == "arrow_point" { return "double_arrow_point" }
+    if ty == "arrow_cross" { return "double_arrow_cross" }
+    "double_arrow_circle"
+}
+
+fn fc_destruct_link(end: str, start: str) -> FcLink {
+    let s = js_trim(end)
+    let line = if s.is_empty() { "" } else { slice(s, 0, s.len() - 1) }
+    let ty = "arrow_open"
+    let last: u8 = if s.is_empty() { 0 } else { s.byte(s.len() - 1) }
+    let twin: u8 = if last == 'x' { 'x' } else if last == '>' { '<' } else if last == 'o' { 'o' } else { 0 }
+    if twin != 0 {
+        ty = fc_arrow_type(twin)
+        if s.byte(0) == twin {
+            ty = fc_double(ty)
+            line = tail(line, std.num.min<u64>(1, line.len()))
+        }
+    }
+    let stroke = "normal"
+    let length: i64 = line.len().to_i64() - 1
+    if line.starts_with("=") { stroke = "thick" }
+    if line.starts_with("~") { stroke = "invisible" }
+    let dots: i64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == '.' { dots += 1 }
+    }
+    if dots > 0 {
+        stroke = "dotted"
+        length = dots
+    }
+    let steps = std.num.max<i64>(length, 0).to_u64().to_u32()
+    if start.is_empty() { return FcLink { typ: move ty, stroke: move stroke, length: steps, text: .None, id: .None } }
+    let head = js_trim(start)
+    let head_type = "arrow_open"
+    if !head.is_empty() {
+        let c = head.byte(0)
+        if c == '<' || c == 'x' || c == 'o' {
+            head_type = fc_arrow_type(c)
+            head = tail(head, 1)
+        }
+    }
+    let head_stroke = "normal"
+    if head.contains("=") { head_stroke = "thick" }
+    if head.contains(".") { head_stroke = "dotted" }
+    let invalid = head_stroke != stroke || (head_type != "arrow_open" && head_type != ty)
+    if invalid { return FcLink { typ: "INVALID", stroke: "INVALID", length: 1, text: .None, id: .None } }
+    let joined = if head_type == "arrow_open" { ty.clone() } else { fc_double(head_type) }
+    FcLink { typ: move joined, stroke: move head_stroke, length: steps, text: .None, id: .None }
+}
+
+fn FcParser.link(mut p: FcParser) -> FcLink fails { Fail } {
+    let id: Option<str> = .None
+    if p.k() == FK_LINK_ID {
+        id = .Some(p.raw(p.i))
+        p.i += 1
+    }
+    let k = p.k()
+    if k == FK_LINK {
+        let raw = p.raw(p.i)
+        p.i += 1
+        let info = fc_destruct_link(raw, "")
+        info.id = move id
+        if p.k() == FK_PIPE {
+            p.i += 1
+            let label = p.text_label()?
+            info.text = .Some(move label)
+            p.expect(FK_PIPE, "`|`")?
+            if p.k() == FK_SPACE { p.i += 1 }
+        }
+        return info
+    }
+    if k == FK_START_LINK {
+        let start = p.raw(p.i)
+        p.i += 1
+        let label = p.label_run(FP_EDGE, FL_STRING, "label text")?
+        if p.k() != FK_LINK { fail p.wanted("an arrow such as `-->`") }
+        let end = p.raw(p.i)
+        p.i += 1
+        let info = fc_destruct_link(end, start)
+        info.text = .Some(move label)
+        info.id = move id
+        return info
+    }
+    fail p.wanted("a link such as `-->`")
+}
+
+fn fc_names(v: [FcMention], mut out: Vec<str>) {
+    for i in 0..v.len() { out.push(v[i].name.clone()) }
+}
+
+fn FcParser.vertex_statement(mut p: FcParser, collect: bool) -> Vec<str> fails { Fail } {
+    let cur: Vec<FcMention> = []
+    p.node(mut cur)?
+    let first: Vec<str> = []
+    if collect { fc_names(cur, mut first) }
+    let later: Vec<Vec<str>> = []
+    loop {
+        let t = p.k()
+        if t != FK_LINK && t != FK_START_LINK && t != FK_LINK_ID { break }
+        let info = p.link()?
+        let next: Vec<FcMention> = []
+        p.node(mut next)?
+        p.b.add_link(cur, next, info)
+        if collect {
+            let names: Vec<str> = []
+            fc_names(next, mut names)
+            later.push(move names)
+        }
+        cur = move next
+    }
+    if later.is_empty() { return first }
+    let out: Vec<str> = []
+    let i = later.len()
+    while i > 0 {
+        i -= 1
+        for name in later[i] { out.push(name.clone()) }
+    }
+    for name in first { out.push(name.clone()) }
+    out
+}
+
+fn FcParser.styles_opt(mut p: FcParser) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    out.push(p.run_of(FP_STYLE, "a style")?)
+    while p.k() == FK_COMMA {
+        p.i += 1
+        out.push(p.run_of(FP_STYLE, "a style")?)
+    }
+    out
+}
+
+fn FcParser.link_style(mut p: FcParser) fails { Fail } {
+    p.i += 1
+    p.expect(FK_SPACE, "a space")?
+    let positions: Vec<str> = []
+    if p.k() == FK_DEFAULT {
+        positions.push(p.raw(p.i))
+        p.i += 1
+    } else {
+        let n = p.expect(FK_NUM, "a link number such as `0`")?
+        positions.push(p.raw(n))
+        while p.k() == FK_COMMA {
+            p.i += 1
+            let more = p.expect(FK_NUM, "a link number such as `0`")?
+            positions.push(p.raw(more))
+        }
+    }
+    p.expect(FK_SPACE, "a space")?
+    if p.k() != FK_INTERPOLATE {
+        let styles = p.styles_opt()?
+        p.b.update_link(positions, move styles)?
+        return
+    }
+    p.i += 1
+    p.expect(FK_SPACE, "a space")?
+    p.run_of(FP_ALPHANUM, "a node id")?
+    if p.k() == FK_SPACE {
+        p.i += 1
+        let styles = p.styles_opt()?
+        p.b.check_positions(positions)?
+        p.b.update_link(positions, move styles)?
+    } else {
+        p.b.check_positions(positions)?
+    }
+}
+
+fn FcParser.click_statement(mut p: FcParser) fails { Fail } {
+    let id = p.raw(p.i)
+    p.i += 1
+    let k = p.k()
+    if k == FK_CALLBACK_NAME {
+        p.i += 1
+        if p.k() == FK_CALLBACK_ARGS { p.i += 1 }
+        p.callback(id)?
+        return
+    }
+    if k == FK_HREF {
+        p.i += 1
+        p.expect_str()?
+    } else if k == FK_STR {
+        p.expect_str()?
+    } else {
+        p.run_of(FP_ALPHANUM, "a node id")?
+        p.callback(id)?
+        return
+    }
+    if p.k() != FK_SPACE {
+        p.b.set_class(id, "clickable")
+        return
+    }
+    p.i += 1
+    if p.k() == FK_LINK_TARGET {
+        p.i += 1
+        p.b.set_class(id, "clickable")
+        return
+    }
+    p.expect_str()?
+    if p.k() == FK_SPACE {
+        p.i += 1
+        p.expect(FK_LINK_TARGET, "a link target such as `_blank`")?
+    }
+    p.b.set_class(id, "clickable")
+}
+
+fn FcParser.callback(mut p: FcParser, id: str) fails { Fail } {
+    if p.k() == FK_SPACE {
+        p.i += 1
+        p.expect_str()?
+    }
+    p.b.set_class(id, "clickable")
+}
+
+fn FcParser.statement(mut p: FcParser) -> Vec<str> fails { Fail } {
+    let t = p.k()
+    let nothing: Vec<str> = []
+    if t == FK_STYLE {
+        p.i += 1
+        p.expect(FK_SPACE, "a space")?
+        let id = p.id_string()?
+        p.expect(FK_SPACE, "a space")?
+        let styles = p.styles_opt()?
+        p.b.add_vertex(id, FcParts { label: .None, typ: "", styles: .Some(move styles), data: .None })?
+        p.separator()?
+        return nothing
+    }
+    if t == FK_LINK_STYLE {
+        p.link_style()?
+        p.separator()?
+        return nothing
+    }
+    if t == FK_CLASS_DEF {
+        p.i += 1
+        p.expect(FK_SPACE, "a space")?
+        let id = p.id_string()?
+        p.expect(FK_SPACE, "a space")?
+        let styles = p.styles_opt()?
+        p.b.add_class(id, styles)
+        p.separator()?
+        return nothing
+    }
+    if t == FK_CLASS {
+        p.i += 1
+        p.expect(FK_SPACE, "a space")?
+        let targets = p.id_string()?
+        p.expect(FK_SPACE, "a space")?
+        let cls = p.id_string()?
+        p.b.set_class(targets, cls)
+        p.separator()?
+        return nothing
+    }
+    if t == FK_CLICK {
+        p.click_statement()?
+        p.separator()?
+        return nothing
+    }
+    if t == FK_DIRECTION_TB || t == FK_DIRECTION_BT || t == FK_DIRECTION_RL || t == FK_DIRECTION_LR || t == FK_DIRECTION_TD {
+        p.i += 1
+        return nothing
+    }
+    if t == FK_ACC_TITLE || t == FK_ACC_DESCR {
+        p.i += 1
+        let v = if t == FK_ACC_TITLE {
+            p.expect(FK_ACC_TITLE_VALUE, "an accessible title")?
+        } else {
+            p.expect(FK_ACC_DESCR_VALUE, "an accessible description")?
+        }
+        nothing.push(js_trim(p.raw(v)))
+        return nothing
+    }
+    if t == FK_ACC_DESCR_MULTI {
+        nothing.push(js_trim(p.raw(p.i)))
+        p.i += 1
+        return nothing
+    }
+    if t == FK_EMBED { return p.embed_statement()? }
+    if fc_is_part(FP_ID, t) {
+        let names = p.vertex_statement(p.collect)?
+        p.separator()?
+        return names
+    }
+    fail p.wanted("a statement such as `style`, `classDef`, `class`, `click` or `subgraph`")
+}
+
+fn FcParser.embed_statement(mut p: FcParser) -> Vec<str> fails { Fail } {
+    p.i += 1
+    p.expect(FK_SPACE, "a space")?
+    let name = p.id_string()?
+    let title = FcLabel { text: "", ty: FL_TEXT }
+    if p.k() == FK_SQS {
+        p.i += 1
+        title = p.text_label()?
+        p.expect(FK_SQE, "`]`")?
+    }
+    while p.k() == FK_SPACE { p.i += 1 }
+    p.expect(FK_EMBED_OPEN, "`{` at the end of the line")?
+    p.expect(FK_EMBED_BODY, "a block body")?
+    if p.k() != FK_EMBED_END { fail failure("Unclosed block: the `mermaid $name` block has no closing `}`.") }
+    p.i += 1
+    p.b.add_vertex(name, fc_shaped(move title, "embed"))?
+    p.b.add_embed(name)?
+    p.separator()?
+    let out: Vec<str> = []
+    out.push(move name)
+    out
+}
+
+fn FcParser.subgraph_header(mut p: FcParser) fails { Fail } {
+    p.i += 1
+    let id: Option<FcLabel> = .None
+    let title: Option<FcLabel> = .None
+    let title_is_id = false
+    if p.at_separator() {
+        p.i += 1
+    } else {
+        p.expect(FK_SPACE, "a space")?
+        let l = p.label_run(FP_NO_TAGS, FL_TEXT, "a node id")?
+        id = .Some(FcLabel { text: l.text.clone(), ty: l.ty })
+        title = .Some(move l)
+        title_is_id = true
+        if p.k() == FK_SQS {
+            p.i += 1
+            let bracketed = p.text_label()?
+            title = .Some(move bracketed)
+            title_is_id = false
+            p.expect(FK_SQE, "`]`")?
+        }
+        if !p.at_separator() { fail p.wanted("a line break or `;` or the end of the text") }
+        p.i += 1
+    }
+    let outer: Vec<str> = []
+    std.mem.swap(mut outer, mut p.list)
+    p.frames.push(FcFrame { id: move id, title: move title, title_is_id, list: move outer, collect: p.collect })
+    p.collect = true
+}
+
+fn FcParser.close_end(mut p: FcParser) fails { Fail } {
+    let frame = p.frames.pop() catch { NotFound => fail failure("Error at line ${p.line_of(p.i)}: Unexpected `end`: there is no open subgraph to close.") }
+    p.i += 1
+    let inner = p.list.clone()
+    p.list = frame.list.clone()
+    let sg = p.b.add_subgraph(frame.id, frame.title_is_id, inner, frame.title)
+    p.collect = frame.collect
+    if p.collect { p.list.push(move sg) }
+}
+
+fn FcParser.document(mut p: FcParser) fails { Fail } {
+    loop {
+        let t = p.k()
+        if t == FK_EOS { break }
+        p.document_item(t)?
+    }
+    if !p.frames.is_empty() { fail failure("Unclosed subgraph: a subgraph has no `end`.") }
+    p.b.finish()?
+}
+
+fn FcParser.document_item(mut p: FcParser, t: u8) fails { Fail } {
+    if t == FK_END {
+        p.close_end()?
+        return
+    }
+    if t == FK_SEMI || t == FK_NEWLINE || t == FK_SPACE || t == FK_EOF {
+        if p.collect { p.list.push(p.raw(p.i)) }
+        p.i += 1
+        return
+    }
+    if t == FK_SUBGRAPH {
+        p.subgraph_header()?
+        return
+    }
+    let items = p.statement()?
+    if p.collect {
+        for item in items { p.list.push(item.clone()) }
+    }
+}
+
+fn FcParser.header(mut p: FcParser) fails { Fail } {
+    while p.k() == FK_SPACE || p.k() == FK_NEWLINE { p.i += 1 }
+    if p.k() != FK_GRAPH { fail p.wanted("`graph` or `flowchart`") }
+    p.i += 1
+    if p.k() == FK_NO_DIR {
+        p.i += 1
+        p.b.set_direction("TB")
+        return
+    }
+    let d = p.expect(FK_DIR, "a direction such as `TD` or `LR`")?
+    p.b.set_direction(p.raw(d))
+    let t = p.k()
+    if t == FK_SPACE {
+        while p.k() == FK_SPACE { p.i += 1 }
+        if p.k() != FK_NEWLINE { fail p.wanted("a line break") }
+    } else if !(t == FK_SEMI || t == FK_NEWLINE) {
+        fail p.wanted("a line break or `;`")
+    }
+    p.i += 1
+}
+
+fn fc_collapse_braces(text: str) -> str {
+    if !text.contains("}") { return text.clone() }
+    let out = ""
+    let changed = false
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(text, "}", i) is .Some(at) {
+        let end = spaces(text, at + 1)
+        let nl = end
+        let found = false
+        while nl > at + 1 {
+            nl -= 1
+            if text.byte(nl) == '\n' {
+                found = true
+                break
+            }
+        }
+        i = at + 1
+        if found && nl > at + 1 {
+            changed = true
+            out.push(text[done..at + 1])
+            out.push("\n")
+            done = nl + 1
+            i = nl + 1
+        }
+    }
+    if !changed { return text.clone() }
+    out.push(text[done..text.len()])
+    out
+}
+
+pub fn parse_flowchart(src: str) -> FcDoc fails { Fail } {
+    let prepared = prepare_with(src, false)?
+    let text = fc_collapse_braces(prepared.text)
+    let toks = fc_lex(text)?
+    let has_hash = text.contains("#")
+    let parser = FcParser { text: move text, toks: move toks, i: 0, b: FcDoc.new(), frames: [], list: [], collect: false, has_hash }
+    parser.header()?
+    parser.document()?
+    let doc = FcDoc.new()
+    std.mem.swap(mut doc, mut parser.b)
+    doc
+}

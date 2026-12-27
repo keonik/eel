@@ -384,7 +384,7 @@ pub fn entities_to_placeholders(text: str) -> str {
 const LEGACY_ENTITIES: str = " amp lt gt quot nbsp shy copy reg deg plusmn times divide middot sect para pound yen cent laquo raquo "
 const NAMED_ENTITIES: str = " apos trade bull hellip ndash mdash lsquo rsquo ldquo rdquo euro larr rarr uarr darr harr rArr lArr hArr ne le ge infin check hearts colon semi vert verbar lpar rpar lsqb rsqb lcub rcub num excl quest commat equals plus comma period sol bsol grave lowbar percnt dollar ast "
 
-fn known_entity(name: str) -> bool {
+pub fn known_entity(name: str) -> bool {
     let needle = " $name "
     if LEGACY_ENTITIES.contains(needle) || NAMED_ENTITIES.contains(needle) { return true }
     let n = name.len()
@@ -417,7 +417,9 @@ pub fn decode_placeholders(text: str) -> str {
     mid.replace("ﬂ°°", "&#").replace(PH_OPEN, "&").replace(PH_CLOSE, ";")
 }
 
-pub fn prepare(src: str) -> Prepared fails { Fail } {
+pub fn prepare(src: str) -> Prepared fails { Fail } { prepare_with(src, true)? }
+
+pub fn prepare_with(src: str, placeholders: bool) -> Prepared fails { Fail } {
     let front = front_matter(src)?
     let text = tail(src, front.body_start)
     if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
@@ -425,7 +427,7 @@ pub fn prepare(src: str) -> Prepared fails { Fail } {
     text = remove_directives(text)
     text = remove_comments(text)
     text = drop_style_semicolons(text)
-    text = entities_to_placeholders(text)
+    if placeholders { text = entities_to_placeholders(text) }
     let lead = spaces(text, 0)
     let s = tail(text, lead)
     s.push("\n")

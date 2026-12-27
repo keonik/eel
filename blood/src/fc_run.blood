@@ -1,0 +1,95 @@
+namespace eel
+
+const LAYOUT_ORIGIN: str = "top-left of each box; +x right, +y down; same coordinate space as the SVG viewBox"
+
+fn flow_tenth(v: f32) -> Json { .Float { v: std.f64.round(v.to_f64() * 10.0) / 10.0 } }
+
+fn flow_point(p: Pt) -> Json { .Arr { items: [flow_tenth(p.x), flow_tenth(p.y)] } }
+
+fn flow_layout_json(flow: Flow, sized: [FlowSized], lay: LyLayout) -> Json {
+    let nodes: Vec<Json> = []
+    for i in 0..flow.nodes.len() {
+        let node = Json.object()
+        node.set("h", flow_tenth(sized[i].h))
+        node.set("id", Json.text(flow.nodes[i].id))
+        node.set("w", flow_tenth(sized[i].w))
+        node.set("x", flow_tenth(lay.pos[i].x))
+        node.set("y", flow_tenth(lay.pos[i].y))
+        nodes.push(move node)
+    }
+    let seen: Map<str, u64> = Map.new()
+    let edges: Vec<Json> = []
+    for k in 0..flow.edges.len() {
+        let from = flow.nodes[flow.edges[k].from].id.clone()
+        let to = flow.nodes[flow.edges[k].to].id.clone()
+        let pair = "${from.len()}:$from$to"
+        let count = (seen.lookup(pair) ?? 0) + 1
+        seen.insert(move pair, count)
+        let key = if count == 1 { "$from>$to" } else { "$from>$to#${count - 1}" }
+        let route: Vec<Json> = []
+        if k < lay.routes.len() {
+            for i in 0..lay.routes[k].len() { route.push(flow_point(lay.routes[k][i])) }
+        }
+        let edge = Json.object()
+        edge.set("from", Json.text(from))
+        edge.set("id", Json.text(key))
+        edge.set("ortho", .Bool { v: false })
+        edge.set("route", .Arr { items: move route })
+        edge.set("to", Json.text(to))
+        edge.set("via", .Arr { items: [] })
+        edges.push(move edge)
+    }
+    let doc = Json.object()
+    doc.set("edges", .Arr { items: move edges })
+    doc.set("format", Json.text("eel-layout"))
+    doc.set("nodes", .Arr { items: move nodes })
+    doc.set("origin", Json.text(LAYOUT_ORIGIN))
+    doc.set("units", Json.text("px"))
+    doc.set("version", .Int { v: 1 })
+    doc
+}
+
+fn flow_embed_layout(svg: str, json: str) -> str {
+    let block = "<metadata id=\"eel-layout\"><![CDATA[$json]]></metadata>"
+    if find(svg, "<svg") is .Some(open) {
+        if find_at(svg, ">", open) is .Some(close) { return "${slice(svg, 0, close + 1)}$block${tail(svg, close + 1)}" }
+    }
+    "$svg$block"
+}
+
+fn flow_writable(output: str) -> bool {
+    output.ends_with(".svg") || output.ends_with(".png") || output.ends_with(".excalidraw") || output.ends_with(".drawio") || output.ends_with(".tldr") || output == "svg" || output == "drawio" || output == "excalidraw" || output == "tldr"
+}
+
+fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, parsed_ms: f64, output: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    let look = resolve_look(job.theme, source, "paper")?
+    if job.layout_in.is_some() { fail failure("the Blood port does not read --layout yet") }
+    if job.check { fail failure("the Blood port does not run --check yet") }
+    let timer = std.time.Timer.start()
+    let sized = size_flow_nodes(built.flow, metrics)
+    let size_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let lay = layout_flow(built, sized, metrics, job.fast)
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - size_ms
+    let svg = flow_svg(built.flow, sized, lay, look, metrics)
+    if job.json_out is .Some(j) {
+        let layout = flow_layout_json(built.flow, sized, lay)
+        svg = flow_embed_layout(svg, layout.to_text(false))
+        write_text(j, layout.to_text(true))?
+    }
+    let svg_ms = timer.elapsed_ns().to_f64() / 1000000.0 - size_ms - layout_ms
+    make_parent(output)?
+    if !flow_writable(output) { fail failure("flowcharts are written as .svg, .png, .excalidraw, .drawio or .tldr") }
+    if !output.ends_with(".svg") && output != "svg" { fail failure("the Blood port does not write this format yet") }
+    write_text(output, svg)?
+    if built.skipped > 0 { std.sys.Stdio.eprintln("note: ${built.skipped} in style lines are not drawn (fill, stroke, stroke-width, color and stroke-dasharray are)") }
+    std.sys.Stdio.eprintln("${built.flow.nodes.len()} nodes, ${built.flow.edges.len()} edges | parse+build ${fixed(parsed_ms, 1)} ms, measure ${fixed(size_ms, 1)}, layout ${fixed(layout_ms, 1)}, svg ${fixed(svg_ms, 1)} ms")
+}
+
+fn run_flow(job: Job, src: str, output: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    let metrics = Metrics.new()
+    let timer = std.time.Timer.start()
+    let doc = parse_flowchart(src)?
+    let built = build_flow(doc, metrics)
+    let parsed_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    draw_flow(job, built, metrics, .Some(src.clone()), parsed_ms, output)?
+}

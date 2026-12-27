@@ -1,0 +1,305 @@
+namespace eel
+
+fn ly_san(v: f32) -> f32 { if std.f32.is_finite(v) && v > 0.0 { v } else { 0.0 } }
+
+fn ly_swapped(a: Size, swap: bool) -> Pt { if swap { Pt { x: a.h, y: a.w } } else { Pt { x: a.w, y: a.h } } }
+
+fn ly_find(mut dsu: Vec<u32>, x: u32) -> u32 {
+    let at = x
+    while dsu[ly(at)] != at {
+        let p = dsu[ly(at)]
+        dsu[ly(at)] = dsu[ly(p)]
+        at = dsu[ly(at)]
+    }
+    at
+}
+
+fn ly_union(mut dsu: Vec<u32>, a: u32, b: u32) {
+    let x = ly_find(mut dsu, a)
+    let y = ly_find(mut dsu, b)
+    if x != y {
+        let lo = if x < y { x } else { y }
+        let hi = if x < y { y } else { x }
+        dsu[ly(hi)] = lo
+    }
+}
+
+fn ly_bfs(start: u64, mut corder: Vec<u32>, mut seen: Vec<bool>, cs: [u32], cl_list: [u32]) {
+    let from = corder.len()
+    seen[start] = true
+    corder.push(start.to_u32())
+    let i = from
+    while i < corder.len() {
+        let c = ly(corder[i])
+        i += 1
+        for q in ly(cs[c])..ly(cs[c + 1]) {
+            let d = cl_list[q]
+            if !seen[ly(d)] {
+                seen[ly(d)] = true
+                corder.push(d)
+            }
+        }
+    }
+}
+
+fn ly_place_rect(dir: u8, ih: f32, x: f32, y: f32, h: f32) -> Pt {
+    if dir == LY_TB { return Pt { x, y } }
+    if dir == LY_BT { return Pt { x, y: ih - y - h } }
+    if dir == LY_LR { return Pt { x: y, y: x } }
+    Pt { x: ih - y - h, y: x }
+}
+
+fn ly_place_point(dir: u8, ih: f32, x: f32, y: f32) -> Pt {
+    if dir == LY_TB { return Pt { x, y } }
+    if dir == LY_BT { return Pt { x, y: ih - y } }
+    if dir == LY_LR { return Pt { x: y, y: x } }
+    Pt { x: ih - y, y: x }
+}
+
+pub fn ly_layout(nodes: [LyNode], edges: [LyEdge], clusters: [LyCluster], p: LyParams) -> LyLayout {
+    let n_user = nodes.len()
+    let nc = clusters.len()
+    let swap = p.direction == LY_LR || p.direction == LY_RL
+
+    let sizes: Vec<Pt> = []
+    for i in 0..n_user {
+        let w = ly_san(nodes[i].w)
+        let h = ly_san(nodes[i].h)
+        sizes.push(if swap { Pt { x: h, y: w } } else { Pt { x: w, y: h } })
+    }
+
+    let cpar = ly_filled(nc, LY_NONE)
+    for c in 0..nc {
+        for k in 0..clusters[c].children.len() {
+            let d = clusters[c].children[k]
+            if d < nc && d != c && cpar[d] == LY_NONE { cpar[d] = c.to_u32() }
+        }
+    }
+    let ncl = ly_filled(n_user, LY_NONE)
+    for c in 0..nc {
+        for k in 0..clusters[c].nodes.len() {
+            let v = clusters[c].nodes[k]
+            if v < n_user { ncl[v] = c.to_u32() }
+        }
+    }
+    let corder: Vec<u32> = Vec.with_capacity<u32>(nc)
+    if nc > 0 {
+        let cs = ly_zeros(nc + 1)
+        for c in 0..nc {
+            if cpar[c] != LY_NONE { cs[ly(cpar[c]) + 1] += 1 }
+        }
+        for i in 0..nc { cs[i + 1] += cs[i] }
+        let cl_list = ly_zeros(ly(cs[nc]))
+        let fill = ly_copy(cs)
+        for c in 0..nc {
+            if cpar[c] != LY_NONE {
+                cl_list[ly(fill[ly(cpar[c])])] = c.to_u32()
+                fill[ly(cpar[c])] += 1
+            }
+        }
+        let seen = ly_flags(nc)
+        for c in 0..nc {
+            if cpar[c] == LY_NONE { ly_bfs(c, mut corder, mut seen, cs, cl_list) }
+        }
+        for c in 0..nc {
+            if !seen[c] {
+                cpar[c] = LY_NONE
+                ly_bfs(c, mut corder, mut seen, cs, cl_list)
+            }
+        }
+        let has_child = ly_flags(nc)
+        for c in 0..nc {
+            if cpar[c] != LY_NONE { has_child[ly(cpar[c])] = true }
+        }
+        let direct = ly_zeros(nc)
+        for v in 0..ncl.len() {
+            if ncl[v] != LY_NONE { direct[ly(ncl[v])] += 1 }
+        }
+        for c in 0..nc {
+            if direct[c] == 0 && !has_child[c] {
+                sizes.push(Pt { x: 1.0, y: 1.0 })
+                ncl.push(c.to_u32())
+            }
+        }
+    }
+    let n_total = sizes.len()
+
+    let cinfo: Vec<LyCInfo> = []
+    for c in 0..nc {
+        let pad = ly_san(clusters[c].pad)
+        let tw = ly_san(clusters[c].title.w)
+        let th = ly_san(clusters[c].title.h)
+        let ci = LyCInfo { parent: cpar[c], xlo: pad, xhi: pad, ylo: pad, yhi: pad, min_w: tw + 2.0 * pad, min_h: 0.0 }
+        if p.direction == LY_TB {
+            ci.ylo += th
+        } else if p.direction == LY_BT {
+            ci.yhi += th
+        } else {
+            ci.xlo += th
+            ci.min_w = th + 2.0 * pad
+            ci.min_h = tw + 2.0 * pad
+        }
+        cinfo.push(ci)
+    }
+
+    let dsu: Vec<u32> = Vec.with_capacity<u32>(n_total + nc)
+    for i in 0..n_total + nc { dsu.push(i.to_u32()) }
+    let e_ok = ly_flags(edges.len())
+    for e in 0..edges.len() {
+        if edges[e].from < n_user && edges[e].to < n_user {
+            e_ok[e] = true
+            ly_union(mut dsu, edges[e].from.to_u32(), edges[e].to.to_u32())
+        }
+    }
+    for v in 0..n_total {
+        if ncl[v] != LY_NONE { ly_union(mut dsu, v.to_u32(), (n_total + ly(ncl[v])).to_u32()) }
+    }
+    for c in 0..nc {
+        if cpar[c] != LY_NONE { ly_union(mut dsu, (n_total + c).to_u32(), n_total.to_u32() + cpar[c]) }
+    }
+    let comp_id = ly_filled(n_total + nc, LY_NONE)
+    let ncomp: u64 = 0
+    let node_comp = ly_zeros(n_total)
+    for v in 0..n_total {
+        let r = ly(ly_find(mut dsu, v.to_u32()))
+        if comp_id[r] == LY_NONE {
+            comp_id[r] = ncomp.to_u32()
+            ncomp += 1
+        }
+        node_comp[v] = comp_id[r]
+    }
+    let cn = ly_buckets(node_comp, ncomp)
+    let ekeys: Vec<u32> = []
+    for e in 0..edges.len() { ekeys.push(if e_ok[e] { node_comp[edges[e].from] } else { LY_NONE }) }
+    let ce = ly_buckets(ekeys, ncomp)
+    let cl_comp = ly_filled(nc, LY_NONE)
+    for c in 0..nc { cl_comp[c] = comp_id[ly(ly_find(mut dsu, (n_total + c).to_u32()))] }
+    let cc_s = ly_zeros(ncomp + 1)
+    for c in 0..nc { cc_s[ly(cl_comp[c]) + 1] += 1 }
+    for i in 0..ncomp { cc_s[i + 1] += cc_s[i] }
+    let cc_l = ly_zeros(nc)
+    {
+        let fill = ly_copy(cc_s)
+        for i in 0..corder.len() {
+            let c = corder[i]
+            let k = ly(cl_comp[ly(c)])
+            cc_l[ly(fill[k])] = c
+            fill[k] += 1
+        }
+    }
+
+    let loc_node = ly_zeros(n_total)
+    for k in 0..ncomp {
+        let a = ly(cn.start[k])
+        for i in a..ly(cn.start[k + 1]) { loc_node[ly(cn.list[i])] = (i - a).to_u32() }
+    }
+    let loc_cl = ly_zeros(nc)
+    for k in 0..ncomp {
+        let a = ly(cc_s[k])
+        for i in a..ly(cc_s[k + 1]) { loc_cl[ly(cc_l[i])] = (i - a).to_u32() }
+    }
+
+    let outs: Vec<LyCompOut> = []
+    for k in 0..ncomp {
+        let na = ly(cn.start[k])
+        let nb = ly(cn.start[k + 1])
+        let ea = ly(ce.start[k])
+        let eb = ly(ce.start[k + 1])
+        let ca = ly(cc_s[k])
+        let cb = ly(cc_s[k + 1])
+        if nb - na == 1 && eb == ea && cb == ca {
+            let v = ly(cn.list[na])
+            let single: Vec<Pt> = [Pt { x: 0.0, y: 0.0 }]
+            outs.push(LyCompOut { pos: move single, routes: [], labels: [], clusters: [], w: sizes[v].x, h: sizes[v].y })
+            continue
+        }
+        let inp = LyCompIn { sizes: [], node_cl: [], from: [], to: [], elabel: [], emin: [], cl: [] }
+        for i in na..nb {
+            let v = ly(cn.list[i])
+            inp.sizes.push(sizes[v])
+            inp.node_cl.push(if ncl[v] == LY_NONE { LY_NONE } else { loc_cl[ly(ncl[v])] })
+        }
+        for i in ea..eb {
+            let e = ly(ce.list[i])
+            inp.from.push(loc_node[edges[e].from])
+            inp.to.push(loc_node[edges[e].to])
+            let label: Option<Pt> = .None
+            if edges[e].label is .Some(l) { label = .Some(ly_swapped(Size { w: ly_san(l.w), h: ly_san(l.h) }, swap)) }
+            inp.elabel.push(label)
+            inp.emin.push(edges[e].min_len)
+        }
+        for i in ca..cb {
+            let ci = cinfo[ly(cc_l[i])]
+            if ci.parent != LY_NONE { ci.parent = loc_cl[ly(ci.parent)] }
+            inp.cl.push(ci)
+        }
+        outs.push(ly_layout_comp(inp, p))
+    }
+
+    let gap = max32(p.node_gap, 0.0)
+    let total_area: f64 = 0.0
+    for k in 0..outs.len() { total_area += (outs[k].w + gap).to_f64() * (outs[k].h + gap).to_f64() }
+    let max_w: f32 = 0.0
+    for k in 0..outs.len() { max_w = max32(max_w, outs[k].w) }
+    let target = std.f64.sqrt(total_area * 2.5).to_f32()
+    let row_w = if ncomp <= 1 { std.f32.INFINITY } else { max32(max_w, target) }
+    let off: Vec<Pt> = []
+    let cx: f32 = 0.0
+    let cy: f32 = 0.0
+    let row_h: f32 = 0.0
+    let tot_w: f32 = 0.0
+    for k in 0..ncomp {
+        if cx > 0.0 && cx + outs[k].w > row_w {
+            cy += row_h + gap
+            cx = 0.0
+            row_h = 0.0
+        }
+        off.push(Pt { x: cx, y: cy })
+        cx += outs[k].w + gap
+        row_h = max32(row_h, outs[k].h)
+        tot_w = max32(tot_w, cx - gap)
+    }
+    let iw = max32(tot_w, 0.0)
+    let ih: f32 = if ncomp == 0 { 0.0 } else { cy + row_h }
+
+    let dir = p.direction
+    let out = LyLayout { pos: [], routes: [], labels: [], clusters: [], size: if swap { Pt { x: ih, y: iw } } else { Pt { x: iw, y: ih } } }
+    for _i in 0..n_user { out.pos.push(Pt { x: 0.0, y: 0.0 }) }
+    for _i in 0..edges.len() {
+        out.routes.push([])
+        out.labels.push(.None)
+    }
+    for _i in 0..nc { out.clusters.push(LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }) }
+    for k in 0..ncomp {
+        let ox = off[k].x
+        let oy = off[k].y
+        let a = ly(cn.start[k])
+        for i in a..ly(cn.start[k + 1]) {
+            let v = ly(cn.list[i])
+            if v < n_user { out.pos[v] = ly_place_rect(dir, ih, outs[k].pos[i - a].x + ox, outs[k].pos[i - a].y + oy, sizes[v].y) }
+        }
+        let e0 = ly(ce.start[k])
+        for i in e0..ly(ce.start[k + 1]) {
+            let e = ly(ce.list[i])
+            let route: Vec<Pt> = []
+            for q in 0..outs[k].routes[i - e0].len() {
+                let at = outs[k].routes[i - e0][q]
+                route.push(ly_place_point(dir, ih, at.x + ox, at.y + oy))
+            }
+            out.routes[e] = move route
+            if outs[k].labels[i - e0] is .Some(at) {
+                let lh: f32 = 0.0
+                if edges[e].label is .Some(l) { lh = ly_swapped(Size { w: ly_san(l.w), h: ly_san(l.h) }, swap).y }
+                out.labels[e] = .Some(ly_place_rect(dir, ih, at.x + ox, at.y + oy, lh))
+            }
+        }
+        let c0 = ly(cc_s[k])
+        for i in c0..ly(cc_s[k + 1]) {
+            let c = ly(cc_l[i])
+            let r = outs[k].clusters[i - c0]
+            let f = ly_place_rect(dir, ih, r.x + ox, r.y + oy, r.h)
+            out.clusters[c] = if swap { LyRect { x: f.x, y: f.y, w: r.h, h: r.w } } else { LyRect { x: f.x, y: f.y, w: r.w, h: r.h } }
+        }
+    }
+    out
+}
