@@ -1,0 +1,40 @@
+namespace eel
+
+pub struct Rendered {
+    svg: str
+    notes: Vec<str>
+    built_ms: f64
+    layout_ms: f64
+    draw_ms: f64
+}
+
+pub fn esc_into(s: str, mut out: std.bytes.Bytes) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '&' {
+            out.push_str("&amp;")
+        } else if b == '<' {
+            out.push_str("&lt;")
+        } else if b == '>' {
+            out.push_str("&gt;")
+        } else if b == '"' {
+            out.push_str("&quot;")
+        } else {
+            out.push_byte(b)
+        }
+    }
+}
+
+pub fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for c_char in s.chars() { let c: u32 = c_char
+n += if c >= 65536 { 2 } else { 1 } }
+    n
+}
+
+pub fn over_limit(src: str, limit: u64) fails { Fail } {
+    if src.len() > limit {
+        let n = utf16_len(src)
+        if n > limit { fail failure("The diagram text is $n characters long, over the limit of $limit.") }
+    }
+}

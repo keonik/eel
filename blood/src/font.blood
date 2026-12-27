@@ -1,0 +1,109 @@
+namespace eel
+
+pub struct Metrics {
+    upem: f32
+    cmap4: u64
+    cmap12: u64
+    hmtx: u64
+    long_metrics: u64
+}
+
+fn be16(at: u64) -> u32 { ARIMO[at].to_u32() * 256 + ARIMO[at + 1].to_u32() }
+
+fn be32(at: u64) -> u32 { be16(at) * 65536 + be16(at + 2) }
+
+fn table_at(tag: str) -> u64 {
+    let count = be16(4).to_u64()
+    for i in 0..count {
+        let at = 12 + i * 16
+        if ARIMO[at] == tag.byte(0) && ARIMO[at + 1] == tag.byte(1) && ARIMO[at + 2] == tag.byte(2) && ARIMO[at + 3] == tag.byte(3) {
+            return be32(at + 8).to_u64()
+        }
+    }
+    0
+}
+
+pub fn Metrics.new() -> Metrics {
+    let cmap = table_at("cmap")
+    let cmap4: u64 = 0
+    let cmap12: u64 = 0
+    for i in 0..be16(cmap + 2).to_u64() {
+        let record = cmap + 4 + i * 8
+        let platform = be16(record)
+        let sub = cmap + be32(record + 4).to_u64()
+        let format = be16(sub)
+        let unicode = platform == 0 || platform == 3
+        if unicode && format == 4 && cmap4 == 0 { cmap4 = sub }
+        if unicode && format == 12 && cmap12 == 0 { cmap12 = sub }
+    }
+    Metrics {
+        upem: be16(table_at("head") + 18).to_f32(),
+        cmap4,
+        cmap12,
+        hmtx: table_at("hmtx"),
+        long_metrics: be16(table_at("hhea") + 34).to_u64(),
+    }
+}
+
+fn glyph12(sub: u64, c: u32) -> u32 {
+    let groups = be32(sub + 12).to_u64()
+    let lo: u64 = 0
+    let hi = groups
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let at = sub + 16 + mid * 12
+        if c < be32(at) {
+            hi = mid
+        } else if c > be32(at + 4) {
+            lo = mid + 1
+        } else {
+            return be32(at + 8) + (c - be32(at))
+        }
+    }
+    0
+}
+
+fn glyph4(sub: u64, c: u32) -> u32 {
+    if c > 65535 { return 0 }
+    let twice = be16(sub + 6).to_u64()
+    let ends = sub + 14
+    let starts = ends + twice + 2
+    let deltas = starts + twice
+    let ranges = deltas + twice
+    for i in 0..twice / 2 {
+        if c <= be16(ends + i * 2) {
+            let start = be16(starts + i * 2)
+            if c < start { return 0 }
+            let delta = be16(deltas + i * 2)
+            let range = be16(ranges + i * 2).to_u64()
+            if range == 0 { return (c + delta) & 65535 }
+            let glyph = be16(ranges + i * 2 + range + (c - start).to_u64() * 2)
+            if glyph == 0 { return 0 }
+            return (glyph + delta) & 65535
+        }
+    }
+    0
+}
+
+pub fn Metrics.glyph(m: Metrics, c: u32) -> u32 {
+    if m.cmap12 != 0 {
+        let g = glyph12(m.cmap12, c)
+        if g != 0 { return g }
+    }
+    if m.cmap4 != 0 { return glyph4(m.cmap4, c) }
+    0
+}
+
+pub fn Metrics.width(m: Metrics, text: str, size: f32) -> f32 {
+    let w: f32 = 0.0
+    for c_char in text.chars() { let c: u32 = c_char
+        let g = m.glyph(c).to_u64()
+        let advance: f32 = if g == 0 {
+            (m.upem * 0.6).to_u32().to_f32()
+        } else {
+            be16(m.hmtx + std.num.min<u64>(g, m.long_metrics - 1) * 4).to_f32()
+        }
+        w += advance
+    }
+    w * size / m.upem
+}

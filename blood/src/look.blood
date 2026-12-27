@@ -1,0 +1,550 @@
+namespace eel
+
+pub const PRESET_NAMES: str = "paper, midnight, blueprint, sage, ember, mono, base, default, forest, dark, neutral"
+
+pub enum Accents {
+    Plain
+    List { colours: Vec<str> }
+    Hue
+    DarkHue
+}
+
+pub struct Look {
+    dark: bool
+    bg: str
+    text: str
+    line: str
+    node_fill: str
+    node_stroke: str
+    node_text: str
+    label_bg: str
+    cluster_fill: str
+    cluster_stroke: str
+    cluster_text: str
+    note_fill: str
+    note_stroke: str
+    note_text: str
+    row_odd: str
+    row_even: str
+    row_text: str
+    header: str
+    mark: Option<str>
+    accents: Accents
+    entity_accents: Accents
+    font: str
+}
+
+pub struct BoxTone {
+    fill: str
+    stroke: str
+    stripe: str
+    mark: str
+}
+
+fn preset_text(name: str) -> Option<str> {
+    match name {
+        "paper" => .Some("background=#ffffff;primaryColor=#ffffff;primaryBorderColor=#c5ccd8;primaryTextColor=#18202f;textColor=#18202f;lineColor=#6b7589;clusterBkg=#f6f8fb;clusterBorder=#dce1ea;attributeBackgroundColorEven=#f8f9fb;accents=#4f63e0 #0e9384 #dc6a2c #9b4dd1 #c99400 #d6407a #2a8fd0 #5f8a1c"),
+        "midnight" => .Some("darkMode=true;background=#0d1220;primaryColor=#161e33;primaryBorderColor=#36426a;primaryTextColor=#e6eaf4;textColor=#e6eaf4;lineColor=#8794b4;edgeLabelBackground=#1b2440;clusterBkg=#111a2d;clusterBorder=#29345a;attributeBackgroundColorOdd=#161e33;attributeBackgroundColorEven=#1a2340;noteBkgColor=#3a3420;noteBorderColor=#c9a43a;noteTextColor=#f5ecc8;accents=#7c95ff #34d3b0 #ff9f5a #cf8bff #f2cc4d #ff79a6 #5ac3ff #a6d65a"),
+        "blueprint" => .Some("darkMode=true;background=#0f3a66;primaryColor=#134576;primaryBorderColor=#b7d4f2;primaryTextColor=#f2f8ff;textColor=#f2f8ff;lineColor=#d6e7fa;edgeLabelBackground=#0f3a66;clusterBkg=#11406f;clusterBorder=#6d9ccc;attributeBackgroundColorOdd=#134576;attributeBackgroundColorEven=#174c80;attributeHeaderColor=#18508a;noteBkgColor=#18508a;noteBorderColor=#f2f8ff;noteTextColor=#f2f8ff;accents=none"),
+        "sage" => .Some("background=#f7f6f1;primaryColor=#ffffff;primaryBorderColor=#a9b9a4;primaryTextColor=#1f2a20;textColor=#1f2a20;lineColor=#5d6e5a;edgeLabelBackground=#f7f6f1;clusterBkg=#eef0e7;clusterBorder=#cbd3c1;attributeBackgroundColorOdd=#ffffff;attributeBackgroundColorEven=#f8f8f3;accents=#4b7d5a #b46d3a #5b72a3 #96587f #9a8526 #3a8a8a"),
+        "ember" => .Some("background=#fffaf4;primaryColor=#fff0e3;primaryBorderColor=#ee8a4f;primaryTextColor=#3a1d10;textColor=#3a1d10;lineColor=#8a5844;edgeLabelBackground=#fffaf4;clusterBkg=#fff4ea;clusterBorder=#f3c7a6;attributeBackgroundColorOdd=#ffffff;attributeBackgroundColorEven=#fff8f1;accents=#e2580c #d1336b #d99200 #a63cc4 #c2410c #2f8f83"),
+        "mono" => .Some("background=#ffffff;primaryColor=#ffffff;primaryBorderColor=#111111;primaryTextColor=#111111;textColor=#111111;lineColor=#111111;clusterBkg=#ffffff;clusterBorder=#111111;attributeBackgroundColorEven=#f3f3f3;attributeHeaderColor=#e6e6e6;noteBkgColor=#ffffff;noteBorderColor=#111111;noteTextColor=#111111;accents=none"),
+        "base" => .Some(""),
+        "default" => .Some("background=#ffffff;primaryColor=#f0f1fe;primaryBorderColor=#6a6fdc;primaryTextColor=#1f2240;textColor=#1f2240;lineColor=#1f2240;edgeLabelBackground=#ffffff;clusterBkg=#f9f9fb;clusterBorder=#bdbccc;attributeBackgroundColorOdd=#ffffff;noteBkgColor=#fff5ad;noteBorderColor=#facc15;noteTextColor=#28253d;accents=#e879f9 #2dd4bf #fb923c #22d3ee #4ade80 #a78bfa #f87171;entityAccents=hue"),
+        "forest" => .Some("background=#ffffff;primaryColor=#cde498;primaryBorderColor=#13540c;primaryTextColor=#000000;textColor=#000000;lineColor=#000000;edgeLabelBackground=#e8e8e8;clusterBkg=#cdffb2;clusterBorder=#6eaa49;attributeBackgroundColorOdd=#ffffff;attributeBackgroundColorEven=#f4f9e9;noteBkgColor=#fff5ad;noteBorderColor=#aaaa33;noteTextColor=#000000;accents=none"),
+        "dark" => .Some("darkMode=true;background=#1a1b3a;primaryColor=#23254a;primaryBorderColor=#7a7eff;primaryTextColor=#e8e9f7;textColor=#e8e9f7;lineColor=#e8e9f7;edgeLabelBackground=#34375e;clusterBkg=#1e1a2e;clusterBorder=#bdbccc;attributeBackgroundColorOdd=#23254a;attributeBackgroundColorEven=#2c2f5c;noteBkgColor=#4a4420;noteBorderColor=#c9a227;noteTextColor=#f3ecc0;accents=none;entityAccents=hue-dark"),
+        "neutral" => .Some("background=#ffffff;primaryColor=#eeeeee;primaryBorderColor=#999999;primaryTextColor=#333333;textColor=#333333;lineColor=#666666;edgeLabelBackground=#ffffff;clusterBkg=#fcfcfc;clusterBorder=#707070;attributeBackgroundColorOdd=#ffffff;attributeBackgroundColorEven=#f4f4f4;attributeMarkColor=#555555;noteBkgColor=#fff5ad;noteBorderColor=#aaaa33;noteTextColor=#333333;accents=none"),
+        _ => .None,
+    }
+}
+
+fn var_colour(v: Json, k: str) -> Option<str> fails { Fail } {
+    match v.get(k) {
+        .None => .None,
+        .Some(found) => match found {
+            .Null => .None,
+            .Str { v: s } => {
+                if trim(s).len() == 0 { return .None }
+                match parse_color(s) {
+                    .Some(c) => .Some(c.clone()),
+                    .None => fail failure("themeVariables.$k: `$s` is not a colour (use #rgb, #rrggbb, rgb(), hsl() or a CSS name)"),
+                }
+            }
+            _ => fail failure("themeVariables.$k: expected a colour string, got ${found.to_text(false)}"),
+        },
+    }
+}
+
+fn first_colour(v: Json, a: str, b: str) -> Option<str> fails { Fail } {
+    let x = var_colour(v, a)?
+    if x.is_some() { return x }
+    var_colour(v, b)?
+}
+
+fn accent_list(v: Json, k: str) -> Option<Accents> fails { Fail } {
+    let list: Vec<str> = []
+    match v.get(k) {
+        .None => return .None,
+        .Some(found) => match found {
+            .Null => return .None,
+            .Str { v: s } => {
+                let t = trim(s)
+                if t == "none" || t == "" { return .Some(.Plain) }
+                if t == "hue" { return .Some(.Hue) }
+                if t == "hue-dark" { return .Some(.DarkHue) }
+                let word = ""
+                for c_char in t.chars() { let c: u32 = c_char
+                    if is_unicode_space(c) || c == 44 {
+                        if word.len() > 0 { list.push(word.clone()) }
+                        word = ""
+                    } else {
+                        word.push_scalar(c)
+                    }
+                }
+                if word.len() > 0 { list.push(word.clone()) }
+            }
+            .Arr { items } => {
+                for x in items {
+                    match x.as_str() {
+                        .Some(s) => list.push(s.clone()),
+                        .None => fail failure("themeVariables.$k: every accent must be a colour string"),
+                    }
+                }
+            }
+            _ => fail failure("themeVariables.$k: expected a list of colours, got ${found.to_text(false)}"),
+        },
+    }
+    let parsed: Vec<str> = []
+    for s in list {
+        match parse_color(s) {
+            .Some(c) => parsed.push(c.clone()),
+            .None => fail failure("themeVariables.$k: `$s` is not a colour"),
+        }
+    }
+    if parsed.len() == 0 { .Some(.Plain) } else { .Some(.List { colours: move parsed }) }
+}
+
+fn xml_attr(s: str) -> str {
+    let out = ""
+    for c_char in s.chars() { let c: u32 = c_char
+        if c != 34 && c != 60 && c != 62 && c != 38 { out.push_scalar(c) }
+    }
+    out
+}
+
+fn font_of(v: Json) -> str {
+    let name = ""
+    if v.get("fontFamily") is .Some(found) {
+        if found.as_str() is .Some(s) { name = trim(s) }
+    }
+    if name.len() == 0 { return "Arimo, Arial, sans-serif" }
+    if lower(name).contains("arimo") { return xml_attr(name) }
+    let cut = name.clone()
+    while cut.ends_with(",") { cut = slice(cut, 0, cut.len() - 1) }
+    while cut.ends_with(", sans-serif") { cut = slice(cut, 0, cut.len() - 12) }
+    "${xml_attr(cut)}, Arimo, sans-serif"
+}
+
+fn or_colour(x: Option<str>, fallback: str) -> str {
+    match x {
+        .Some(c) => c.clone(),
+        .None => fallback.clone(),
+    }
+}
+
+pub fn look_from_vars(v: Json) -> Look fails { Fail } {
+    let brand = first_colour(v, "primaryColor", "mainBkg")?
+    let explicit_dark: Option<bool> = .None
+    if v.get("darkMode") is .Some(found) {
+        match found {
+            .Bool { v: b } => explicit_dark = .Some(b),
+            .Str { v: s } => explicit_dark = .Some(s == "true"),
+            _ => {}
+        }
+    }
+    let bg = or_colour(var_colour(v, "background")?, if (explicit_dark ?? false) { "#10131c" } else { "#ffffff" })
+    let dark = explicit_dark ?? (lum(bg) < 0.18)
+    let hue: f32 = 0.0
+    let branded = false
+    if brand is .Some(b) {
+        let t = to_hsl(b)
+        if t.s > 0.08 {
+            hue = t.h
+            branded = true
+        }
+    }
+    let tint_hue: f32 = if branded { hue } else { 220.0 }
+    let tint_scale: f32 = if branded { 1.0 } else { 0.6 }
+    let node_fill = ""
+    if brand is .Some(b) {
+        node_fill = b.clone()
+    } else {
+        node_fill = if dark { mix(from_hsl(tint_hue, 0.5 * tint_scale, 0.6), bg, 0.12) } else { "#ffffff" }
+    }
+    let text = ""
+    if var_colour(v, "textColor")? is .Some(t) {
+        text = t.clone()
+    } else {
+        let base = if dark { from_hsl(tint_hue, 0.25 * tint_scale, 0.92) } else { from_hsl(tint_hue, 0.3 * tint_scale, 0.13) }
+        text = readable(base, bg, 7.0)
+    }
+    let node_text = ""
+    if first_colour(v, "primaryTextColor", "nodeTextColor")? is .Some(t) { node_text = t.clone() } else { node_text = readable(text, node_fill, 7.0) }
+    let node_stroke = ""
+    if first_colour(v, "primaryBorderColor", "nodeBorder")? is .Some(t) { node_stroke = t.clone() } else { node_stroke = border(node_fill, bg, dark) }
+    let line = ""
+    if var_colour(v, "lineColor")? is .Some(t) { line = t.clone() } else { line = readable(mix(text, bg, 0.3), bg, 4.5) }
+    let label_bg = or_colour(var_colour(v, "edgeLabelBackground")?, bg)
+    let tertiary = var_colour(v, "tertiaryColor")?
+    let cluster_fill = ""
+    if var_colour(v, "clusterBkg")? is .Some(c) {
+        cluster_fill = c.clone()
+    } else if tertiary is .Some(t) {
+        cluster_fill = t.clone()
+    } else {
+        cluster_fill = mix(node_stroke, bg, if dark { 0.1 } else { 0.06 })
+    }
+    let cluster_stroke = ""
+    if var_colour(v, "clusterBorder")? is .Some(c) { cluster_stroke = c.clone() } else { cluster_stroke = mix(node_stroke, cluster_fill, 0.55) }
+    let cluster_text = ""
+    if var_colour(v, "titleColor")? is .Some(c) { cluster_text = c.clone() } else { cluster_text = readable(text, cluster_fill, 7.0) }
+    let note_fill = or_colour(var_colour(v, "noteBkgColor")?, if dark { "#3d3620" } else { "#fff6c7" })
+    let note_stroke = or_colour(var_colour(v, "noteBorderColor")?, if dark { "#c9a43a" } else { "#e4b93a" })
+    let note_text = ""
+    if var_colour(v, "noteTextColor")? is .Some(c) { note_text = c.clone() } else { note_text = readable(text, note_fill, 7.0) }
+    let row_odd = ""
+    if var_colour(v, "attributeBackgroundColorOdd")? is .Some(c) {
+        row_odd = c.clone()
+    } else if dark && contrast(text, node_fill) >= 7.0 {
+        row_odd = node_fill.clone()
+    } else if dark {
+        row_odd = keep_legible(mix(node_fill, bg, 0.25), bg, text)
+    } else {
+        row_odd = "#ffffff"
+    }
+    let row_text = if contrast(node_text, row_odd) >= 7.0 { node_text.clone() } else { readable(text, row_odd, 7.0) }
+    let row_even = ""
+    if var_colour(v, "attributeBackgroundColorEven")? is .Some(c) {
+        row_even = c.clone()
+    } else {
+        row_even = keep_legible(mix(node_stroke, row_odd, if dark { 0.1 } else { 0.07 }), row_odd, row_text)
+    }
+    let same = lower(node_fill) == lower(row_odd)
+    let header = ""
+    if var_colour(v, "attributeHeaderColor")? is .Some(c) {
+        header = c.clone()
+    } else if !same && contrast(row_text, node_fill) >= 7.0 {
+        header = node_fill.clone()
+    } else if !same {
+        header = keep_legible(mix(node_fill, row_odd, if dark { 0.35 } else { 0.18 }), row_odd, row_text)
+    } else {
+        header = keep_legible(mix(node_stroke, row_odd, if dark { 0.22 } else { 0.16 }), row_odd, row_text)
+    }
+    let mark = var_colour(v, "attributeMarkColor")?
+    let accents: Accents = .Plain
+    if accent_list(v, "accents")? is .Some(a) { accents = a.clone() }
+    let entity_accents = accents.clone()
+    if accent_list(v, "entityAccents")? is .Some(a) { entity_accents = a.clone() }
+    Look {
+        dark,
+        bg,
+        text,
+        line,
+        node_fill,
+        node_stroke,
+        node_text,
+        label_bg,
+        cluster_fill,
+        cluster_stroke,
+        cluster_text,
+        note_fill,
+        note_stroke,
+        note_text,
+        row_odd,
+        row_even,
+        row_text,
+        header,
+        mark,
+        accents,
+        entity_accents,
+        font: font_of(v),
+    }
+}
+
+fn theme_name(v: Json) -> Option<str> {
+    if v.get("theme") is .Some(found) {
+        if found.as_str() is .Some(s) {
+            let t = trim(s)
+            if t.len() > 0 { return .Some(t) }
+        }
+    }
+    .None
+}
+
+fn merge_vars(mut into: Json, v: Json) {
+    if v.get("themeVariables") is .Some(found) {
+        match found {
+            .Obj { keys, values } => {
+                for i in 0..keys.len() { into.set(keys[i], values[i].clone()) }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn resolve_look(spec: Option<str>, src: Option<str>, fallback: str) -> Look needs { std.sys.Fs } fails { Fail } {
+    let name = fallback.clone()
+    let vars = Json.object()
+    if spec is .Some(chosen) {
+        if chosen.ends_with(".json") || chosen.contains("/") || chosen.contains("\\") {
+            let text = read_text(chosen) catch { e => fail failure("theme file $chosen: ${e.message}") }
+            let v = Json.parse(text) catch { e => fail failure("theme file $chosen: ${e.message}") }
+            name = theme_name(v) ?? "base"
+            merge_vars(mut vars, v)
+            let dir = parent_of(chosen)
+            let tokens = load_tokens(v, dir)?
+            substitute_all(mut vars, tokens, chosen)?
+        } else {
+            name = chosen.clone()
+        }
+    }
+    if src is .Some(text) {
+        if text.contains("theme") {
+            for c in configs(text) {
+                if theme_name(c) is .Some(n) {
+                    if preset_text(n).is_some() { name = n.clone() }
+                }
+                merge_vars(mut vars, c)
+            }
+        }
+    }
+    let base = ""
+    if preset_text(name) is .Some(found) {
+        base = found.clone()
+    } else {
+        fail failure("unknown theme `$name`; use one of: $PRESET_NAMES, or a theme file (.json)")
+    }
+    let all = Json.object()
+    for pair in base.split(";") {
+        if pair.len() == 0 { continue }
+        let at = find(pair, "=") ?? 0
+        all.set(slice(pair, 0, at), Json.text(tail(pair, at + 1)))
+    }
+    match vars {
+        .Obj { keys, values } => {
+            for i in 0..keys.len() { all.set(keys[i], values[i].clone()) }
+        }
+        _ => {}
+    }
+    look_from_vars(all)?
+}
+
+pub fn Look.series(l: Look, index: u64) -> str {
+    if l.accents is .List { colours } {
+        if colours.len() > 0 { return colours[index % colours.len()].clone() }
+    }
+    let set = if l.dark {
+        "#7c95ff #34d3b0 #ff9f5a #cf8bff #f2cc4d #ff79a6 #5ac3ff #a6d65a #ff8a73 #a3adc2"
+    } else {
+        "#4f63e0 #0e9384 #dc6a2c #9b4dd1 #c99400 #d6407a #2a8fd0 #5f8a1c #b4442f #6b7589"
+    }
+    let at = (index % 10) * 8
+    slice(set, at, at + 7)
+}
+
+pub fn Look.on(l: Look, fill: str) -> str {
+    if contrast("#ffffff", fill) >= contrast("#111111", fill) { "#ffffff" } else { "#111111" }
+}
+
+fn mark_on(l: Look, stroke: str, stripe: str) -> str {
+    match l.mark {
+        .Some(m) => m.clone(),
+        .None => readable(stroke, stripe, 4.5),
+    }
+}
+
+pub fn Look.box_tone(l: Look, accents: Accents, name: str, index: u64, ink: str) -> BoxTone {
+    match accents {
+        .List { colours } => {
+            if colours.len() > 0 {
+                let a = colours[index % colours.len()].clone()
+                let base = l.row_odd.clone()
+                let fill = keep_legible(mix(a, base, if l.dark { 0.3 } else { 0.14 }), base, ink)
+                let stripe = keep_legible(mix(a, base, if l.dark { 0.1 } else { 0.045 }), base, ink)
+                let stroke = if l.dark { a.clone() } else { readable(a, l.bg, 2.2) }
+                let mark = mark_on(l, stroke, stripe)
+                return BoxTone { fill, stroke, stripe, mark }
+            }
+        }
+        .Hue => {
+            let h = name_hue(name)
+            return BoxTone { stroke: hsl(h, 60.0, 48.0), fill: hsl(h, 62.0, 90.0), stripe: hsl(h, 60.0, 97.0), mark: hsl(h, 70.0, 26.0) }
+        }
+        .DarkHue => {
+            let h = name_hue(name)
+            return BoxTone { stroke: hsl(h, 70.0, 65.0), fill: hsl(h, 32.0, 22.0), stripe: l.row_even.clone(), mark: hsl(h, 80.0, 76.0) }
+        }
+        _ => {}
+    }
+    BoxTone { mark: mark_on(l, l.node_stroke, l.row_even), fill: l.header.clone(), stroke: l.node_stroke.clone(), stripe: l.row_even.clone() }
+}
+
+struct Tokens {
+    names: Vec<str>
+    values: Vec<str>
+}
+
+fn token_set(mut t: Tokens, name: str, value: str) {
+    for i in 0..t.names.len() {
+        if t.names[i] == name {
+            t.values[i] = value.clone()
+            return
+        }
+    }
+    t.names.push(name.clone())
+    t.values.push(value.clone())
+}
+
+fn token_get(t: Tokens, name: str) -> Option<str> {
+    for i in 0..t.names.len() {
+        if t.names[i] == name { return .Some(t.values[i].clone()) }
+    }
+    .None
+}
+
+fn css_tokens(css: str, mut out: Tokens) {
+    let text = ""
+    let rest = css.clone()
+    loop {
+        match find(rest, "/*") {
+            .None => break,
+            .Some(i) => {
+                text.push(rest[0..i])
+                rest = match find_at(rest, "*/", i + 2) {
+                    .Some(j) => tail(rest, j + 2),
+                    .None => "",
+                }
+            }
+        }
+    }
+    text.push(rest)
+    let at: u64 = 0
+    while find_at(text, "--", at) is .Some(i) {
+        let start = i + 2
+        let name_end = start
+        while name_end < text.len() {
+            let c = char_at(text, name_end) ?? 0
+            if !(is_alnum(c) || c > 127 || c == 45 || c == 95) { break }
+            name_end += utf8_width(c)
+        }
+        at = name_end
+        let after = trim_start(tail(text, name_end))
+        if !after.starts_with(":") { continue }
+        let value = tail(after, 1)
+        let end = std.num.min<u64>(find(value, ";") ?? value.len(), find(value, "}") ?? value.len())
+        token_set(mut out, "--${slice(text, start, name_end)}", trim(slice(value, 0, end)))
+    }
+}
+
+fn json_tokens(v: Json, path: str, mut out: Tokens) {
+    match v {
+        .Obj { keys, values } => {
+            let chosen: Option<Json> = v.get("$$value")
+            if chosen.is_none() {
+                if v.get("value") is .Some(x) {
+                    if !x.is_object() { chosen = .Some(x.clone()) }
+                }
+            }
+            if chosen is .Some(val) {
+                if val.as_str() is .Some(s) { token_set(mut out, path, s) }
+                return
+            }
+            for i in 0..keys.len() {
+                if keys[i].starts_with("$$") { continue }
+                let next = if path.len() == 0 { keys[i].clone() } else { "$path.${keys[i]}" }
+                json_tokens(values[i], next, mut out)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn load_tokens(theme: Json, dir: str) -> Tokens needs { std.sys.Fs } fails { Fail } {
+    let out = Tokens { names: [], values: [] }
+    let files: Vec<str> = []
+    match theme.get("tokens") {
+        .None => return out,
+        .Some(found) => match found {
+            .Null => return out,
+            .Str { v: s } => files.push(s.clone()),
+            .Arr { items } => {
+                for x in items {
+                    if x.as_str() is .Some(s) { files.push(s.clone()) }
+                }
+            }
+            _ => fail failure("`tokens` must be a file or a list of files, got ${found.to_text(false)}"),
+        },
+    }
+    for f in files {
+        let path = if f.starts_with("/") || dir.len() == 0 { f.clone() } else if dir.ends_with("/") { "$dir$f" } else { "$dir/$f" }
+        let text = read_text(path) catch { e => fail failure("tokens $path: ${e.message}") }
+        if f.ends_with(".css") || f.ends_with(".scss") {
+            css_tokens(text, mut out)
+        } else {
+            let v = Json.parse(text) catch { e => fail failure("tokens $path: ${e.message}") }
+            json_tokens(v, "", mut out)
+        }
+    }
+    out
+}
+
+fn substitute_one(value: str, tokens: Tokens, depth: u32) -> str fails { Fail } {
+    let s = trim(value)
+    if depth > 16 { fail failure("`$s`: tokens refer to each other in a loop") }
+    if s.starts_with("var(") && s.ends_with(")") {
+        let inner = slice(s, 4, s.len() - 1)
+        let name = trim(inner)
+        let fallback: Option<str> = .None
+        if find(inner, ",") is .Some(at) {
+            name = trim(slice(inner, 0, at))
+            fallback = .Some(trim(tail(inner, at + 1)))
+        }
+        if token_get(tokens, name) is .Some(t) { return substitute_one(t, tokens, depth + 1)? }
+        if fallback is .Some(f) { return substitute_one(f, tokens, depth + 1)? }
+        fail failure("no token `$name` in the theme's `tokens` files")
+    }
+    if s.starts_with("{") && s.ends_with("}") && s.len() >= 2 {
+        let name = slice(s, 1, s.len() - 1)
+        if token_get(tokens, trim(name)) is .Some(t) { return substitute_one(t, tokens, depth + 1)? }
+        fail failure("no token `$name` in the theme's `tokens` files")
+    }
+    s
+}
+
+fn substitute(v: Json, tokens: Tokens) -> Json fails { Fail } {
+    match v {
+        .Str { v: s } => .Str { v: substitute_one(s, tokens, 0)? },
+        .Arr { items } => {
+            let out: Vec<Json> = []
+            for x in items { out.push(substitute(x, tokens)?) }
+            .Arr { items: move out }
+        }
+        _ => v.clone(),
+    }
+}
+
+fn substitute_all(mut vars: Json, tokens: Tokens, spec: str) fails { Fail } {
+    let names: Vec<str> = []
+    match vars {
+        .Obj { keys, .. } => {
+            for k in keys { names.push(k.clone()) }
+        }
+        _ => {}
+    }
+    for name in names {
+        if vars.get(name) is .Some(found) {
+            let next = substitute(found, tokens) catch { e => fail failure("theme file $spec: themeVariables.$name: ${e.message}") }
+            vars.set(name, move next)
+        }
+    }
+}

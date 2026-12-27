@@ -1,0 +1,251 @@
+namespace eel
+
+fn hex_digit(b: u8) -> u32 {
+    if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { 256 }
+}
+
+pub struct Rgb {
+    r: f32
+    g: f32
+    b: f32
+}
+
+fn channel(c: str, i: u64) -> f32 {
+    if i * 2 + 2 > c.len() { return 0.0 }
+    let hi = hex_digit(c.byte(i * 2))
+    let lo = hex_digit(c.byte(i * 2 + 1))
+    let v: u32 = if hi > 15 || lo > 15 { 0 } else { hi * 16 + lo }
+    v.to_f32() / 255.0
+}
+
+pub fn rgb(colour: str) -> Rgb {
+    let from: u64 = 0
+    while from < colour.len() && colour.byte(from) == '#' { from += 1 }
+    let c = tail(colour, from)
+    Rgb { r: channel(c, 0), g: channel(c, 1), b: channel(c, 2) }
+}
+
+fn hex_byte(mut out: str, v: u32) {
+    out.push_byte("0123456789abcdef".byte((v / 16).to_u64()))
+    out.push_byte("0123456789abcdef".byte((v % 16).to_u64()))
+}
+
+fn byte_of(x: f32) -> u32 { std.f32.round(std.f32.clamp(x, 0.0, 1.0) * 255.0).to_u32() }
+
+pub fn hex_of(r: f32, g: f32, b: f32) -> str {
+    let out = "#"
+    hex_byte(mut out, byte_of(r))
+    hex_byte(mut out, byte_of(g))
+    hex_byte(mut out, byte_of(b))
+    out
+}
+
+fn linear(c: f32) -> f32 {
+    if c <= 0.03928 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+pub fn lum(c: str) -> f32 {
+    let v = rgb(c)
+    0.2126 * linear(v.r) + 0.7152 * linear(v.g) + 0.0722 * linear(v.b)
+}
+
+pub fn contrast(a: str, b: str) -> f32 {
+    let x = lum(a)
+    let y = lum(b)
+    (max32(x, y) + 0.05) / (min32(x, y) + 0.05)
+}
+
+pub fn mix(a: str, b: str, t: f32) -> str {
+    let x = rgb(a)
+    let y = rgb(b)
+    hex_of(x.r * t + y.r * (1.0 - t), x.g * t + y.g * (1.0 - t), x.b * t + y.b * (1.0 - t))
+}
+
+pub struct Hsl {
+    h: f32
+    s: f32
+    l: f32
+}
+
+pub fn to_hsl(c: str) -> Hsl {
+    let v = rgb(c)
+    let mx = max32(max32(v.r, v.g), v.b)
+    let mn = min32(min32(v.r, v.g), v.b)
+    let l = (mx + mn) / 2.0
+    if mx - mn < 0.000001 { return Hsl { h: 0.0, s: 0.0, l } }
+    let d = mx - mn
+    let s = if l > 0.5 { d / (2.0 - mx - mn) } else { d / (mx + mn) }
+    let h = if mx == v.r {
+        (v.g - v.b) / d + if v.g < v.b { 6.0 } else { 0.0 }
+    } else if mx == v.g {
+        (v.b - v.r) / d + 2.0
+    } else {
+        (v.r - v.g) / d + 4.0
+    }
+    Hsl { h: h * 60.0, s, l }
+}
+
+fn fmod32(a: f32, b: f32) -> f32 { a - std.f32.trunc(a / b) * b }
+
+pub fn from_hsl(h: f32, s: f32, l: f32) -> str {
+    let c = (1.0 - abs32(2.0 * l - 1.0)) * s
+    let hp = std.f32.rem_euclid(h, 360.0) / 60.0
+    let x = c * (1.0 - abs32(fmod32(hp, 2.0) - 1.0))
+    let sector = hp.to_u32()
+    let r: f32 = 0.0
+    let g: f32 = 0.0
+    let b: f32 = 0.0
+    if sector == 0 {
+        r = c
+        g = x
+    } else if sector == 1 {
+        r = x
+        g = c
+    } else if sector == 2 {
+        g = c
+        b = x
+    } else if sector == 3 {
+        g = x
+        b = c
+    } else if sector == 4 {
+        r = x
+        b = c
+    } else {
+        r = c
+        b = x
+    }
+    let m = l - c / 2.0
+    hex_of(r + m, g + m, b + m)
+}
+
+pub fn name_hue(name: str) -> f32 {
+    let h: u32 = 2166136261
+    for i in 0..name.len() {
+        h = std.u32.wrapping_mul(h ^ name.byte(i).to_u32(), 16777619)
+    }
+    (h % 360).to_f32()
+}
+
+fn hsl_channel(n: f32, h: f32, l: f32, a: f32) -> u32 {
+    let k = fmod32(n + h / 30.0, 12.0)
+    let v = l - a * max32(min32(min32(k - 3.0, 9.0 - k), 1.0), -1.0)
+    std.f32.round(v * 255.0).to_u32_sat()
+}
+
+pub fn hsl(h: f32, s: f32, l: f32) -> str {
+    let s1 = s / 100.0
+    let l1 = l / 100.0
+    let a = s1 * min32(l1, 1.0 - l1)
+    let out = "#"
+    hex_byte(mut out, std.num.min<u32>(hsl_channel(0.0, h, l1, a), 255))
+    hex_byte(mut out, std.num.min<u32>(hsl_channel(8.0, h, l1, a), 255))
+    hex_byte(mut out, std.num.min<u32>(hsl_channel(4.0, h, l1, a), 255))
+    out
+}
+
+pub fn readable(fg: str, bg: str, min: f32) -> str {
+    if contrast(fg, bg) >= min { return fg.clone() }
+    let toward = if lum(bg) > 0.18 { "#000000" } else { "#ffffff" }
+    for i in 1..=20 {
+        let c = mix(toward, fg, i.to_f32() / 20.0)
+        if contrast(c, bg) >= min { return c }
+    }
+    toward
+}
+
+pub fn keep_legible(fill: str, base: str, ink: str) -> str {
+    if contrast(ink, fill) >= 7.0 || contrast(ink, base) < 7.0 { return fill.clone() }
+    for i in 1..=10 {
+        let c = mix(base, fill, i.to_f32() / 10.0)
+        if contrast(ink, c) >= 7.0 { return c }
+    }
+    base.clone()
+}
+
+pub fn border(fill: str, bg: str, dark: bool) -> str {
+    let v = to_hsl(fill)
+    let c = if v.s < 0.08 || v.l > 0.94 {
+        if dark { from_hsl(v.h, min32(v.s, 0.3), min32(v.l + 0.22, 0.6)) } else { from_hsl(if v.s < 0.02 { 220.0 } else { v.h }, 0.16, 0.8) }
+    } else if dark {
+        from_hsl(v.h, min32(v.s * 0.9, 0.9), min32(v.l + 0.28, 0.78))
+    } else {
+        from_hsl(v.h, min32(v.s * 0.85, 0.85), max32(v.l - 0.28, 0.18))
+    }
+    if contrast(c, bg) < 1.5 { readable(c, bg, 1.5) } else { c }
+}
+
+fn colour_args(lower: str, prefix: str) -> Option<Vec<f32>> {
+    if !lower.starts_with(prefix) { return .None }
+    let at = prefix.len()
+    while at < lower.len() && lower.byte(at) == 'a' { at += 1 }
+    let inner = trim(tail(lower, at))
+    if !(inner.starts_with("(") && inner.ends_with(")")) { return .None }
+    let body = slice(inner, 1, inner.len() - 1)
+    let out: Vec<f32> = []
+    let word = ""
+    let words: Vec<str> = []
+    for c_char in body.chars() { let c: u32 = c_char
+        if c == 44 || c == 47 || is_unicode_space(c) {
+            if word.len() > 0 { words.push(word.clone()) }
+            word = ""
+        } else {
+            word.push_scalar(c)
+        }
+    }
+    if word.len() > 0 { words.push(word.clone()) }
+    for i in 0..std.num.min<u64>(words.len(), 3) {
+        let w = words[i].clone()
+        let end = w.len()
+        while end > 0 && (w.byte(end - 1) == '%' || w.byte(end - 1) == 'g' || w.byte(end - 1) == 'd' || w.byte(end - 1) == 'e') { end -= 1 }
+        let n = std.num.parse_f64(slice(w, 0, end)) catch { _ => return .None }
+        out.push(n.to_f32())
+    }
+    .Some(out)
+}
+
+fn named_colour(name: str) -> Option<str> {
+    match name {
+        "white" => .Some("#ffffff"),
+        "black" => .Some("#000000"),
+        "red" => .Some("#ff0000"),
+        "green" => .Some("#008000"),
+        "blue" => .Some("#0000ff"),
+        "yellow" => .Some("#ffff00"),
+        "orange" => .Some("#ffa500"),
+        "purple" => .Some("#800080"),
+        "gray" => .Some("#808080"),
+        "grey" => .Some("#808080"),
+        "lightgray" => .Some("#d3d3d3"),
+        "lightgrey" => .Some("#d3d3d3"),
+        "darkgray" => .Some("#a9a9a9"),
+        "darkgrey" => .Some("#a9a9a9"),
+        "navy" => .Some("#000080"),
+        "teal" => .Some("#008080"),
+        _ => .None,
+    }
+}
+
+pub fn parse_color(s: str) -> Option<str> {
+    let low = lower(trim(s))
+    if low.starts_with("#") {
+        let h = tail(low, 1)
+        for i in 0..h.len() {
+            if hex_digit(h.byte(i)) > 15 { return .None }
+        }
+        if h.len() == 3 || h.len() == 4 {
+            let a = slice(h, 0, 1)
+            let b = slice(h, 1, 2)
+            let c = slice(h, 2, 3)
+            return .Some("#$a$a$b$b$c$c")
+        }
+        if h.len() == 6 || h.len() == 8 { return .Some("#${slice(h, 0, 6)}") }
+        return .None
+    }
+    if colour_args(low, "rgb") is .Some(a) {
+        return if a.len() == 3 { .Some(hex_of(a[0] / 255.0, a[1] / 255.0, a[2] / 255.0)) } else { .None }
+    }
+    if colour_args(low, "hsl") is .Some(a) {
+        return if a.len() == 3 { .Some(from_hsl(a[0], a[1] / 100.0, a[2] / 100.0)) } else { .None }
+    }
+    named_colour(low)
+}

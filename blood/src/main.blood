@@ -1,0 +1,117 @@
+namespace eel
+
+const USAGE: str = "usage: eel <in.mmd|in.sql|migrations/|in.dbml|in.dot|in.gv|in.graphql|in.json|-> [--from mermaid|sql|json|dbml|dot|graphql] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]"
+
+struct Job {
+    input: Option<str>
+    output: Option<str>
+    from: Option<str>
+    json_out: Option<str>
+    layout_in: Option<str>
+    theme: Option<str>
+    scale: Option<f64>
+    check: bool
+    fast: bool
+}
+
+fn parse_args(args: [str]) -> Job {
+    let job = Job { input: .None, output: .None, from: .None, json_out: .None, layout_in: .None, theme: .None, scale: .None, check: false, fast: false }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        let next: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
+        i += 1
+        if a == "-o" {
+            job.output = next.clone()
+            i += 1
+        } else if a == "--from" {
+            job.from = .Some(next ?? "")
+            i += 1
+        } else if a == "--json" {
+            job.json_out = next.clone()
+            i += 1
+        } else if a == "--layout" {
+            job.layout_in = next.clone()
+            i += 1
+        } else if a == "--check" {
+            job.check = true
+        } else if a == "--scale" {
+            job.scale = .None
+            if next is .Some(v) {
+                let n = std.num.parse_f64(v) catch { _ => -1.0 }
+                if n >= 0.0 { job.scale = .Some(n) }
+            }
+            i += 1
+        } else if a == "--fast" {
+            job.fast = true
+        } else if a == "--theme" {
+            job.theme = next.clone()
+            i += 1
+        } else {
+            job.input = .Some(a.clone())
+        }
+    }
+    job
+}
+
+fn read_input(input: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    if input != "-" { return read_bytes(input)? }
+    let buffer = std.bytes.Bytes.new()
+    try {
+        while std.sys.Stdio.read_in(mut buffer)? > 0 {}
+    } catch {
+        e => fail failure(io_text(e)),
+    }
+    std.bytes.Bytes.into_vec(move buffer)
+}
+
+fn render_diagram(name: str, src: str, theme: str) -> Rendered needs { std.sys.Fs } fails { Fail } {
+    if name == "info" { return render_info(src, theme)? }
+    fail failure("the Blood port does not draw $name yet")
+}
+
+fn write_output(kind: str, rendered: Rendered, output: str) needs { std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    make_parent(output)?
+    if output.ends_with(".png") { fail failure("the Blood port does not write PNG yet") }
+    if !output.ends_with(".svg") { fail failure("$kind diagrams are written as .svg or .png for now") }
+    write_text(output, rendered.svg)?
+    for note in rendered.notes { std.sys.Stdio.eprintln("note: $note") }
+    std.sys.Stdio.eprintln("$kind | parse+build ${fixed(rendered.built_ms, 1)} ms, layout ${fixed(rendered.layout_ms, 1)}, svg ${fixed(rendered.draw_ms, 1)} ms")
+}
+
+fn run(job: Job) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    let input = job.input ?? ""
+    let output = job.output ?? ""
+    let bytes = read_input(input) catch { e => fail failure("$input: ${e.message}") }
+    let src = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail failure("$input: stream did not contain valid UTF-8") }
+    let kind = detect(src)?
+    match kind {
+        .Other { name } => {
+            let rendered = render_diagram(name, src, job.theme ?? "paper")?
+            write_output(name, rendered, output)?
+        }
+        _ => fail failure("the Blood port does not draw this diagram yet"),
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let job = parse_args(std.os.args())
+    if job.input.is_none() || job.output.is_none() {
+        std.sys.Stdio.eprintln("$USAGE\nthemes: $PRESET_NAMES (or a Mermaid config file with themeVariables)")
+        return 2
+    }
+    if job.from is .Some(f) {
+        if !(f == "mermaid" || f == "sql" || f == "json" || f == "dbml" || f == "dot" || f == "graphql") {
+            std.sys.Stdio.eprintln("unknown input format `$f`; --from takes mermaid, sql, json, dbml, dot, graphql")
+            return 2
+        }
+    }
+    let status = run(job) catch {
+        e => {
+            std.sys.Stdio.eprintln(e.message)
+            1
+        }
+    }
+    status
+}

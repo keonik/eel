@@ -1,0 +1,378 @@
+namespace eel
+
+const MERMAID_VERSION: str = "13.0.0-beta.6"
+
+@derive(Copy, Eq)
+enum InfoKind {
+    ShowInfo
+    Info
+    AccDescr
+    AccTitle
+    Title
+    Newline
+    Error
+}
+
+@derive(Copy)
+struct InfoTok {
+    k: InfoKind
+    s: u64
+    e: u64
+}
+
+pub struct InfoDoc {
+    show_info: bool
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+pub fn is_space_at(t: str, i: u64) -> bool {
+    match char_at(t, i) {
+        .Some(c) => is_js_space(c),
+        .None => false,
+    }
+}
+
+fn info_boundary(t: str, q: u64) -> bool { q >= t.len() || is_space_at(t, q) || t.matches_at(q, "%%") }
+
+pub fn blanks(t: str, from: u64) -> u64 {
+    let q = from
+    while q < t.len() && is_blank(t.byte(q)) { q += 1 }
+    q
+}
+
+fn line_tail(t: str, q: u64) -> u64 {
+    let j = q
+    while j < t.len() {
+        if t.byte(j) == '\n' || t.byte(j) == '\r' || (t.byte(j) == '%' && byte_at(t, j + 1) == '%') { break }
+        j += 1
+    }
+    j
+}
+
+fn closer(t: str, q: u64) -> Option<u64> {
+    if q >= t.len() { return .Some(q) }
+    if t.byte(q) == '\n' { return .Some(q + 1) }
+    if t.byte(q) == '\r' { return .Some(if byte_at(t, q + 1) == '\n' { q + 2 } else { q + 1 }) }
+    if is_space_at(t, q) { .Some(q) } else { .None }
+}
+
+fn acc_descr_end(t: str, r: u64) -> Option<u64> {
+    let c = blanks(t, r)
+    if byte_at(t, c) == ':' { return .Some(line_tail(t, c + 1)) }
+    let b = r
+    while b < t.len() && is_space_at(t, b) { b += step_at(t, b) }
+    if byte_at(t, b) != '{' { return .None }
+    match find_at(t, "}", b + 1) {
+        .Some(p) => .Some(p + 1),
+        .None => .None,
+    }
+}
+
+fn accessibility(t: str, p: u64) -> Option<InfoTok> {
+    let q = blanks(t, p)
+    if t.matches_at(q, "accDescr") {
+        if acc_descr_end(t, q + 8) is .Some(e) { return .Some(InfoTok { k: .AccDescr, s: p, e }) }
+    }
+    if t.matches_at(q, "accTitle") {
+        let r = blanks(t, q + 8)
+        if byte_at(t, r) == ':' { return .Some(InfoTok { k: .AccTitle, s: p, e: line_tail(t, r + 1) }) }
+    }
+    if t.matches_at(q, "title") {
+        let r = q + 5
+        return .Some(InfoTok { k: .Title, s: p, e: if is_blank(byte_at(t, r)) { line_tail(t, r + 1) } else { r } })
+    }
+    .None
+}
+
+fn yaml_block(t: str, p: u64) -> Option<u64> {
+    if !t.matches_at(p, "---") { return .None }
+    let b = blanks(t, p + 3)
+    let nl = newline_len(t, b)
+    if nl == 0 { return .None }
+    let body = b + nl
+    let k = body + 1
+    while k < t.len() {
+        if (t.byte(k - 1) == '\n' || t.byte(k - 1) == '\r') && t.matches_at(k, "---") {
+            if closer(t, k + 3) is .Some(e) { return .Some(e) }
+        }
+        k += 1
+    }
+    if t.matches_at(body, "---") { return closer(t, body + 3) }
+    .None
+}
+
+fn info_directive(t: str, p: u64) -> Option<u64> {
+    if byte_at(t, p + 2) != '{' { return .None }
+    let from = p + 3
+    while find_at(t, "}%%", from) is .Some(k) {
+        if closer(t, k + 3) is .Some(e) { return .Some(e) }
+        from = k + 1
+    }
+    .None
+}
+
+fn info_lex(t: str) -> Vec<InfoTok> {
+    let out: Vec<InfoTok> = []
+    let n = t.len()
+    let p: u64 = 0
+    let error: Option<u64> = .None
+    while p < n {
+        let matched = true
+        let kind: Option<InfoKind> = .None
+        let e: u64 = 0
+        let c = t.byte(p)
+        if t.matches_at(p, "showInfo") && info_boundary(t, p + 8) {
+            kind = .Some(.ShowInfo)
+            e = p + 8
+        } else if t.matches_at(p, "info") && info_boundary(t, p + 4) {
+            kind = .Some(.Info)
+            e = p + 4
+        } else if accessibility(t, p) is .Some(found) {
+            kind = .Some(found.k)
+            e = found.e
+        } else if c == '\n' || c == '\r' {
+            kind = .Some(.Newline)
+            e = p + newline_len(t, p)
+        } else if is_blank(c) {
+            e = blanks(t, p)
+        } else if c == '-' {
+            match yaml_block(t, p) {
+                .Some(end) => e = end,
+                .None => matched = false,
+            }
+        } else if c == '%' && byte_at(t, p + 1) == '%' {
+            match info_directive(t, p) {
+                .Some(end) => e = end,
+                .None => {
+                    e = p + 2
+                    while e < n && t.byte(e) != '\n' && t.byte(e) != '\r' { e += 1 }
+                }
+            }
+        } else {
+            matched = false
+        }
+        if !matched {
+            if error.is_none() { error = .Some(p) }
+            p += step_at(t, p)
+        } else {
+            if error is .Some(s) {
+                out.push(InfoTok { k: .Error, s, e: p })
+                error = .None
+            }
+            if kind is .Some(k) { out.push(InfoTok { k, s: p, e }) }
+            p = std.num.max<u64>(e, p + 1)
+        }
+    }
+    if error is .Some(s) { out.push(InfoTok { k: .Error, s, e: n }) }
+    out
+}
+
+pub fn one_line(text: str) -> str {
+    let t = js_trim(text)
+    let double = false
+    if t.len() > 1 {
+        for i in 0..t.len() - 1 {
+            if is_blank(t.byte(i)) && is_blank(t.byte(i + 1)) { double = true }
+        }
+    }
+    if !double { return t }
+    let out = ""
+    let i: u64 = 0
+    while i < t.len() {
+        if is_blank(t.byte(i)) && is_blank(byte_at(t, i + 1)) {
+            while i < t.len() && is_blank(t.byte(i)) { i += 1 }
+            out.push(" ")
+        } else {
+            let n = step_at(t, i)
+            out.push(t[i..i + n])
+            i += n
+        }
+    }
+    out
+}
+
+fn is_line_end(c: u32) -> bool { c == 10 || c == 13 || c == 8232 || c == 8233 }
+
+fn drop_line_starts(text: str) -> str {
+    let cs = chars_of(text)
+    let out = ""
+    let i: u64 = 0
+    loop {
+        while i < cs.len() && is_js_space(cs[i]) { i += 1 }
+        let p = i
+        while p < cs.len() && !is_line_end(cs[p]) { p += 1 }
+        if p >= cs.len() {
+            for k in i..cs.len() { out.push_scalar(cs[k]) }
+            return out
+        }
+        for k in i..=p { out.push_scalar(cs[k]) }
+        i = p + 1
+    }
+}
+
+fn drop_line_ends(text: str) -> str {
+    let cs = chars_of(text)
+    let out = ""
+    let i: u64 = 0
+    while i < cs.len() {
+        if !is_js_space(cs[i]) {
+            out.push_scalar(cs[i])
+            i += 1
+            continue
+        }
+        let a = i
+        while i < cs.len() && is_js_space(cs[i]) { i += 1 }
+        if i == cs.len() { break }
+        let keep_from = a
+        let j = i
+        while j > a + 1 {
+            j -= 1
+            if is_line_end(cs[j]) {
+                keep_from = j
+                break
+            }
+        }
+        for k in keep_from..i { out.push_scalar(cs[k]) }
+    }
+    out
+}
+
+fn collapse_blanks(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if is_blank(s.byte(i)) {
+            let j = i
+            while j < s.len() && is_blank(s.byte(j)) { j += 1 }
+            out.push(if j - i >= 2 { " " } else { s[i..i + 1] })
+            i = j
+        } else {
+            let n = step_at(s, i)
+            out.push(s[i..i + n])
+            i += n
+        }
+    }
+    out
+}
+
+pub fn acc_descr_value(image: str) -> str {
+    let j = (find(image, "accDescr") ?? 0) + 8
+    let after = blanks(image, j)
+    if byte_at(image, after) == ':' { return one_line(tail(image, after + 1)) }
+    let open = find(image, "{") ?? 0
+    let close = rfind(image, "}") ?? image.len()
+    let body = slice(image, open + 1, close)
+    let joined = drop_line_ends(drop_line_starts(body))
+    let done = collapse_blanks(joined)
+    let out: Vec<u32> = []
+    let run: u64 = 0
+    for c_char in done.chars() { let c: u32 = c_char
+        if c == 10 || c == 13 {
+            run += 1
+            if run == 1 {
+                out.push(c)
+            } else if run == 2 {
+                out.truncate(out.len() - 1)
+                out.push(10)
+            }
+        } else {
+            run = 0
+            out.push(c)
+        }
+    }
+    text_of(out)
+}
+
+fn info_expected(text: str, toks: [InfoTok], i: u64, what: str) -> Fail {
+    let found = "the end of the text"
+    if i < toks.len() {
+        let t = js_trim(slice(text, toks[i].s, toks[i].e))
+        let cs = chars_of(t)
+        cs.truncate(24)
+        found = "`${text_of(cs)}`"
+    }
+    failure("Expected $what, found $found.")
+}
+
+fn kind_at(toks: [InfoTok], i: u64) -> Option<InfoKind> {
+    if i < toks.len() { .Some(toks[i].k) } else { .None }
+}
+
+pub fn parse_info(src: str) -> InfoDoc fails { Fail } {
+    over_limit(src, 50000)?
+    let prepared = prepare(src)?
+    let text = prepared.text.clone()
+    if !detect_start(text).starts_with("info") { fail failure("No diagram type detected: an info diagram starts with `info`.") }
+    let toks = info_lex(text)
+    let i: u64 = 0
+    while i < toks.len() && toks[i].k == .Newline { i += 1 }
+    if !(i < toks.len() && toks[i].k == .Info) { fail info_expected(text, toks, i, "`info`") }
+    i += 1
+    while i < toks.len() && toks[i].k == .Newline { i += 1 }
+    let show_info = false
+    if i < toks.len() && toks[i].k == .ShowInfo {
+        show_info = true
+        i += 1
+    }
+    let title = ""
+    let acc_title = ""
+    let acc_descr = ""
+    while i < toks.len() {
+        let kind = toks[i].k
+        if kind == .Newline {
+            i += 1
+            continue
+        }
+        if !(kind == .Title || kind == .AccTitle || kind == .AccDescr) { fail info_expected(text, toks, i, "`title`, `accTitle:` or `accDescr`") }
+        let raw = decode_placeholders(slice(text, toks[i].s, toks[i].e))
+        let trimmed = tail(raw, blanks(raw, 0))
+        if kind == .Title {
+            title = one_line(tail(trimmed, 5))
+        } else if kind == .AccTitle {
+            acc_title = one_line(tail(trimmed, (find(trimmed, ":") ?? 0) + 1))
+        } else {
+            acc_descr = acc_descr_value(trimmed)
+        }
+        i += 1
+        if i < toks.len() && toks[i].k != .Newline { fail info_expected(text, toks, i, "a line break") }
+    }
+    let chosen: Option<str> = .None
+    if title.len() > 0 {
+        chosen = .Some(title.clone())
+    } else if prepared.title is .Some(t) {
+        if t.len() > 0 { chosen = .Some(t.clone()) }
+    }
+    InfoDoc { show_info, title: chosen, acc_title, acc_descr }
+}
+
+pub fn render_info(src: str, theme: str) -> Rendered needs { std.sys.Fs } fails { Fail } {
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = parse_info(src)?
+    let metrics = Metrics.new()
+    let text = "v$MERMAID_VERSION"
+    let half = metrics.width(text, 32.0) / 2.0
+    let left = std.f32.floor(min32(100.0 - half, 0.0))
+    let right = std.f32.ceil(max32(100.0 + half, 400.0))
+    let w = right - left
+    let out = std.bytes.Bytes.new()
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"${num32(left)} 0 ${num32(w)} 100\" width=\"${num32(w)}\" height=\"100\" role=\"img\" aria-roledescription=\"info\" font-family=\"${look.font}\">")
+    if doc.acc_title.len() > 0 {
+        out.push_str("<title>")
+        esc_into(doc.acc_title, mut out)
+        out.push_str("</title>")
+    }
+    if doc.acc_descr.len() > 0 {
+        out.push_str("<desc>")
+        esc_into(doc.acc_descr, mut out)
+        out.push_str("</desc>")
+    }
+    out.push_str("<rect x=\"${num32(left)}\" y=\"0\" width=\"${num32(w)}\" height=\"100\" fill=\"${look.bg}\"/>")
+    out.push_str("<text class=\"version\" x=\"100\" y=\"40\" font-size=\"32\" text-anchor=\"middle\" fill=\"${look.text}\">$text</text></svg>")
+    let notes: Vec<str> = []
+    if doc.title.is_some() { notes.push("the title is not drawn (Mermaid draws it nowhere)") }
+    Rendered { svg: out.to_str() ?? "", notes: move notes, built_ms: 0.0, layout_ms: 0.0, draw_ms: 0.0 }
+}

@@ -37,6 +37,53 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 ## Scoreboard
 
 <!-- scoreboard -->
+| group | cases | same exit status | matching | byte-identical files | matching % |
+|---|--:|--:|--:|--:|--:|
+| agentflow | 616 | 98 | 1 | 1 | 0.2% |
+| architecture | 294 | 141 | 4 | 4 | 1.4% |
+| block | 345 | 57 | 1 | 1 | 0.3% |
+| c4 | 423 | 59 | 1 | 1 | 0.2% |
+| c4beta | 991 | 852 | 0 | 0 | 0.0% |
+| class | 830 | 74 | 5 | 5 | 0.6% |
+| cynefin | 233 | 93 | 5 | 5 | 2.1% |
+| dbml | 1163 | 337 | 0 | 0 | 0.0% |
+| dot | 96 | 35 | 0 | 0 | 0.0% |
+| er | 861 | 45 | 0 | 0 | 0.0% |
+| eventmodeling | 316 | 126 | 1 | 1 | 0.3% |
+| flags | 42 | 8 | 7 | 7 | 16.7% |
+| flowchart | 1209 | 60 | 3 | 3 | 0.2% |
+| gantt | 505 | 125 | 0 | 0 | 0.0% |
+| gitgraph | 367 | 61 | 9 | 9 | 2.5% |
+| graphql | 278 | 252 | 0 | 0 | 0.0% |
+| info | 122 | 122 | 122 | 122 | 100.0% |
+| ishikawa | 183 | 48 | 13 | 13 | 7.1% |
+| journey | 154 | 39 | 0 | 0 | 0.0% |
+| json | 63 | 26 | 18 | 18 | 28.6% |
+| kanban | 239 | 62 | 0 | 0 | 0.0% |
+| migrations | 6 | 0 | 0 | 0 | 0.0% |
+| mindmap | 256 | 42 | 0 | 0 | 0.0% |
+| outputs | 48 | 7 | 0 | 0 | 0.0% |
+| packet | 219 | 80 | 2 | 2 | 0.9% |
+| pie | 234 | 55 | 2 | 2 | 0.9% |
+| quadrant | 228 | 93 | 14 | 14 | 6.1% |
+| radar | 346 | 130 | 10 | 10 | 2.9% |
+| railroad | 438 | 205 | 5 | 5 | 1.1% |
+| requirement | 463 | 92 | 2 | 2 | 0.4% |
+| sankey | 283 | 65 | 0 | 0 | 0.0% |
+| sequence | 511 | 26 | 1 | 1 | 0.2% |
+| sql | 3 | 0 | 0 | 0 | 0.0% |
+| state | 445 | 49 | 3 | 3 | 0.7% |
+| themes | 89 | 8 | 0 | 0 | 0.0% |
+| timeline | 197 | 29 | 1 | 1 | 0.5% |
+| treemap | 319 | 97 | 1 | 1 | 0.3% |
+| treeview | 413 | 94 | 2 | 2 | 0.5% |
+| usecase | 421 | 180 | 2 | 2 | 0.5% |
+| venn | 370 | 149 | 5 | 5 | 1.4% |
+| wardley | 292 | 130 | 1 | 1 | 0.3% |
+| xychart | 304 | 134 | 3 | 3 | 1.0% |
+| yaml | 1374 | 711 | 1 | 1 | 0.1% |
+| zenuml | 97 | 40 | 26 | 26 | 26.8% |
+| **total** | 16686 | 5136 | 271 | 271 | 1.6% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist

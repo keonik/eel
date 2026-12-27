@@ -1,0 +1,369 @@
+namespace eel
+
+pub enum Json {
+    Null
+    Bool { v: bool }
+    Int { v: i64 }
+    Float { v: f64 }
+    Str { v: str }
+    Arr { items: Vec<Json> }
+    Obj { keys: Vec<str>, values: Vec<Json> }
+}
+
+pub fn Json.object() -> Json { .Obj { keys: [], values: [] } }
+
+pub fn Json.text(v: str) -> Json { .Str { v: v.clone() } }
+
+pub fn Json.get(v: Json, key: str) -> Option<Json> {
+    match v {
+        .Obj { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] == key { return .Some(values[i].clone()) }
+            }
+            .None
+        }
+        _ => .None,
+    }
+}
+
+pub fn Json.as_str(v: Json) -> Option<str> {
+    match v {
+        .Str { v: s } => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Json.is_object(v: Json) -> bool {
+    match v {
+        .Obj { .. } => true,
+        _ => false,
+    }
+}
+
+pub fn Json.is_null(v: Json) -> bool {
+    match v {
+        .Null => true,
+        _ => false,
+    }
+}
+
+pub fn object_insert(mut keys: Vec<str>, mut values: Vec<Json>, key: str, move value: Json) {
+    let at: u64 = 0
+    while at < keys.len() && std.text.cmp(keys[at], key) == .Less { at += 1 }
+    if at < keys.len() && keys[at] == key {
+        values[at] = value
+        return
+    }
+    try {
+        keys.insert(at, key.clone())?
+        values.insert(at, move value)?
+    } catch {
+        std.NotFound { .. } => {}
+    }
+}
+
+pub fn Json.set(mut v: Json, key: str, move value: Json) {
+    let taken = std.mem.replace(mut v, .Null)
+    v = match move taken {
+        .Obj { keys, values } => {
+            let ks = keys
+            let vs = values
+            object_insert(mut ks, mut vs, key, move value)
+            .Obj { keys: move ks, values: move vs }
+        }
+        other => other,
+    }
+}
+
+struct JsonReader {
+    src: str
+    at: u64
+    depth: u64
+}
+
+fn json_fail(r: JsonReader, what: str) -> Fail {
+    let line: u64 = 1
+    let column: u64 = 0
+    for i in 0..std.num.min<u64>(r.at, r.src.len()) {
+        if r.src.byte(i) == '\n' {
+            line += 1
+            column = 0
+        } else {
+            column += 1
+        }
+    }
+    failure("$what at line $line column $column")
+}
+
+fn json_space(mut r: JsonReader) {
+    while r.at < r.src.len() {
+        let b = r.src.byte(r.at)
+        if b != ' ' && b != '\n' && b != '\t' && b != '\r' { break }
+        r.at += 1
+    }
+}
+
+fn json_hex(mut r: JsonReader) -> u32 fails { Fail } {
+    if r.at + 4 > r.src.len() {
+        r.at = r.src.len()
+        fail json_fail(r, "EOF while parsing a string")
+    }
+    let v: u32 = 0
+    for _i in 0..4 {
+        let b = r.src.byte(r.at)
+        r.at += 1
+        let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { fail json_fail(r, "invalid escape") }
+        v = v * 16 + d
+    }
+    v
+}
+
+fn json_string(mut r: JsonReader) -> str fails { Fail } {
+    r.at += 1
+    let out = ""
+    let from = r.at
+    loop {
+        if r.at >= r.src.len() { fail json_fail(r, "EOF while parsing a string") }
+        let b = r.src.byte(r.at)
+        if b == '"' {
+            out.push(r.src[from..r.at])
+            r.at += 1
+            return out
+        }
+        if b < 32 {
+            r.at += 1
+            fail json_fail(r, "control character (\\u0000-\\u001F) found while parsing a string")
+        }
+        if b != '\\' {
+            r.at += 1
+            continue()
+        }
+        out.push(r.src[from..r.at])
+        r.at += 1
+        if r.at >= r.src.len() { fail json_fail(r, "EOF while parsing a string") }
+        let e = r.src.byte(r.at)
+        r.at += 1
+        if e == '"' {
+            out.push("\"")
+        } else if e == '\\' {
+            out.push("\\")
+        } else if e == '/' {
+            out.push("/")
+        } else if e == 'b' {
+            out.push_scalar(8)
+        } else if e == 'f' {
+            out.push_scalar(12)
+        } else if e == 'n' {
+            out.push("\n")
+        } else if e == 'r' {
+            out.push("\r")
+        } else if e == 't' {
+            out.push("\t")
+        } else if e == 'u' {
+            let c = json_hex(mut r)?
+            if c >= 56320 && c < 57344 { fail json_fail(r, "lone leading surrogate in hex escape") }
+            if c >= 55296 && c < 56320 {
+                if !r.src.matches_at(r.at, "\\u") { fail json_fail(r, "unexpected end of hex escape") }
+                r.at += 2
+                let low = json_hex(mut r)?
+                if low < 56320 || low >= 57344 { fail json_fail(r, "lone leading surrogate in hex escape") }
+                out.push_scalar(65536 + (c - 55296) * 1024 + (low - 56320))
+            } else {
+                out.push_scalar(c)
+            }
+        } else {
+            fail json_fail(r, "invalid escape")
+        }
+        from = r.at
+    }
+}
+
+fn json_digits(mut r: JsonReader) -> u64 {
+    let start = r.at
+    while r.at < r.src.len() && r.src.byte(r.at) >= '0' && r.src.byte(r.at) <= '9' { r.at += 1 }
+    r.at - start
+}
+
+fn json_number(mut r: JsonReader) -> Json fails { Fail } {
+    let start = r.at
+    let float = false
+    if r.src.byte(r.at) == '-' { r.at += 1 }
+    let lead = r.at
+    let n = json_digits(mut r)
+    if n == 0 || (n > 1 && r.src.byte(lead) == '0') { fail json_fail(r, "invalid number") }
+    if r.at < r.src.len() && r.src.byte(r.at) == '.' {
+        r.at += 1
+        float = true
+        if json_digits(mut r) == 0 { fail json_fail(r, "invalid number") }
+    }
+    if r.at < r.src.len() && (r.src.byte(r.at) == 'e' || r.src.byte(r.at) == 'E') {
+        r.at += 1
+        float = true
+        if r.at < r.src.len() && (r.src.byte(r.at) == '+' || r.src.byte(r.at) == '-') { r.at += 1 }
+        if json_digits(mut r) == 0 { fail json_fail(r, "invalid number") }
+    }
+    let text = slice(r.src, start, r.at)
+    if !float {
+        let whole = std.num.parse_i64(text) catch { _ => std.i64.MIN }
+        if whole != std.i64.MIN { return .Int { v: whole } }
+    }
+    let value = std.num.parse_f64(text) catch { _ => fail json_fail(r, "number out of range") }
+    if !std.f64.is_finite(value) { fail json_fail(r, "number out of range") }
+    .Float { v: value }
+}
+
+fn json_value(mut r: JsonReader) -> Json fails { Fail } {
+    json_space(mut r)
+    if r.at >= r.src.len() { fail json_fail(r, "EOF while parsing a value") }
+    let b = r.src.byte(r.at)
+    if b == '"' { return .Str { v: json_string(mut r)? } }
+    if b == '-' || (b >= '0' && b <= '9') { return json_number(mut r)? }
+    if r.src.matches_at(r.at, "null") {
+        r.at += 4
+        return .Null
+    }
+    if r.src.matches_at(r.at, "true") {
+        r.at += 4
+        return .Bool { v: true }
+    }
+    if r.src.matches_at(r.at, "false") {
+        r.at += 5
+        return .Bool { v: false }
+    }
+    if b != '[' && b != '{' {
+        r.at += 1
+        fail json_fail(r, "expected value")
+    }
+    r.depth += 1
+    if r.depth > 127 { fail json_fail(r, "recursion limit exceeded") }
+    r.at += 1
+    let close: u8 = if b == '[' { ']' } else { '}' }
+    let items: Vec<Json> = []
+    let keys: Vec<str> = []
+    let first = true
+    loop {
+        json_space(mut r)
+        if r.at >= r.src.len() { fail json_fail(r, if b == '[' { "EOF while parsing a list" } else { "EOF while parsing an object" }) }
+        if r.src.byte(r.at) == close {
+            r.at += 1
+            break
+        }
+        if !first {
+            if r.src.byte(r.at) != ',' {
+                r.at += 1
+                fail json_fail(r, if b == '[' { "expected `,` or `]`" } else { "expected `,` or `}`" })
+            }
+            r.at += 1
+            json_space(mut r)
+            if r.at < r.src.len() && r.src.byte(r.at) == close {
+                r.at += 1
+                fail json_fail(r, "trailing comma")
+            }
+        }
+        first = false
+        if b == '[' {
+            items.push(json_value(mut r)?)
+        } else {
+            if r.at >= r.src.len() || r.src.byte(r.at) != '"' {
+                r.at += 1
+                fail json_fail(r, "key must be a string")
+            }
+            let key = json_string(mut r)?
+            json_space(mut r)
+            if r.at >= r.src.len() || r.src.byte(r.at) != ':' {
+                r.at += 1
+                fail json_fail(r, "expected `:`")
+            }
+            r.at += 1
+            let value = json_value(mut r)?
+            object_insert(mut keys, mut items, key, move value)
+        }
+    }
+    r.depth -= 1
+    if b == '[' { .Arr { items: move items } } else { .Obj { keys: move keys, values: move items } }
+}
+
+pub fn Json.parse(src: str) -> Json fails { Fail } {
+    let r = JsonReader { src: src.clone(), at: 0, depth: 0 }
+    let value = json_value(mut r)?
+    json_space(mut r)
+    if r.at < r.src.len() {
+        r.at += 1
+        fail json_fail(r, "trailing characters")
+    }
+    value
+}
+
+pub fn json_quote(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte('"')
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '"' {
+            out.push_str("\\\"")
+        } else if b == '\\' {
+            out.push_str("\\\\")
+        } else if b >= 32 {
+            out.push_byte(b)
+        } else if b == '\n' {
+            out.push_str("\\n")
+        } else if b == '\r' {
+            out.push_str("\\r")
+        } else if b == '\t' {
+            out.push_str("\\t")
+        } else if b == 8 {
+            out.push_str("\\b")
+        } else if b == 12 {
+            out.push_str("\\f")
+        } else {
+            out.push_str("\\u00")
+            out.push_str(if b < 16 { "0" } else { "1" })
+            out.push_byte("0123456789abcdef".byte((b % 16).to_u64()))
+        }
+    }
+    out.push_byte('"')
+}
+
+fn json_newline(mut out: std.bytes.Bytes, pretty: bool, level: u64) {
+    if !pretty { return }
+    out.push_byte('\n')
+    for _i in 0..level { out.push_str("  ") }
+}
+
+fn json_write(mut out: std.bytes.Bytes, v: Json, pretty: bool, level: u64) {
+    match v {
+        .Null => out.push_str("null"),
+        .Bool { v: b } => out.push_str(if b { "true" } else { "false" }),
+        .Int { v: n } => out.push_i64(n),
+        .Float { v: f } => out.push_str("$f"),
+        .Str { v: s } => json_quote(mut out, s),
+        .Arr { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                json_newline(mut out, pretty, level + 1)
+                json_write(mut out, items[i], pretty, level + 1)
+            }
+            if items.len() > 0 { json_newline(mut out, pretty, level) }
+            out.push_byte(']')
+        }
+        .Obj { keys, values } => {
+            out.push_byte('{')
+            for i in 0..keys.len() {
+                if i > 0 { out.push_byte(',') }
+                json_newline(mut out, pretty, level + 1)
+                json_quote(mut out, keys[i])
+                out.push_byte(':')
+                if pretty { out.push_byte(' ') }
+                json_write(mut out, values[i], pretty, level + 1)
+            }
+            if keys.len() > 0 { json_newline(mut out, pretty, level) }
+            out.push_byte('}')
+        }
+    }
+}
+
+pub fn Json.to_text(v: Json, pretty: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    json_write(mut out, v, pretty, 0)
+    out.to_str() ?? ""
+}

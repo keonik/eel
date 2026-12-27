@@ -1,0 +1,959 @@
+namespace eel
+
+const YAML_MAX_DEPTH: u64 = 64
+const NONE_AT: u64 = 18446744073709551615
+
+struct Cut {
+    a: u64
+    b: u64
+}
+
+struct KeySplit {
+    end: u64
+    length: u64
+}
+
+struct FlowOut {
+    value: Json
+    next: u64
+}
+
+struct Yaml {
+    src: Vec<u32>
+    end: u64
+    lines: Vec<Vec<u32>>
+    at: Vec<u64>
+    raw: Vec<u64>
+    i: u64
+}
+
+fn ch(s: str) -> u32 { char_at(s, 0) ?? 0 }
+
+fn one_of(c: u32, set: str) -> bool {
+    for x_char in set.chars() { let x: u32 = x_char
+        if x == c { return true }
+    }
+    false
+}
+
+fn at32(s: [u32], i: u64) -> u32 { if i < s.len() { s[i] } else { 0 } }
+
+fn has32(s: [u32], c: u32) -> bool {
+    for x in s {
+        if x == c { return true }
+    }
+    false
+}
+
+fn copy32(s: [u32], from: u64, to: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in from..std.num.min<u64>(to, s.len()) { out.push(s[i]) }
+    out
+}
+
+fn is_sob(c: u32) -> bool { c == 32 || c == 9 || c == 10 || c == 13 }
+
+fn is_seq_item(l: [u32]) -> bool {
+    l.len() >= 1 && l[0] == 45 && (l.len() == 1 || l[1] == 32)
+}
+
+fn leading(s: [u32]) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && is_js_space(s[n]) { n += 1 }
+    n
+}
+
+fn trim_cut(s: [u32]) -> Cut {
+    let a = leading(s)
+    let b = s.len()
+    while b > a && is_js_space(s[b - 1]) { b -= 1 }
+    Cut { a, b }
+}
+
+fn trimmed(s: [u32]) -> Vec<u32> {
+    let c = trim_cut(s)
+    copy32(s, c.a, c.b)
+}
+
+fn blank_line(s: [u32]) -> bool { leading(s) == s.len() }
+
+fn end_of_trim(s: [u32]) -> u64 {
+    let b = s.len()
+    while b > 0 && is_js_space(s[b - 1]) { b -= 1 }
+    b
+}
+
+fn is_marker(s: [u32], c: u32) -> bool {
+    end_of_trim(s) == 3 && s[0] == c && s[1] == c && s[2] == c
+}
+
+fn lf(text: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text[i] == 13 {
+            out.push(10)
+            if at32(text, i + 1) == 10 { i += 1 }
+        } else {
+            out.push(text[i])
+        }
+        i += 1
+    }
+    out
+}
+
+fn split_key(line: [u32]) -> Option<KeySplit> {
+    if line.len() == 0 { return .None }
+    let first = line[0]
+    let end: u64 = 0
+    let colon: u64 = 0
+    if first == 34 || first == 39 {
+        let i: u64 = 1
+        loop {
+            if i >= line.len() { return .None }
+            let c = line[i]
+            if first == 34 && c == 92 {
+                i += 2
+            } else if c == first {
+                if first == 34 || at32(line, i + 1) != 39 { break }
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+        end = i + 1
+        let co = end
+        while co < line.len() && is_sob(line[co]) { co += 1 }
+        if at32(line, co) != 58 { return .None }
+        colon = co
+    } else {
+        let indicator = first == 45 || first == 63 || first == 58
+        if !indicator && (is_js_space(first) || one_of(first, "#:,[]{}&*!|>'\"%@`")) { return .None }
+        if indicator && (line.len() < 2 || is_sob(line[1]) || line[1] == 58 || line[1] == 35) { return .None }
+        let co: u64 = 1
+        while co < line.len() {
+            let c = line[co]
+            if c == 58 && (co + 1 >= line.len() || is_sob(line[co + 1])) { break }
+            if c == 35 && is_sob(line[co - 1]) { return .None }
+            co += 1
+        }
+        if at32(line, co) != 58 { return .None }
+        colon = co
+        let e = colon
+        while e > 0 && is_sob(line[e - 1]) { e -= 1 }
+        end = e
+    }
+    let length = colon + 1
+    if length < line.len() && !is_sob(line[length]) { return .None }
+    while length < line.len() && is_sob(line[length]) { length += 1 }
+    .Some(KeySplit { end, length })
+}
+
+fn fold(raw: [u32]) -> Vec<u32> {
+    let text = lf(raw)
+    if !has32(text, 10) { return text }
+    let lines: Vec<Vec<u32>> = [[]]
+    for c in text {
+        if c == 10 {
+            lines.push([])
+        } else {
+            let last = lines.len() - 1
+            lines[last].push(c)
+        }
+    }
+    let last = lines.len() - 1
+    let joined: Vec<u32> = []
+    for i in 0..lines.len() {
+        let line: [u32] = lines[i].view_of()
+        let from: u64 = 0
+        let to = line.len()
+        if i > 0 {
+            while from < to && (line[from] == 32 || line[from] == 9) { from += 1 }
+        }
+        if i < last {
+            while to > from && (line[to - 1] == 32 || line[to - 1] == 9) { to -= 1 }
+        }
+        if i > 0 { joined.push(10) }
+        for k in from..to { joined.push(line[k]) }
+    }
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < joined.len() {
+        if joined[i] == 10 {
+            let j = i
+            while j < joined.len() && joined[j] == 10 { j += 1 }
+            if j - i == 1 {
+                out.push(32)
+            } else {
+                for _k in 0..j - i - 1 { out.push(10) }
+            }
+            i = j
+        } else {
+            out.push(joined[i])
+            i += 1
+        }
+    }
+    out
+}
+
+fn comment_cut(s: [u32]) -> u64 {
+    let quote: u32 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i]
+        if quote != 0 {
+            if c == 92 && quote == 34 {
+                i += 1
+            } else if c == quote {
+                quote = 0
+            }
+        } else if c == 34 || c == 39 {
+            quote = c
+        } else if c == 35 && (i == 0 || s[i - 1] == 32 || s[i - 1] == 9) {
+            return i
+        }
+        i += 1
+    }
+    s.len()
+}
+
+fn mapping_indicator(s: [u32], value: bool) -> bool {
+    let first = at32(s, 0)
+    if value && (first == 34 || first == 39 || first == 123 || first == 91) { return false }
+    for i in 0..s.len() {
+        if s[i] == 58 && (i + 1 == s.len() || is_sob(s[i + 1])) { return true }
+    }
+    false
+}
+
+fn has_non_printable(src: [u32], start: u64, end: u64) -> bool {
+    let i = start
+    while i < end {
+        let c = src[i]
+        if c < 32 {
+            if c != 9 && c != 10 && c != 13 { return true }
+        } else if c >= 127 && c <= 159 {
+            if c != 133 { return true }
+        } else if c == 65534 || c == 65535 {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+fn quoted_end(s: [u32], at: u64, limit: u64) -> Option<u64> {
+    let q = s[at]
+    let i = at + 1
+    while i < limit {
+        if q == 34 && s[i] == 92 {
+            i += 1
+        } else if s[i] == q && q == 39 && at32(s, i + 1) == q {
+            i += 1
+        } else if s[i] == q {
+            return .Some(i + 1)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn digit_run(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+    i
+}
+
+fn radix_value(digits: str, radix: u32) -> Option<f64> {
+    if digits.len() == 0 { return .None }
+    let v: f64 = 0.0
+    for i in 0..digits.len() {
+        let b = digits.byte(i)
+        let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { 99 }
+        if d >= radix { return .None }
+        v = v * radix.to_f64() + d.to_f64()
+    }
+    .Some(v)
+}
+
+fn parse_float(s: str) -> Option<f64> {
+    let t = s.clone()
+    if t.starts_with("+") { t = tail(t, 1) }
+    let neg = t.starts_with("-")
+    if neg { t = tail(t, 1) }
+    if t.starts_with(".") { t = "0$t" }
+    if t.ends_with(".") { t = "${t}0" }
+    let at = find(t, ".e")
+    if at.is_none() { at = find(t, ".E") }
+    if at is .Some(p) { t = "${slice(t, 0, p)}.0${tail(t, p + 1)}" }
+    let v = std.num.parse_f64(t) catch { _ => return .None }
+    .Some(if neg { 0.0 - v } else { v })
+}
+
+fn plain_number(s: str) -> Option<f64> {
+    let unsigned = if s.starts_with("-") || s.starts_with("+") { tail(s, 1) } else { s.clone() }
+    let neg = s.starts_with("-")
+    let n = unsigned.len()
+    if n == 0 { return .None }
+    let is_int = unsigned == "0" || (unsigned.byte(0) != '0' && digit_run(unsigned, 0) == n)
+    let i: u64 = 0
+    let ok = false
+    let first_digit = unsigned.byte(0) >= '0' && unsigned.byte(0) <= '9'
+    if first_digit {
+        i = digit_run(unsigned, 0)
+        if i < n && unsigned.byte(i) == '.' { i = digit_run(unsigned, i + 1) }
+        ok = true
+    } else if n > 1 && unsigned.byte(0) == '.' && digit_run(unsigned, 1) > 1 {
+        i = digit_run(unsigned, 1)
+        ok = true
+    }
+    if ok && i < n && (unsigned.byte(i) == 'e' || unsigned.byte(i) == 'E') {
+        i += 1
+        if i < n && (unsigned.byte(i) == '-' || unsigned.byte(i) == '+') { i += 1 }
+        let d = i
+        i = digit_run(unsigned, i)
+        ok = i > d
+    }
+    if is_int || (ok && i == n) { return parse_float(s) }
+    for k in 0..3 {
+        let prefix = if k == 0 { "0x" } else if k == 1 { "0o" } else { "0b" }
+        let radix: u32 = if k == 0 { 16 } else if k == 1 { 8 } else { 2 }
+        if unsigned.starts_with(prefix) {
+            if radix_value(tail(unsigned, 2), radix) is .Some(v) { return .Some(if neg { 0.0 - v } else { v }) }
+        }
+    }
+    if unsigned == ".inf" || unsigned == ".Inf" || unsigned == ".INF" { return .Some(if neg { std.f64.NEG_INFINITY } else { std.f64.INFINITY }) }
+    if s == ".nan" || s == ".NaN" || s == ".NAN" { return .Some(std.f64.NAN) }
+    .None
+}
+
+pub fn number_value(f: f64) -> Json {
+    if !std.f64.is_finite(f) {
+        let marked = ""
+        marked.push_scalar(1)
+        marked.push(if std.f64.is_nan(f) { "nan" } else if f > 0.0 { "inf" } else { "-inf" })
+        return .Str { v: marked }
+    }
+    if f == std.f64.trunc(f) && std.f64.abs(f) < 9000000000000000000.0 { return .Int { v: f.to_i64() } }
+    .Float { v: f }
+}
+
+pub fn nonfinite(v: Json) -> Option<f64> {
+    match v {
+        .Str { v: s } => {
+            if s.len() == 0 || s.byte(0) != 1 { return .None }
+            let rest = tail(s, 1)
+            if rest == "inf" { .Some(std.f64.INFINITY) } else if rest == "-inf" { .Some(std.f64.NEG_INFINITY) } else if rest == "nan" { .Some(std.f64.NAN) } else { .None }
+        }
+        _ => .None,
+    }
+}
+
+fn continuation(body: [u32]) -> Vec<u32> {
+    let l = lf(body)
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < l.len() {
+        if l[i] == 92 && at32(l, i + 1) == 10 {
+            i += 2
+            while i < l.len() && (l[i] == 32 || l[i] == 9) { i += 1 }
+        } else {
+            out.push(l[i])
+            i += 1
+        }
+    }
+    out
+}
+
+fn unescape_double(body: [u32]) -> str fails { Fail } {
+    if !has32(body, 92) { return text_of(fold(body)) }
+    let s = fold(continuation(body))
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i]
+        if c != 92 {
+            out.push_scalar(c)
+            i += 1
+            continue
+        }
+        i += 1
+        let e = at32(s, i)
+        let hexlen: u64 = if e == 120 { 2 } else if e == 117 { 4 } else if e == 85 { 8 } else { 0 }
+        if hexlen > 0 {
+            let hex = text_of(copy32(s, i + 1, i + 1 + hexlen))
+            let code: f64 = 2000000.0
+            if hex.len() == hexlen {
+                if radix_value(hex, 16) is .Some(v) { code = v }
+            }
+            if code > 1114111.0 { fail failure("invalid escape sequence in a double quoted value") }
+            let n = code.to_u32()
+            out.push_scalar(if n >= 55296 && n < 57344 { 65533 } else { n })
+            i += hexlen + 1
+        } else {
+            let r: u32 = 0
+            if e == 48 {
+                r = 0
+            } else if e == 97 {
+                r = 7
+            } else if e == 98 {
+                r = 8
+            } else if e == 116 {
+                r = 9
+            } else if e == 110 {
+                r = 10
+            } else if e == 118 {
+                r = 11
+            } else if e == 102 {
+                r = 12
+            } else if e == 114 {
+                r = 13
+            } else if e == 101 {
+                r = 27
+            } else if e == 32 || e == 34 || e == 47 || e == 92 {
+                r = e
+            } else if e == 78 {
+                r = 133
+            } else if e == 95 {
+                r = 160
+            } else if e == 76 {
+                r = 8232
+            } else if e == 80 {
+                r = 8233
+            } else {
+                fail failure("unknown escape sequence in a double quoted value")
+            }
+            out.push_scalar(r)
+            i += 1
+        }
+    }
+    out
+}
+
+fn is_flow_indicator(c: u32) -> bool { c == 44 || c == 91 || c == 93 || c == 123 || c == 125 }
+
+fn yaml_new(text: str, indent: str) -> Yaml {
+    let src = chars_of(text)
+    let end = src.len()
+    let ind = chars_of(indent)
+    let lines: Vec<Vec<u32>> = []
+    let at: Vec<u64> = []
+    let raw: Vec<u64> = []
+    let pos: u64 = 0
+    loop {
+        let e = pos
+        while e < end && src[e] != 10 && src[e] != 13 { e += 1 }
+        let off = pos
+        if ind.len() > 0 && e - pos >= ind.len() {
+            let same = true
+            for k in 0..ind.len() {
+                if src[pos + k] != ind[k] { same = false }
+            }
+            if same { off += ind.len() }
+        }
+        lines.push(copy32(src, off, e))
+        at.push(off)
+        raw.push(pos)
+        if e >= end { break }
+        pos = e + if src[e] == 13 && at32(src, e + 1) == 10 { 2 } else { 1 }
+    }
+    Yaml { src: move src, end, lines: move lines, at: move at, raw: move raw, i: 0 }
+}
+
+fn Yaml.line(r: Yaml, i: u64) -> Vec<u32> {
+    if i < r.lines.len() { r.lines[i].clone() } else { [] }
+}
+
+fn Yaml.skip_blank(mut r: Yaml) {
+    while r.i < r.lines.len() {
+        let l = trimmed(r.lines[r.i])
+        if l.len() > 0 && l[0] != 35 && !is_marker(r.lines[r.i], 45) { break }
+        r.i += 1
+    }
+}
+
+fn Yaml.indent(r: Yaml, root: bool) -> u64 fails { Fail } {
+    let line = r.line(r.i)
+    let k: u64 = 0
+    while at32(line, k) == 32 { k += 1 }
+    if at32(line, k) == 9 {
+        let text = copy32(line, leading(line), line.len())
+        if root && !is_seq_item(text) && split_key(text).is_none() && !is_block_header(text) { return leading(line) }
+        fail failure("tabs are not allowed for indentation")
+    }
+    k
+}
+
+fn object_has(v: Json, key: str) -> bool {
+    match v {
+        .Obj { keys, .. } => {
+            for k in keys {
+                if k == key { return true }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn assign(mut keys: Vec<str>, mut values: Vec<Json>, key: str, move value: Json) fails { Fail } {
+    if key == "__proto__" || key == "constructor" || key == "prototype" { return }
+    for k in keys {
+        if k == key { fail failure("duplicated mapping key `$key`") }
+    }
+    object_insert(mut keys, mut values, key, move value)
+}
+
+fn Yaml.scalar(r: Yaml, raw: [u32]) -> Json fails { Fail } {
+    let s = text_of(trimmed(raw))
+    if s == "" || s == "~" || s == "null" || s == "Null" || s == "NULL" { return .Null }
+    if s == "true" || s == "True" || s == "TRUE" { return .Bool { v: true } }
+    if s == "false" || s == "False" || s == "FALSE" { return .Bool { v: false } }
+    let c = ch(s)
+    if c == 33 || c == 38 || c == 42 { fail failure("tags, anchors and aliases (`!`, `&`, `*`) are not supported") }
+    if c == 64 || c == 96 {
+        let shown = ""
+        shown.push_scalar(c)
+        fail failure("`$shown` is reserved and cannot start a plain value")
+    }
+    if c != 45 && c != 43 && c != 46 && !is_digit(c) { return .Str { v: s } }
+    match plain_number(s) {
+        .Some(f) => number_value(f),
+        .None => .Str { v: s.clone() },
+    }
+}
+
+fn plain_start(text: [u32], after_key: bool) fails { Fail } {
+    if text.len() == 0 { return }
+    let c = text[0]
+    if c == 124 || c == 62 { fail failure("a line break is expected") }
+    if one_of(c, "]{},%") { fail failure("bad indentation of a mapping entry") }
+    if (c == 45 || c == 63) && ((text.len() > 1 && is_sob(text[1])) || ((c == 45 || after_key) && text.len() == 1)) {
+        fail failure("bad indentation of a mapping entry")
+    }
+}
+
+fn Yaml.printable(r: Yaml, start: u64, end: u64) fails { Fail } {
+    if has_non_printable(r.src, start, end) { fail failure("the stream contains non-printable characters") }
+}
+
+fn Yaml.printable_quoted(r: Yaml, start: u64, end: u64) fails { Fail } {
+    for i in start..end {
+        let c = r.src[i]
+        if c < 32 && c != 9 && c != 10 && c != 13 { fail failure("expected valid JSON character") }
+    }
+}
+
+fn Yaml.skip(r: Yaml, from: u64, limit: u64) -> u64 {
+    let pos = from
+    while pos < limit {
+        let c = r.src[pos]
+        if is_sob(c) {
+            pos += 1
+        } else if c == 35 && (pos == 0 || is_js_space(r.src[pos - 1])) {
+            let e = pos
+            while e < r.src.len() && r.src[e] != 10 && r.src[e] != 13 { e += 1 }
+            pos = std.num.min<u64>(e, limit)
+        } else {
+            break
+        }
+    }
+    pos
+}
+
+fn Yaml.flow(r: Yaml, from: u64, limit: u64, stops: str, depth: u64) -> FlowOut fails { Fail } {
+    let pos = r.skip(from, limit)
+    let c0: u32 = if pos < r.src.len() { r.src[pos] } else { 0 }
+    let shown = ""
+    shown.push_scalar(c0)
+    if pos < limit && (c0 == 123 || c0 == 91) {
+        if depth + 1 > YAML_MAX_DEPTH { fail failure("nesting is deeper than $YAML_MAX_DEPTH levels") }
+        let is_map = c0 == 123
+        let close = if is_map { "}" } else { "]" }
+        let keys: Vec<str> = []
+        let values: Vec<Json> = []
+        pos += 1
+        let separated = true
+        loop {
+            pos = r.skip(pos, limit)
+            if pos >= limit { fail failure("this `$shown` is never closed with `$close`") }
+            if r.src[pos] == ch(close) {
+                let value: Json = if is_map { .Obj { keys: move keys, values: move values } } else { .Arr { items: move values } }
+                return FlowOut { value: move value, next: pos + 1 }
+            }
+            if !separated { fail failure("missed comma between flow collection entries") }
+            if r.src[pos] == 44 { fail failure("expected the node content, but found ','") }
+            if !is_map {
+                let entry = r.flow(pos, limit, ",]", depth + 1)?
+                values.push(entry.value.clone())
+                pos = entry.next
+            } else {
+                let key = r.flow(pos, limit, ":,}", depth + 1)?
+                pos = r.skip(key.next, limit)
+                let name = key_name(key.value)
+                let value: Json = .Null
+                if pos < r.src.len() && r.src[pos] == 58 {
+                    let entry = r.flow(pos + 1, limit, ",}", depth + 1)?
+                    value = entry.value.clone()
+                    pos = entry.next
+                }
+                assign(mut keys, mut values, name, move value)?
+            }
+            pos = r.skip(pos, limit)
+            separated = pos < r.src.len() && r.src[pos] == 44
+            if separated { pos += 1 }
+        }
+    }
+    if c0 == 34 || c0 == 39 {
+        let double = c0 == 34
+        let next = 0u64
+        if quoted_end(r.src, pos, limit) is .Some(n) {
+            next = n
+        } else {
+            let kind = if double { "double" } else { "single" }
+            fail failure("this $kind quoted value is never closed")
+        }
+        let raw = copy32(r.src, pos + 1, next - 1)
+        r.printable_quoted(pos + 1, next - 1)?
+        let value = if double { unescape_double(raw)? } else { text_of(fold(raw)).replace("''", "'") }
+        return FlowOut { value: .Str { v: value }, next }
+    }
+    let end = pos
+    let in_flow = stops.len() > 0
+    if in_flow && (c0 == 62 || c0 == 124 || c0 == 37) { fail failure("`$shown` cannot start a plain value inside `{…}` or `[…]`") }
+    if in_flow && (c0 == 45 || c0 == 63) {
+        let next: u32 = if pos + 1 < r.src.len() { r.src[pos + 1] } else { 0 }
+        let has_next = pos + 1 < r.src.len()
+        if pos + 1 >= limit || (has_next && is_flow_indicator(next)) || (c0 == 45 && is_sob(next)) { fail failure("missed comma between flow collection entries") }
+    }
+    while end < limit {
+        let c = r.src[end]
+        let hit = one_of(c, stops) || (in_flow && ((c == 58 && one_of(125, stops)) || is_flow_indicator(c)))
+        if hit && (c != 58 || end + 1 >= limit || end + 1 >= r.src.len() || is_js_space(r.src[end + 1]) || is_flow_indicator(r.src[end + 1])) { break }
+        if c == 35 && end > pos && is_js_space(r.src[end - 1]) {
+            r.printable(pos, end)?
+            let value = r.scalar(fold(trimmed(copy32(r.src, pos, end))))?
+            let e = end
+            while e < r.src.len() && r.src[e] != 10 && r.src[e] != 13 { e += 1 }
+            return FlowOut { value: move value, next: std.num.min<u64>(e, limit) }
+        }
+        end += 1
+    }
+    r.printable(pos, end)?
+    let value = r.scalar(fold(trimmed(copy32(r.src, pos, end))))?
+    FlowOut { value: move value, next: end }
+}
+
+fn Yaml.block_scalar(mut r: Yaml, header: [u32], parent_indent: i64) -> str fails { Fail } {
+    let folded = at32(header, 0) == 62
+    let chomp: u32 = 32
+    if has32(header, 45) {
+        chomp = 45
+    } else if has32(header, 43) {
+        chomp = 43
+    }
+    let indent: i64 = -1
+    for c in header {
+        if c >= 49 && c <= 57 {
+            indent = parent_indent + (c - 48).to_i64()
+            break
+        }
+    }
+    let out: Vec<Vec<u32>> = []
+    while r.i < r.lines.len() {
+        let line = r.lines[r.i].clone()
+        if blank_line(line) {
+            out.push([])
+            r.i += 1
+            continue
+        }
+        let k = leading(line).to_i64()
+        if indent == -1 {
+            if k <= parent_indent { break }
+            indent = k
+        }
+        if k < indent { break }
+        let at = r.at[r.i]
+        r.printable(at, at + line.len())?
+        out.push(copy32(line, std.num.min<u64>(indent.to_u64(), line.len()), line.len()))
+        r.i += 1
+    }
+    let trailing: u64 = 0
+    while out.len() > 0 && out[out.len() - 1].len() == 0 {
+        out.truncate(out.len() - 1)
+        trailing += 1
+    }
+    let text = ""
+    for i in 0..out.len() {
+        if i > 0 {
+            if !folded {
+                text.push("\n")
+            } else if out[i].len() == 0 {
+                text.push("\n")
+            } else if out[i - 1].len() != 0 {
+                let a = out[i - 1][0]
+                let b = out[i][0]
+                text.push(if a == 32 || a == 9 || b == 32 || b == 9 { "\n" } else { " " })
+            }
+        }
+        text.push(text_of(out[i]))
+    }
+    if out.len() == 0 {
+        return if chomp == 43 { std.text.repeat("\n", trailing) } else { "" }
+    }
+    if chomp == 43 {
+        text.push(std.text.repeat("\n", trailing + 1))
+    } else if chomp != 45 {
+        text.push("\n")
+    }
+    text
+}
+
+fn Yaml.anchors_mapping(r: Yaml, text: [u32], indent: i64) -> bool {
+    if !(text.len() > 1 && text[0] == 38) { return false }
+    for c in text {
+        if is_js_space(c) { return false }
+    }
+    let j = r.i
+    while j < r.lines.len() && blank_line(r.lines[j]) { j += 1 }
+    let line = r.line(j)
+    leading(line).to_i64() > indent && split_key(trimmed(line)).is_some()
+}
+
+fn Yaml.inline_value(mut r: Yaml, rest: [u32], at: u64, indent: i64, depth: u64, after_key: bool) -> Json fails { Fail } {
+    let first = at32(rest, 0)
+    if (first == 124 || first == 62) && is_block_header(rest) { return .Str { v: r.block_scalar(rest, indent)? } }
+    if first == 123 || first == 91 || first == 34 || first == 39 {
+        let out = r.flow(at, r.end, "", depth)?
+        r.end_flow(out.next)?
+        return out.value.clone()
+    }
+    let cut = comment_cut(rest)
+    let text = trimmed(copy32(rest, 0, cut))
+    r.printable(at, at + text.len())?
+    if r.anchors_mapping(text, indent) { fail failure("tags, anchors and aliases (`!`, `&`, `*`) are not supported") }
+    plain_start(text, after_key)?
+    if mapping_indicator(text, true) { fail failure("bad indentation of a mapping entry") }
+    let commented = cut < rest.len()
+    let broken = false
+    let tabs = indent < 0 && !(r.lines[r.i - 1].len() > 0 && r.lines[r.i - 1][0] == 32)
+    while r.i < r.lines.len() {
+        let line = r.lines[r.i].clone()
+        if blank_line(line) {
+            let j = r.i
+            while j < r.lines.len() && blank_line(r.lines[j]) { j += 1 }
+            if j >= r.lines.len() || leading(r.lines[j]).to_i64() <= indent { break }
+            for _k in 0..j - r.i { text.push(10) }
+            broken = true
+            r.i = j
+            continue
+        }
+        let lead = leading(line)
+        if lead.to_i64() <= indent { break }
+        let from = r.at[r.i] + lead
+        if at32(line, lead) == 35 {
+            commented = true
+            r.i += 1
+            continue
+        }
+        if !tabs && at32(line, 0) == 9 { fail failure("tab characters must not be used in indentation") }
+        if commented { fail failure("bad indentation of a mapping entry") }
+        let body = comment_cut(line)
+        let more = trimmed(copy32(line, 0, body))
+        if body < line.len() { commented = true }
+        if mapping_indicator(more, false) { fail failure("bad indentation of a mapping entry") }
+        r.printable(from, from + more.len())?
+        if !broken { text.push(32) }
+        for c in more { text.push(c) }
+        broken = false
+        r.i += 1
+    }
+    let keep = text.len()
+    while keep > 0 && text[keep - 1] == 10 { keep -= 1 }
+    text.truncate(keep)
+    r.scalar(text)?
+}
+
+fn Yaml.end_flow(mut r: Yaml, end: u64) fails { Fail } {
+    let line = r.i - 1
+    while line + 1 < r.raw.len() && r.raw[line + 1] <= end { line += 1 }
+    let te = end
+    while te < r.end && r.src[te] != 10 && r.src[te] != 13 { te += 1 }
+    let tail32 = copy32(r.src, end, std.num.min<u64>(te, r.end))
+    let cut = comment_cut(tail32)
+    if !blank_line(copy32(tail32, 0, cut)) { fail failure("unexpected content after a value") }
+    r.i = line + 1
+}
+
+fn Yaml.block(mut r: Yaml, min_indent: i64, depth: u64) -> Json fails { Fail } {
+    r.skip_blank()
+    if r.i >= r.lines.len() { return .Null }
+    let indent = r.indent(depth == 0)?
+    if indent.to_i64() < min_indent { return .Null }
+    let line_at = r.at[r.i] + indent
+    if depth + 1 > YAML_MAX_DEPTH { fail failure("nesting is deeper than $YAML_MAX_DEPTH levels") }
+    let raw = r.lines[r.i].clone()
+    let line = copy32(raw, std.num.min<u64>(indent, raw.len()), raw.len())
+    if is_seq_item(line) {
+        let out: Vec<Json> = []
+        while r.i < r.lines.len() {
+            r.skip_blank()
+            if r.i >= r.lines.len() { break }
+            if r.indent(false)? != indent { break }
+            let cur = copy32(r.lines[r.i], std.num.min<u64>(indent, r.lines[r.i].len()), r.lines[r.i].len())
+            if !is_seq_item(cur) { break }
+            let rest = copy32(cur, 1, cur.len())
+            let pad = leading(rest) + 1
+            let rest_at = r.at[r.i] + indent + pad
+            let body = trimmed(copy32(rest, 0, comment_cut(rest)))
+            if body.len() == 0 {
+                r.i += 1
+                out.push(r.block(indent.to_i64() + 1, depth + 1)?)
+            } else if split_key(body).is_some() || is_seq_item(body) {
+                let nl: Vec<u32> = []
+                for _k in 0..indent + pad { nl.push(32) }
+                for k in leading(rest)..rest.len() { nl.push(rest[k]) }
+                r.lines[r.i] = move nl
+                out.push(r.block((indent + pad).to_i64(), depth + 1)?)
+            } else {
+                r.i += 1
+                out.push(r.inline_value(trimmed(rest), rest_at, indent.to_i64(), depth + 1, false)?)
+            }
+        }
+        return .Arr { items: move out }
+    }
+    if split_key(line).is_none() {
+        r.i += 1
+        let tab: i64 = -1
+        for k in 0..std.num.min<u64>(indent, raw.len()) {
+            if raw[k] == 9 {
+                tab = k.to_i64()
+                break
+            }
+        }
+        let min = std.num.max<i64>(min_indent, tab)
+        return r.inline_value(trimmed(line), line_at, min - 1, depth, false)?
+    }
+    let keys: Vec<str> = []
+    let values: Vec<Json> = []
+    while r.i < r.lines.len() {
+        r.skip_blank()
+        if r.i >= r.lines.len() { break }
+        let k = r.indent(false)?
+        if k < indent { break }
+        if k > indent { fail failure("bad indentation of a mapping entry") }
+        let cur = copy32(r.lines[r.i], std.num.min<u64>(indent, r.lines[r.i].len()), r.lines[r.i].len())
+        let key_len: u64 = 0
+        let length: u64 = 0
+        if split_key(cur) is .Some(found) {
+            key_len = found.end
+            length = found.length
+        } else {
+            fail failure("can not read a block mapping entry")
+        }
+        let key_at = r.at[r.i] + indent
+        let key_end = key_at + key_len
+        let kv = r.flow(key_at, key_end, "", depth)?
+        let key = key_name(kv.value)
+        let rest = copy32(cur, std.num.min<u64>(length, cur.len()), cur.len())
+        let rest_at = key_at + length
+        r.i += 1
+        let value: Json = .Null
+        if blank_line(copy32(rest, 0, comment_cut(rest))) {
+            r.skip_blank()
+            if r.i < r.lines.len() {
+                let next = r.indent(false)?
+                let seq = is_seq_item(copy32(r.lines[r.i], std.num.min<u64>(next, r.lines[r.i].len()), r.lines[r.i].len()))
+                if next > indent || (seq && next == indent) {
+                    value = r.block(if seq { indent.to_i64() } else { indent.to_i64() + 1 }, depth + 1)?
+                }
+            }
+        } else {
+            value = r.inline_value(trimmed(rest), rest_at, indent.to_i64(), depth + 1, true)?
+        }
+        assign(mut keys, mut values, key, move value)?
+    }
+    .Obj { keys: move keys, values: move values }
+}
+
+fn Yaml.read(mut r: Yaml) -> Json fails { Fail } {
+    let from = r.skip(0, r.end)
+    let l: u64 = 0
+    while l + 1 < r.raw.len() && r.raw[l + 1] <= from { l += 1 }
+    if from == r.at[l] && is_marker(r.lines[l], 45) { from = r.skip(from + 3, r.end) }
+    let c: u32 = if from < r.src.len() { r.src[from] } else { 0 }
+    if from < r.end && (c == 123 || c == 91) {
+        let out = r.flow(from, r.end, "", 0)?
+        if r.skip(out.next, r.end) >= r.end { return out.value.clone() }
+    }
+    let value = r.block(0, 0)?
+    r.skip_blank()
+    if r.i < r.lines.len() && text_of(trimmed(r.lines[r.i])) != "..." { fail failure("end of the stream or a document separator is expected") }
+    value
+}
+
+fn is_block_header(s: [u32]) -> bool {
+    if !(s.len() > 0 && (s[0] == 124 || s[0] == 62)) { return false }
+    let i: u64 = 1
+    while i < s.len() && (s[i] == 45 || s[i] == 43 || is_digit(s[i])) { i += 1 }
+    while i < s.len() && is_js_space(s[i]) { i += 1 }
+    i >= s.len() || s[i] == 35
+}
+
+fn key_name(v: Json) -> str {
+    if nonfinite(v).is_some() { return js_string(v) }
+    match v {
+        .Str { v: s } => s.clone(),
+        .Null => "null",
+        .Bool { v: b } => if b { "true" } else { "false" },
+        .Int { v: n } => "$n",
+        .Float { v: f } => "$f",
+        .Arr { items } => {
+            let out = ""
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                out.push(key_name(items[i]))
+            }
+            out
+        }
+        .Obj { .. } => "[object Object]",
+    }
+}
+
+pub fn js_string(v: Json) -> str {
+    if nonfinite(v) is .Some(f) { return if std.f64.is_nan(f) { "NaN" } else if f > 0.0 { "Infinity" } else { "-Infinity" } }
+    match v {
+        .Null => "null",
+        .Bool { v: b } => if b { "true" } else { "false" },
+        .Int { v: n } => "$n",
+        .Float { v: f } => "$f",
+        .Str { v: s } => s.clone(),
+        .Arr { items } => {
+            let out = ""
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                if !items[i].is_null() { out.push(js_string(items[i])) }
+            }
+            out
+        }
+        .Obj { .. } => "[object Object]",
+    }
+}
+
+pub fn js_truthy(v: Json) -> bool {
+    if nonfinite(v) is .Some(f) { return !std.f64.is_nan(f) }
+    match v {
+        .Null => false,
+        .Bool { v: b } => b,
+        .Int { v: n } => n != 0,
+        .Float { v: f } => f != 0.0 && !std.f64.is_nan(f),
+        .Str { v: s } => s.len() > 0,
+        _ => true,
+    }
+}
+
+pub fn yaml_parse(text: str, indent: str) -> Json fails { Fail } {
+    let r = yaml_new(text, indent)
+    if has32(r.src, 0) { fail failure("null byte is not allowed in input") }
+    r.read()?
+}

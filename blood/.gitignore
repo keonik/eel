@@ -1,2 +1,4 @@
 out/
 .blood/
+src/arimo.blood
+__pycache__/
