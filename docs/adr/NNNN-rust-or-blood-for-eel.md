@@ -48,3 +48,7 @@ the team decides from the table below. Until then eel ships from Rust, and the p
   speed row has to be read with.
 - Porting effort: class diagrams matched all 830 corpus cases after one fix to error-message quoting, and state
   diagrams matched all 445 on the first scored build.
+- Fidelity: the same holds for Blood's `std.f64` `sin`, `cos`, `acos` and `atan2`. A difference in the last bit sent the
+  venn circle optimiser to a slightly different solution, so the port calls libm for `f64` maths too. With that, every
+  venn corpus case is byte-identical.
+- Porting effort: usecase diagrams (about 3,600 lines of Rust) matched all 421 corpus cases on the first scored build.
