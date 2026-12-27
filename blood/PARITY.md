@@ -69,7 +69,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | radar | 346 | 346 | 346 | 346 | 100.0% |
 | railroad | 438 | 205 | 5 | 5 | 1.1% |
 | requirement | 463 | 92 | 2 | 2 | 0.4% |
-| sankey | 283 | 65 | 0 | 0 | 0.0% |
+| sankey | 283 | 283 | 283 | 283 | 100.0% |
 | sequence | 511 | 26 | 1 | 1 | 0.2% |
 | sql | 3 | 3 | 3 | 3 | 100.0% |
 | state | 445 | 445 | 445 | 445 | 100.0% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 11025 | 8537 | 8537 | 51.2% |
+| **total** | 16686 | 11243 | 8820 | 8820 | 52.9% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -137,7 +137,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] kanban
 - [ ] eventmodeling
 - [ ] agentflow
-- [ ] sankey
+- [x] sankey
 - [ ] zenuml
 - [x] pie
 - [x] quadrantChart

@@ -1,0 +1,434 @@
+namespace eel
+
+const SN_LEFT: u8 = 0
+const SN_RIGHT: u8 = 1
+const SN_CENTER: u8 = 2
+const SN_JUSTIFY: u8 = 3
+
+struct SnBox {
+    value: f64
+    depth: u64
+    height: u64
+    layer: u64
+    x0: f64
+    x1: f64
+    y0: f64
+    y1: f64
+    src: Vec<u64>
+    tgt: Vec<u64>
+}
+
+struct SnBand {
+    source: u64
+    target: u64
+    value: f64
+    width: f64
+    y0: f64
+    y1: f64
+}
+
+struct SnGraph {
+    nodes: Vec<SnBox>
+    links: Vec<SnBand>
+    py: f64
+    bottom: f64
+    scale: f64
+}
+
+struct SnKey {
+    y: f64
+    tie: u64
+    id: u64
+}
+
+fn sn_maxf(a: f64, b: f64) -> f64 {
+    if std.f64.is_nan(a) { return b }
+    if b > a { b } else { a }
+}
+
+fn sn_minf(a: f64, b: f64) -> f64 {
+    if std.f64.is_nan(a) { return b }
+    if b < a { b } else { a }
+}
+
+fn sn_key_order(a: SnKey, b: SnKey) -> Ordering {
+    if a.y < b.y { return Ordering.Less }
+    if a.y > b.y { return Ordering.Greater }
+    if a.tie < b.tie { return Ordering.Less }
+    if a.tie > b.tie { return Ordering.Greater }
+    Ordering.Equal
+}
+
+fn sn_sort_src(mut g: SnGraph, n: u64) {
+    let keys: Vec<SnKey> = []
+    for k in 0..g.nodes[n].src.len() {
+        let l = g.nodes[n].src[k]
+        keys.push(SnKey { y: g.nodes[g.links[l].target].y0, tie: l, id: l })
+    }
+    keys.sort_by(sn_key_order)
+    for k in 0..keys.len() { g.nodes[n].src[k] = keys[k].id }
+}
+
+fn sn_sort_tgt(mut g: SnGraph, n: u64) {
+    let keys: Vec<SnKey> = []
+    for k in 0..g.nodes[n].tgt.len() {
+        let l = g.nodes[n].tgt[k]
+        keys.push(SnKey { y: g.nodes[g.links[l].source].y0, tie: l, id: l })
+    }
+    keys.sort_by(sn_key_order)
+    for k in 0..keys.len() { g.nodes[n].tgt[k] = keys[k].id }
+}
+
+fn sn_reorder_links(mut g: SnGraph, column: [u64]) {
+    for i in 0..column.len() {
+        sn_sort_src(mut g, column[i])
+        sn_sort_tgt(mut g, column[i])
+    }
+}
+
+fn sn_reorder_node_links(mut g: SnGraph, n: u64) {
+    for k in 0..g.nodes[n].tgt.len() {
+        let s = g.links[g.nodes[n].tgt[k]].source
+        sn_sort_src(mut g, s)
+    }
+    for k in 0..g.nodes[n].src.len() {
+        let t = g.links[g.nodes[n].src[k]].target
+        sn_sort_tgt(mut g, t)
+    }
+}
+
+fn sn_sum_values(g: SnGraph, column: [u64]) -> f64 {
+    let s: f64 = 0.0
+    for i in 0..column.len() {
+        let v = g.nodes[column[i]].value
+        if v != 0.0 && !std.f64.is_nan(v) { s += v }
+    }
+    s
+}
+
+fn sn_sum_links(g: SnGraph, links: [u64]) -> f64 {
+    let s: f64 = 0.0
+    for i in 0..links.len() {
+        let v = g.links[links[i]].value
+        if v != 0.0 && !std.f64.is_nan(v) { s += v }
+    }
+    s
+}
+
+struct SnColumn {
+    ids: Vec<u64>
+}
+
+fn sn_initialize(mut g: SnGraph, columns: [SnColumn]) {
+    let py = g.py
+    let y1 = g.bottom
+    let least: Option<f64> = .None
+    for c in 0..columns.len() {
+        let v = (y1 - 0.0 - (columns[c].ids.len().to_f64() - 1.0) * py) / sn_sum_values(g, columns[c].ids)
+        if v == v {
+            match least {
+                .None => least = .Some(v),
+                .Some(l) => if l > v { least = .Some(v) },
+            }
+        }
+    }
+    let ky: f64 = 0.0
+    if least is .Some(l) {
+        if l < std.f64.INFINITY { ky = l }
+    }
+    for c in 0..columns.len() {
+        let y: f64 = 0.0
+        for i in 0..columns[c].ids.len() {
+            let n = columns[c].ids[i]
+            g.nodes[n].y0 = y
+            g.nodes[n].y1 = y + g.nodes[n].value * ky
+            y = g.nodes[n].y1 + py
+            for k in 0..g.nodes[n].src.len() {
+                let l = g.nodes[n].src[k]
+                g.links[l].width = g.links[l].value * ky
+            }
+        }
+        y = (y1 - y + py) / (columns[c].ids.len().to_f64() + 1.0)
+        for i in 0..columns[c].ids.len() {
+            let n = columns[c].ids[i]
+            g.nodes[n].y0 = g.nodes[n].y0 + y * (i.to_f64() + 1.0)
+            g.nodes[n].y1 = g.nodes[n].y1 + y * (i.to_f64() + 1.0)
+        }
+        sn_reorder_links(mut g, columns[c].ids)
+    }
+}
+
+fn sn_target_top(g: SnGraph, source: u64, target: u64) -> f64 {
+    let y = g.nodes[source].y0 - (g.nodes[source].src.len().to_f64() - 1.0) * g.py / 2.0
+    for k in 0..g.nodes[source].src.len() {
+        let l = g.nodes[source].src[k]
+        if g.links[l].target == target { break }
+        y += g.links[l].width + g.py
+    }
+    for k in 0..g.nodes[target].tgt.len() {
+        let l = g.nodes[target].tgt[k]
+        if g.links[l].source == source { break }
+        y -= g.links[l].width
+    }
+    y
+}
+
+fn sn_source_top(g: SnGraph, source: u64, target: u64) -> f64 {
+    let y = g.nodes[target].y0 - (g.nodes[target].tgt.len().to_f64() - 1.0) * g.py / 2.0
+    for k in 0..g.nodes[target].tgt.len() {
+        let l = g.nodes[target].tgt[k]
+        if g.links[l].source == source { break }
+        y += g.links[l].width + g.py
+    }
+    for k in 0..g.nodes[source].src.len() {
+        let l = g.nodes[source].src[k]
+        if g.links[l].target == target { break }
+        y -= g.links[l].width
+    }
+    y
+}
+
+fn sn_top_to_bottom(mut g: SnGraph, column: [u64], from_y: f64, from: u64, alpha: f64) {
+    let y = from_y
+    for i in std.num.min<u64>(from, column.len())..column.len() {
+        let n = column[i]
+        let d = (y - g.nodes[n].y0) * alpha
+        if d > 0.000001 {
+            g.nodes[n].y0 = g.nodes[n].y0 + d
+            g.nodes[n].y1 = g.nodes[n].y1 + d
+        }
+        y = g.nodes[n].y1 + g.py
+    }
+}
+
+fn sn_bottom_to_top(mut g: SnGraph, column: [u64], from_y: f64, count: u64, alpha: f64) {
+    let y = from_y
+    let i = count
+    while i > 0 {
+        i -= 1
+        let n = column[i]
+        let d = (g.nodes[n].y1 - y) * alpha
+        if d > 0.000001 {
+            g.nodes[n].y0 = g.nodes[n].y0 - d
+            g.nodes[n].y1 = g.nodes[n].y1 - d
+        }
+        y = g.nodes[n].y0 - g.py
+    }
+}
+
+fn sn_resolve_collisions(mut g: SnGraph, mut column: Vec<u64>, alpha: f64) {
+    if column.is_empty() { return }
+    let keys: Vec<SnKey> = []
+    for k in 0..column.len() { keys.push(SnKey { y: g.nodes[column[k]].y0, tie: k, id: column[k] }) }
+    keys.sort_by(sn_key_order)
+    for k in 0..keys.len() { column[k] = keys[k].id }
+    let i = column.len() / 2
+    let sy0 = g.nodes[column[i]].y0
+    let sy1 = g.nodes[column[i]].y1
+    let py = g.py
+    sn_bottom_to_top(mut g, column, sy0 - py, i, alpha)
+    sn_top_to_bottom(mut g, column, sy1 + py, i + 1, alpha)
+    sn_bottom_to_top(mut g, column, g.bottom, column.len(), alpha)
+    sn_top_to_bottom(mut g, column, 0.0, 0, alpha)
+}
+
+fn sn_relax(mut g: SnGraph, n: u64, y: f64, w: f64, alpha: f64) {
+    if !(w > 0.0) { return }
+    let d = (y / w - g.nodes[n].y0) * alpha
+    g.nodes[n].y0 = g.nodes[n].y0 + d
+    g.nodes[n].y1 = g.nodes[n].y1 + d
+    sn_reorder_node_links(mut g, n)
+}
+
+fn sn_left_to_right(mut g: SnGraph, mut columns: Vec<SnColumn>, alpha: f64, beta: f64) {
+    for i in 1..columns.len() {
+        for k in 0..columns[i].ids.len() {
+            let target = columns[i].ids[k]
+            let y: f64 = 0.0
+            let w: f64 = 0.0
+            for j in 0..g.nodes[target].tgt.len() {
+                let l = g.nodes[target].tgt[j]
+                let source = g.links[l].source
+                let v = g.links[l].value * (g.nodes[target].layer.to_f64() - g.nodes[source].layer.to_f64())
+                y += sn_target_top(g, source, target) * v
+                w += v
+            }
+            sn_relax(mut g, target, y, w, alpha)
+        }
+        sn_resolve_collisions(mut g, mut columns[i].ids, beta)
+    }
+}
+
+fn sn_right_to_left(mut g: SnGraph, mut columns: Vec<SnColumn>, alpha: f64, beta: f64) {
+    if columns.is_empty() { return }
+    let i = columns.len() - 1
+    while i > 0 {
+        i -= 1
+        for k in 0..columns[i].ids.len() {
+            let source = columns[i].ids[k]
+            let y: f64 = 0.0
+            let w: f64 = 0.0
+            for j in 0..g.nodes[source].src.len() {
+                let l = g.nodes[source].src[j]
+                let target = g.links[l].target
+                let v = g.links[l].value * (g.nodes[target].layer.to_f64() - g.nodes[source].layer.to_f64())
+                y += sn_source_top(g, source, target) * v
+                w += v
+            }
+            sn_relax(mut g, source, y, w, alpha)
+        }
+        sn_resolve_collisions(mut g, mut columns[i].ids, beta)
+    }
+}
+
+fn sn_longest_paths(g: SnGraph, forward: bool) -> Vec<u64> {
+    let n = g.nodes.len()
+    let waiting: Vec<u64> = []
+    let x: Vec<u64> = []
+    for _v in 0..n {
+        waiting.push(0)
+        x.push(0)
+    }
+    for v in 0..n {
+        let count = if forward { g.nodes[v].src.len() } else { g.nodes[v].tgt.len() }
+        for k in 0..count {
+            let t = if forward { g.links[g.nodes[v].src[k]].target } else { g.links[g.nodes[v].tgt[k]].source }
+            waiting[t] = waiting[t] + 1
+        }
+    }
+    let queue: Vec<u64> = []
+    for v in 0..n {
+        if waiting[v] == 0 { queue.push(v) }
+    }
+    let at: u64 = 0
+    while at < queue.len() {
+        let v = queue[at]
+        at += 1
+        let count = if forward { g.nodes[v].src.len() } else { g.nodes[v].tgt.len() }
+        for k in 0..count {
+            let t = if forward { g.links[g.nodes[v].src[k]].target } else { g.links[g.nodes[v].tgt[k]].source }
+            x[t] = std.num.max<u64>(x[t], x[v] + 1)
+            waiting[t] = waiting[t] - 1
+            if waiting[t] == 0 { queue.push(t) }
+        }
+    }
+    x
+}
+
+fn sn_scale(flows: [SnLink]) -> f64 {
+    let top: f64 = 0.0
+    for i in 0..flows.len() {
+        if flows[i].flow > top { top = flows[i].flow }
+    }
+    if !(top > 0.0) || std.f64.is_infinite(top) { return 1.0 }
+    let scale: f64 = 1.0
+    let t = top
+    while t >= 2.0 {
+        t /= 2.0
+        scale /= 2.0
+    }
+    let steps: u64 = 0
+    while t < 1.0 && steps < 1022 {
+        t *= 2.0
+        scale *= 2.0
+        steps += 1
+    }
+    scale
+}
+
+struct SnOptions {
+    node_width: f64
+    node_padding: f64
+    align: u8
+    width: f64
+    height: f64
+}
+
+fn sn_layout(n: u64, edges: [SnLink], o: SnOptions) -> SnGraph {
+    let scale = sn_scale(edges)
+    let g = SnGraph { nodes: [], links: [], py: o.node_padding, bottom: o.height, scale }
+    for _v in 0..n {
+        let src: Vec<u64> = []
+        let tgt: Vec<u64> = []
+        g.nodes.push(SnBox { value: 0.0, depth: 0, height: 0, layer: 0, x0: 0.0, x1: 0.0, y0: 0.0, y1: 0.0, src: move src, tgt: move tgt })
+    }
+    for i in 0..edges.len() {
+        let s = edges[i].source
+        let t = edges[i].target
+        g.links.push(SnBand { source: s, target: t, value: edges[i].flow * scale, width: 0.0, y0: 0.0, y1: 0.0 })
+        g.nodes[s].src.push(i)
+        g.nodes[t].tgt.push(i)
+    }
+    if n == 0 { return g }
+    for v in 0..n {
+        let out = sn_sum_links(g, g.nodes[v].src)
+        let inn = sn_sum_links(g, g.nodes[v].tgt)
+        g.nodes[v].value = sn_maxf(out, inn)
+    }
+    let depths = sn_longest_paths(g, true)
+    let heights = sn_longest_paths(g, false)
+    let layers: u64 = 1
+    for v in 0..n {
+        g.nodes[v].depth = depths[v]
+        g.nodes[v].height = heights[v]
+        layers = std.num.max<u64>(layers, depths[v] + 1)
+    }
+    let kx: f64 = if layers > 1 { (o.width - o.node_width) / (layers.to_f64() - 1.0) } else { 0.0 }
+    let columns: Vec<SnColumn> = []
+    for _c in 0..layers {
+        let ids: Vec<u64> = []
+        columns.push(SnColumn { ids: move ids })
+    }
+    let last = layers.to_f64() - 1.0
+    for i in 0..n {
+        let a: f64 = g.nodes[i].depth.to_f64()
+        if o.align == SN_RIGHT {
+            a = last - g.nodes[i].height.to_f64()
+        } else if o.align == SN_JUSTIFY {
+            if g.nodes[i].src.is_empty() { a = last }
+        } else if o.align == SN_CENTER {
+            if g.nodes[i].tgt.is_empty() {
+                if g.nodes[i].src.is_empty() {
+                    a = 0.0
+                } else {
+                    let least: u64 = std.u64.MAX
+                    for k in 0..g.nodes[i].src.len() { least = std.num.min<u64>(least, g.nodes[g.links[g.nodes[i].src[k]].target].depth) }
+                    a = least.to_f64() - 1.0
+                }
+            }
+        }
+        let clamped = sn_maxf(sn_minf(std.f64.floor(a), last), 0.0)
+        let k = clamped.to_u64()
+        g.nodes[i].layer = k
+        g.nodes[i].x0 = k.to_f64() * kx
+        g.nodes[i].x1 = g.nodes[i].x0 + o.node_width
+        columns[k].ids.push(i)
+    }
+    let widest: u64 = 0
+    for c in 0..columns.len() { widest = std.num.max<u64>(widest, columns[c].ids.len()) }
+    let q = o.height / (widest.to_f64() - 1.0)
+    g.py = if std.f64.is_nan(q) { o.node_padding } else { sn_minf(o.node_padding, q) }
+    sn_initialize(mut g, columns)
+    let alphas = [1.0f64, 0.99, 0.9801, 0.970299, 0.96059601, 0.9509900498999999]
+    for i in 0..6 {
+        let alpha: f64 = alphas[i]
+        let beta = sn_maxf(1.0 - alpha, (i.to_f64() + 1.0) / 6.0)
+        sn_right_to_left(mut g, mut columns, alpha, beta)
+        sn_left_to_right(mut g, mut columns, alpha, beta)
+    }
+    for n_i in 0..g.nodes.len() {
+        let ys = g.nodes[n_i].y0
+        let yt = ys
+        for k in 0..g.nodes[n_i].src.len() {
+            let li = g.nodes[n_i].src[k]
+            g.links[li].y0 = ys + g.links[li].width / 2.0
+            ys += g.links[li].width
+        }
+        for k in 0..g.nodes[n_i].tgt.len() {
+            let li = g.nodes[n_i].tgt[k]
+            g.links[li].y1 = yt + g.links[li].width / 2.0
+            yt += g.links[li].width
+        }
+    }
+    g
+}

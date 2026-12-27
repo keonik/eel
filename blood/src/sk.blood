@@ -331,9 +331,65 @@ fn sk_js_number(s: str) -> f64 {
 
 fn sk_js_num(v: f64) -> str {
     if v == 0.0 { return "0" }
-    if std.f64.floor(v) == v && v > -1000000000000000.0 && v < 1000000000000000.0 {
-        let i = v.to_i64()
-        return "$i"
+    if std.f64.is_nan(v) { return "NaN" }
+    if std.f64.is_infinite(v) { return if v > 0.0 { "inf" } else { "-inf" } }
+    let a = if v < 0.0 { 0.0 - v } else { v }
+    let shown = "$a"
+    let digits = ""
+    let point: i64 = 0
+    let seen_point = false
+    let exponent: i64 = 0
+    let i: u64 = 0
+    while i < shown.len() {
+        let c = shown.byte(i)
+        if c == 'e' || c == 'E' {
+            let j = i + 1
+            let negative = byte_at(shown, j) == '-'
+            if byte_at(shown, j) == '-' || byte_at(shown, j) == '+' { j += 1 }
+            while j < shown.len() {
+                exponent = exponent * 10 + (shown.byte(j) - '0').to_u64().to_i64()
+                j += 1
+            }
+            if negative { exponent = 0 - exponent }
+            break
+        }
+        if c == '.' {
+            seen_point = true
+        } else if digits.is_empty() && c == '0' {
+            if seen_point { point -= 1 }
+        } else {
+            digits.push(shown[i..i + 1])
+            if !seen_point { point += 1 }
+        }
+        i += 1
     }
-    js_string(Json.Float { v })
+    let last = digits.len()
+    while last > 1 && digits.byte(last - 1) == '0' { last -= 1 }
+    let d = slice(digits, 0, last)
+    let at = point + exponent
+    let out = if v < 0.0 { "-" } else { "" }
+    if a >= 1000000000000000000000.0 || a < 0.000001 {
+        out.push(d[0..1])
+        if d.len() > 1 {
+            out.push(".")
+            out.push(tail(d, 1))
+        }
+        let power = at - 1
+        out.push(if power < 0 { "e" } else { "e+" })
+        out.push("$power")
+        return out
+    }
+    if at <= 0 {
+        out.push("0.")
+        for _k in 0..(0 - at).to_u64() { out.push("0") }
+        out.push(d)
+    } else if at.to_u64() >= d.len() {
+        out.push(d)
+        for _k in 0..at.to_u64() - d.len() { out.push("0") }
+    } else {
+        out.push(d[0..at.to_u64()])
+        out.push(".")
+        out.push(tail(d, at.to_u64()))
+    }
+    out
 }
