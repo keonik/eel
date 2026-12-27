@@ -86,8 +86,11 @@ fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, pars
     let svg_ms = timer.elapsed_ns().to_f64() / 1000000.0 - size_ms - layout_ms
     make_parent(output)?
     if !flow_writable(output) { fail failure("flowcharts are written as .svg, .png, .excalidraw, .drawio or .tldr") }
-    if output.ends_with(".png") { fail failure("the Blood port does not write PNG yet") }
-    write_text(output, svg)?
+    if output.ends_with(".png") {
+        png_save(svg, job.scale, output)?
+    } else {
+        write_text(output, svg)?
+    }
     if job.check {
         let names: Vec<str> = []
         let rects: Vec<PnRect> = []

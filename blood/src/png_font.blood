@@ -1,0 +1,507 @@
+namespace eel
+
+pub struct PfFont {
+    metrics: Metrics
+    glyf: u64
+    loca: u64
+    long_loca: bool
+    glyphs: u64
+    gvar: u64
+    hvar: u64
+    gpos: u64
+}
+
+@derive(Copy)
+pub struct PfPoint {
+    x: f32
+    y: f32
+    on: bool
+}
+
+pub struct PfOutline {
+    points: Vec<PfPoint>
+    ends: Vec<u64>
+}
+
+fn PfFont.new() -> PfFont {
+    PfFont {
+        metrics: Metrics.new(),
+        glyf: table_at("glyf"),
+        loca: table_at("loca"),
+        long_loca: be16(table_at("head") + 50) == 1,
+        glyphs: be16(table_at("maxp") + 4).to_u64(),
+        gvar: table_at("gvar"),
+        hvar: table_at("HVAR"),
+        gpos: table_at("GPOS"),
+    }
+}
+
+fn pf_signed8(at: u64) -> f32 {
+    let v = ARIMO[at].to_u32().to_f32()
+    if v >= 128.0 { v - 256.0 } else { v }
+}
+
+fn pf_glyph_start(f: PfFont, g: u64) -> u64 {
+    if f.long_loca { be32(f.loca + g * 4).to_u64() } else { be16(f.loca + g * 2).to_u64() * 2 }
+}
+
+fn pf_advance(f: PfFont, g: u64, coord: f32) -> f32 {
+    let adv = be16(f.metrics.hmtx + std.num.min<u64>(g, f.metrics.long_metrics - 1) * 4).to_f32()
+    if coord > 0.0 && f.hvar != 0 { adv += font_bold_delta(f.hvar, g) * coord }
+    adv
+}
+
+fn pf_packed_points(mut at: Vec<u64>, mut out: Vec<u64>) -> bool {
+    let p = at[0]
+    let count = ARIMO[p].to_u64()
+    p += 1
+    if count == 0 {
+        at[0] = p
+        return true
+    }
+    if count >= 128 {
+        count = (count - 128) * 256 + ARIMO[p].to_u64()
+        p += 1
+    }
+    let number: u64 = 0
+    let done: u64 = 0
+    while done < count {
+        let control = ARIMO[p]
+        p += 1
+        let run = (control & 127).to_u64() + 1
+        for _i in 0..run {
+            if done >= count { break }
+            if control >= 128 {
+                number += be16(p).to_u64()
+                p += 2
+            } else {
+                number += ARIMO[p].to_u64()
+                p += 1
+            }
+            out.push(number)
+            done += 1
+        }
+    }
+    at[0] = p
+    false
+}
+
+fn pf_packed_deltas(mut at: Vec<u64>, count: u64, mut out: Vec<f32>) {
+    let p = at[0]
+    let done: u64 = 0
+    while done < count {
+        let control = ARIMO[p]
+        p += 1
+        let run = (control & 63).to_u64() + 1
+        for _i in 0..run {
+            let v: f32 = 0.0
+            if control >= 128 {
+                v = 0.0
+            } else if (control & 64) != 0 {
+                v = font_signed16(p)
+                p += 2
+            } else {
+                v = pf_signed8(p)
+                p += 1
+            }
+            if done < count { out.push(v) }
+            done += 1
+        }
+    }
+    at[0] = p
+}
+
+fn pf_iup_value(c: f32, c1: f32, c2: f32, d1: f32, d2: f32) -> f32 {
+    if c1 == c2 { return if d1 == d2 { d1 } else { 0.0 } }
+    let lo = min32(c1, c2)
+    let hi = max32(c1, c2)
+    let dlo = if c1 < c2 { d1 } else { d2 }
+    let dhi = if c1 < c2 { d2 } else { d1 }
+    if c <= lo { return dlo }
+    if c >= hi { return dhi }
+    dlo + (c - lo) * (dhi - dlo) / (hi - lo)
+}
+
+fn pf_iup(base: [PfPoint], ends: [u64], touched: [bool], mut dx: Vec<f32>, mut dy: Vec<f32>) {
+    let start: u64 = 0
+    for c in 0..ends.len() {
+        let end = ends[c]
+        let marks: Vec<u64> = []
+        for i in start..=end {
+            if touched[i] { marks.push(i) }
+        }
+        let len = end - start + 1
+        if marks.len() > 0 {
+            for m in 0..marks.len() {
+                let a = marks[m]
+                let b = marks[(m + 1) % marks.len()]
+                let i = a
+                while true {
+                    i = if i == end { start } else { i + 1 }
+                    if i == b || touched[i] { break }
+                    dx[i] = pf_iup_value(base[i].x, base[a].x, base[b].x, dx[a], dx[b])
+                    dy[i] = pf_iup_value(base[i].y, base[a].y, base[b].y, dy[a], dy[b])
+                }
+            }
+        }
+        start += len
+    }
+}
+
+fn pf_deltas(f: PfFont, g: u64, coord: f32, base: [PfPoint], ends: [u64], mut dx: Vec<f32>, mut dy: Vec<f32>) {
+    if coord <= 0.0 || f.gvar == 0 { return }
+    let axes = be16(f.gvar + 4).to_u64()
+    let shared = f.gvar + be32(f.gvar + 8).to_u64()
+    let flags = be16(f.gvar + 14)
+    let array = f.gvar + be32(f.gvar + 16).to_u64()
+    let wide = (flags & 1) != 0
+    let here: u64 = if wide { be32(f.gvar + 20 + g * 4).to_u64() } else { be16(f.gvar + 20 + g * 2).to_u64() * 2 }
+    let next: u64 = if wide { be32(f.gvar + 24 + g * 4).to_u64() } else { be16(f.gvar + 22 + g * 2).to_u64() * 2 }
+    if next <= here { return }
+    let data = array + here
+    let tuple_word = be16(data)
+    let count = (tuple_word & 4095).to_u64()
+    let serial: Vec<u64> = [data + be16(data + 2).to_u64()]
+    let shared_points: Vec<u64> = []
+    let shared_all = true
+    if (tuple_word & 32768) != 0 { shared_all = pf_packed_points(mut serial, mut shared_points) }
+    let total = base.len()
+    let header = data + 4
+    for _t in 0..count {
+        let size = be16(header).to_u64()
+        let index = be16(header + 2)
+        header += 4
+        let peak: f32 = 0.0
+        if (index & 32768) != 0 {
+            peak = font_signed16(header) / 16384.0
+            header += axes * 2
+        } else {
+            peak = font_signed16(shared + (index & 4095).to_u64() * axes * 2) / 16384.0
+        }
+        let scalar: f32 = 0.0
+        if (index & 16384) != 0 {
+            let from = font_signed16(header) / 16384.0
+            let to = font_signed16(header + axes * 2) / 16384.0
+            header += axes * 4
+            if peak == 0.0 {
+                scalar = 1.0
+            } else if coord < from || coord > to {
+                scalar = 0.0
+            } else if coord < peak {
+                scalar = (coord - from) / (peak - from)
+            } else if coord > peak {
+                scalar = (to - coord) / (to - peak)
+            } else {
+                scalar = 1.0
+            }
+        } else if peak == 0.0 {
+            scalar = 1.0
+        } else if coord < min32(0.0, peak) || coord > max32(0.0, peak) {
+            scalar = 0.0
+        } else {
+            scalar = coord / peak
+        }
+        let body: Vec<u64> = [serial[0]]
+        serial[0] += size
+        if scalar == 0.0 { continue }
+        let points: Vec<u64> = []
+        let all = shared_all
+        if (index & 8192) != 0 {
+            all = pf_packed_points(mut body, mut points)
+        } else {
+            for i in 0..shared_points.len() { points.push(shared_points[i]) }
+        }
+        let n = if all { total } else { points.len() }
+        let xs: Vec<f32> = []
+        let ys: Vec<f32> = []
+        pf_packed_deltas(mut body, n, mut xs)
+        pf_packed_deltas(mut body, n, mut ys)
+        if all {
+            for i in 0..total {
+                dx[i] += xs[i] * scalar
+                dy[i] += ys[i] * scalar
+            }
+        } else {
+            let touched = ly_flags(total)
+            let tx: Vec<f32> = []
+            let ty: Vec<f32> = []
+            for _i in 0..total {
+                tx.push(0.0)
+                ty.push(0.0)
+            }
+            for i in 0..n {
+                let p = points[i]
+                if p >= total { continue }
+                touched[p] = true
+                tx[p] = xs[i] * scalar
+                ty[p] = ys[i] * scalar
+            }
+            pf_iup(base, ends, touched, mut tx, mut ty)
+            for i in 0..total {
+                dx[i] += tx[i]
+                dy[i] += ty[i]
+            }
+        }
+    }
+}
+
+struct PfPart {
+    glyph: u64
+    x: f32
+    y: f32
+    a: f32
+    b: f32
+    c: f32
+    d: f32
+}
+
+fn pf_outline(f: PfFont, g: u64, coord: f32, depth: u64, mut out: PfOutline) {
+    if g >= f.glyphs || depth > 6 { return }
+    let from = pf_glyph_start(f, g)
+    let to = pf_glyph_start(f, g + 1)
+    if to <= from { return }
+    let at = f.glyf + from
+    let contours_field = font_signed16(at)
+    if contours_field >= 0.0 {
+        let contours = contours_field.to_u32().to_u64()
+        let ends: Vec<u64> = []
+        for i in 0..contours { ends.push(be16(at + 10 + i * 2).to_u64()) }
+        if contours == 0 { return }
+        let count = ends[contours - 1] + 1
+        let p = at + 10 + contours * 2
+        p += 2 + be16(p).to_u64()
+        let flags: Vec<u8> = []
+        while flags.len() < count {
+            let flag = ARIMO[p]
+            p += 1
+            flags.push(flag)
+            if (flag & 8) != 0 {
+                let again = ARIMO[p].to_u64()
+                p += 1
+                for _i in 0..again {
+                    if flags.len() < count { flags.push(flag) }
+                }
+            }
+        }
+        let base: Vec<PfPoint> = []
+        let value: f32 = 0.0
+        for i in 0..count {
+            let flag = flags[i]
+            if (flag & 2) != 0 {
+                let step = ARIMO[p].to_u32().to_f32()
+                p += 1
+                value += if (flag & 16) != 0 { step } else { 0.0 - step }
+            } else if (flag & 16) == 0 {
+                value += font_signed16(p)
+                p += 2
+            }
+            base.push(PfPoint { x: value, y: 0.0, on: (flag & 1) != 0 })
+        }
+        value = 0.0
+        for i in 0..count {
+            let flag = flags[i]
+            if (flag & 4) != 0 {
+                let step = ARIMO[p].to_u32().to_f32()
+                p += 1
+                value += if (flag & 32) != 0 { step } else { 0.0 - step }
+            } else if (flag & 32) == 0 {
+                value += font_signed16(p)
+                p += 2
+            }
+            base[i].y = value
+        }
+        for _i in 0..4 { base.push(PfPoint { x: 0.0, y: 0.0, on: false }) }
+        let dx: Vec<f32> = []
+        let dy: Vec<f32> = []
+        for _i in 0..base.len() {
+            dx.push(0.0)
+            dy.push(0.0)
+        }
+        pf_deltas(f, g, coord, base, ends, mut dx, mut dy)
+        let offset = out.points.len()
+        for i in 0..count { out.points.push(PfPoint { x: base[i].x + dx[i], y: base[i].y + dy[i], on: base[i].on }) }
+        for i in 0..contours { out.ends.push(offset + ends[i]) }
+        return
+    }
+    let p = at + 10
+    let parts: Vec<PfPart> = []
+    while true {
+        let flags = be16(p)
+        let part = PfPart { glyph: be16(p + 2).to_u64(), x: 0.0, y: 0.0, a: 1.0, b: 0.0, c: 0.0, d: 1.0 }
+        p += 4
+        if (flags & 1) != 0 {
+            if (flags & 2) != 0 {
+                part.x = font_signed16(p)
+                part.y = font_signed16(p + 2)
+            }
+            p += 4
+        } else {
+            if (flags & 2) != 0 {
+                part.x = pf_signed8(p)
+                part.y = pf_signed8(p + 1)
+            }
+            p += 2
+        }
+        if (flags & 8) != 0 {
+            part.a = font_signed16(p) / 16384.0
+            part.d = part.a
+            p += 2
+        } else if (flags & 64) != 0 {
+            part.a = font_signed16(p) / 16384.0
+            part.d = font_signed16(p + 2) / 16384.0
+            p += 4
+        } else if (flags & 128) != 0 {
+            part.a = font_signed16(p) / 16384.0
+            part.b = font_signed16(p + 2) / 16384.0
+            part.c = font_signed16(p + 4) / 16384.0
+            part.d = font_signed16(p + 6) / 16384.0
+            p += 8
+        }
+        parts.push(part)
+        if (flags & 32) == 0 { break }
+    }
+    let base: Vec<PfPoint> = []
+    let ends: Vec<u64> = []
+    for i in 0..parts.len() {
+        base.push(PfPoint { x: parts[i].x, y: parts[i].y, on: false })
+        ends.push(i)
+    }
+    for _i in 0..4 { base.push(PfPoint { x: 0.0, y: 0.0, on: false }) }
+    let dx: Vec<f32> = []
+    let dy: Vec<f32> = []
+    for _i in 0..base.len() {
+        dx.push(0.0)
+        dy.push(0.0)
+    }
+    pf_deltas(f, g, coord, base, ends, mut dx, mut dy)
+    for i in 0..parts.len() {
+        let child = PfOutline { points: [], ends: [] }
+        pf_outline(f, parts[i].glyph, coord, depth + 1, mut child)
+        let offset = out.points.len()
+        for k in 0..child.points.len() {
+            let q = child.points[k]
+            out.points.push(PfPoint {
+                x: parts[i].a * q.x + parts[i].c * q.y + parts[i].x + dx[i],
+                y: parts[i].b * q.x + parts[i].d * q.y + parts[i].y + dy[i],
+                on: q.on,
+            })
+        }
+        for k in 0..child.ends.len() { out.ends.push(offset + child.ends[k]) }
+    }
+}
+
+fn pf_coverage(table: u64, g: u32) -> Option<u64> {
+    let format = be16(table)
+    let count = be16(table + 2).to_u64()
+    let lo: u64 = 0
+    let hi = count
+    if format == 1 {
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let v = be16(table + 4 + mid * 2)
+            if g < v { hi = mid } else if g > v { lo = mid + 1 } else { return .Some(mid) }
+        }
+        return .None
+    }
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let at = table + 4 + mid * 6
+        if g < be16(at) {
+            hi = mid
+        } else if g > be16(at + 2) {
+            lo = mid + 1
+        } else {
+            return .Some((be16(at + 4) + g - be16(at)).to_u64())
+        }
+    }
+    .None
+}
+
+fn pf_class(table: u64, g: u32) -> u64 {
+    let format = be16(table)
+    if format == 1 {
+        let start = be16(table + 2)
+        let count = be16(table + 4)
+        if g < start || g >= start + count { return 0 }
+        return be16(table + 6 + (g - start).to_u64() * 2).to_u64()
+    }
+    let count = be16(table + 2).to_u64()
+    let lo: u64 = 0
+    let hi = count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let at = table + 4 + mid * 6
+        if g < be16(at) {
+            hi = mid
+        } else if g > be16(at + 2) {
+            lo = mid + 1
+        } else {
+            return be16(at + 4).to_u64()
+        }
+    }
+    0
+}
+
+fn pf_value_size(format: u32) -> u64 {
+    let n: u64 = 0
+    let bit: u32 = 1
+    for _i in 0..8 {
+        if (format & bit) != 0 { n += 2 }
+        bit = bit << 1
+    }
+    n
+}
+
+fn pf_x_advance(at: u64, format: u32) -> f32 {
+    if (format & 4) == 0 { return 0.0 }
+    let skip: u64 = 0
+    if (format & 1) != 0 { skip += 2 }
+    if (format & 2) != 0 { skip += 2 }
+    font_signed16(at + skip)
+}
+
+fn pf_pair(sub: u64, left: u32, right: u32) -> Option<f32> {
+    let format = be16(sub)
+    let .Some(index) = pf_coverage(sub + be16(sub + 2).to_u64(), left) else { return .None }
+    let first = be16(sub + 4)
+    let second = be16(sub + 6)
+    let size1 = pf_value_size(first)
+    let size2 = pf_value_size(second)
+    if format == 1 {
+        let set = sub + be16(sub + 10 + index * 2).to_u64()
+        let step = 2 + size1 + size2
+        let lo: u64 = 0
+        let hi = be16(set).to_u64()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let at = set + 2 + mid * step
+            let v = be16(at)
+            if right < v { hi = mid } else if right > v { lo = mid + 1 } else { return .Some(pf_x_advance(at + 2, first)) }
+        }
+        return .None
+    }
+    let class1 = pf_class(sub + be16(sub + 8).to_u64(), left)
+    let class2 = pf_class(sub + be16(sub + 10).to_u64(), right)
+    let count2 = be16(sub + 14).to_u64()
+    if class1 >= be16(sub + 12).to_u64() || class2 >= count2 { return .None }
+    .Some(pf_x_advance(sub + 16 + (class1 * count2 + class2) * (size1 + size2), first))
+}
+
+fn pf_kern(f: PfFont, lookup: u64, left: u32, right: u32) -> f32 {
+    if f.gpos == 0 { return 0.0 }
+    let list = f.gpos + be16(f.gpos + 8).to_u64()
+    if lookup >= be16(list).to_u64() { return 0.0 }
+    let table = list + be16(list + 2 + lookup * 2).to_u64()
+    let kind = be16(table)
+    for i in 0..be16(table + 4).to_u64() {
+        let sub = table + be16(table + 6 + i * 2).to_u64()
+        let inner = kind
+        if inner == 9 {
+            inner = be16(sub + 2)
+            sub += be32(sub + 4).to_u64()
+        }
+        if inner != 2 { continue }
+        if pf_pair(sub, left, right) is .Some(v) { return v }
+    }
+    0.0
+}

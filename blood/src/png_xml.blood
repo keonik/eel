@@ -1,0 +1,148 @@
+namespace eel
+
+pub struct PxNode {
+    tag: str
+    keys: Vec<str>
+    vals: Vec<str>
+    kids: Vec<u64>
+    text: str
+}
+
+fn px_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
+
+fn px_decode(s: str) -> str {
+    if find(s, "&") is .None { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '&' {
+            i += 1
+            continue
+        }
+        let .Some(end) = find_at(s, ";", i) else { break }
+        let name = slice(s, i + 1, end)
+        let code: u32 = 0
+        if name == "amp" {
+            code = 38
+        } else if name == "lt" {
+            code = 60
+        } else if name == "gt" {
+            code = 62
+        } else if name == "quot" {
+            code = 34
+        } else if name == "apos" {
+            code = 39
+        } else if name.starts_with("#") {
+            let hex = name.starts_with("#x")
+            let base: u32 = if hex { 16 } else { 10 }
+            let from: u64 = if hex { 2 } else { 1 }
+            for k in from..name.len() {
+                let d = hex_digit(name.byte(k))
+                if d < base && code < 1114112 { code = code * base + d }
+            }
+        }
+        if code == 0 {
+            i += 1
+            continue
+        }
+        out.push(slice(s, done, i))
+        out.push_scalar(code)
+        i = end + 1
+        done = i
+    }
+    out.push(tail(s, done))
+    out
+}
+
+fn px_add(mut nodes: Vec<PxNode>, stack: [u64], move node: PxNode) -> u64 {
+    let at = nodes.len()
+    nodes.push(move node)
+    if stack.len() > 0 {
+        let up = stack[stack.len() - 1]
+        nodes[up].kids.push(at)
+    }
+    at
+}
+
+fn px_text(mut nodes: Vec<PxNode>, stack: [u64], text: str) {
+    if stack.len() == 0 || text.is_empty() { return }
+    let _at = px_add(mut nodes, stack, PxNode { tag: "", keys: [], vals: [], kids: [], text: text.clone() })
+}
+
+fn px_parse(src: str) -> Vec<PxNode> {
+    let nodes: Vec<PxNode> = []
+    let stack: Vec<u64> = []
+    let i: u64 = 0
+    let n = src.len()
+    while i < n {
+        if src.byte(i) != '<' {
+            let end = find_at(src, "<", i) ?? n
+            px_text(mut nodes, stack, px_decode(slice(src, i, end)))
+            i = end
+            continue
+        }
+        if i + 3 < n && src.byte(i + 1) == '!' && src.byte(i + 2) == '-' && src.byte(i + 3) == '-' {
+            let end = find_at(src, "-->", i + 4) ?? n
+            i = end + 3
+            continue
+        }
+        if i + 8 < n && src.byte(i + 1) == '!' && src.byte(i + 2) == '[' {
+            let end = find_at(src, "]]>", i + 9) ?? n
+            px_text(mut nodes, stack, slice(src, i + 9, end))
+            i = end + 3
+            continue
+        }
+        if i + 1 < n && (src.byte(i + 1) == '?' || src.byte(i + 1) == '!') {
+            let end = find_at(src, ">", i) ?? n
+            i = end + 1
+            continue
+        }
+        if i + 1 < n && src.byte(i + 1) == '/' {
+            let end = find_at(src, ">", i) ?? n
+            let _done = stack.pop() catch { _ => 0 }
+            i = end + 1
+            continue
+        }
+        let k = i + 1
+        while k < n && !px_space(src.byte(k)) && src.byte(k) != '>' && src.byte(k) != '/' { k += 1 }
+        let node = PxNode { tag: slice(src, i + 1, k), keys: [], vals: [], kids: [], text: "" }
+        let closed = false
+        while k < n {
+            while k < n && px_space(src.byte(k)) { k += 1 }
+            if k >= n || src.byte(k) == '>' { break }
+            if src.byte(k) == '/' {
+                closed = true
+                k += 1
+                continue
+            }
+            let from = k
+            while k < n && src.byte(k) != '=' && src.byte(k) != '>' && !px_space(src.byte(k)) { k += 1 }
+            let key = slice(src, from, k)
+            while k < n && px_space(src.byte(k)) { k += 1 }
+            if k >= n || src.byte(k) != '=' { continue }
+            k += 1
+            while k < n && px_space(src.byte(k)) { k += 1 }
+            if k >= n { break }
+            let quote = src.byte(k)
+            if quote != '"' && quote != '\'' { continue }
+            k += 1
+            let start = k
+            while k < n && src.byte(k) != quote { k += 1 }
+            node.keys.push(move key)
+            node.vals.push(px_decode(slice(src, start, k)))
+            k += 1
+        }
+        let at = px_add(mut nodes, stack, move node)
+        if !closed { stack.push(at) }
+        i = k + 1
+    }
+    nodes
+}
+
+fn px_attr(node: PxNode, key: str) -> Option<str> {
+    for i in 0..node.keys.len() {
+        if node.keys[i] == key { return .Some(node.vals[i].clone()) }
+    }
+    .None
+}

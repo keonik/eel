@@ -30,6 +30,15 @@ layout with every third box moved, the same layout with a bend point on each lin
 layout unchanged, an SVG, an `.excalidraw`, an `.excalidraw.svg`, an unknown id and `{}`. It takes the first 40 corpus
 sources of each type; `LAYOUT_PER_TYPE=1000` runs all of them.
 
+The `png` group draws the first 8 corpus sources of each type to PNG with both binaries; `PNG_PER_TYPE=100000` draws
+all of them. On 27 December 2026 the full PNG run had 16,462 of 16,498 pictures within tolerance. The 36 outside
+it are the same pixel size and differ in anti-aliasing at the edges of strokes and text (most are just over one limit;
+the worst is a 50,000 character label on a single 539,000 pixel wide line), except the labels holding U+2028, U+2029
+or U+0085, where resvg stops drawing at the separator and the port draws on. A picture only a few dozen pixels high,
+which takes `--scale` below 1, can also pass the mean limit.
+
+The `stdin` group pipes each input type into `eel -`, with and without `--from`.
+
 ## Run it
 
 ```sh
@@ -38,7 +47,7 @@ blood/build.sh                                      # needs Blood on PATH and Py
 python3 blood/scoreboard/score.py --write          # --group flowchart --show 10 to look at failures
 ```
 
-`--png` comparison needs Pillow; byte-identical PNGs pass without it.
+PNG comparison needs Pillow; byte-identical PNGs pass without it.
 
 ## Scoreboard
 
@@ -56,7 +65,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | dot | 96 | 96 | 96 | 96 | 100.0% |
 | er | 861 | 861 | 861 | 861 | 100.0% |
 | eventmodeling | 316 | 316 | 316 | 316 | 100.0% |
-| flags | 42 | 34 | 34 | 34 | 81.0% |
+| flags | 42 | 42 | 42 | 34 | 100.0% |
 | flowchart | 1209 | 1209 | 1209 | 1209 | 100.0% |
 | gantt | 505 | 505 | 505 | 505 | 100.0% |
 | gitgraph | 367 | 367 | 367 | 367 | 100.0% |
@@ -69,9 +78,10 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | layout | 303 | 303 | 303 | 303 | 100.0% |
 | migrations | 6 | 6 | 6 | 6 | 100.0% |
 | mindmap | 256 | 256 | 256 | 256 | 100.0% |
-| outputs | 48 | 40 | 40 | 33 | 83.3% |
+| outputs | 48 | 48 | 48 | 33 | 100.0% |
 | packet | 219 | 219 | 219 | 219 | 100.0% |
 | pie | 234 | 234 | 234 | 234 | 100.0% |
+| png | 312 | 312 | 312 | 127 | 100.0% |
 | quadrant | 228 | 228 | 228 | 228 | 100.0% |
 | radar | 346 | 346 | 346 | 346 | 100.0% |
 | railroad | 438 | 438 | 438 | 438 | 100.0% |
@@ -80,6 +90,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | sequence | 511 | 511 | 511 | 511 | 100.0% |
 | sql | 3 | 3 | 3 | 3 | 100.0% |
 | state | 445 | 445 | 445 | 445 | 100.0% |
+| stdin | 26 | 26 | 26 | 26 | 100.0% |
 | themes | 89 | 89 | 89 | 89 | 100.0% |
 | timeline | 197 | 197 | 197 | 197 | 100.0% |
 | treemap | 319 | 319 | 319 | 319 | 100.0% |
@@ -90,7 +101,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 97 | 97 | 97 | 100.0% |
-| **total** | 16989 | 16973 | 16973 | 16966 | 99.9% |
+| **total** | 17327 | 17327 | 17327 | 17119 | 100.0% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -99,16 +110,16 @@ A box is ticked when every scoreboard case for it matches.
 
 ### Command line
 
-- [ ] `eel <input|folder|-> -o <output>`, usage text and exit status 2
-- [ ] `--from mermaid|sql|json|dbml|dot|graphql`, guessed from the extension, `{` on stdin means JSON
-- [ ] `--theme NAME|FILE.json`
+- [x] `eel <input|folder|-> -o <output>`, usage text and exit status 2
+- [x] `--from mermaid|sql|json|dbml|dot|graphql`, guessed from the extension, `{` on stdin means JSON
+- [x] `--theme NAME|FILE.json`
 - [x] `--layout FILE` (layout JSON, previous SVG, `.excalidraw`, `.excalidraw.svg`)
 - [x] `--json FILE`
 - [x] `--check` (ER, flowchart, DOT, class, state)
-- [ ] `--fast`
-- [ ] `--scale N` (PNG, default 2, capped near 50 megapixels)
-- [ ] `note:` and `warning:` lines, summary line, every error message
-- [ ] output folders are created
+- [x] `--fast`
+- [x] `--scale N` (PNG, default 2, capped near 50 megapixels)
+- [x] `note:` and `warning:` lines, summary line, every error message
+- [x] output folders are created
 
 ### Inputs
 
@@ -119,7 +130,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] DBML
 - [x] GraphQL SDL
 - [x] Graphviz DOT
-- [ ] JSON graphs
+- [x] JSON graphs
 
 ### Mermaid diagram types
 
@@ -162,8 +173,8 @@ A box is ticked when every scoreboard case for it matches.
 
 ### Outputs
 
-- [ ] SVG, with the layout in `data-*` attributes and `<metadata>`
-- [ ] PNG
+- [x] SVG, with the layout in `data-*` attributes and `<metadata>`
+- [x] PNG
 - [x] `.excalidraw` (ER, flowchart, DOT, class, state)
 - [x] `.excalidraw.svg`
 - [x] `.drawio`
@@ -172,16 +183,16 @@ A box is ticked when every scoreboard case for it matches.
 
 ### Text, fonts and looks
 
-- [ ] text measured from the bundled Arimo's real advances
-- [ ] PNG text drawn from Arimo's outlines
-- [ ] ten presets, theme files, design tokens, `themeVariables`, front matter and `%%{init}%%` config
-- [ ] contrast-checked derived colours
+- [x] text measured from the bundled Arimo's real advances
+- [x] PNG text drawn from Arimo's outlines
+- [x] ten presets, theme files, design tokens, `themeVariables`, front matter and `%%{init}%%` config
+- [x] contrast-checked derived colours
 
 ### Layout and limits
 
 - [x] the layered layout, the ER layout, pinned layout and re-routing
-- [ ] eel's input limits (the same refusals at the same sizes), with no other ceiling
-- [ ] no cap on node count beyond eel's
+- [x] eel's input limits (the same refusals at the same sizes), with no other ceiling
+- [x] no cap on node count beyond eel's
 
 ### Not counted
 

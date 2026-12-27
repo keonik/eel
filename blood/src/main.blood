@@ -37,10 +37,7 @@ fn parse_args(args: [str]) -> Job {
             job.check = true
         } else if a == "--scale" {
             job.scale = .None
-            if next is .Some(v) {
-                let n = std.num.parse_f64(v) catch { _ => -1.0 }
-                if n >= 0.0 { job.scale = .Some(n) }
-            }
+            if next is .Some(v) { job.scale = cli_scale(v) }
             i += 1
         } else if a == "--fast" {
             job.fast = true
@@ -101,11 +98,38 @@ fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs
     fail failure("the Blood port does not draw $name yet")
 }
 
-fn write_output(kind: str, rendered: Rendered, output: str) needs { std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn cli_scale(value: str) -> Option<f64> {
+    let unsigned: str = value.clone()
+    if value.starts_with("+") || value.starts_with("-") { unsigned = value[1..value.len()].clone() }
+    if cli_is_word(unsigned, "nan") || cli_is_word(unsigned, "inf") || cli_is_word(unsigned, "infinity") {
+        if cli_is_word(unsigned, "nan") || !value.starts_with("-") { return .Some(std.f64.INFINITY) }
+        return .Some(-1.0)
+    }
+    let text: str = value.clone()
+    if unsigned.starts_with(".") {
+        text = if value.starts_with("-") { "-0" } else { "0" }
+        text.push(unsigned)
+    }
+    let n = try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => return .None }
+    .Some(n)
+}
+
+fn cli_is_word(value: str, word: str) -> bool {
+    if value.len() != word.len() { return false }
+    for i in 0..value.len() {
+        if (value.byte(i) | 32) != word.byte(i) { return false }
+    }
+    true
+}
+
+fn write_output(kind: str, rendered: Rendered, scale: Option<f64>, output: str) needs { Libm, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     make_parent(output)?
-    if output.ends_with(".png") { fail failure("the Blood port does not write PNG yet") }
-    if !output.ends_with(".svg") { fail failure("$kind diagrams are written as .svg or .png for now") }
-    write_text(output, rendered.svg)?
+    if output.ends_with(".png") {
+        png_save(rendered.svg, scale, output)?
+    } else {
+        if !output.ends_with(".svg") { fail failure("$kind diagrams are written as .svg or .png for now") }
+        write_text(output, rendered.svg)?
+    }
     for note in rendered.notes { std.sys.Stdio.eprintln("note: $note") }
     std.sys.Stdio.eprintln("$kind | parse+build ${fixed(rendered.built_ms, 1)} ms, layout ${fixed(rendered.layout_ms, 1)}, svg ${fixed(rendered.draw_ms, 1)} ms")
 }
@@ -125,8 +149,9 @@ fn print_line(text: str) needs { std.sys.Stdio } fails { Fail } {
 fn write_er(job: Job, drawn: ErDrawn, look: Look, metrics: Metrics, unknown: [str], output: str) needs { Libm, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     if job.json_out is .Some(j) { write_text(j, drawn.doc.to_text(true))? }
     make_parent(output)?
-    if output.ends_with(".png") { fail failure("the Blood port does not write PNG yet") }
-    if xp_is_excalidraw_svg(output) {
+    if output.ends_with(".png") {
+        png_save(drawn.svg, job.scale, output)?
+    } else if xp_is_excalidraw_svg(output) {
         write_text(output, xp_embed_scene(drawn.svg, xp_er_excalidraw(drawn.scene, look, metrics)))?
     } else if output.ends_with(".excalidraw") {
         write_text(output, xp_er_excalidraw(drawn.scene, look, metrics))?
@@ -249,7 +274,7 @@ fn run(job: Job) -> u8 needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } 
             .Other { name } => {
                 if xp_is_excalidraw_svg(output) { fail failure("$name diagrams have no Excalidraw export, so $output cannot be written; use .svg or .png") }
                 let rendered = render_diagram(name, src, job.theme ?? "paper", job.fast)?
-                write_output(name, rendered, output)?
+                write_output(name, rendered, job.scale, output)?
                 return 0
             }
             .State => {

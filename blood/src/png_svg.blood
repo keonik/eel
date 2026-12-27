@@ -1,0 +1,1225 @@
+namespace eel
+
+const PS_NONE: u8 = 0
+const PS_COLOUR: u8 = 1
+const PS_URL: u8 = 2
+const PS_NAMES: str = "aliceblue f0f8ff antiquewhite faebd7 aqua 00ffff aquamarine 7fffd4 azure f0ffff beige f5f5dc bisque ffe4c4 black 000000 blanchedalmond ffebcd blue 0000ff blueviolet 8a2be2 brown a52a2a burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 chocolate d2691e coral ff7f50 cornflowerblue 6495ed cornsilk fff8dc crimson dc143c cyan 00ffff darkblue 00008b darkcyan 008b8b darkgoldenrod b8860b darkgray a9a9a9 darkgreen 006400 darkgrey a9a9a9 darkkhaki bdb76b darkmagenta 8b008b darkolivegreen 556b2f darkorange ff8c00 darkorchid 9932cc darkred 8b0000 darksalmon e9967a darkseagreen 8fbc8f darkslateblue 483d8b darkslategray 2f4f4f darkslategrey 2f4f4f darkturquoise 00ced1 darkviolet 9400d3 deeppink ff1493 deepskyblue 00bfff dimgray 696969 dimgrey 696969 dodgerblue 1e90ff firebrick b22222 floralwhite fffaf0 forestgreen 228b22 fuchsia ff00ff gainsboro dcdcdc ghostwhite f8f8ff gold ffd700 goldenrod daa520 gray 808080 grey 808080 green 008000 greenyellow adff2f honeydew f0fff0 hotpink ff69b4 indianred cd5c5c indigo 4b0082 ivory fffff0 khaki f0e68c lavender e6e6fa lavenderblush fff0f5 lawngreen 7cfc00 lemonchiffon fffacd lightblue add8e6 lightcoral f08080 lightcyan e0ffff lightgoldenrodyellow fafad2 lightgray d3d3d3 lightgreen 90ee90 lightgrey d3d3d3 lightpink ffb6c1 lightsalmon ffa07a lightseagreen 20b2aa lightskyblue 87cefa lightslategray 778899 lightslategrey 778899 lightsteelblue b0c4de lightyellow ffffe0 lime 00ff00 limegreen 32cd32 linen faf0e6 magenta ff00ff maroon 800000 mediumaquamarine 66cdaa mediumblue 0000cd mediumorchid ba55d3 mediumpurple 9370db mediumseagreen 3cb371 mediumslateblue 7b68ee mediumspringgreen 00fa9a mediumturquoise 48d1cc mediumvioletred c71585 midnightblue 191970 mintcream f5fffa mistyrose ffe4e1 moccasin ffe4b5 navajowhite ffdead navy 000080 oldlace fdf5e6 olive 808000 olivedrab 6b8e23 orange ffa500 orangered ff4500 orchid da70d6 palegoldenrod eee8aa palegreen 98fb98 paleturquoise afeeee palevioletred db7093 papayawhip ffefd5 peachpuff ffdab9 peru cd853f pink ffc0cb plum dda0dd powderblue b0e0e6 purple 800080 rebeccapurple 663399 red ff0000 rosybrown bc8f8f royalblue 4169e1 saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d silver c0c0c0 skyblue 87ceeb slateblue 6a5acd slategray 708090 slategrey 708090 snow fffafa springgreen 00ff7f steelblue 4682b4 tan d2b48c teal 008080 thistle d8bfd8 tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 white ffffff whitesmoke f5f5f5 yellow ffff00 yellowgreen 9acd32"
+
+struct PsPaint {
+    kind: u8
+    colour: PrColour
+    id: str
+}
+
+struct PsStyle {
+    fill: PsPaint
+    stroke: PsPaint
+    colour: PrColour
+    width: f32
+    fill_opacity: f32
+    stroke_opacity: f32
+    opacity: f32
+    dashes: Vec<f32>
+    dash_offset: f32
+    join: u8
+    cap: u8
+    miter: f32
+    evenodd: bool
+    size: f32
+    weight: f32
+    anchor: u8
+    baseline: u8
+    spacing: f32
+    preserve: bool
+    underline: bool
+    no_font: bool
+    hidden: bool
+    gone: bool
+    multiply: bool
+    marker_start: str
+    marker_mid: str
+    marker_end: str
+}
+
+struct PsRule {
+    selector: str
+    body: str
+}
+
+struct PsDoc {
+    nodes: Vec<PxNode>
+    ids: Map<str, u64>
+    rules: Vec<PsRule>
+    font: PfFont
+    x_height: f32
+    ascender: f32
+    descender: f32
+    view_w: f32
+    view_h: f32
+    underline_at: f32
+    underline_size: f32
+}
+
+fn ps_paint(kind: u8, r: f32, g: f32, b: f32) -> PsPaint { PsPaint { kind, colour: PrColour { r, g, b, a: 1.0 }, id: "" } }
+
+fn PsStyle.initial() -> PsStyle {
+    PsStyle {
+        fill: ps_paint(PS_COLOUR, 0.0, 0.0, 0.0),
+        stroke: ps_paint(PS_NONE, 0.0, 0.0, 0.0),
+        colour: PrColour { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+        width: 1.0,
+        fill_opacity: 1.0,
+        stroke_opacity: 1.0,
+        opacity: 1.0,
+        dashes: [],
+        dash_offset: 0.0,
+        join: 0,
+        cap: 0,
+        miter: 4.0,
+        evenodd: false,
+        size: 12.0,
+        weight: 400.0,
+        anchor: 0,
+        baseline: 0,
+        spacing: 0.0,
+        preserve: false,
+        underline: false,
+        no_font: false,
+        hidden: false,
+        gone: false,
+        multiply: false,
+        marker_start: "",
+        marker_mid: "",
+        marker_end: "",
+    }
+}
+
+fn ps_number(s: str, mut at: Vec<u64>) -> Option<f32> {
+    let i = at[0]
+    let n = s.len()
+    while i < n && (px_space(s.byte(i)) || s.byte(i) == ',') { i += 1 }
+    let from = i
+    if i < n && (s.byte(i) == '-' || s.byte(i) == '+') { i += 1 }
+    let digits = false
+    while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' {
+        i += 1
+        digits = true
+    }
+    if i < n && s.byte(i) == '.' {
+        i += 1
+        while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' {
+            i += 1
+            digits = true
+        }
+    }
+    if !digits { return .None }
+    if i + 1 < n && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+        let k = i + 1
+        if s.byte(k) == '-' || s.byte(k) == '+' { k += 1 }
+        if k < n && s.byte(k) >= '0' && s.byte(k) <= '9' {
+            while k < n && s.byte(k) >= '0' && s.byte(k) <= '9' { k += 1 }
+            i = k
+        }
+    }
+    let value = std.num.parse_f64(slice(s, from, i)) catch { _ => return .None }
+    at[0] = i
+    .Some(value.to_f32())
+}
+
+fn ps_numbers(s: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let at: Vec<u64> = [0]
+    while true {
+        let .Some(v) = ps_number(s, mut at) else { break }
+        out.push(v)
+    }
+    out
+}
+
+fn ps_length(s: str) -> Option<f32> {
+    let at: Vec<u64> = [0]
+    ps_number(s, mut at)
+}
+
+fn ps_hex(h: str) -> Option<PrColour> {
+    for i in 0..h.len() {
+        if hex_digit(h.byte(i)) > 15 { return .None }
+    }
+    let v: Vec<f32> = []
+    if h.len() == 3 || h.len() == 4 {
+        for i in 0..h.len() { v.push((hex_digit(h.byte(i)) * 17).to_f32() / 255.0) }
+    } else if h.len() == 6 || h.len() == 8 {
+        for i in 0..h.len() / 2 { v.push((hex_digit(h.byte(i * 2)) * 16 + hex_digit(h.byte(i * 2 + 1))).to_f32() / 255.0) }
+    } else {
+        return .None
+    }
+    let a: f32 = 1.0
+    if v.len() == 4 { a = v[3] }
+    .Some(PrColour { r: v[0], g: v[1], b: v[2], a })
+}
+
+fn ps_hue(n: f32, h: f32, s: f32, l: f32) -> f32 {
+    let k = n + h / 30.0
+    k = k - 12.0 * std.f32.floor(k / 12.0)
+    let amount = s * min32(l, 1.0 - l)
+    l - amount * max32(-1.0, min32(min32(k - 3.0, 9.0 - k), 1.0))
+}
+
+fn ps_function(low: str) -> Option<PrColour> {
+    let .Some(open) = find(low, "(") else { return .None }
+    if !low.ends_with(")") { return .None }
+    let name = slice(low, 0, open)
+    let body = slice(low, open + 1, low.len() - 1)
+    let words: Vec<str> = []
+    for part in body.split(",") {
+        for word in part.split(" ") {
+            if !word.is_empty() { words.push(word.clone()) }
+        }
+    }
+    if words.len() < 3 || body.contains("/") { return .None }
+    let values: Vec<f32> = []
+    let percent = ly_flags(words.len())
+    for i in 0..words.len() {
+        let .Some(v) = ps_length(words[i]) else { return .None }
+        values.push(v)
+        percent[i] = words[i].ends_with("%")
+    }
+    let alpha: f32 = 1.0
+    if values.len() > 3 { alpha = if percent[3] { values[3] / 100.0 } else { values[3] } }
+    alpha = max32(min32(alpha, 1.0), 0.0)
+    if name == "rgb" || name == "rgba" {
+        let out: Vec<f32> = []
+        for i in 0..3 {
+            let v = if percent[i] { values[i] * 2.55 } else { values[i] }
+            out.push(max32(min32(v, 255.0), 0.0) / 255.0)
+        }
+        return .Some(PrColour { r: out[0], g: out[1], b: out[2], a: alpha })
+    }
+    if name == "hsl" || name == "hsla" {
+        let h = values[0] - 360.0 * std.f32.floor(values[0] / 360.0)
+        let s = max32(min32(values[1] / 100.0, 1.0), 0.0)
+        let l = max32(min32(values[2] / 100.0, 1.0), 0.0)
+        return .Some(PrColour { r: ps_hue(0.0, h, s, l), g: ps_hue(8.0, h, s, l), b: ps_hue(4.0, h, s, l), a: alpha })
+    }
+    .None
+}
+
+fn ps_colour(value: str) -> Option<PrColour> {
+    let low = lower(trim(value))
+    if low.starts_with("#") { return ps_hex(tail(low, 1)) }
+    if low == "transparent" { return .Some(PrColour { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }) }
+    if low.ends_with(")") { return ps_function(low) }
+    let names = PS_NAMES.split(" ")
+    for i in 0..names.len() / 2 {
+        if names[i * 2] == low { return ps_hex(names[i * 2 + 1]) }
+    }
+    .None
+}
+
+fn ps_set_paint(mut paint: PsPaint, value: str, current: PrColour) {
+    let v = trim(value)
+    if v == "none" {
+        paint = ps_paint(PS_NONE, 0.0, 0.0, 0.0)
+        return
+    }
+    if v == "currentColor" {
+        paint = PsPaint { kind: PS_COLOUR, colour: current, id: "" }
+        return
+    }
+    if v.starts_with("url(") {
+        let .Some(close) = find(v, ")") else { return }
+        let id = slice(v, 4, close)
+        let from: u64 = 0
+        while from < id.len() && (id.byte(from) == '"' || id.byte(from) == '\'' || id.byte(from) == '#') { from += 1 }
+        let to = id.len()
+        while to > from && (id.byte(to - 1) == '"' || id.byte(to - 1) == '\'') { to -= 1 }
+        paint = PsPaint { kind: PS_URL, colour: PrColour { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, id: slice(id, from, to) }
+        return
+    }
+    if ps_colour(v) is .Some(c) { paint = PsPaint { kind: PS_COLOUR, colour: c, id: "" } }
+}
+
+fn ps_url(value: str) -> str {
+    let paint = ps_paint(PS_NONE, 0.0, 0.0, 0.0)
+    let black = paint.colour
+    ps_set_paint(mut paint, value, black)
+    paint.id.clone()
+}
+
+fn ps_alpha(value: str, fallback: f32) -> f32 {
+    let .Some(v) = ps_length(value) else { return fallback }
+    let scaled = if trim(value).ends_with("%") { v / 100.0 } else { v }
+    max32(min32(scaled, 1.0), 0.0)
+}
+
+fn ps_property(mut s: PsStyle, key: str, value: str) {
+    if value == "inherit" { return }
+    if key == "fill" {
+        let current = s.colour
+        ps_set_paint(mut s.fill, value, current)
+    } else if key == "stroke" {
+        let current = s.colour
+        ps_set_paint(mut s.stroke, value, current)
+    } else if key == "color" {
+        if ps_colour(value) is .Some(c) { s.colour = c }
+    } else if key == "stroke-width" {
+        if ps_length(value) is .Some(v) { s.width = v }
+    } else if key == "fill-opacity" {
+        s.fill_opacity = ps_alpha(value, s.fill_opacity)
+    } else if key == "stroke-opacity" {
+        s.stroke_opacity = ps_alpha(value, s.stroke_opacity)
+    } else if key == "opacity" {
+        s.opacity = ps_alpha(value, s.opacity)
+    } else if key == "stroke-dasharray" {
+        let list = ps_numbers(value)
+        let total: f32 = 0.0
+        let bad = false
+        for i in 0..list.len() {
+            total += list[i]
+            if list[i] < 0.0 { bad = true }
+        }
+        let out: Vec<f32> = []
+        if !bad && total > 0.0 {
+            for i in 0..list.len() { out.push(list[i]) }
+            if list.len() % 2 == 1 {
+                for i in 0..list.len() { out.push(list[i]) }
+            }
+        }
+        s.dashes = out
+    } else if key == "stroke-dashoffset" {
+        if ps_length(value) is .Some(v) { s.dash_offset = v }
+    } else if key == "stroke-linejoin" {
+        s.join = if value == "round" { 1 } else if value == "bevel" { 2 } else { 0 }
+    } else if key == "stroke-linecap" {
+        s.cap = if value == "round" { 1 } else if value == "square" { 2 } else { 0 }
+    } else if key == "stroke-miterlimit" {
+        if ps_length(value) is .Some(v) { s.miter = v }
+    } else if key == "fill-rule" {
+        s.evenodd = value == "evenodd"
+    } else if key == "font-size" {
+        if ps_length(value) is .Some(v) {
+            s.size = if value.ends_with("em") { v * s.size } else if value.ends_with("%") { v * s.size / 100.0 } else { v }
+        }
+    } else if key == "font-family" {
+        let found = false
+        for name in value.split(",") {
+            let plain = trim(name).replace("\"", "").replace("'", "")
+            if plain == "Arimo" { found = true }
+        }
+        s.no_font = !found
+    } else if key == "text-decoration" {
+        s.underline = value.contains("underline")
+    } else if key == "font-weight" {
+        if value == "bold" || value == "bolder" {
+            s.weight = 700.0
+        } else if value == "normal" || value == "lighter" {
+            s.weight = 400.0
+        } else if ps_length(value) is .Some(v) {
+            s.weight = v
+        }
+    } else if key == "text-anchor" {
+        s.anchor = if value == "middle" { 1 } else if value == "end" { 2 } else { 0 }
+    } else if key == "dominant-baseline" {
+        s.baseline = if value == "middle" { 1 } else if value == "central" { 2 } else if value == "hanging" { 3 } else { 0 }
+    } else if key == "letter-spacing" {
+        if ps_length(value) is .Some(v) { s.spacing = v }
+    } else if key == "xml:space" {
+        s.preserve = value == "preserve"
+    } else if key == "visibility" {
+        s.hidden = value == "hidden" || value == "collapse"
+    } else if key == "display" {
+        if value == "none" { s.gone = true }
+    } else if key == "mix-blend-mode" {
+        s.multiply = value == "multiply"
+    } else if key == "marker-start" {
+        s.marker_start = ps_url(value)
+    } else if key == "marker-mid" {
+        s.marker_mid = ps_url(value)
+    } else if key == "marker-end" {
+        s.marker_end = ps_url(value)
+    } else if key == "marker" {
+        s.marker_start = ps_url(value)
+        s.marker_mid = ps_url(value)
+        s.marker_end = ps_url(value)
+    }
+}
+
+fn ps_declarations(mut s: PsStyle, body: str) {
+    for part in body.split(";") {
+        let .Some(colon) = find(part, ":") else { continue }
+        let key = trim(slice(part, 0, colon))
+        let value = trim(tail(part, colon + 1))
+        if find(value, "!") is .Some(bang) { value = trim(slice(value, 0, bang)) }
+        ps_property(mut s, key, value)
+    }
+}
+
+fn ps_matches(node: PxNode, selector: str) -> bool {
+    if selector == "*" { return true }
+    if selector.starts_with(".") {
+        let want = tail(selector, 1)
+        let .Some(list) = px_attr(node, "class") else { return false }
+        for name in list.split(" ") {
+            if name == want { return true }
+        }
+        return false
+    }
+    if selector.starts_with("#") {
+        let .Some(id) = px_attr(node, "id") else { return false }
+        return id == tail(selector, 1)
+    }
+    node.tag == selector
+}
+
+fn ps_style(doc: PsDoc, at: u64, parent: PsStyle) -> PsStyle {
+    let s = parent.clone()
+    s.opacity = 1.0
+    s.multiply = false
+    if px_attr(doc.nodes[at], "color") is .Some(c) { ps_property(mut s, "color", c) }
+    for i in 0..doc.nodes[at].keys.len() {
+        if doc.nodes[at].keys[i] == "style" || doc.nodes[at].keys[i] == "color" { continue }
+        ps_property(mut s, doc.nodes[at].keys[i], doc.nodes[at].vals[i])
+    }
+    for r in 0..doc.rules.len() {
+        if ps_matches(doc.nodes[at], doc.rules[r].selector) { ps_declarations(mut s, doc.rules[r].body) }
+    }
+    if px_attr(doc.nodes[at], "style") is .Some(body) { ps_declarations(mut s, body) }
+    s
+}
+
+fn ps_css(text: str, mut rules: Vec<PsRule>) {
+    for chunk in text.split("}") {
+        let .Some(brace) = find(chunk, "{") else { continue }
+        let body = tail(chunk, brace + 1)
+        for selector in slice(chunk, 0, brace).split(",") {
+            let name = trim(selector)
+            if !name.is_empty() { rules.push(PsRule { selector: name.clone(), body: body.clone() }) }
+        }
+    }
+}
+
+fn ps_load(svg: str) -> PsDoc {
+    let nodes = px_parse(svg)
+    let ids: Map<str, u64> = Map.new()
+    let rules: Vec<PsRule> = []
+    for i in 0..nodes.len() {
+        if px_attr(nodes[i], "id") is .Some(id) {
+            if !ids.contains(id) { ids.insert(id.clone(), i) }
+        }
+        if nodes[i].tag == "style" {
+            for k in 0..nodes[i].kids.len() { ps_css(nodes[nodes[i].kids[k]].text, mut rules) }
+        }
+    }
+    let os2 = table_at("OS/2")
+    let post = table_at("post")
+    let hhea = table_at("hhea")
+    PsDoc { nodes: move nodes, ids: move ids, rules: move rules, font: PfFont.new(), x_height: font_signed16(os2 + 86), ascender: font_signed16(hhea + 4), descender: font_signed16(hhea + 6), view_w: 0.0, view_h: 0.0, underline_at: font_signed16(post + 8), underline_size: font_signed16(post + 10) }
+}
+
+fn ps_transform(value: str) -> PrMatrix needs { Libm } {
+    let out = PrMatrix.identity()
+    let from: u64 = 0
+    while true {
+        let .Some(open) = find_at(value, "(", from) else { break }
+        let .Some(close) = find_at(value, ")", open) else { break }
+        let name = trim(slice(value, from, open))
+        while name.starts_with(",") { name = trim(tail(name, 1)) }
+        let v = ps_numbers(slice(value, open + 1, close))
+        from = close + 1
+        if name == "translate" && v.len() >= 1 {
+            let y: f32 = 0.0
+            if v.len() > 1 { y = v[1] }
+            out = pr_mul(out, pr_translate(v[0], y))
+        } else if name == "scale" && v.len() >= 1 {
+            let y = v[0]
+            if v.len() > 1 { y = v[1] }
+            out = pr_mul(out, pr_scale(v[0], y))
+        } else if name == "rotate" && v.len() >= 1 {
+            let angle = v[0] * 0.017453292
+            let c = Libm.cosine(angle)
+            let s = Libm.sine(angle)
+            let turn = PrMatrix { a: c, b: s, c: 0.0 - s, d: c, e: 0.0, f: 0.0 }
+            if v.len() >= 3 {
+                out = pr_mul(out, pr_translate(v[1], v[2]))
+                out = pr_mul(out, turn)
+                out = pr_mul(out, pr_translate(0.0 - v[1], 0.0 - v[2]))
+            } else {
+                out = pr_mul(out, turn)
+            }
+        } else if name == "matrix" && v.len() >= 6 {
+            out = pr_mul(out, PrMatrix { a: v[0], b: v[1], c: v[2], d: v[3], e: v[4], f: v[5] })
+        }
+    }
+    out
+}
+
+fn ps_get(doc: PsDoc, at: u64, key: str, fallback: f32) -> f32 {
+    let .Some(v) = px_attr(doc.nodes[at], key) else { return fallback }
+    ps_length(v) ?? fallback
+}
+
+fn ps_of(doc: PsDoc, at: u64, key: str, fallback: f32, whole: f32) -> f32 {
+    let .Some(v) = px_attr(doc.nodes[at], key) else { return fallback }
+    let .Some(n) = ps_length(v) else { return fallback }
+    if v.ends_with("%") { n * whole / 100.0 } else { n }
+}
+
+@derive(Copy)
+struct PsVertex {
+    at: Pt
+    into: Pt
+    out: Pt
+}
+
+struct PsShape {
+    paths: Vec<PrPath>
+    marks: Vec<PsVertex>
+}
+
+struct PsPen {
+    at: Pt
+    start: Pt
+    current: Vec<Pt>
+    first_mark: u64
+}
+
+fn ps_sub(a: Pt, b: Pt) -> Pt { Pt { x: a.x - b.x, y: a.y - b.y } }
+
+fn ps_nonzero(a: Pt) -> bool { std.f32.abs(a.x) > 0.000001 || std.f32.abs(a.y) > 0.000001 }
+
+fn ps_first(a: Pt, b: Pt, c: Pt) -> Pt { if ps_nonzero(a) { a } else if ps_nonzero(b) { b } else { c } }
+
+fn ps_vertex(mut shape: PsShape, at: Pt, leaving: Pt, arriving: Pt) {
+    if shape.marks.len() > 0 { shape.marks[shape.marks.len() - 1].out = leaving }
+    shape.marks.push(PsVertex { at, into: arriving, out: Pt { x: 0.0, y: 0.0 } })
+}
+
+fn ps_flush(mut shape: PsShape, mut pen: PsPen, closed: bool) {
+    if pen.current.len() > 1 { shape.paths.push(PrPath { pts: pin_pts(pen.current), closed }) }
+    pen.current.clear()
+}
+
+fn ps_begin(mut shape: PsShape, mut pen: PsPen, p: Pt) {
+    ps_flush(mut shape, mut pen, false)
+    pen.at = p
+    pen.start = p
+    pen.current.push(p)
+    pen.first_mark = shape.marks.len()
+    shape.marks.push(PsVertex { at: p, into: Pt { x: 0.0, y: 0.0 }, out: Pt { x: 0.0, y: 0.0 } })
+}
+
+fn ps_line(mut shape: PsShape, mut pen: PsPen, p: Pt) {
+    if pen.current.len() == 0 { pen.current.push(pen.at) }
+    let d = ps_sub(p, pen.at)
+    pen.current.push(p)
+    ps_vertex(mut shape, p, d, d)
+    pen.at = p
+}
+
+fn ps_curve(mut shape: PsShape, mut pen: PsPen, c1: Pt, c2: Pt, p: Pt, tolerance: f32) {
+    if pen.current.len() == 0 { pen.current.push(pen.at) }
+    let a = pen.at
+    pr_cubic(mut pen.current, a, c1, c2, p, tolerance)
+    ps_vertex(mut shape, p, ps_first(ps_sub(c1, a), ps_sub(c2, a), ps_sub(p, a)), ps_first(ps_sub(p, c2), ps_sub(p, c1), ps_sub(p, a)))
+    pen.at = p
+}
+
+fn ps_bend(mut shape: PsShape, mut pen: PsPen, c: Pt, p: Pt, tolerance: f32) {
+    if pen.current.len() == 0 { pen.current.push(pen.at) }
+    let a = pen.at
+    pr_quad(mut pen.current, a, c, p, tolerance)
+    ps_vertex(mut shape, p, ps_first(ps_sub(c, a), ps_sub(p, a), ps_sub(p, a)), ps_first(ps_sub(p, c), ps_sub(p, a), ps_sub(p, a)))
+    pen.at = p
+}
+
+fn ps_angle(ux: f32, uy: f32, vx: f32, vy: f32) -> f32 needs { Libm } {
+    let len = std.f32.sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy))
+    if len <= 0.0 { return 0.0 }
+    let cos = max32(min32((ux * vx + uy * vy) / len, 1.0), -1.0)
+    let angle = Libm.arc_cosine(cos.to_f64()).to_f32()
+    if ux * vy - uy * vx < 0.0 { 0.0 - angle } else { angle }
+}
+
+fn ps_arc(mut shape: PsShape, mut pen: PsPen, rx0: f32, ry0: f32, degrees: f32, large: bool, sweep: bool, p: Pt, tolerance: f32) needs { Libm } {
+    let a = pen.at
+    let rx = std.f32.abs(rx0)
+    let ry = std.f32.abs(ry0)
+    if rx < 0.00001 || ry < 0.00001 {
+        ps_line(mut shape, mut pen, p)
+        return
+    }
+    if std.f32.abs(a.x - p.x) < 0.00001 && std.f32.abs(a.y - p.y) < 0.00001 { return }
+    let phi = degrees * 0.017453292
+    let c = Libm.cosine(phi)
+    let s = Libm.sine(phi)
+    let hx = (a.x - p.x) / 2.0
+    let hy = (a.y - p.y) / 2.0
+    let x1 = c * hx + s * hy
+    let y1 = c * hy - s * hx
+    let lambda = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry)
+    if lambda > 1.0 {
+        rx *= std.f32.sqrt(lambda)
+        ry *= std.f32.sqrt(lambda)
+    }
+    let top = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+    let bottom = rx * rx * y1 * y1 + ry * ry * x1 * x1
+    let factor = std.f32.sqrt(max32(top / bottom, 0.0))
+    if large == sweep { factor = 0.0 - factor }
+    let cx1 = factor * rx * y1 / ry
+    let cy1 = 0.0 - factor * ry * x1 / rx
+    let cx = c * cx1 - s * cy1 + (a.x + p.x) / 2.0
+    let cy = s * cx1 + c * cy1 + (a.y + p.y) / 2.0
+    let ux = (x1 - cx1) / rx
+    let uy = (y1 - cy1) / ry
+    let vx = (0.0 - x1 - cx1) / rx
+    let vy = (0.0 - y1 - cy1) / ry
+    let start = ps_angle(1.0, 0.0, ux, uy)
+    let delta = ps_angle(ux, uy, vx, vy)
+    if !sweep && delta > 0.0 { delta -= 6.2831855 }
+    if sweep && delta < 0.0 { delta += 6.2831855 }
+    if pen.current.len() == 0 { pen.current.push(a) }
+    pr_ellipse_arc(mut pen.current, cx, cy, rx, ry, phi, start, delta, tolerance)
+    pen.current[pen.current.len() - 1] = p
+    let sign: f32 = if sweep { 1.0 } else { -1.0 }
+    let end = start + delta
+    let leaving = Pt { x: (0.0 - rx * Libm.sine(start) * c - ry * Libm.cosine(start) * s) * sign, y: (0.0 - rx * Libm.sine(start) * s + ry * Libm.cosine(start) * c) * sign }
+    let arriving = Pt { x: (0.0 - rx * Libm.sine(end) * c - ry * Libm.cosine(end) * s) * sign, y: (0.0 - rx * Libm.sine(end) * s + ry * Libm.cosine(end) * c) * sign }
+    ps_vertex(mut shape, p, leaving, arriving)
+    pen.at = p
+}
+
+fn ps_flag(s: str, mut at: Vec<u64>) -> Option<bool> {
+    let i = at[0]
+    while i < s.len() && (px_space(s.byte(i)) || s.byte(i) == ',') { i += 1 }
+    if i >= s.len() || (s.byte(i) != '0' && s.byte(i) != '1') { return .None }
+    at[0] = i + 1
+    .Some(s.byte(i) == '1')
+}
+
+fn ps_path(d: str, tolerance: f32) -> PsShape needs { Libm } {
+    let shape = PsShape { paths: [], marks: [] }
+    let pen = PsPen { at: Pt { x: 0.0, y: 0.0 }, start: Pt { x: 0.0, y: 0.0 }, current: [], first_mark: 0 }
+    let at: Vec<u64> = [0]
+    let command: u8 = 0
+    let cubic = Pt { x: 0.0, y: 0.0 }
+    let quad = Pt { x: 0.0, y: 0.0 }
+    let last: u8 = 0
+    while true {
+        let i = at[0]
+        while i < d.len() && (px_space(d.byte(i)) || d.byte(i) == ',') { i += 1 }
+        if i >= d.len() { break }
+        let ch = d.byte(i)
+        if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') {
+            command = ch
+            at[0] = i + 1
+        } else if command == 0 || command == 'Z' || command == 'z' {
+            break
+        }
+        let relative = command >= 'a'
+        let op: u8 = if relative { command - 32 } else { command }
+        let base = if relative { pen.at } else { Pt { x: 0.0, y: 0.0 } }
+        if op == 'Z' {
+            let back = ps_sub(pen.start, pen.at)
+            if ps_nonzero(back) { ps_vertex(mut shape, pen.start, back, back) }
+            ps_flush(mut shape, mut pen, true)
+            pen.at = pen.start
+        } else if op == 'H' {
+            let .Some(x) = ps_number(d, mut at) else { break }
+            ps_line(mut shape, mut pen, Pt { x: base.x + x, y: pen.at.y })
+        } else if op == 'V' {
+            let .Some(y) = ps_number(d, mut at) else { break }
+            ps_line(mut shape, mut pen, Pt { x: pen.at.x, y: base.y + y })
+        } else if op == 'A' {
+            let .Some(rx) = ps_number(d, mut at) else { break }
+            let .Some(ry) = ps_number(d, mut at) else { break }
+            let .Some(turn) = ps_number(d, mut at) else { break }
+            let .Some(large) = ps_flag(d, mut at) else { break }
+            let .Some(sweep) = ps_flag(d, mut at) else { break }
+            let .Some(x) = ps_number(d, mut at) else { break }
+            let .Some(y) = ps_number(d, mut at) else { break }
+            ps_arc(mut shape, mut pen, rx, ry, turn, large, sweep, Pt { x: base.x + x, y: base.y + y }, tolerance)
+        } else {
+            let need: u64 = if op == 'C' { 6 } else if op == 'S' || op == 'Q' { 4 } else { 2 }
+            let v: Vec<f32> = []
+            for _k in 0..need {
+                let .Some(n) = ps_number(d, mut at) else { break }
+                v.push(n)
+            }
+            if v.len() < need { break }
+            let p = Pt { x: base.x + v[need - 2], y: base.y + v[need - 1] }
+            if op == 'M' {
+                ps_begin(mut shape, mut pen, p)
+                command = if relative { 'l' } else { 'L' }
+            } else if op == 'L' {
+                ps_line(mut shape, mut pen, p)
+            } else if op == 'C' {
+                let c1 = Pt { x: base.x + v[0], y: base.y + v[1] }
+                let c2 = Pt { x: base.x + v[2], y: base.y + v[3] }
+                ps_curve(mut shape, mut pen, c1, c2, p, tolerance)
+                cubic = c2
+            } else if op == 'S' {
+                let c1 = if last == 'C' || last == 'S' { Pt { x: 2.0 * pen.at.x - cubic.x, y: 2.0 * pen.at.y - cubic.y } } else { pen.at }
+                let c2 = Pt { x: base.x + v[0], y: base.y + v[1] }
+                ps_curve(mut shape, mut pen, c1, c2, p, tolerance)
+                cubic = c2
+            } else if op == 'Q' {
+                let c1 = Pt { x: base.x + v[0], y: base.y + v[1] }
+                ps_bend(mut shape, mut pen, c1, p, tolerance)
+                quad = c1
+            } else if op == 'T' {
+                let c1 = if last == 'Q' || last == 'T' { Pt { x: 2.0 * pen.at.x - quad.x, y: 2.0 * pen.at.y - quad.y } } else { pen.at }
+                ps_bend(mut shape, mut pen, c1, p, tolerance)
+                quad = c1
+            } else {
+                break
+            }
+        }
+        last = op
+    }
+    ps_flush(mut shape, mut pen, false)
+    shape
+}
+
+fn ps_polygon(pts: [Pt], closed: bool) -> PsShape {
+    let shape = PsShape { paths: [], marks: [] }
+    let pen = PsPen { at: Pt { x: 0.0, y: 0.0 }, start: Pt { x: 0.0, y: 0.0 }, current: [], first_mark: 0 }
+    for i in 0..pts.len() {
+        if i == 0 { ps_begin(mut shape, mut pen, pts[0]) } else { ps_line(mut shape, mut pen, pts[i]) }
+    }
+    if closed && pts.len() > 1 {
+        let back = ps_sub(pen.start, pen.at)
+        if ps_nonzero(back) { ps_vertex(mut shape, pen.start, back, back) }
+    }
+    ps_flush(mut shape, mut pen, closed)
+    shape
+}
+
+fn ps_geometry(doc: PsDoc, at: u64, tolerance: f32) -> PsShape needs { Libm } {
+    let tag = doc.nodes[at].tag.clone()
+    if tag == "path" { return ps_path(px_attr(doc.nodes[at], "d") ?? "", tolerance) }
+    if tag == "line" {
+        let pts: Vec<Pt> = [Pt { x: ps_get(doc, at, "x1", 0.0), y: ps_get(doc, at, "y1", 0.0) }, Pt { x: ps_get(doc, at, "x2", 0.0), y: ps_get(doc, at, "y2", 0.0) }]
+        return ps_polygon(pts, false)
+    }
+    if tag == "polygon" || tag == "polyline" {
+        let v = ps_numbers(px_attr(doc.nodes[at], "points") ?? "")
+        let pts: Vec<Pt> = []
+        for i in 0..v.len() / 2 { pts.push(Pt { x: v[i * 2], y: v[i * 2 + 1] }) }
+        return ps_polygon(pts, tag == "polygon")
+    }
+    let shape = PsShape { paths: [], marks: [] }
+    if tag == "circle" || tag == "ellipse" {
+        let cx = ps_get(doc, at, "cx", 0.0)
+        let cy = ps_get(doc, at, "cy", 0.0)
+        let rx = ps_get(doc, at, if tag == "circle" { "r" } else { "rx" }, 0.0)
+        let ry = ps_get(doc, at, if tag == "circle" { "r" } else { "ry" }, 0.0)
+        if rx > 0.0 && ry > 0.0 {
+            let pts: Vec<Pt> = []
+            pr_ellipse_arc(mut pts, cx, cy, rx, ry, 0.0, 0.0, 6.2831855, tolerance)
+            shape.paths.push(PrPath { pts: move pts, closed: true })
+        }
+        return shape
+    }
+    if tag == "rect" {
+        let x = ps_of(doc, at, "x", 0.0, doc.view_w)
+        let y = ps_of(doc, at, "y", 0.0, doc.view_h)
+        let w = ps_of(doc, at, "width", 0.0, doc.view_w)
+        let h = ps_of(doc, at, "height", 0.0, doc.view_h)
+        if w <= 0.0 || h <= 0.0 { return shape }
+        let rx = ps_get(doc, at, "rx", -1.0)
+        let ry = ps_get(doc, at, "ry", -1.0)
+        if rx < 0.0 { rx = max32(ry, 0.0) }
+        if ry < 0.0 { ry = rx }
+        rx = min32(rx, w / 2.0)
+        ry = min32(ry, h / 2.0)
+        let pts: Vec<Pt> = []
+        if rx <= 0.0 || ry <= 0.0 {
+            pts.push(Pt { x, y })
+            pts.push(Pt { x: x + w, y })
+            pts.push(Pt { x: x + w, y: y + h })
+            pts.push(Pt { x, y: y + h })
+        } else {
+            let quarter: f32 = 1.5707964
+            pts.push(Pt { x: x + rx, y })
+            pts.push(Pt { x: x + w - rx, y })
+            pr_ellipse_arc(mut pts, x + w - rx, y + ry, rx, ry, 0.0, 0.0 - quarter, quarter, tolerance)
+            pts.push(Pt { x: x + w, y: y + h - ry })
+            pr_ellipse_arc(mut pts, x + w - rx, y + h - ry, rx, ry, 0.0, 0.0, quarter, tolerance)
+            pts.push(Pt { x: x + rx, y: y + h })
+            pr_ellipse_arc(mut pts, x + rx, y + h - ry, rx, ry, 0.0, quarter, quarter, tolerance)
+            pts.push(Pt { x, y: y + ry })
+            pr_ellipse_arc(mut pts, x + rx, y + ry, rx, ry, 0.0, 2.0 * quarter, quarter, tolerance)
+        }
+        shape.paths.push(PrPath { pts: move pts, closed: true })
+    }
+    shape
+}
+
+fn ps_brush(doc: PsDoc, paint: PsPaint, opacity: f32, m: PrMatrix) -> Option<PrBrush> {
+    if paint.kind == PS_NONE || opacity <= 0.0 { return .None }
+    if paint.kind == PS_COLOUR {
+        let c = paint.colour
+        return .Some(PrBrush.plain(PrColour { r: c.r, g: c.g, b: c.b, a: c.a * opacity }))
+    }
+    let .Some(at) = doc.ids.lookup(paint.id.clone()) else { return .None }
+    if doc.nodes[at].tag != "linearGradient" { return .None }
+    let offsets: Vec<f32> = []
+    let stops: Vec<PrColour> = []
+    for k in 0..doc.nodes[at].kids.len() {
+        let kid = doc.nodes[at].kids[k]
+        if doc.nodes[kid].tag != "stop" { continue }
+        let offset = ps_alpha(px_attr(doc.nodes[kid], "offset") ?? "0", 0.0)
+        let colour = ps_colour(px_attr(doc.nodes[kid], "stop-color") ?? "#000") ?? PrColour { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+        let alpha = ps_alpha(px_attr(doc.nodes[kid], "stop-opacity") ?? "1", 1.0)
+        offsets.push(offset)
+        stops.push(PrColour { r: colour.r, g: colour.g, b: colour.b, a: colour.a * alpha })
+    }
+    if stops.len() == 0 { return .None }
+    let brush = PrBrush.plain(PrColour { r: 0.0, g: 0.0, b: 0.0, a: opacity })
+    brush.gradient = true
+    brush.inverse = pr_inverse(m)
+    brush.from = Pt { x: ps_get(doc, at, "x1", 0.0), y: ps_get(doc, at, "y1", 0.0) }
+    brush.to = Pt { x: ps_get(doc, at, "x2", 0.0), y: ps_get(doc, at, "y2", 0.0) }
+    brush.offsets = offsets
+    brush.stops = stops
+    .Some(brush)
+}
+
+fn ps_mapped(paths: [PrPath], m: PrMatrix) -> Vec<PrPath> {
+    let out: Vec<PrPath> = []
+    for i in 0..paths.len() {
+        let pts: Vec<Pt> = []
+        for k in 0..paths[i].pts.len() { pts.push(pr_apply(m, paths[i].pts[k])) }
+        out.push(PrPath { pts: move pts, closed: paths[i].closed })
+    }
+    out
+}
+
+fn ps_paint_paths(doc: PsDoc, mut canvas: PrCanvas, paths: [PrPath], s: PsStyle, m: PrMatrix, fade: f32) needs { Libm } {
+    if s.hidden { return }
+    if ps_brush(doc, s.fill, s.fill_opacity * fade, m) is .Some(brush) {
+        let device = ps_mapped(paths, m)
+        pr_fill(mut canvas, device, brush, s.evenodd)
+    }
+    if s.width <= 0.0 { return }
+    if ps_brush(doc, s.stroke, s.stroke_opacity * fade, m) is .Some(brush) {
+        let tolerance = 0.03 / max32(pr_unit(m), 0.0001)
+        let pen = PrPen { width: s.width, join: s.join, cap: s.cap, miter: s.miter }
+        let pieces: Vec<PrPath> = []
+        for i in 0..paths.len() {
+            if s.dashes.len() > 0 {
+                let dashed: Vec<PrPath> = []
+                pr_dash(paths[i], s.dashes, s.dash_offset, mut dashed)
+                for k in 0..dashed.len() { pr_stroke_line(dashed[k].pts, false, pen, tolerance, mut pieces) }
+            } else {
+                pr_stroke_line(paths[i].pts, paths[i].closed, pen, tolerance, mut pieces)
+            }
+        }
+        let device = ps_mapped(pieces, m)
+        pr_fill(mut canvas, device, brush, false)
+    }
+}
+
+fn ps_view_box(doc: PsDoc, at: u64, w: f32, h: f32) -> PrMatrix {
+    let .Some(text) = px_attr(doc.nodes[at], "viewBox") else { return PrMatrix.identity() }
+    let v = ps_numbers(text)
+    if v.len() < 4 || v[2] <= 0.0 || v[3] <= 0.0 { return PrMatrix.identity() }
+    let sx = w / v[2]
+    let sy = h / v[3]
+    let aspect = px_attr(doc.nodes[at], "preserveAspectRatio") ?? "xMidYMid"
+    let dx: f32 = 0.0
+    let dy: f32 = 0.0
+    if !aspect.starts_with("none") {
+        let k = if aspect.contains("slice") { max32(sx, sy) } else { min32(sx, sy) }
+        sx = k
+        sy = k
+        let fx: f32 = if aspect.starts_with("xMin") { 0.0 } else if aspect.starts_with("xMax") { 1.0 } else { 0.5 }
+        let fy: f32 = if aspect.contains("YMin") { 0.0 } else if aspect.contains("YMax") { 1.0 } else { 0.5 }
+        dx = (w - v[2] * k) * fx
+        dy = (h - v[3] * k) * fy
+    }
+    pr_mul(pr_translate(dx, dy), pr_mul(pr_scale(sx, sy), pr_translate(0.0 - v[0], 0.0 - v[1])))
+}
+
+fn ps_markers(doc: PsDoc, mut canvas: PrCanvas, shape: PsShape, s: PsStyle, m: PrMatrix, depth: u64) needs { Libm } {
+    let count = shape.marks.len()
+    if count == 0 { return }
+    for i in 0..count {
+        let id = if i == 0 { s.marker_start.clone() } else if i == count - 1 { s.marker_end.clone() } else { s.marker_mid.clone() }
+        if id.is_empty() { continue }
+        let .Some(at) = doc.ids.lookup(id) else { continue }
+        if doc.nodes[at].tag != "marker" { continue }
+        let v = shape.marks[i]
+        let orient = px_attr(doc.nodes[at], "orient") ?? "0"
+        let angle: f32 = 0.0
+        if orient == "auto" || orient == "auto-start-reverse" {
+            let into = v.into
+            let leaving = v.out
+            let a: f32 = 0.0
+            if ps_nonzero(into) && ps_nonzero(leaving) {
+                let li = std.f32.hypot(into.x, into.y)
+                let lo = std.f32.hypot(leaving.x, leaving.y)
+                a = std.f32.atan2(into.y / li + leaving.y / lo, into.x / li + leaving.x / lo)
+            } else if ps_nonzero(into) {
+                a = std.f32.atan2(into.y, into.x)
+            } else if ps_nonzero(leaving) {
+                a = std.f32.atan2(leaving.y, leaving.x)
+            }
+            angle = a
+            if orient == "auto-start-reverse" && i == 0 { angle += 3.1415927 }
+        } else {
+            angle = (ps_length(orient) ?? 0.0) * 0.017453292
+        }
+        let unit: f32 = if (px_attr(doc.nodes[at], "markerUnits") ?? "strokeWidth") == "userSpaceOnUse" { 1.0 } else { s.width }
+        let view = ps_view_box(doc, at, ps_get(doc, at, "markerWidth", 3.0), ps_get(doc, at, "markerHeight", 3.0))
+        let plain = PrMatrix { a: view.a, b: view.b, c: view.c, d: view.d, e: 0.0, f: 0.0 }
+        let anchor = pr_apply(plain, Pt { x: ps_get(doc, at, "refX", 0.0), y: ps_get(doc, at, "refY", 0.0) })
+        let c = Libm.cosine(angle)
+        let sn = Libm.sine(angle)
+        let local = pr_mul(m, pr_translate(v.at.x, v.at.y))
+        local = pr_mul(local, PrMatrix { a: c, b: sn, c: 0.0 - sn, d: c, e: 0.0, f: 0.0 })
+        local = pr_mul(local, pr_scale(unit, unit))
+        local = pr_mul(local, pr_translate(0.0 - anchor.x, 0.0 - anchor.y))
+        local = pr_mul(local, plain)
+        let base = ps_style(doc, at, PsStyle.initial())
+        for k in 0..doc.nodes[at].kids.len() { ps_draw(doc, mut canvas, doc.nodes[at].kids[k], base, local, depth + 1) }
+    }
+}
+
+struct PsSpan {
+    text: str
+    style: PsStyle
+    x: Option<f32>
+    y: Option<f32>
+    dx: f32
+    dy: f32
+}
+
+fn ps_spans(doc: PsDoc, at: u64, s: PsStyle, mut spans: Vec<PsSpan>, mut pending: Vec<Option<f32>>) {
+    for k in 0..doc.nodes[at].kids.len() {
+        let kid = doc.nodes[at].kids[k]
+        if doc.nodes[kid].tag.is_empty() {
+            spans.push(PsSpan { text: doc.nodes[kid].text.clone(), style: s.clone(), x: pending[0], y: pending[1], dx: pending[2] ?? 0.0, dy: pending[3] ?? 0.0 })
+            for i in 0..4 { pending[i] = .None }
+        } else if doc.nodes[kid].tag == "tspan" || doc.nodes[kid].tag == "a" {
+            let inner = ps_style(doc, kid, s)
+            if inner.gone { continue }
+            ps_positions(doc, kid, mut pending)
+            ps_spans(doc, kid, inner, mut spans, mut pending)
+        }
+    }
+}
+
+fn ps_positions(doc: PsDoc, at: u64, mut pending: Vec<Option<f32>>) {
+    let keys: Vec<str> = ["x", "y", "dx", "dy"]
+    for i in 0..4 {
+        if px_attr(doc.nodes[at], keys[i]) is .Some(v) {
+            if ps_length(v) is .Some(n) { pending[i] = .Some(if v.ends_with("em") { n * 12.0 } else { n }) }
+        }
+    }
+}
+
+fn ps_ignorable(c: u32) -> bool {
+    c == 173 || c == 847 || c == 1564 || c == 4447 || c == 4448 || c == 6068 || c == 6069 || (c >= 6155 && c <= 6158) || (c >= 8203 && c <= 8207) || (c >= 8234 && c <= 8238) || (c >= 8288 && c <= 8303) || c == 12644 || (c >= 65024 && c <= 65039) || c == 65279 || c == 65440 || (c >= 65520 && c <= 65528) || (c >= 113824 && c <= 113827) || (c >= 119155 && c <= 119162) || (c >= 917504 && c <= 921599)
+}
+
+fn ps_space_width(doc: PsDoc, c: u32, upem: f32) -> Option<f32> {
+    if c == 8192 || c == 8194 { return .Some(upem / 2.0) }
+    if c == 8193 || c == 8195 || c == 12288 { return .Some(upem) }
+    if c == 8196 { return .Some(upem / 3.0) }
+    if c == 8197 { return .Some(upem / 4.0) }
+    if c == 8198 { return .Some(upem / 6.0) }
+    if c == 8199 { return .Some(pf_advance(doc.font, doc.font.metrics.glyph(48).to_u64(), 0.0)) }
+    if c == 8200 { return .Some(pf_advance(doc.font, doc.font.metrics.glyph(46).to_u64(), 0.0)) }
+    if c == 8201 { return .Some(upem / 5.0) }
+    if c == 8202 { return .Some(upem / 16.0) }
+    if c == 8239 { return .Some(pf_advance(doc.font, doc.font.metrics.glyph(32).to_u64(), 0.0) / 2.0) }
+    if c == 8287 { return .Some(upem * 4.0 / 18.0) }
+    .None
+}
+
+struct PsGlyph {
+    gid: u64
+    x: f32
+    y: f32
+    span: u64
+}
+
+fn ps_clean(mut spans: Vec<PsSpan>) {
+    let space = true
+    for i in 0..spans.len() {
+        let out = ""
+        let keep = spans[i].style.preserve
+        for c_char in spans[i].text.chars() {
+            let c: u32 = c_char
+            if c == 9 || c == 10 || c == 13 { c = 32 }
+            if c == 32 && !keep && space { continue }
+            space = c == 32
+            out.push_scalar(c)
+        }
+        spans[i].text = out
+    }
+    let i = spans.len()
+    while i > 0 {
+        i -= 1
+        if spans[i].text.is_empty() { continue }
+        if !spans[i].style.preserve && spans[i].text.ends_with(" ") { spans[i].text = slice(spans[i].text, 0, spans[i].text.len() - 1) }
+        break
+    }
+}
+
+fn ps_coord(weight: f32) -> f32 { max32(min32((weight - 400.0) / 300.0, 1.0), 0.0) }
+
+fn ps_contour(points: [PfPoint], from: u64, to: u64, x: f32, y: f32, scale: f32, tolerance: f32) -> PrPath {
+    let count = to - from + 1
+    let pts: Vec<Pt> = []
+    let place = Pt { x, y }
+    let first: u64 = count
+    for i in 0..count {
+        if points[from + i].on {
+            first = i
+            break
+        }
+    }
+    let start = Pt { x: 0.0, y: 0.0 }
+    let offset: u64 = 0
+    let steps = count
+    if first == count {
+        let a = points[from]
+        let b = points[to]
+        start = Pt { x: place.x + (a.x + b.x) / 2.0 * scale, y: place.y - (a.y + b.y) / 2.0 * scale }
+    } else {
+        let a = points[from + first]
+        start = Pt { x: place.x + a.x * scale, y: place.y - a.y * scale }
+        offset = first + 1
+        steps = count - 1
+    }
+    pts.push(start)
+    let at = start
+    let held = false
+    let control = start
+    for i in 0..steps {
+        let q = points[from + (offset + i) % count]
+        let p = Pt { x: place.x + q.x * scale, y: place.y - q.y * scale }
+        if q.on {
+            if held { pr_quad(mut pts, at, control, p, tolerance) } else { pts.push(p) }
+            at = p
+            held = false
+        } else {
+            if held {
+                let mid = Pt { x: (control.x + p.x) / 2.0, y: (control.y + p.y) / 2.0 }
+                pr_quad(mut pts, at, control, mid, tolerance)
+                at = mid
+            }
+            control = p
+            held = true
+        }
+    }
+    if held { pr_quad(mut pts, at, control, start, tolerance) }
+    PrPath { pts: move pts, closed: true }
+}
+
+@derive(Copy)
+struct PsLine {
+    from: f32
+    to: f32
+    y: f32
+    thick: f32
+    span: u64
+}
+
+fn ps_chunk(doc: PsDoc, mut canvas: PrCanvas, spans: [PsSpan], from: u64, to: u64, mut cursor: Vec<f32>, m: PrMatrix, fade: f32) needs { Libm } {
+    let glyphs: Vec<PsGlyph> = []
+    let lines: Vec<PsLine> = []
+    let x: f32 = 0.0
+    for i in from..to {
+        let s = spans[i].style.clone()
+        if s.no_font { continue }
+        let coord = ps_coord(s.weight)
+        let scale = s.size / doc.font.metrics.upem
+        x += spans[i].dx
+        cursor[1] += spans[i].dy
+        let previous: u64 = 0
+        let had = false
+        let start = x
+        let units: f64 = 0.0
+        let extra: f32 = 0.0
+        let lift: f32 = if s.baseline == 1 { doc.x_height / 2.0 * scale } else if s.baseline == 2 { (doc.ascender + doc.descender) / 2.0 * scale } else if s.baseline == 3 { doc.ascender * scale } else { 0.0 }
+        for c_char in spans[i].text.chars() {
+            let c: u32 = c_char
+            if ps_ignorable(c) { continue }
+            let g = doc.font.metrics.glyph(c).to_u64()
+            let advance: f32 = 0.0
+            let blank = false
+            if g == 0 && ps_space_width(doc, c, doc.font.metrics.upem) is .Some(wide) {
+                advance = wide
+                blank = true
+            } else {
+                advance = pf_advance(doc.font, g, coord)
+            }
+            if had {
+                let lookup: u64 = if c < 1424 { 9 } else { 0 }
+                units += pf_kern(doc.font, lookup, previous.to_u32(), g.to_u32()).to_f64()
+            }
+            if !blank { glyphs.push(PsGlyph { gid: g, x: start + units.to_f32() * scale + extra, y: cursor[1] + lift, span: i }) }
+            units += std.f32.round(advance).to_f64()
+            extra += s.spacing
+            previous = g
+            had = true
+        }
+        x = start + (units * scale.to_f64()).to_f32() + extra
+        if s.underline { lines.push(PsLine { from: start, to: x, y: cursor[1] + lift - doc.underline_at * scale, thick: doc.underline_size * scale, span: i }) }
+    }
+    let anchor = spans[from].style.anchor
+    let shift: f32 = if anchor == 1 { 0.0 - x / 2.0 } else if anchor == 2 { 0.0 - x } else { 0.0 }
+    let tolerance = 0.03 / max32(pr_unit(m), 0.0001)
+    let origin = cursor[0] + shift
+    let i: u64 = 0
+    while i < glyphs.len() {
+        let span = glyphs[i].span
+        let s = spans[span].style.clone()
+        let coord = ps_coord(s.weight)
+        let scale = s.size / doc.font.metrics.upem
+        let paths: Vec<PrPath> = []
+        while i < glyphs.len() && glyphs[i].span == span {
+            let outline = PfOutline { points: [], ends: [] }
+            pf_outline(doc.font, glyphs[i].gid, coord, 0, mut outline)
+            let first: u64 = 0
+            for k in 0..outline.ends.len() {
+                let last = outline.ends[k]
+                if last >= first && last < outline.points.len() {
+                    paths.push(ps_contour(outline.points, first, last, origin + glyphs[i].x, glyphs[i].y, scale, tolerance))
+                }
+                first = last + 1
+            }
+            i += 1
+        }
+        ps_paint_paths(doc, mut canvas, paths, s, m, fade)
+    }
+    for k in 0..lines.len() {
+        let line = lines[k]
+        let top = line.y - line.thick / 2.0
+        let pts: Vec<Pt> = [Pt { x: origin + line.from, y: top }, Pt { x: origin + line.to, y: top }, Pt { x: origin + line.to, y: top + line.thick }, Pt { x: origin + line.from, y: top + line.thick }]
+        let paths: Vec<PrPath> = [PrPath { pts: move pts, closed: true }]
+        ps_paint_paths(doc, mut canvas, paths, spans[line.span].style, m, fade)
+    }
+    cursor[0] += shift + x
+}
+
+fn ps_text(doc: PsDoc, mut canvas: PrCanvas, at: u64, s: PsStyle, m: PrMatrix, fade: f32) needs { Libm } {
+    let spans: Vec<PsSpan> = []
+    let pending: Vec<Option<f32>> = [.None, .None, .None, .None]
+    ps_positions(doc, at, mut pending)
+    ps_spans(doc, at, s, mut spans, mut pending)
+    ps_clean(mut spans)
+    let cursor: Vec<f32> = [0.0, 0.0]
+    let from: u64 = 0
+    while from < spans.len() {
+        let to = from + 1
+        while to < spans.len() && spans[to].x.is_none() && spans[to].y.is_none() { to += 1 }
+        if spans[from].x is .Some(x) { cursor[0] = x }
+        if spans[from].y is .Some(y) { cursor[1] = y }
+        ps_chunk(doc, mut canvas, spans, from, to, mut cursor, m, fade)
+        from = to
+    }
+}
+
+fn ps_leaf(tag: str) -> bool { tag == "path" || tag == "rect" || tag == "circle" || tag == "ellipse" || tag == "line" || tag == "polygon" || tag == "polyline" }
+
+fn ps_hidden_tag(tag: str) -> bool {
+    tag.is_empty() || tag == "defs" || tag == "marker" || tag == "linearGradient" || tag == "style" || tag == "title" || tag == "desc" || tag == "metadata" || tag == "clipPath" || tag == "symbol"
+}
+
+fn ps_content(doc: PsDoc, mut canvas: PrCanvas, at: u64, s: PsStyle, m: PrMatrix, fade: f32, depth: u64) needs { Libm } {
+    let tag = doc.nodes[at].tag.clone()
+    if ps_leaf(tag) {
+        let tolerance = 0.03 / max32(pr_unit(m), 0.0001)
+        let shape = ps_geometry(doc, at, tolerance)
+        ps_paint_paths(doc, mut canvas, shape.paths, s, m, fade)
+        if !s.hidden && tag != "rect" && tag != "circle" && tag != "ellipse" { ps_markers(doc, mut canvas, shape, s, m, depth) }
+        return
+    }
+    if tag == "text" {
+        ps_text(doc, mut canvas, at, s, m, fade)
+        return
+    }
+    if tag == "use" {
+        let href = px_attr(doc.nodes[at], "href") ?? (px_attr(doc.nodes[at], "xlink:href") ?? "")
+        if href.starts_with("#") {
+            if doc.ids.lookup(tail(href, 1)) is .Some(target) {
+                let local = pr_mul(m, pr_translate(ps_get(doc, at, "x", 0.0), ps_get(doc, at, "y", 0.0)))
+                ps_draw(doc, mut canvas, target, s, local, depth + 1)
+            }
+        }
+        return
+    }
+    let local = m
+    if tag == "svg" && depth > 0 {
+        let w = ps_get(doc, at, "width", 0.0)
+        let h = ps_get(doc, at, "height", 0.0)
+        local = pr_mul(pr_mul(m, pr_translate(ps_get(doc, at, "x", 0.0), ps_get(doc, at, "y", 0.0))), ps_view_box(doc, at, w, h))
+    }
+    for k in 0..doc.nodes[at].kids.len() { ps_draw(doc, mut canvas, doc.nodes[at].kids[k], s, local, depth + 1) }
+}
+
+fn ps_draw(doc: PsDoc, mut canvas: PrCanvas, at: u64, parent: PsStyle, m: PrMatrix, depth: u64) needs { Libm } {
+    if depth > 64 || ps_hidden_tag(doc.nodes[at].tag) { return }
+    let s = ps_style(doc, at, parent)
+    if s.gone { return }
+    let local = m
+    if px_attr(doc.nodes[at], "transform") is .Some(t) { local = pr_mul(m, ps_transform(t)) }
+    let single = ps_leaf(doc.nodes[at].tag) && (s.fill.kind == PS_NONE || s.stroke.kind == PS_NONE)
+    if s.multiply || (s.opacity < 1.0 && !single) {
+        let layer = PrCanvas.new(canvas.w, canvas.h)
+        ps_content(doc, mut layer, at, s, local, 1.0, depth)
+        pr_composite(mut canvas, layer, s.opacity, s.multiply)
+        return
+    }
+    ps_content(doc, mut canvas, at, s, local, s.opacity, depth)
+}
+
+fn ps_raster(svg: str, scale: Option<f64>) -> PrCanvas needs { Libm } fails { Fail } {
+    let doc = ps_load(svg)
+    let root: u64 = 0
+    while root < doc.nodes.len() && doc.nodes[root].tag != "svg" { root += 1 }
+    if root >= doc.nodes.len() { fail failure("svg does not parse: no svg element") }
+    let box = ps_numbers(px_attr(doc.nodes[root], "viewBox") ?? "")
+    let bw: f32 = 100.0
+    let bh: f32 = 100.0
+    if box.len() == 4 {
+        bw = box[2]
+        bh = box[3]
+    }
+    let width = px_attr(doc.nodes[root], "width") ?? "100%"
+    let height = px_attr(doc.nodes[root], "height") ?? "100%"
+    let w = ps_length(width) ?? bw
+    let h = ps_length(height) ?? bh
+    if width.ends_with("%") { w = bw * w / 100.0 }
+    if height.ends_with("%") { h = bh * h / 100.0 }
+    if !(w > 0.0 && h > 0.0) { fail failure("svg does not parse: SVG has an invalid size") }
+    let asked: f32 = 2.0
+    if scale is .Some(v) { asked = v.to_f32() }
+    let limit: f32 = 50000000.0
+    let zoom = min32(std.f32.sqrt(limit / (w * h)), asked)
+    if !(zoom > 0.0) { fail failure("pixmap too large") }
+    let cw = std.f32.ceil(w * zoom).to_u32().to_u64()
+    let ch = std.f32.ceil(h * zoom).to_u32().to_u64()
+    if cw == 0 || ch == 0 { fail failure("pixmap too large") }
+    doc.view_w = bw
+    doc.view_h = bh
+    if box.len() != 4 {
+        doc.view_w = w
+        doc.view_h = h
+    }
+    let canvas = PrCanvas.new(cw, ch)
+    let m = pr_mul(pr_scale(zoom, zoom), ps_view_box(doc, root, w, h))
+    let s = ps_style(doc, root, PsStyle.initial())
+    ps_content(doc, mut canvas, root, s, m, 1.0, 0)
+    canvas
+}
+
+fn png_save(svg: str, scale: Option<f64>, output: str) needs { Libm, std.sys.Fs } fails { Fail } {
+    let canvas = ps_raster(svg, scale)?
+    let bytes = png_encode(canvas)
+    write_bytes(output, bytes)?
+}

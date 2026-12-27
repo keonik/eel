@@ -98,7 +98,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BLOOD_VERSION: 0.0.25
-      MIN_MATCHING: 16973
+      MIN_MATCHING: 17327
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -115,4 +115,5 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: cargo build --release
       - run: blood/build.sh
+      - run: python3 -m pip install pillow==12.1.0
       - run: python3 blood/scoreboard/score.py --min-matching "$MIN_MATCHING"

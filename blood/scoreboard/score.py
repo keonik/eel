@@ -181,6 +181,41 @@ def layout_cases(reference):
             yield "layout", f"layout/{kind}/{ident}/{output}", {name: source, "layout.json": json.dumps(moved)}, [name, "-o", f"out.{output}", "--layout", "layout.json"]
 
 
+STDIN = "<stdin>"
+PIPED = {
+    "er": "erDiagram\n A ||--o{ B : has\n",
+    "flowchart": "flowchart LR\n a --> b\n",
+    "json": "  {\"nodes\": [{\"id\": \"a\"}, {\"id\": \"b\"}], \"edges\": [{\"from\": \"a\", \"to\": \"b\"}]}",
+    "dot": "digraph { a -> b }",
+    "sql": "create table a (id int primary key);\ncreate table b (id int, a int references a(id));\n",
+    "dbml": "Table a {\n id int [pk]\n}\nTable b {\n a int [ref: > a.id]\n}\n",
+    "graphql": "type A { b: B }\ntype B { id: ID! }\n",
+    "empty": "",
+}
+
+
+def stdin_cases():
+    for label, source in PIPED.items():
+        for extra in [[], ["--from", label]] if label not in ("empty", "er", "flowchart") else [[]]:
+            name = "-".join(["stdin", label, *extra[1:]])
+            for output in ["out.svg", None]:
+                argv = ["-", *extra, *(["-o", output] if output else ["--check"])]
+                yield "stdin", f"stdin/{name}/{output or 'check'}", {STDIN: source}, argv
+
+
+PNG_PER_TYPE = int(os.environ.get("PNG_PER_TYPE", "8"))
+
+
+def png_cases():
+    taken = {}
+    for group, ident, files, argv in cases():
+        if not files or not argv or argv[-1] != "out.svg" or group in ("flags", "themes"):
+            continue
+        if taken.get(group, 0) < PNG_PER_TYPE:
+            taken[group] = taken.get(group, 0) + 1
+            yield "png", f"png/{ident}", files, [*argv[:-1], "out.png"]
+
+
 def outputs(directory, inputs):
     found = {}
     for path in sorted(directory.rglob("*")):
@@ -193,10 +228,13 @@ def outputs(directory, inputs):
 def run(binary, files, argv):
     with tempfile.TemporaryDirectory() as temp:
         directory = pathlib.Path(temp)
+        piped = files.get(STDIN)
         for name, content in files.items():
+            if name == STDIN:
+                continue
             (directory / name).write_bytes(content.encode("utf-8", "surrogatepass"))
         try:
-            done = subprocess.run([binary, *argv], cwd=directory, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+            done = subprocess.run([binary, *argv], cwd=directory, capture_output=True, timeout=120, **({"stdin": subprocess.DEVNULL} if piped is None else {"input": piped.encode()}))
             code, out, err = done.returncode, done.stdout, done.stderr
         except subprocess.TimeoutExpired:
             code, out, err = "timeout", b"", b""
@@ -312,7 +350,8 @@ def main():
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     reference, port = os.path.abspath(args.reference), os.path.abspath(args.port)
-    every = [*cases(), *(layout_cases(reference) if not args.group or "layout" in args.group else [])]
+    every = [*cases(), *stdin_cases(), *(layout_cases(reference) if not args.group or "layout" in args.group else [])]
+    every += png_cases() if not args.group or "png" in args.group else []
     selected = [c for c in every if not args.group or c[0] in args.group]
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(lambda c: compare(reference, port, c), selected))

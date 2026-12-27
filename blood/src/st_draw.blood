@@ -1459,7 +1459,7 @@ fn run_state(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.s
     if xp_is_excalidraw_svg(output) { svg = xp_embed_scene(svg, xp_scene_excalidraw(xp_state_scene(doc, d, geo, look, me))) }
     let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms - layout_ms
     let rendered = Rendered { svg, notes: move notes, built_ms: parsed_ms, layout_ms, draw_ms }
-    write_output("state", rendered, output)?
+    write_output("state", rendered, job.scale, output)?
     if job.check { print_line(chk_measure(chk_state(doc, d, geo, me), true))? }
 }
 
