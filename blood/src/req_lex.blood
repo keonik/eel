@@ -1,0 +1,461 @@
+namespace eel
+
+const RQ_END: u8 = 0
+const RQ_NEWLINE: u8 = 1
+const RQ_ERROR: u8 = 2
+const RQ_TITLE: u8 = 3
+const RQ_ACC_TITLE: u8 = 4
+const RQ_ACC_TITLE_VALUE: u8 = 5
+const RQ_ACC_DESCR: u8 = 6
+const RQ_ACC_DESCR_VALUE: u8 = 7
+const RQ_ACC_OPEN: u8 = 8
+const RQ_ACC_ML: u8 = 9
+const RQ_ACC_CLOSE: u8 = 10
+const RQ_DIR_TB: u8 = 11
+const RQ_DIR_BT: u8 = 12
+const RQ_DIR_RL: u8 = 13
+const RQ_DIR_LR: u8 = 14
+const RQ_NEWLINE_AFTER_BLANK: u8 = 15
+const RQ_EOF: u8 = 16
+const RQ_RD: u8 = 17
+const RQ_STRUCT_START: u8 = 18
+const RQ_STRUCT_STOP: u8 = 19
+const RQ_STYLE_SEPARATOR: u8 = 20
+const RQ_COLON_SEP: u8 = 21
+const RQ_ID: u8 = 22
+const RQ_TEXT: u8 = 23
+const RQ_RISK: u8 = 24
+const RQ_VERIFY_METHOD: u8 = 25
+const RQ_REQUIREMENT: u8 = 26
+const RQ_FUNCTIONAL: u8 = 27
+const RQ_INTERFACE: u8 = 28
+const RQ_PERFORMANCE: u8 = 29
+const RQ_PHYSICAL: u8 = 30
+const RQ_DESIGN: u8 = 31
+const RQ_LOW: u8 = 32
+const RQ_MEDIUM: u8 = 33
+const RQ_HIGH: u8 = 34
+const RQ_ANALYSIS: u8 = 35
+const RQ_DEMONSTRATION: u8 = 36
+const RQ_INSPECTION: u8 = 37
+const RQ_TEST: u8 = 38
+const RQ_ELEMENT: u8 = 39
+const RQ_CONTAINS: u8 = 40
+const RQ_COPIES: u8 = 41
+const RQ_DERIVES: u8 = 42
+const RQ_SATISFIES: u8 = 43
+const RQ_VERIFIES: u8 = 44
+const RQ_REFINES: u8 = 45
+const RQ_TRACES: u8 = 46
+const RQ_TYPE: u8 = 47
+const RQ_DOC_REF: u8 = 48
+const RQ_STYLE: u8 = 49
+const RQ_CLASS_DEF: u8 = 50
+const RQ_CLASS: u8 = 51
+const RQ_ARROW_L: u8 = 52
+const RQ_ARROW_R: u8 = 53
+const RQ_LINE: u8 = 54
+const RQ_QUOTE: u8 = 55
+const RQ_QSTRING: u8 = 56
+const RQ_UNQ_STRING: u8 = 57
+const RQ_ALPHA: u8 = 58
+const RQ_COMMA: u8 = 59
+const RQ_COLON: u8 = 60
+const RQ_SEMICOLON: u8 = 61
+const RQ_PERCENT: u8 = 62
+const RQ_MINUS: u8 = 63
+const RQ_BRKT: u8 = 64
+const RQ_STYLE_END: u8 = 65
+
+const RQ_S_INITIAL: u8 = 0
+const RQ_S_STRING: u8 = 1
+const RQ_S_STYLE: u8 = 2
+const RQ_S_ACC_TITLE: u8 = 3
+const RQ_S_ACC_DESCR: u8 = 4
+const RQ_S_ACC_MULTI: u8 = 5
+
+@derive(Copy)
+struct ReqTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct ReqLexer {
+    text: str
+    len: u64
+    n: u64
+    p: u64
+    state: u8
+    stack: Vec<u8>
+    clean: bool
+    next_quote: Option<u64>
+    next_brace: Option<u64>
+    out: Vec<ReqTok>
+}
+
+fn req_lex(text: str) -> Vec<ReqTok> {
+    let l = ReqLexer { text: text.clone(), len: text.len() - 1, n: text.len(), p: 0, state: RQ_S_INITIAL, stack: [], clean: true, next_quote: .None, next_brace: .None, out: [] }
+    while l.p < l.len && req_space_at(l, l.p) > 0 { l.p += req_space_at(l, l.p) }
+    while l.p < l.n {
+        let c = l.text.byte(l.p)
+        req_step(mut l, c)
+    }
+    let end = l.len
+    let last = RQ_END
+    if l.state == RQ_S_INITIAL { last = RQ_EOF }
+    if l.state == RQ_S_STRING { last = RQ_QSTRING }
+    if l.state == RQ_S_ACC_TITLE { last = RQ_ACC_TITLE_VALUE }
+    if l.state == RQ_S_ACC_DESCR { last = RQ_ACC_DESCR_VALUE }
+    if l.state == RQ_S_ACC_MULTI { last = RQ_ACC_ML }
+    if last != RQ_END { l.out.push(ReqTok { k: last, s: end, e: end }) }
+    l.out.push(ReqTok { k: RQ_END, s: end, e: end })
+    let toks: Vec<ReqTok> = []
+    for i in 0..l.out.len() { toks.push(l.out[i]) }
+    toks
+}
+
+fn req_width(lead: u8) -> u64 { if lead < 128 { 1 } else if lead >= 240 { 4 } else if lead >= 224 { 3 } else { 2 } }
+
+fn req_space_at(l: ReqLexer, i: u64) -> u64 {
+    if i >= l.n { return 0 }
+    let c = l.text.byte(i)
+    if c < 128 { return if c == ' ' || (c >= 9 && c <= 13) { 1 } else { 0 } }
+    match char_at(l.text, i) {
+        .Some(ch) => if is_js_space(ch) { req_width(c) } else { 0 },
+        .None => 0,
+    }
+}
+
+fn req_spaces(l: ReqLexer, from: u64) -> u64 {
+    let q = from
+    loop {
+        let w = req_space_at(l, q)
+        if w == 0 { return q }
+        q += w
+    }
+}
+
+fn req_emit(mut l: ReqLexer, k: u8, s: u64, e: u64, consumed: u64) {
+    let from = std.num.min(s, l.len)
+    let to = std.num.max(std.num.min(e, l.len), from)
+    l.out.push(ReqTok { k, s: from, e: to })
+    req_advance(mut l, consumed)
+}
+
+fn req_advance(mut l: ReqLexer, to: u64) {
+    let i = l.p
+    while i < to {
+        let c = l.text.byte(i)
+        if c == '\n' {
+            l.clean = true
+            i += 1
+            continue
+        }
+        let w = req_space_at(l, i)
+        if w == 0 {
+            l.clean = false
+            i += req_width(c)
+        } else {
+            i += w
+        }
+    }
+    l.p = to
+}
+
+fn req_byte(l: ReqLexer, i: u64) -> u8 { if i < l.n { l.text.byte(i) } else { 0 } }
+
+fn req_line_end(l: ReqLexer, q: u64) -> u64 { find_at(l.text, "\n", q) ?? l.n }
+
+fn req_quote(mut l: ReqLexer, q: u64) -> u64 {
+    if l.next_quote is .Some(e) {
+        if e >= q { return e }
+    }
+    let found = find_at(l.text, "\"", q) ?? l.n
+    l.next_quote = .Some(found)
+    found
+}
+
+fn req_brace(mut l: ReqLexer, q: u64) -> u64 {
+    if l.next_brace is .Some(e) {
+        if e >= q { return e }
+    }
+    let found = find_at(l.text, "}", q) ?? l.n
+    l.next_brace = .Some(found)
+    found
+}
+
+fn req_lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+fn req_literal(l: ReqLexer, word: str, q: u64) -> bool {
+    if q + word.len() > l.n { return false }
+    for i in 0..word.len() {
+        if req_lower(l.text.byte(q + i)) != word.byte(i) { return false }
+    }
+    true
+}
+
+fn req_pop_state(mut l: ReqLexer) {
+    l.state = l.stack.pop() catch { NotFound => RQ_S_INITIAL }
+}
+
+fn req_push_state(mut l: ReqLexer, s: u8) {
+    l.stack.push(l.state)
+    l.state = s
+}
+
+fn req_step(mut l: ReqLexer, c: u8) {
+    let p = l.p
+    if l.state == RQ_S_INITIAL {
+        req_initial(mut l, c)
+    } else if l.state == RQ_S_STRING {
+        if c == '"' {
+            req_pop_state(mut l)
+            req_emit(mut l, RQ_QUOTE, p, p + 1, p + 1)
+        } else {
+            let q = req_quote(mut l, p)
+            req_emit(mut l, RQ_QSTRING, p, q, q)
+        }
+    } else if l.state == RQ_S_STYLE {
+        req_style(mut l, c)
+    } else if l.state == RQ_S_ACC_TITLE || l.state == RQ_S_ACC_DESCR {
+        let k = if l.state == RQ_S_ACC_TITLE { RQ_ACC_TITLE_VALUE } else { RQ_ACC_DESCR_VALUE }
+        req_pop_state(mut l)
+        let e = req_line_end(l, p)
+        req_emit(mut l, k, p, e, e)
+    } else if c == '}' {
+        req_pop_state(mut l)
+        req_emit(mut l, RQ_ACC_CLOSE, p, p + 1, p + 1)
+    } else {
+        let q = req_brace(mut l, p)
+        req_emit(mut l, RQ_ACC_ML, p, q, q)
+    }
+}
+
+fn req_newlines(l: ReqLexer, q: u64) -> u64 {
+    let e = q + 1
+    while e < l.n && l.text.byte(e) == '\n' { e += 1 }
+    e
+}
+
+fn req_initial(mut l: ReqLexer, c: u8) {
+    let p = l.p
+    let lc = req_lower(c)
+    if lc == 't' && req_title(mut l) { return }
+    if lc == 'a' && req_acc(mut l) { return }
+    if l.clean && lc == 'd' && req_direction(mut l) { return }
+    if c == '\n' {
+        let e = req_newlines(l, p)
+        req_emit(mut l, RQ_NEWLINE, p, e, e)
+        return
+    }
+    if req_space_at(l, p) > 0 {
+        req_blank_run(mut l)
+        return
+    }
+    if c == '#' || c == '%' {
+        let e = req_line_end(l, p)
+        req_advance(mut l, e)
+        return
+    }
+    if req_keyword(mut l, lc) || req_punctuation(mut l, c) { return }
+    if is_word_b(c) {
+        let e = p + 1
+        while e < l.n {
+            let x = l.text.byte(e)
+            if x == ':' || x == ',' || x == '\r' || x == '\n' || x == '{' || x == '<' || x == '>' || x == '-' || x == '=' { break }
+            e += 1
+        }
+        let t = p + 1 + trim_matching(slice(l.text, p + 1, e), false, true, true).len()
+        req_emit(mut l, RQ_UNQ_STRING, p, t, e)
+        return
+    }
+    let w = req_width(c)
+    req_emit(mut l, RQ_ERROR, p, p + w, p + w)
+}
+
+fn req_punctuation(mut l: ReqLexer, c: u8) -> bool {
+    let p = l.p
+    if c == '{' {
+        req_emit(mut l, RQ_STRUCT_START, p, p + 1, p + 1)
+    } else if c == '}' {
+        req_emit(mut l, RQ_STRUCT_STOP, p, p + 1, p + 1)
+    } else if c == ':' {
+        if req_byte(l, p + 1) == ':' && req_byte(l, p + 2) == ':' {
+            req_emit(mut l, RQ_STYLE_SEPARATOR, p, p + 3, p + 3)
+        } else {
+            req_emit(mut l, RQ_COLON_SEP, p, p + 1, p + 1)
+        }
+    } else if c == '<' {
+        if req_byte(l, p + 1) != '-' { return false }
+        req_emit(mut l, RQ_ARROW_L, p, p + 2, p + 2)
+    } else if c == '-' {
+        if req_byte(l, p + 1) == '>' {
+            req_emit(mut l, RQ_ARROW_R, p, p + 2, p + 2)
+        } else {
+            req_emit(mut l, RQ_LINE, p, p + 1, p + 1)
+        }
+    } else if c == '"' {
+        req_push_state(mut l, RQ_S_STRING)
+        req_emit(mut l, RQ_QUOTE, p, p + 1, p + 1)
+    } else if c == ',' {
+        req_emit(mut l, RQ_COMMA, p, p + 1, p + 1)
+    } else {
+        return false
+    }
+    true
+}
+
+fn req_blank_run(mut l: ReqLexer) {
+    let p = l.p
+    if l.clean {
+        let e = req_spaces(l, p)
+        req_advance(mut l, e)
+        return
+    }
+    let e = p + req_space_at(l, p)
+    while e < l.n && req_space_at(l, e) > 0 && l.text.byte(e) != '\n' { e += req_space_at(l, e) }
+    req_advance(mut l, e)
+    if req_byte(l, e) == '\n' {
+        let q = req_newlines(l, e)
+        req_emit(mut l, RQ_NEWLINE_AFTER_BLANK, e, q, q)
+    }
+}
+
+fn req_title(mut l: ReqLexer) -> bool {
+    let p = l.p
+    if !req_literal(l, "title", p) || req_space_at(l, p + 5) == 0 { return false }
+    let e = p + 5 + req_space_at(l, p + 5)
+    let from = e
+    while e < l.n {
+        let x = l.text.byte(e)
+        if x == '#' || x == '\n' || x == ';' { break }
+        e += 1
+    }
+    if e == from { return false }
+    req_emit(mut l, RQ_TITLE, p, e, e)
+    true
+}
+
+fn req_acc(mut l: ReqLexer) -> bool {
+    let p = l.p
+    let title = req_literal(l, "acctitle", p)
+    if !title && !req_literal(l, "accdescr", p) { return false }
+    let j = req_spaces(l, p + 8)
+    if req_byte(l, j) == ':' {
+        req_push_state(mut l, if title { RQ_S_ACC_TITLE } else { RQ_S_ACC_DESCR })
+        let e = req_spaces(l, j + 1)
+        req_emit(mut l, if title { RQ_ACC_TITLE } else { RQ_ACC_DESCR }, p, e, e)
+        return true
+    }
+    if req_byte(l, j) == '{' && !title {
+        req_push_state(mut l, RQ_S_ACC_MULTI)
+        let e = req_spaces(l, j + 1)
+        req_emit(mut l, RQ_ACC_OPEN, p, e, e)
+        return true
+    }
+    false
+}
+
+fn req_direction(mut l: ReqLexer) -> bool {
+    let p = l.p
+    if !req_literal(l, "direction", p) { return false }
+    let w = p + 9
+    while req_space_at(l, w) > 0 && l.text.byte(w) != '\n' { w += req_space_at(l, w) }
+    if w == p + 9 || (w + 2 < l.n && is_word_b(l.text.byte(w + 2))) { return false }
+    let a = req_lower(req_byte(l, w))
+    let b = req_lower(req_byte(l, w + 1))
+    let k = if a == 't' && b == 'b' {
+        RQ_DIR_TB
+    } else if a == 'b' && b == 't' {
+        RQ_DIR_BT
+    } else if a == 'r' && b == 'l' {
+        RQ_DIR_RL
+    } else if a == 'l' && b == 'r' {
+        RQ_DIR_LR
+    } else {
+        return false
+    }
+    req_emit(mut l, k, p, w + 2, w + 2)
+    true
+}
+
+fn req_try_word(mut l: ReqLexer, lc: u8, word: str, k: u8) -> bool {
+    let p = l.p
+    if word.byte(0) != lc || !req_literal(l, word, p) { return false }
+    if p + word.len() < l.n && is_word_b(l.text.byte(p + word.len())) { return false }
+    if k == RQ_STYLE || k == RQ_CLASS_DEF || k == RQ_CLASS { req_push_state(mut l, RQ_S_STYLE) }
+    req_emit(mut l, k, p, p + word.len(), p + word.len())
+    true
+}
+
+fn req_keyword(mut l: ReqLexer, lc: u8) -> bool {
+    if !(lc >= 'a' && lc <= 'z') { return false }
+    req_try_word(mut l, lc, "requirementdiagram", RQ_RD)
+        || req_try_word(mut l, lc, "id", RQ_ID)
+        || req_try_word(mut l, lc, "text", RQ_TEXT)
+        || req_try_word(mut l, lc, "risk", RQ_RISK)
+        || req_try_word(mut l, lc, "verifymethod", RQ_VERIFY_METHOD)
+        || req_try_word(mut l, lc, "requirement", RQ_REQUIREMENT)
+        || req_try_word(mut l, lc, "functionalrequirement", RQ_FUNCTIONAL)
+        || req_try_word(mut l, lc, "interfacerequirement", RQ_INTERFACE)
+        || req_try_word(mut l, lc, "performancerequirement", RQ_PERFORMANCE)
+        || req_try_word(mut l, lc, "physicalrequirement", RQ_PHYSICAL)
+        || req_try_word(mut l, lc, "designconstraint", RQ_DESIGN)
+        || req_try_word(mut l, lc, "low", RQ_LOW)
+        || req_try_word(mut l, lc, "medium", RQ_MEDIUM)
+        || req_try_word(mut l, lc, "high", RQ_HIGH)
+        || req_try_word(mut l, lc, "analysis", RQ_ANALYSIS)
+        || req_try_word(mut l, lc, "demonstration", RQ_DEMONSTRATION)
+        || req_try_word(mut l, lc, "inspection", RQ_INSPECTION)
+        || req_try_word(mut l, lc, "test", RQ_TEST)
+        || req_try_word(mut l, lc, "element", RQ_ELEMENT)
+        || req_try_word(mut l, lc, "contains", RQ_CONTAINS)
+        || req_try_word(mut l, lc, "copies", RQ_COPIES)
+        || req_try_word(mut l, lc, "derives", RQ_DERIVES)
+        || req_try_word(mut l, lc, "satisfies", RQ_SATISFIES)
+        || req_try_word(mut l, lc, "verifies", RQ_VERIFIES)
+        || req_try_word(mut l, lc, "refines", RQ_REFINES)
+        || req_try_word(mut l, lc, "traces", RQ_TRACES)
+        || req_try_word(mut l, lc, "type", RQ_TYPE)
+        || req_try_word(mut l, lc, "docref", RQ_DOC_REF)
+        || req_try_word(mut l, lc, "style", RQ_STYLE)
+        || req_try_word(mut l, lc, "classdef", RQ_CLASS_DEF)
+        || req_try_word(mut l, lc, "class", RQ_CLASS)
+}
+
+fn req_style(mut l: ReqLexer, c: u8) {
+    let p = l.p
+    if is_word_b(c) {
+        let e = p + 1
+        while e < l.n && is_word_b(l.text.byte(e)) { e += 1 }
+        req_emit(mut l, RQ_ALPHA, p, e, e)
+        return
+    }
+    if c == ':' {
+        req_emit(mut l, RQ_COLON, p, p + 1, p + 1)
+    } else if c == ';' {
+        req_emit(mut l, RQ_SEMICOLON, p, p + 1, p + 1)
+    } else if c == '%' {
+        req_emit(mut l, RQ_PERCENT, p, p + 1, p + 1)
+    } else if c == '-' {
+        req_emit(mut l, RQ_MINUS, p, p + 1, p + 1)
+    } else if c == '#' {
+        req_emit(mut l, RQ_BRKT, p, p + 1, p + 1)
+    } else if c == ' ' {
+        let e = p + 1
+        while e < l.n && l.text.byte(e) == ' ' { e += 1 }
+        req_advance(mut l, e)
+    } else if c == '"' {
+        req_push_state(mut l, RQ_S_STRING)
+        req_emit(mut l, RQ_QUOTE, p, p + 1, p + 1)
+    } else if c == '\n' {
+        req_pop_state(mut l)
+        req_emit(mut l, RQ_STYLE_END, p, p + 1, p + 1)
+    } else if c == ',' {
+        req_emit(mut l, RQ_COMMA, p, p + 1, p + 1)
+    } else {
+        let w = req_width(c)
+        req_emit(mut l, RQ_ERROR, p, p + w, p + w)
+    }
+}

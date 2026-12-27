@@ -1,0 +1,417 @@
+namespace eel
+
+const RQ_FONT: f32 = 16.0
+const RQ_LH: f32 = 18.4
+const RQ_PAD: f32 = 20.0
+const RQ_GAP: f32 = 20.0
+const RQ_INSET: f32 = 10.0
+const RQ_BOLD: f32 = 1.05
+const RQ_TITLE_SIZE: f32 = 18.0
+
+struct ReqView {
+    name: str
+    kind: str
+    id: str
+    classes: Vec<str>
+    w: f32
+    h: f32
+    divider: Option<f32>
+    body: Vec<str>
+    body_y: f32
+    slot: u64
+    fill: Option<str>
+    stroke: Option<str>
+    stroke_w: Option<str>
+    dash: Option<str>
+    color: Option<str>
+}
+
+fn req_wide(tm: KitTm, s: str) -> f32 {
+    if !s.contains("\n") { return max32(0.0, kit_width(tm, s)) }
+    let widest: f32 = 0.0
+    for line in s.split("\n") { widest = max32(widest, kit_width(tm, line)) }
+    widest
+}
+
+fn req_plain(s: str, markdown: bool) -> str {
+    if markdown || s.contains("<") || s.contains("&") || s.contains("\\") {
+        return flow_plain_label(s.replace("\\n", "\n"), if markdown { FL_MARKDOWN } else { FL_TEXT })
+    }
+    s.clone()
+}
+
+fn req_lines(s: str) -> u64 {
+    let n: u64 = 1
+    for i in 0..s.len() {
+        if s.byte(i) == '\n' { n += 1 }
+    }
+    n
+}
+
+fn req_safe_value(v: str) -> bool {
+    if v.is_empty() || v.len() >= 80 { return false }
+    for i in 0..v.len() {
+        let c = v.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '#' || c == '(' || c == ')' || c == ',' || c == '.' || c == '%' || c == '-' || c == ' ' || c == '_') { return false }
+    }
+    true
+}
+
+fn req_apply_styles(mut view: ReqView, styles: [str]) -> u64 {
+    let skipped: u64 = 0
+    for i in 0..styles.len() {
+        let .Some(at) = find_at(styles[i], ":", 0) else {
+            skipped += 1
+            continue
+        }
+        let k = trim_matching(slice(styles[i], 0, at), true, true, false)
+        let v = trim_matching(tail(styles[i], at + 1), true, true, false)
+        while v.ends_with("!important") { v = slice(v, 0, v.len() - 10).clone() }
+        v = trim_matching(v, true, true, false)
+        if !(k == "fill" || k == "stroke" || k == "stroke-width" || k == "stroke-dasharray" || k == "color") || !req_safe_value(v) {
+            skipped += 1
+            continue
+        }
+        if k == "fill" {
+            view.fill = .Some(v.clone())
+        } else if k == "stroke" {
+            view.stroke = .Some(v.clone())
+        } else if k == "stroke-width" {
+            view.stroke_w = .Some(v.clone())
+        } else if k == "stroke-dasharray" {
+            view.dash = .Some(v.clone())
+        } else {
+            view.color = .Some(v.clone())
+        }
+    }
+    skipped
+}
+
+fn req_field(mut body: Vec<str>, b: ReqBox, key: str, slot: u64) {
+    if b.f[slot].is_empty() { return }
+    let value = req_plain(b.f[slot], b.md_at[slot])
+    body.push("$key: $value")
+}
+
+fn req_view(b: ReqBox, slot: u64, tm: KitTm) -> ReqView {
+    let title = "<<${b.kind}>>"
+    let shown = req_plain(b.name, b.name_md)
+    let body: Vec<str> = []
+    if b.element {
+        req_field(mut body, b, "Type", 4)
+        req_field(mut body, b, "Doc Ref", 5)
+    } else {
+        req_field(mut body, b, "ID", 0)
+        req_field(mut body, b, "Text", 1)
+        req_field(mut body, b, "Risk", 2)
+        req_field(mut body, b, "Verification", 3)
+    }
+    let widest = max32(req_wide(tm, title), req_wide(tm, shown) * RQ_BOLD)
+    for i in 0..body.len() { widest = max32(widest, req_wide(tm, body[i])) }
+    let name_h = RQ_LH * req_lines(shown).to_f32()
+    let kind_h = RQ_LH
+    let top = max32(RQ_PAD - kind_h / 2.0, 0.0)
+    let y = top + kind_h + name_h
+    let divider: Option<f32> = .None
+    if !body.is_empty() {
+        divider = .Some(y + RQ_GAP - top)
+        y += RQ_GAP
+    }
+    let body_y = y - top
+    for i in 0..body.len() { y += RQ_LH * req_lines(body[i]).to_f32() }
+    let classes: Vec<str> = []
+    for i in 0..b.classes.len() { classes.push(b.classes[i].clone()) }
+    ReqView { name: shown.clone(), kind: title.clone(), id: b.name.clone(), classes: move classes, w: widest + RQ_PAD, h: y - top + RQ_PAD, divider, body: move body, body_y, slot, fill: .None, stroke: .None, stroke_w: .None, dash: .None, color: .None }
+}
+
+fn req_xy(x: f32, y: f32) -> str {
+    let o = ""
+    cls_n1(mut o, x)
+    o.push(",")
+    cls_n1(mut o, y)
+    o
+}
+
+fn req_num(mut o: str, name: str, v: f32) {
+    o.push(name)
+    cls_n1(mut o, v)
+}
+
+fn req_marker(mut o: str, contains: bool, tip: Pt, d: Pt, line: str) {
+    let n = Pt { x: 0.0 - d.y, y: d.x }
+    if contains {
+        let c = Pt { x: tip.x + d.x * 10.0, y: tip.y + d.y * 10.0 }
+        req_num(mut o, "<circle cx=\"", c.x)
+        req_num(mut o, "\" cy=\"", c.y)
+        o.push("\" r=\"9\" fill=\"none\" stroke=\"$line\"/><path d=\"M")
+        o.push(req_xy(c.x - d.x * 9.0, c.y - d.y * 9.0))
+        o.push("L")
+        o.push(req_xy(c.x + d.x * 9.0, c.y + d.y * 9.0))
+        o.push("M")
+        o.push(req_xy(c.x - n.x * 9.0, c.y - n.y * 9.0))
+        o.push("L")
+        o.push(req_xy(c.x + n.x * 9.0, c.y + n.y * 9.0))
+        o.push("\" fill=\"none\" stroke=\"$line\"/>")
+        return
+    }
+    let b = Pt { x: tip.x + d.x * 20.0, y: tip.y + d.y * 20.0 }
+    o.push("<path d=\"M")
+    o.push(req_xy(b.x + n.x * 10.0, b.y + n.y * 10.0))
+    o.push("L")
+        o.push(req_xy(tip.x, tip.y))
+    o.push("L")
+        o.push(req_xy(b.x - n.x * 10.0, b.y - n.y * 10.0))
+    o.push("\" fill=\"none\" stroke=\"$line\"/>")
+}
+
+fn req_smooth(mut o: str, pts: [Pt]) {
+    let r: f32 = 5.0
+    o.push("M")
+        o.push(req_xy(pts[0].x, pts[0].y))
+    for i in 1..pts.len() {
+        if i + 1 == pts.len() {
+            o.push("L")
+        o.push(req_xy(pts[i].x, pts[i].y))
+            break
+        }
+        let a = pts[i - 1]
+        let b = pts[i]
+        let c = pts[i + 1]
+        let l1 = std.f32.hypot(b.x - a.x, b.y - a.y)
+        let l2 = std.f32.hypot(c.x - b.x, c.y - b.y)
+        let k = min32(min32(r, l1 / 2.0), l2 / 2.0)
+        if l1 < 0.01 || l2 < 0.01 || k < 0.5 {
+            o.push("L")
+        o.push(req_xy(b.x, b.y))
+            continue
+        }
+        o.push("L")
+        o.push(req_xy(b.x - (b.x - a.x) / l1 * k, b.y - (b.y - a.y) / l1 * k))
+        o.push("Q")
+        o.push(req_xy(b.x, b.y))
+        o.push(" ")
+        o.push(req_xy(b.x + (c.x - b.x) / l2 * k, b.y + (c.y - b.y) / l2 * k))
+    }
+}
+
+fn req_render(src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let prepared = prepare(src)?
+    if !prepared.text.starts_with("requirement") { fail failure("No diagram type detected: a requirement diagram starts with `requirementDiagram`.") }
+    let doc = req_parse(prepared.text)?
+    let tm = kit_tm(RQ_FONT)
+    let skipped: u64 = 0
+
+    let order: Vec<u64> = []
+    for pass in 0..2 {
+        for i in 0..doc.boxes.len() {
+            if doc.boxes[i].element == (pass == 1) { order.push(i) }
+        }
+    }
+    let views: Vec<ReqView> = []
+    for k in 0..order.len() {
+        let view = req_view(doc.boxes[order[k]], k, tm)
+        skipped += req_apply_styles(mut view, doc.boxes[order[k]].styles)
+        views.push(move view)
+    }
+    let nodes: Vec<LyNode> = []
+    for i in 0..views.len() { nodes.push(LyNode { w: views[i].w, h: views[i].h }) }
+
+    let by_name: Map<str, u64> = Map.new()
+    for i in 0..views.len() {
+        if !by_name.contains(views[i].id) { by_name.insert(views[i].id.clone(), i) }
+    }
+    let edges: Vec<LyEdge> = []
+    let rels: Vec<u64> = []
+    let labels: Vec<str> = []
+    let left_out: u64 = 0
+    for k in 0..doc.relations.len() {
+        let a = by_name.lookup(doc.relations[k].src)
+        let b = by_name.lookup(doc.relations[k].dst)
+        let .Some(from) = a else {
+            left_out += 1
+            continue
+        }
+        let .Some(to) = b else {
+            left_out += 1
+            continue
+        }
+        let label = "<<${doc.relations[k].kind}>>"
+        edges.push(LyEdge { from, to, label: .Some(Size { w: kit_width(tm, label) + 16.0, h: RQ_LH + 8.0 }), min_len: 1 })
+        rels.push(k)
+        labels.push(label.clone())
+    }
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let params = LyParams.plain()
+    params.direction = flow_direction(doc.direction)
+    params.fast = fast
+    let none: Vec<LyCluster> = []
+    let lay = ly_layout(nodes, edges, none, params)
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+
+    let title = ""
+    if prepared.title is .Some(t) { title = req_plain(trim_matching(t, true, true, false), false) }
+    let title_h: f32 = if title.is_empty() { 0.0 } else { RQ_TITLE_SIZE + 25.0 + 10.0 }
+    let title_w: f32 = if title.is_empty() { 0.0 } else { req_wide(tm, title) * RQ_TITLE_SIZE / RQ_FONT }
+    let pad: f32 = 8.0
+    let w = max32(lay.size.x, title_w) + 2.0 * pad
+    if std.f32.is_nan(w) || std.f32.is_infinite(w) || !(w > 0.0) { w = 2.0 * pad }
+    let content_h: f32 = if std.f32.is_nan(lay.size.y) || std.f32.is_infinite(lay.size.y) { 0.0 } else { lay.size.y }
+    let h = content_h + title_h + 2.0 * pad
+    let x0 = 0.0 - pad - max32(title_w - lay.size.x, 0.0) / 2.0
+    let y0 = 0.0 - pad - title_h
+
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\""
+    cls_n1(mut o, x0)
+    req_num(mut o, " ", y0)
+    req_num(mut o, " ", w)
+    req_num(mut o, " ", h)
+    req_num(mut o, "\" width=\"", w)
+    req_num(mut o, "\" height=\"", h)
+    o.push("\" font-family=\"${look.font}\" font-size=\"16\" role=\"graphics-document document\" aria-roledescription=\"requirement\">")
+    if !doc.acc_title.is_empty() {
+        o.push("<title>")
+        cls_esc(doc.acc_title, mut o)
+        o.push("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push("<desc>")
+        cls_esc(doc.acc_descr, mut o)
+        o.push("</desc>")
+    }
+    req_num(mut o, "<rect x=\"", x0)
+    req_num(mut o, "\" y=\"", y0)
+    req_num(mut o, "\" width=\"", w)
+    req_num(mut o, "\" height=\"", h)
+    o.push("\" fill=\"${look.bg}\"/>")
+    if !title.is_empty() {
+        req_num(mut o, "<text class=\"requirementDiagramTitleText\" x=\"", lay.size.x / 2.0)
+        req_num(mut o, "\" y=\"", 0.0 - pad - 4.0 - 5.0)
+        o.push("\" text-anchor=\"middle\" font-size=\"18\" fill=\"${look.text}\">")
+        cls_esc(title, mut o)
+        o.push("</text>")
+    }
+
+    let vertical = doc.direction == "TB" || doc.direction == "BT"
+    o.push("<g class=\"edgePaths\" fill=\"none\">")
+    for k in 0..edges.len() {
+        if k >= lay.routes.len() || lay.routes[k].len() < 2 { continue }
+        let fixed_route: Vec<Pt> = []
+        for i in 0..lay.routes[k].len() { fixed_route.push(lay.routes[k][i]) }
+        let from = edges[k].from
+        let to = edges[k].to
+        if from != to {
+            cls_fix_ends(mut fixed_route, LyRect { x: lay.pos[from].x, y: lay.pos[from].y, w: views[from].w, h: views[from].h }, LyRect { x: lay.pos[to].x, y: lay.pos[to].y, w: views[to].w, h: views[to].h }, vertical)
+        }
+        let route = cls_orthogonal(fixed_route, vertical)
+        let contains = doc.relations[rels[k]].kind == "contains"
+        o.push("<path class=\"relationshipLine\" d=\"")
+        req_smooth(mut o, route)
+        o.push("\" stroke=\"${look.line}\" stroke-width=\"1.3\"")
+        if !contains { o.push(" stroke-dasharray=\"10,7\"") }
+        o.push("/>")
+        let n = route.len()
+        if contains {
+            if cls_unit(route[0], route[1]) is .Some(d) { req_marker(mut o, true, route[0], d, look.line) }
+        } else if cls_unit(route[n - 1], route[n - 2]) is .Some(d) {
+            req_marker(mut o, false, route[n - 1], d, look.line)
+        }
+    }
+    o.push("</g><g class=\"edgeLabels\">")
+    for k in 0..edges.len() {
+        if k >= lay.labels.len() { continue }
+        if lay.labels[k] is .Some(at) {
+            let size = edges[k].label ?? Size { w: 0.0, h: 0.0 }
+            req_num(mut o, "<rect x=\"", at.x)
+            req_num(mut o, "\" y=\"", at.y)
+            req_num(mut o, "\" width=\"", size.w)
+            req_num(mut o, "\" height=\"", size.h)
+            o.push("\" rx=\"6\" fill=\"${look.label_bg}\" stroke=\"${look.line}\"/><text x=\"")
+            cls_n1(mut o, at.x + size.w / 2.0)
+            req_num(mut o, "\" y=\"", at.y + size.h / 2.0 + 5.1)
+            o.push("\" text-anchor=\"middle\" fill=\"${look.text}\">")
+            cls_esc(labels[k], mut o)
+            o.push("</text>")
+        }
+    }
+    o.push("</g><g class=\"nodes\">")
+
+    for i in 0..views.len() {
+        let x = lay.pos[i].x
+        let y = lay.pos[i].y
+        let nw = views[i].w
+        let nh = views[i].h
+        let tone = look.box_tone(look.accents, views[i].id, views[i].slot, look.row_text)
+        let fill = flow_or(views[i].fill, tone.fill)
+        let stroke = flow_or(views[i].stroke, tone.stroke)
+        let sw = flow_or(views[i].stroke_w, "1.3")
+        let ink = look.row_text.clone()
+        if views[i].color is .Some(c) {
+            ink = c.clone()
+        } else if views[i].fill is .Some(f) {
+            if parse_color(f) is .Some(c) { ink = look.on(c) }
+        }
+        o.push("<g class=\"node")
+        for c in 0..views[i].classes.len() {
+            o.push(" ")
+            cls_esc(views[i].classes[c], mut o)
+        }
+        o.push("\" data-id=\"")
+        cls_esc(views[i].id, mut o)
+        req_num(mut o, "\"><rect x=\"", x)
+        req_num(mut o, "\" y=\"", y)
+        req_num(mut o, "\" width=\"", nw)
+        req_num(mut o, "\" height=\"", nh)
+        o.push("\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\"")
+        if views[i].dash is .Some(d) { o.push(" stroke-dasharray=\"$d\"") }
+        o.push("/>")
+        let top = max32(RQ_PAD - RQ_LH / 2.0, 0.0)
+        if views[i].divider is .Some(dv) {
+            req_num(mut o, "<path d=\"M", x)
+            req_num(mut o, ",", y + top + dv)
+            req_num(mut o, "h", nw)
+            o.push("\" fill=\"none\" stroke=\"$stroke\" stroke-width=\"$sw\"/>")
+        }
+        let cx = x + nw / 2.0
+        let base = RQ_LH / 2.0 + 5.1
+        let ty = y + top
+        req_num(mut o, "<text text-anchor=\"middle\" fill=\"$ink\" x=\"", cx)
+        req_num(mut o, "\" y=\"", ty + base)
+        o.push("\">")
+        cls_esc(views[i].kind, mut o)
+        o.push("</text>")
+        ty += RQ_LH
+        let names = views[i].name.split("\n")
+        for li in 0..names.len() {
+            req_num(mut o, "<text text-anchor=\"middle\" font-weight=\"700\" fill=\"$ink\" x=\"", cx)
+            req_num(mut o, "\" y=\"", ty + RQ_LH * li.to_f32() + base)
+            o.push("\">")
+            cls_esc(names[li], mut o)
+            o.push("</text>")
+        }
+        ty = y + top + views[i].body_y
+        for l in 0..views[i].body.len() {
+            let parts = views[i].body[l].split("\n")
+            for li in 0..parts.len() {
+                req_num(mut o, "<text x=\"", x + RQ_INSET)
+                req_num(mut o, "\" y=\"", ty + RQ_LH * li.to_f32() + base)
+                o.push("\" fill=\"$ink\">")
+                cls_esc(parts[li], mut o)
+                o.push("</text>")
+            }
+            ty += RQ_LH * parts.len().to_f32()
+        }
+        o.push("</g>")
+    }
+    o.push("</g></svg>")
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+
+    let notes: Vec<str> = []
+    if skipped > 0 { notes.push("$skipped style properties are not drawn (only fill, stroke, stroke-width, stroke-dasharray and color are)") }
+    if left_out > 0 { notes.push("$left_out relations name a requirement or element that is not defined; they are left out") }
+    let md: u64 = 0
+    for i in 0..doc.boxes.len() { md += doc.boxes[i].md }
+    if md > 0 { notes.push("markdown strings are drawn as plain text") }
+    Rendered { svg: move o, notes, built_ms, layout_ms, draw_ms }
+}

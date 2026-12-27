@@ -1,0 +1,564 @@
+namespace eel
+
+const RQ_STYLE_COPIES: u64 = 1000000
+
+struct ReqBox {
+    element: bool
+    kind: str
+    name: str
+    name_md: bool
+    f: Vec<str>
+    md: u64
+    md_at: Vec<bool>
+    classes: Vec<str>
+    styles: Vec<str>
+}
+
+struct ReqRelation {
+    kind: str
+    src: str
+    dst: str
+}
+
+struct ReqDoc {
+    boxes: Vec<ReqBox>
+    req_by_name: Map<str, u64>
+    el_by_name: Map<str, u64>
+    relations: Vec<ReqRelation>
+    class_names: Vec<str>
+    class_styles: Vec<Vec<str>>
+    class_by_name: Map<str, u64>
+    member_of: Map<str, u64>
+    members: Vec<Vec<u64>>
+    member_seen: Set<str>
+    direction: str
+    acc_title: str
+    acc_descr: str
+    copies: u64
+    overflow: bool
+}
+
+struct ReqText {
+    text: str
+    quoted: bool
+}
+
+struct ReqParser {
+    text: str
+    toks: Vec<ReqTok>
+    i: u64
+    ended: bool
+    doc: ReqDoc
+}
+
+struct ReqBody {
+    f: Vec<str>
+    seen: Vec<bool>
+    md_at: Vec<bool>
+    md: u64
+}
+
+fn req_doc_new() -> ReqDoc {
+    ReqDoc { boxes: [], req_by_name: Map.new(), el_by_name: Map.new(), relations: [], class_names: [], class_styles: [], class_by_name: Map.new(), member_of: Map.new(), members: [], member_seen: Set.new(), direction: "TB", acc_title: "", acc_descr: "", copies: 0, overflow: false }
+}
+
+fn req_parse(text: str) -> ReqDoc fails { Fail } {
+    let p = ReqParser { text: text.clone(), toks: req_lex(text), i: 0, ended: false, doc: req_doc_new() }
+    req_document(mut p)?
+    let doc = std.mem.replace(mut p.doc, req_doc_new())
+    doc
+}
+
+fn req_kind(p: ReqParser) -> u8 { p.toks[p.i].k }
+
+fn req_peek(p: ReqParser) -> u8 { if p.i + 1 < p.toks.len() { p.toks[p.i + 1].k } else { RQ_END } }
+
+fn req_next(mut p: ReqParser) {
+    if p.i + 1 < p.toks.len() { p.i += 1 }
+}
+
+fn req_consume(mut p: ReqParser) -> u64 {
+    let j = p.i
+    req_next(mut p)
+    j
+}
+
+fn req_tok_text(p: ReqParser, i: u64) -> str { decode_placeholders(slice(p.text, p.toks[i].s, p.toks[i].e)) }
+
+fn req_expected(p: ReqParser, want: str) -> Fail {
+    let t = p.toks[p.i]
+    let found = if t.k == RQ_END || t.k == RQ_EOF {
+        "the end of the text"
+    } else if t.k == RQ_NEWLINE || t.k == RQ_NEWLINE_AFTER_BLANK || t.k == RQ_STYLE_END {
+        "a line break"
+    } else {
+        "`${slice(p.text, t.s, t.e)}`"
+    }
+    failure("Expected $want, got $found.")
+}
+
+fn req_skip_soft(mut p: ReqParser, newlines: bool) {
+    loop {
+        let k = req_kind(p)
+        if k == RQ_STYLE_END || (k == RQ_NEWLINE_AFTER_BLANK && !newlines) {
+            req_next(mut p)
+        } else if k == RQ_ACC_OPEN && req_peek(p) == RQ_ACC_CLOSE {
+            req_next(mut p)
+            req_next(mut p)
+        } else {
+            return
+        }
+    }
+}
+
+fn req_soft_kind(mut p: ReqParser) -> u8 {
+    req_skip_soft(mut p, false)
+    req_kind(p)
+}
+
+fn req_is_req_kind(k: u8) -> bool { k >= RQ_REQUIREMENT && k <= RQ_DESIGN }
+fn req_is_direction(k: u8) -> bool { k >= RQ_DIR_TB && k <= RQ_DIR_LR }
+fn req_is_name(k: u8) -> bool { k == RQ_UNQ_STRING || k == RQ_QUOTE }
+fn req_is_id_item(k: u8) -> bool { k == RQ_ALPHA || req_is_name(k) }
+fn req_is_style_part(k: u8) -> bool { k == RQ_ALPHA || k == RQ_COLON || k == RQ_BRKT || k == RQ_MINUS || k == RQ_SEMICOLON }
+fn req_is_newline(k: u8) -> bool { k == RQ_NEWLINE || k == RQ_NEWLINE_AFTER_BLANK }
+fn req_is_rel(k: u8) -> bool { k >= RQ_CONTAINS && k <= RQ_TRACES }
+fn req_is_req_field(k: u8) -> bool { k >= RQ_ID && k <= RQ_VERIFY_METHOD }
+fn req_is_el_field(k: u8) -> bool { k == RQ_TYPE || k == RQ_DOC_REF }
+
+fn req_ends_body(k: u8) -> bool {
+    req_is_req_kind(k) || k == RQ_ELEMENT || k == RQ_STYLE || k == RQ_CLASS_DEF || k == RQ_CLASS || k == RQ_ACC_TITLE || k == RQ_ACC_DESCR || k == RQ_ACC_OPEN || req_is_direction(k) || k == RQ_EOF || k == RQ_END
+}
+
+fn req_kind_name(k: u8) -> str {
+    if k == RQ_REQUIREMENT { return "Requirement" }
+    if k == RQ_FUNCTIONAL { return "Functional Requirement" }
+    if k == RQ_INTERFACE { return "Interface Requirement" }
+    if k == RQ_PERFORMANCE { return "Performance Requirement" }
+    if k == RQ_PHYSICAL { return "Physical Requirement" }
+    "Design Constraint"
+}
+
+fn req_newline(mut p: ReqParser) fails { Fail } {
+    req_skip_soft(mut p, true)
+    if req_is_newline(req_kind(p)) {
+        req_next(mut p)
+        return
+    }
+    fail req_expected(p, "a line break")
+}
+
+fn req_document(mut p: ReqParser) fails { Fail } {
+    if req_soft_kind(mut p) != RQ_RD { fail req_expected(p, "`requirementDiagram`") }
+    req_next(mut p)
+    if req_is_newline(req_kind(p)) {
+        req_next(mut p)
+    } else {
+        req_newline(mut p)?
+    }
+    loop {
+        let k = req_kind(p)
+        if k == RQ_END { break }
+        if k == RQ_NEWLINE_AFTER_BLANK || k == RQ_STYLE_END || k == RQ_NEWLINE {
+            req_next(mut p)
+            continue
+        }
+        if k == RQ_EOF {
+            p.ended = true
+            req_next(mut p)
+            continue
+        }
+        req_statement(mut p)?
+    }
+    if !p.ended { fail failure("Unexpected end of the text.") }
+}
+
+fn req_statement(mut p: ReqParser) fails { Fail } {
+    let k = req_kind(p)
+    if req_is_req_kind(k) {
+        req_boxed(mut p, false)?
+    } else if k == RQ_ELEMENT {
+        req_boxed(mut p, true)?
+    } else if req_is_name(k) {
+        req_name_statement(mut p)?
+    } else if k == RQ_ACC_TITLE || k == RQ_ACC_DESCR {
+        req_accessible(mut p, k == RQ_ACC_TITLE)?
+    } else if k == RQ_ACC_OPEN {
+        req_acc_block(mut p)?
+    } else if req_is_direction(k) {
+        req_direction_statement(mut p)?
+    } else if k == RQ_STYLE || k == RQ_CLASS_DEF {
+        req_style_statement(mut p, k == RQ_STYLE)?
+    } else if k == RQ_CLASS {
+        req_class_statement(mut p)?
+    } else {
+        fail req_expected(p, "a statement")
+    }
+}
+
+fn req_name(mut p: ReqParser) -> ReqText fails { Fail } {
+    let k = req_soft_kind(mut p)
+    if !req_is_name(k) { fail req_expected(p, "a name") }
+    if k == RQ_UNQ_STRING {
+        let j = req_consume(mut p)
+        return ReqText { text: req_tok_text(p, j), quoted: false }
+    }
+    req_next(mut p)
+    if req_kind(p) == RQ_QUOTE { fail req_expected(p, "a quoted name or text that is not empty") }
+    if req_kind(p) != RQ_QSTRING { fail failure("Unclosed string.") }
+    let v = req_consume(mut p)
+    if req_kind(p) != RQ_QUOTE { fail failure("Unclosed string.") }
+    req_next(mut p)
+    ReqText { text: req_tok_text(p, v), quoted: true }
+}
+
+fn req_id_item(mut p: ReqParser, what: str) -> str fails { Fail } {
+    let k = req_soft_kind(mut p)
+    if !req_is_id_item(k) { fail req_expected(p, what) }
+    if k == RQ_ALPHA {
+        let j = req_consume(mut p)
+        return req_tok_text(p, j)
+    }
+    let t = req_name(mut p)?
+    t.text.clone()
+}
+
+fn req_id_list(mut p: ReqParser, what: str) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    out.push(req_id_item(mut p, what)?)
+    while req_soft_kind(mut p) == RQ_COMMA {
+        req_next(mut p)
+        out.push(req_id_item(mut p, what)?)
+    }
+    out
+}
+
+fn req_markdown(t: ReqText) -> bool {
+    if !t.quoted || t.text.len() < 2 || !t.text.starts_with("`") || !t.text.ends_with("`") { return false }
+    !slice(t.text, 1, t.text.len() - 1).contains("`")
+}
+
+fn req_boxed(mut p: ReqParser, element: bool) fails { Fail } {
+    let kw = req_consume(mut p)
+    let kind = p.toks[kw].k
+    let name = req_name(mut p)?
+    let classes: Option<Vec<str>> = .None
+    if req_soft_kind(mut p) == RQ_STYLE_SEPARATOR {
+        req_next(mut p)
+        classes = .Some(req_id_list(mut p, "a class name")?)
+    }
+    if req_soft_kind(mut p) != RQ_STRUCT_START { fail req_expected(p, "`{` or `:::`") }
+    let body = req_body(mut p, element)?
+    let fields: Vec<str> = []
+    let md_at: Vec<bool> = []
+    let md = body.md
+    let name_md = req_markdown(name)
+    if name_md { md += 1 }
+    for i in 0..6 {
+        let value = body.f[i].clone()
+        if i == 2 && !(value == "Low" || value == "Medium" || value == "High") { value = "" }
+        if i == 3 && !(value == "Analysis" || value == "Demonstration" || value == "Inspection" || value == "Test") { value = "" }
+        fields.push(value)
+        md_at.push(body.md_at[i])
+    }
+    let title = if element { "Element" } else { req_kind_name(kind) }
+    let made = ReqBox { element, kind: title.clone(), name: name.text.clone(), name_md, f: move fields, md, md_at: move md_at, classes: [], styles: [] }
+    req_add_box(mut p.doc, move made)
+    if classes is .Some(cn) {
+        let ids: Vec<str> = [name.text.clone()]
+        req_set_class(mut p.doc, ids, cn)
+    }
+}
+
+fn req_body(mut p: ReqParser, element: bool) -> ReqBody fails { Fail } {
+    req_next(mut p)
+    let body = ReqBody { f: ["", "", "", "", "", ""], seen: [false, false, false, false, false, false], md_at: [false, false, false, false, false, false], md: 0 }
+    if req_kind(p) == RQ_STRUCT_STOP { fail req_expected(p, "a line break") }
+    req_newline(mut p)?
+    loop {
+        let k = req_kind(p)
+        if req_is_newline(k) || k == RQ_STYLE_END {
+            req_next(mut p)
+            continue
+        }
+        if k == RQ_ACC_OPEN && req_peek(p) == RQ_ACC_CLOSE {
+            req_skip_soft(mut p, true)
+            continue
+        }
+        if k == RQ_STRUCT_STOP {
+            req_next(mut p)
+            return body
+        }
+        if req_ends_body(k) { fail failure("Unclosed block: no `}`.") }
+        let own = if element { req_is_el_field(k) } else { req_is_req_field(k) }
+        if !own { fail req_expected(p, "a field") }
+        let key = req_consume(mut p)
+        if req_soft_kind(mut p) != RQ_COLON_SEP { fail req_expected(p, "`:`") }
+        req_next(mut p)
+        let kk = p.toks[key].k
+        let slot: u64 = 0
+        let value = ""
+        let md = false
+        if kk == RQ_RISK {
+            let v = req_soft_kind(mut p)
+            if !(v == RQ_LOW || v == RQ_MEDIUM || v == RQ_HIGH) { fail req_expected(p, "a risk") }
+            req_next(mut p)
+            slot = 2
+            value = if v == RQ_LOW { "Low" } else if v == RQ_MEDIUM { "Medium" } else { "High" }
+        } else if kk == RQ_VERIFY_METHOD {
+            let v = req_soft_kind(mut p)
+            if !(v >= RQ_ANALYSIS && v <= RQ_TEST) { fail req_expected(p, "a method") }
+            req_next(mut p)
+            slot = 3
+            value = if v == RQ_ANALYSIS { "Analysis" } else if v == RQ_DEMONSTRATION { "Demonstration" } else if v == RQ_INSPECTION { "Inspection" } else { "Test" }
+        } else {
+            let v = req_name(mut p)?
+            slot = if kk == RQ_ID { 0 } else if kk == RQ_TEXT { 1 } else if kk == RQ_TYPE { 4 } else { 5 }
+            md = req_markdown(v)
+            value = v.text.clone()
+        }
+        if !body.seen[slot] {
+            body.seen[slot] = true
+            body.f[slot] = value.clone()
+            if md {
+                body.md_at[slot] = true
+                body.md += 1
+            }
+        }
+        req_newline(mut p)?
+    }
+}
+
+fn req_name_statement(mut p: ReqParser) fails { Fail } {
+    let a = req_name(mut p)?
+    let k = req_soft_kind(mut p)
+    if k == RQ_STYLE_SEPARATOR {
+        req_next(mut p)
+        let cn = req_id_list(mut p, "a class name")?
+        let ids: Vec<str> = [a.text.clone()]
+        req_set_class(mut p.doc, ids, cn)
+        return
+    }
+    if !(k == RQ_LINE || k == RQ_ARROW_L) { fail req_expected(p, "`-` or `<-`") }
+    let left = k == RQ_ARROW_L
+    req_next(mut p)
+    let rel = req_soft_kind(mut p)
+    if !req_is_rel(rel) { fail req_expected(p, "a relationship") }
+    req_next(mut p)
+    if req_soft_kind(mut p) != (if left { RQ_LINE } else { RQ_ARROW_R }) { fail req_expected(p, if left { "`-`" } else { "`->`" }) }
+    req_next(mut p)
+    let b = req_name(mut p)?
+    let kind = if rel == RQ_CONTAINS {
+        "contains"
+    } else if rel == RQ_COPIES {
+        "copies"
+    } else if rel == RQ_DERIVES {
+        "derives"
+    } else if rel == RQ_SATISFIES {
+        "satisfies"
+    } else if rel == RQ_VERIFIES {
+        "verifies"
+    } else if rel == RQ_REFINES {
+        "refines"
+    } else {
+        "traces"
+    }
+    let src = if left { b.text.clone() } else { a.text.clone() }
+    let dst = if left { a.text.clone() } else { b.text.clone() }
+    p.doc.relations.push(ReqRelation { kind: kind.clone(), src, dst })
+}
+
+fn req_accessible(mut p: ReqParser, title: bool) fails { Fail } {
+    req_next(mut p)
+    let v = req_consume(mut p)
+    let t = p.toks[v]
+    if t.s == t.e && t.s >= p.text.len() - 1 { fail failure("The accessible text is missing.") }
+    let s = js_trim(req_tok_text(p, v))
+    if title {
+        p.doc.acc_title = trim_matching(s, true, false, true)
+    } else {
+        p.doc.acc_descr = req_descr(s)
+    }
+}
+
+fn req_descr(s: str) -> str {
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '\n' {
+            i += 1
+            continue
+        }
+        out.push(slice(s, done, i + 1))
+        let rest = tail(s, i + 1)
+        let skipped = rest.len() - trim_matching(rest, true, false, true).len()
+        i += 1 + skipped
+        done = i
+    }
+    out.push(tail(s, done))
+    out
+}
+
+fn req_acc_block(mut p: ReqParser) fails { Fail } {
+    req_next(mut p)
+    let value: Option<u64> = .None
+    if req_kind(p) == RQ_ACC_ML { value = .Some(req_consume(mut p)) }
+    if req_kind(p) != RQ_ACC_CLOSE { fail failure("Unclosed description.") }
+    req_next(mut p)
+    if value is .Some(v) { p.doc.acc_descr = req_descr(js_trim(req_tok_text(p, v))) }
+}
+
+fn req_direction_statement(mut p: ReqParser) fails { Fail } {
+    let d = req_consume(mut p)
+    let k = p.toks[d].k
+    p.doc.direction = if k == RQ_DIR_TB { "TB" } else if k == RQ_DIR_BT { "BT" } else if k == RQ_DIR_RL { "RL" } else { "LR" }
+    let after = req_kind(p)
+    if after == RQ_END || req_is_newline(after) || after == RQ_STYLE_END || after == RQ_EOF { return }
+    fail failure("A direction statement ends its line.")
+}
+
+fn req_one_style(mut p: ReqParser) -> str fails { Fail } {
+    if !req_is_style_part(req_soft_kind(mut p)) { fail req_expected(p, "a style") }
+    let j = req_consume(mut p)
+    let s = req_tok_text(p, j)
+    while req_is_style_part(req_soft_kind(mut p)) {
+        let n = req_consume(mut p)
+        s.push(req_tok_text(p, n))
+    }
+    s
+}
+
+fn req_style_statement(mut p: ReqParser, style: bool) fails { Fail } {
+    req_next(mut p)
+    let ids = req_id_list(mut p, if style { "a name" } else { "a class name" })?
+    let styles: Vec<str> = []
+    styles.push(req_one_style(mut p)?)
+    while req_soft_kind(mut p) == RQ_COMMA {
+        req_next(mut p)
+        styles.push(req_one_style(mut p)?)
+    }
+    if style {
+        req_set_css(mut p.doc, ids, styles)
+    } else {
+        req_define_class(mut p.doc, ids, styles)
+    }
+}
+
+fn req_class_statement(mut p: ReqParser) fails { Fail } {
+    req_next(mut p)
+    let ids = req_id_list(mut p, "a name")?
+    let cn = req_id_list(mut p, "a class name")?
+    req_set_class(mut p.doc, ids, cn)
+}
+
+fn req_add_box(mut d: ReqDoc, move made: ReqBox) {
+    let element = made.element
+    if element && d.el_by_name.contains(made.name) { return }
+    if !element && d.req_by_name.contains(made.name) { return }
+    let at = d.boxes.len()
+    if element {
+        d.el_by_name.insert(made.name.clone(), at)
+    } else {
+        d.req_by_name.insert(made.name.clone(), at)
+    }
+    made.classes.push("default")
+    d.boxes.push(move made)
+    req_has(mut d, at, "default")
+}
+
+fn req_lookup(d: ReqDoc, name: str) -> Option<u64> {
+    match d.req_by_name.lookup(name) {
+        .Some(at) => .Some(at),
+        .None => d.el_by_name.lookup(name),
+    }
+}
+
+fn req_has(mut d: ReqDoc, at: u64, class: str) {
+    if !d.member_seen.insert("$at:$class") { return }
+    match d.member_of.lookup(class) {
+        .Some(c) => d.members[c].push(at),
+        .None => {
+            d.member_of.insert(class.clone(), d.members.len())
+            let first: Vec<u64> = [at]
+            d.members.push(move first)
+        }
+    }
+}
+
+fn req_room(mut d: ReqDoc, count: u64) -> bool {
+    if d.overflow { return false }
+    if d.copies + count > RQ_STYLE_COPIES {
+        d.overflow = true
+        return false
+    }
+    d.copies += count
+    true
+}
+
+fn req_add_styles(mut d: ReqDoc, at: u64, items: [str]) -> bool {
+    if !req_room(mut d, items.len()) { return false }
+    for i in 0..items.len() { d.boxes[at].styles.push(items[i].clone()) }
+    true
+}
+
+fn req_set_css(mut d: ReqDoc, ids: [str], styles: [str]) {
+    for n in 0..ids.len() {
+        if d.overflow { return }
+        let .Some(at) = req_lookup(d, ids[n]) else { return }
+        for i in 0..styles.len() {
+            let parts: Vec<str> = []
+            for part in styles[i].split(",") { parts.push(part.clone()) }
+            req_add_styles(mut d, at, parts)
+        }
+    }
+}
+
+fn req_set_class(mut d: ReqDoc, ids: [str], names: [str]) {
+    for n in 0..ids.len() {
+        if d.overflow { return }
+        let .Some(at) = req_lookup(d, ids[n]) else { continue }
+        for i in 0..names.len() {
+            if !req_room(mut d, 1) { return }
+            d.boxes[at].classes.push(names[i].clone())
+            req_has(mut d, at, names[i])
+            if d.class_by_name.lookup(names[i]) is .Some(c) {
+                let styles: Vec<str> = []
+                for s in 0..d.class_styles[c].len() { styles.push(d.class_styles[c][s].clone()) }
+                if !req_add_styles(mut d, at, styles) { return }
+            }
+        }
+    }
+}
+
+fn req_define_class(mut d: ReqDoc, ids: [str], styles: [str]) {
+    let split: Vec<str> = []
+    let coloured: u64 = 0
+    for i in 0..styles.len() {
+        for part in styles[i].split(",") { split.push(part.clone()) }
+        if styles[i].contains("color") { coloured += 1 }
+    }
+    for n in 0..ids.len() {
+        if d.overflow { return }
+        let c: u64 = 0
+        match d.class_by_name.lookup(ids[n]) {
+            .Some(found) => c = found,
+            .None => {
+                c = d.class_names.len()
+                d.class_names.push(ids[n].clone())
+                let empty: Vec<str> = []
+                d.class_styles.push(move empty)
+                d.class_by_name.insert(ids[n].clone(), c)
+            }
+        }
+        if !req_room(mut d, coloured) || !req_room(mut d, styles.len()) { return }
+        for i in 0..styles.len() { d.class_styles[c].push(styles[i].clone()) }
+        let members: Vec<u64> = []
+        if d.member_of.lookup(ids[n]) is .Some(m) {
+            for i in 0..d.members[m].len() { members.push(d.members[m][i]) }
+        }
+        for i in 0..members.len() {
+            if !req_add_styles(mut d, members[i], split) { return }
+        }
+    }
+}
