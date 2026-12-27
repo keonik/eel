@@ -46,23 +46,23 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | c4beta | 991 | 852 | 0 | 0 | 0.0% |
 | class | 830 | 74 | 5 | 5 | 0.6% |
 | cynefin | 233 | 93 | 5 | 5 | 2.1% |
-| dbml | 1163 | 337 | 0 | 0 | 0.0% |
+| dbml | 1163 | 1163 | 1163 | 1163 | 100.0% |
 | dot | 96 | 35 | 0 | 0 | 0.0% |
 | er | 861 | 861 | 861 | 861 | 100.0% |
 | eventmodeling | 316 | 126 | 1 | 1 | 0.3% |
-| flags | 42 | 12 | 11 | 11 | 26.2% |
+| flags | 42 | 18 | 15 | 15 | 35.7% |
 | flowchart | 1209 | 60 | 3 | 3 | 0.2% |
 | gantt | 505 | 125 | 0 | 0 | 0.0% |
 | gitgraph | 367 | 61 | 9 | 9 | 2.5% |
-| graphql | 278 | 252 | 0 | 0 | 0.0% |
+| graphql | 278 | 278 | 278 | 278 | 100.0% |
 | info | 122 | 122 | 122 | 122 | 100.0% |
 | ishikawa | 183 | 48 | 13 | 13 | 7.1% |
 | journey | 154 | 39 | 0 | 0 | 0.0% |
 | json | 63 | 26 | 18 | 18 | 28.6% |
 | kanban | 239 | 62 | 0 | 0 | 0.0% |
-| migrations | 6 | 0 | 0 | 0 | 0.0% |
+| migrations | 6 | 6 | 6 | 6 | 100.0% |
 | mindmap | 256 | 42 | 0 | 0 | 0.0% |
-| outputs | 48 | 8 | 0 | 0 | 0.0% |
+| outputs | 48 | 7 | 2 | 2 | 4.2% |
 | packet | 219 | 80 | 2 | 2 | 0.9% |
 | pie | 234 | 55 | 2 | 2 | 0.9% |
 | quadrant | 228 | 93 | 14 | 14 | 6.1% |
@@ -71,9 +71,9 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | requirement | 463 | 92 | 2 | 2 | 0.4% |
 | sankey | 283 | 65 | 0 | 0 | 0.0% |
 | sequence | 511 | 26 | 1 | 1 | 0.2% |
-| sql | 3 | 0 | 0 | 0 | 0.0% |
+| sql | 3 | 3 | 3 | 3 | 100.0% |
 | state | 445 | 49 | 3 | 3 | 0.7% |
-| themes | 89 | 19 | 12 | 12 | 13.5% |
+| themes | 89 | 39 | 34 | 34 | 38.2% |
 | timeline | 197 | 29 | 1 | 1 | 0.5% |
 | treemap | 319 | 97 | 1 | 1 | 0.3% |
 | treeview | 413 | 94 | 2 | 2 | 0.5% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 134 | 3 | 3 | 1.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 5968 | 1148 | 1148 | 6.9% |
+| **total** | 16686 | 6854 | 2626 | 2626 | 15.7% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -106,11 +106,11 @@ A box is ticked when every scoreboard case for it matches.
 ### Inputs
 
 - [ ] Mermaid type detection (front matter, comments, directives, BOM)
-- [ ] SQL schemas and dumps: PostgreSQL, MySQL/MariaDB, SQLite
-- [ ] migration folders: Drizzle journal, Flyway, golang-migrate, dbmate, Diesel, Supabase, Prisma, plain SQL
-- [ ] Prisma (as eel does it: through its migration folders and SQL; `schema.prisma` is refused)
-- [ ] DBML
-- [ ] GraphQL SDL
+- [x] SQL schemas and dumps: PostgreSQL, MySQL/MariaDB, SQLite
+- [x] migration folders: Drizzle journal, Flyway, golang-migrate, dbmate, Diesel, Supabase, Prisma, plain SQL
+- [x] Prisma (as eel does it: through its migration folders and SQL; `schema.prisma` is refused)
+- [x] DBML
+- [x] GraphQL SDL
 - [ ] Graphviz DOT
 - [ ] JSON graphs
 
