@@ -94,3 +94,25 @@ jobs:
       - run: pip install ast-grep-cli
       - run: scripts/comments.test.sh
       - run: scripts/comments.sh check
+  blood-parity:
+    runs-on: ubuntu-latest
+    env:
+      BLOOD_VERSION: 0.0.25
+      MIN_MATCHING: 5246
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Blood
+        run: |
+          base="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION"
+          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          curl -fsSL "$base/$archive" -o "$RUNNER_TEMP/$archive"
+          curl -fsSL "$base/SHA256SUMS.txt" -o "$RUNNER_TEMP/SHA256SUMS.txt"
+          (cd "$RUNNER_TEMP" && grep "  $archive\$" SHA256SUMS.txt | sha256sum -c -)
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: cargo build --release
+      - run: blood/build.sh
+      - run: python3 blood/scoreboard/score.py --min-matching "$MIN_MATCHING"

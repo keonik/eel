@@ -46,3 +46,5 @@ the team decides from the table below. Until then eel ships from Rust, and the p
   eel depends on (that sort, Unicode tables) is rewritten in the port.
 - Parallelism: eel runs parts of the layout on threads with the same result; the port is single-threaded, which the
   speed row has to be read with.
+- Porting effort: class diagrams matched all 830 corpus cases after one fix to error-message quoting, and state
+  diagrams matched all 445 on the first scored build.
