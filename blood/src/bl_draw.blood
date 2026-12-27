@@ -1,0 +1,919 @@
+namespace eel
+
+const BL_LH: f64 = 16.1
+const BL_BASE: f64 = 4.62
+const BL_MARGIN: f64 = 10.0
+const BL_MAX_SIDE: f64 = 20000000.0
+const BL_MAX_SIZINGS: u64 = 16
+
+const BLH_RECT: u8 = 0
+const BLH_ROUND: u8 = 1
+const BLH_STADIUM: u8 = 2
+const BLH_SUBROUTINE: u8 = 3
+const BLH_CYLINDER: u8 = 4
+const BLH_CIRCLE: u8 = 5
+const BLH_DOUBLE: u8 = 6
+const BLH_DIAMOND: u8 = 7
+const BLH_HEXAGON: u8 = 8
+const BLH_ODD: u8 = 9
+const BLH_LEAN_RIGHT: u8 = 10
+const BLH_LEAN_LEFT: u8 = 11
+const BLH_TRAPEZOID: u8 = 12
+const BLH_INV_TRAPEZOID: u8 = 13
+const BLH_ARROW: u8 = 14
+const BLH_COMPOSITE: u8 = 15
+
+const BLO_NONE: u8 = 0
+const BLO_RECT: u8 = 1
+const BLO_ELLIPSE: u8 = 2
+const BLO_POLY: u8 = 3
+const BLO_CYL: u8 = 4
+
+struct BlCell {
+    space: bool
+    span: f64
+    columns: Option<f64>
+    band: f64
+    kids: Vec<u64>
+    w: f64
+    h: f64
+    x: f64
+    y: f64
+}
+
+@derive(Copy)
+struct BlPt {
+    x: f64
+    y: f64
+}
+
+struct BlOutline {
+    kind: u8
+    w: f64
+    h: f64
+    r: f64
+    pts: Vec<BlPt>
+}
+
+struct BlItem {
+    cell: u64
+    block: u64
+    space: bool
+    shape: u8
+    nat_w: f64
+    nat_h: f64
+    dy: f64
+    lines: Vec<str>
+    th: f64
+    cx: f64
+    cy: f64
+    outline: BlOutline
+    label: BlPt
+}
+
+struct BlDrawn {
+    edge: u64
+    pts: Vec<BlPt>
+    mid: BlPt
+    looped: bool
+    lines: Vec<str>
+    w: f64
+    h: f64
+}
+
+struct BlSizing {
+    node: u64
+    sw: f64
+    sh: f64
+    next: u64
+    second: bool
+    mw: f64
+    mh: f64
+}
+
+fn bl_pt(x: f64, y: f64) -> BlPt { BlPt { x, y } }
+
+fn bl_no_outline() -> BlOutline { BlOutline { kind: BLO_NONE, w: 0.0, h: 0.0, r: 0.0, pts: [] } }
+
+fn bl_cell(space: bool, span: f64, columns: Option<f64>, band: f64, w: f64, h: f64) -> BlCell { BlCell { space, span, columns, band, kids: [], w, h, x: 0.0, y: 0.0 } }
+
+fn bl_advance(columns: f64, pos: f64, span: f64) -> f64 { pos + if columns > 0.0 { std.f64.min(span, columns - (pos % columns)) } else { span } }
+
+fn bl_row_of(columns: f64, pos: f64) -> u64 {
+    if columns <= 0.0 { return 0 }
+    if columns == 1.0 { return pos.to_u64() }
+    std.f64.floor(pos / columns).to_u64()
+}
+
+fn bl_stretch_width(mut g: Vec<BlCell>, n: u64, target: f64, count: f64, padding: f64) {
+    let cw = (target - count * padding - padding) / count
+    for i in 0..g[n].kids.len() {
+        let k = g[n].kids[i]
+        g[k].w = cw
+    }
+}
+
+fn bl_stretch_height(mut g: Vec<BlCell>, n: u64, target: f64, rows: f64, band: f64, padding: f64) {
+    let ch = std.f64.max((target - band - rows * padding - padding) / rows, 0.0)
+    for i in 0..g[n].kids.len() {
+        let k = g[n].kids[i]
+        g[k].h = ch
+    }
+}
+
+fn bl_finish(mut g: Vec<BlCell>, n: u64, mw: f64, mh: f64, sw: f64, sh: f64, padding: f64) {
+    let columns = g[n].columns ?? -1.0
+    let count = g[n].kids.len().to_f64()
+    let items: f64 = 0.0
+    for i in 0..g[n].kids.len() { items += g[g[n].kids[i]].span }
+    let x_size = if columns > 0.0 && columns < items { columns } else { count }
+    let y_size = std.f64.ceil(items / x_size)
+    let width = x_size * (mw + padding) + padding
+    let height = y_size * (mh + padding) + padding + g[n].band
+    if width < sw {
+        width = sw
+        bl_stretch_width(mut g, n, sw, x_size, padding)
+    }
+    if height < sh {
+        height = sh
+        let band = g[n].band
+        bl_stretch_height(mut g, n, sh, y_size, band, padding)
+    }
+    let min_w = g[n].w
+    if width < min_w {
+        width = min_w
+        let num = if columns > 0.0 { std.f64.min(count, columns) } else { count }
+        bl_stretch_width(mut g, n, width, num, padding)
+    }
+    g[n].w = width
+    g[n].h = height
+}
+
+fn bl_call(mut g: Vec<BlCell>, mut stack: Vec<BlSizing>, mut counts: Vec<u64>, node: u64, sw: f64, sh: f64) {
+    let has_kids = !g[node].kids.is_empty()
+    if has_kids && node != 0 {
+        if counts[node] >= BL_MAX_SIZINGS { return }
+        counts[node] += 1
+    }
+    if g[node].w == 0.0 || std.f64.is_nan(g[node].w) {
+        g[node].w = sw
+        g[node].h = sh
+    }
+    if has_kids { stack.push(BlSizing { node, sw, sh, next: 0, second: false, mw: 0.0, mh: 0.0 }) }
+}
+
+fn bl_size_grid(mut g: Vec<BlCell>, padding: f64) {
+    let counts: Vec<u64> = []
+    for i in 0..g.len() { counts.push(0) }
+    let stack: Vec<BlSizing> = []
+    g[0].w = 0.0
+    bl_call(mut g, mut stack, mut counts, 0, 0.0, 0.0)
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let node = stack[top].node
+        if stack[top].next < g[node].kids.len() {
+            let kid = g[node].kids[stack[top].next]
+            stack[top].next += 1
+            let sw = if stack[top].second { stack[top].mw } else { 0.0 }
+            let sh = if stack[top].second { stack[top].mh } else { 0.0 }
+            bl_call(mut g, mut stack, mut counts, kid, sw, sh)
+        } else if !stack[top].second {
+            let mw: f64 = 0.0
+            let mh: f64 = 0.0
+            for i in 0..g[node].kids.len() {
+                let k = g[node].kids[i]
+                if g[k].space { continue }
+                let per = g[k].w / g[k].span
+                if per > mw { mw = per }
+                if g[k].h > mh { mh = g[k].h }
+            }
+            stack[top].mw = mw
+            stack[top].mh = mh
+            stack[top].second = true
+            stack[top].next = 0
+            for i in 0..g[node].kids.len() {
+                let k = g[node].kids[i]
+                g[k].w = mw * g[k].span + padding * (g[k].span - 1.0)
+                g[k].h = mh
+            }
+        } else {
+            let sw = stack[top].sw
+            let sh = stack[top].sh
+            let mw = stack[top].mw
+            let mh = stack[top].mh
+            stack.pop() catch { NotFound => BlSizing { node: 0, sw: 0.0, sh: 0.0, next: 0, second: false, mw: 0.0, mh: 0.0 } }
+            bl_finish(mut g, node, mw, mh, sw, sh, padding)
+        }
+    }
+}
+
+fn bl_place_container(mut g: Vec<BlCell>, n: u64, padding: f64) {
+    let columns = g[n].columns ?? -1.0
+    let kids: Vec<u64> = []
+    for i in 0..g[n].kids.len() { kids.push(g[n].kids[i]) }
+    let heights: Vec<Option<f64>> = []
+    let pos: f64 = 0.0
+    for i in 0..kids.len() {
+        let k = kids[i]
+        let py = bl_row_of(columns, pos)
+        while heights.len() <= py { heights.push(.None) }
+        if g[k].h > (heights[py] ?? 0.0) { heights[py] = .Some(g[k].h) }
+        pos = bl_advance(columns, pos, g[k].span)
+    }
+    let offsets: Vec<f64> = []
+    let offset: f64 = 0.0
+    for r in 0..heights.len() {
+        if heights[r] is .Some(h) {
+            offsets.push(offset)
+            offset += h + padding
+        } else {
+            offsets.push(0.0)
+        }
+    }
+    let nx = g[n].x
+    let half = (0.0 - g[n].w) / 2.0
+    let left_x = if nx != 0.0 { nx + if half != 0.0 { half } else { 0.0 } } else { 0.0 - padding }
+    let top_y = g[n].y - g[n].h / 2.0 + g[n].band
+    let start_x = left_x
+    let row_pos: u64 = 0
+    pos = 0.0
+    for i in 0..kids.len() {
+        let k = kids[i]
+        let py = bl_row_of(columns, pos)
+        if py != row_pos {
+            row_pos = py
+            start_x = left_x
+        }
+        g[k].x = start_x + padding + g[k].w / 2.0
+        start_x = g[k].x + g[k].w / 2.0
+        let rh = g[k].h
+        if py < heights.len() {
+            if heights[py] is .Some(h) { rh = h }
+        }
+        let off: f64 = if py < offsets.len() { offsets[py] } else { 0.0 }
+        g[k].y = top_y + off + rh / 2.0 + padding
+        pos = bl_advance(columns, pos, g[k].span)
+    }
+}
+
+fn bl_place_grid(mut g: Vec<BlCell>, padding: f64) {
+    g[0].x = 0.0
+    g[0].y = 0.0
+    if g[0].kids.is_empty() { return }
+    let stack: Vec<u64> = [0]
+    while !stack.is_empty() {
+        let n = stack.pop() catch { NotFound => 0 }
+        bl_place_container(mut g, n, padding)
+        let count = g[n].kids.len()
+        for i in 0..count {
+            let k = g[n].kids[count - 1 - i]
+            if !g[k].kids.is_empty() { stack.push(k) }
+        }
+    }
+}
+
+fn bl_shape_of(t: str) -> u8 {
+    match t {
+        "round" => BLH_ROUND,
+        "stadium" => BLH_STADIUM,
+        "subroutine" => BLH_SUBROUTINE,
+        "cylinder" => BLH_CYLINDER,
+        "circle" => BLH_CIRCLE,
+        "doublecircle" => BLH_DOUBLE,
+        "diamond" => BLH_DIAMOND,
+        "hexagon" => BLH_HEXAGON,
+        "rect_left_inv_arrow" => BLH_ODD,
+        "lean_right" => BLH_LEAN_RIGHT,
+        "lean_left" => BLH_LEAN_LEFT,
+        "trapezoid" => BLH_TRAPEZOID,
+        "inv_trapezoid" => BLH_INV_TRAPEZOID,
+        "block_arrow" => BLH_ARROW,
+        "composite" => BLH_COMPOSITE,
+        _ => BLH_RECT,
+    }
+}
+
+struct BlSides {
+    r: bool
+    l: bool
+    u: bool
+    d: bool
+}
+
+fn bl_sides(dirs: [str]) -> BlSides {
+    let s = BlSides { r: false, l: false, u: false, d: false }
+    for i in 0..dirs.len() {
+        if dirs[i] == "x" {
+            s.r = true
+            s.l = true
+        } else if dirs[i] == "y" {
+            s.u = true
+            s.d = true
+        } else if dirs[i] == "right" {
+            s.r = true
+        } else if dirs[i] == "left" {
+            s.l = true
+        } else if dirs[i] == "up" {
+            s.u = true
+        } else if dirs[i] == "down" {
+            s.d = true
+        }
+    }
+    s
+}
+
+fn bl_all_sides(s: BlSides) -> bool { s.r && s.l && s.u && s.d }
+
+fn bl_arrow_points(s: BlSides, h: f64, mid: f64, pad: f64, w: f64) -> Vec<BlPt> {
+    let z: f64 = 0.0
+    let nh = z - h
+    let hh = nh / 2.0
+    let key: u64 = (if s.r { 8 } else { 0 }) + (if s.l { 4 } else { 0 }) + (if s.u { 2 } else { 0 }) + (if s.d { 1 } else { 0 })
+    if key == 15 {
+        return [bl_pt(z, z), bl_pt(mid, z), bl_pt(w / 2.0, 2.0 * pad), bl_pt(w - mid, z), bl_pt(w, z), bl_pt(w, nh / 3.0), bl_pt(w + 2.0 * pad, hh), bl_pt(w, 2.0 * nh / 3.0), bl_pt(w, nh), bl_pt(w - mid, nh), bl_pt(w / 2.0, nh - 2.0 * pad), bl_pt(mid, nh), bl_pt(z, nh), bl_pt(z, 2.0 * nh / 3.0), bl_pt(-2.0 * pad, hh), bl_pt(z, nh / 3.0)]
+    }
+    if key == 14 { return [bl_pt(mid, z), bl_pt(w - mid, z), bl_pt(w, hh), bl_pt(w - mid, nh), bl_pt(mid, nh), bl_pt(z, hh)] }
+    if key == 13 { return [bl_pt(z, z), bl_pt(mid, nh), bl_pt(w - mid, nh), bl_pt(w, z)] }
+    if key == 11 { return [bl_pt(z, z), bl_pt(w, z - mid), bl_pt(w, nh + mid), bl_pt(z, nh)] }
+    if key == 7 { return [bl_pt(w, z), bl_pt(z, z - mid), bl_pt(z, nh + mid), bl_pt(w, nh)] }
+    if key == 12 { return [bl_pt(mid, z), bl_pt(mid, z - pad), bl_pt(w - mid, z - pad), bl_pt(w - mid, z), bl_pt(w, hh), bl_pt(w - mid, nh), bl_pt(w - mid, nh + pad), bl_pt(mid, nh + pad), bl_pt(mid, nh), bl_pt(z, hh)] }
+    if key == 3 { return [bl_pt(w / 2.0, z), bl_pt(z, z - pad), bl_pt(mid, z - pad), bl_pt(mid, nh + pad), bl_pt(z, nh + pad), bl_pt(w / 2.0, nh), bl_pt(w, nh + pad), bl_pt(w - mid, nh + pad), bl_pt(w - mid, z - pad), bl_pt(w, z - pad)] }
+    if key == 10 { return [bl_pt(z, z), bl_pt(w, z - mid), bl_pt(z, nh)] }
+    if key == 9 { return [bl_pt(z, z), bl_pt(w, z), bl_pt(z, nh)] }
+    if key == 6 { return [bl_pt(w, z), bl_pt(z, z - mid), bl_pt(w, nh)] }
+    if key == 5 { return [bl_pt(w, z), bl_pt(z, z), bl_pt(w, nh)] }
+    if key == 8 { return [bl_pt(mid, z - pad), bl_pt(mid, z - pad), bl_pt(w - mid, z - pad), bl_pt(w - mid, z), bl_pt(w, hh), bl_pt(w - mid, nh), bl_pt(w - mid, nh + pad), bl_pt(mid, nh + pad), bl_pt(mid, nh + pad)] }
+    if key == 4 { return [bl_pt(mid, z), bl_pt(mid, z - pad), bl_pt(w - mid, z - pad), bl_pt(w - mid, nh + pad), bl_pt(mid, nh + pad), bl_pt(mid, nh), bl_pt(z, hh)] }
+    if key == 2 { return [bl_pt(mid, z - pad), bl_pt(mid, nh + pad), bl_pt(z, nh + pad), bl_pt(w / 2.0, nh), bl_pt(w, nh + pad), bl_pt(w - mid, nh + pad), bl_pt(w - mid, z - pad)] }
+    if key == 1 { return [bl_pt(w / 2.0, z), bl_pt(z, z - pad), bl_pt(mid, z - pad), bl_pt(mid, nh + pad), bl_pt(w - mid, nh + pad), bl_pt(w - mid, z - pad), bl_pt(w, z - pad)] }
+    [bl_pt(z, z)]
+}
+
+struct BlNatural {
+    w: f64
+    h: f64
+    dy: f64
+    band: f64
+}
+
+fn bl_size(w: f64, h: f64) -> BlNatural { BlNatural { w, h, dy: 0.0, band: 0.0 } }
+
+fn bl_natural(shape: u8, tw: f64, th: f64, pad: f64, dirs: [str]) -> BlNatural {
+    if shape == BLH_COMPOSITE {
+        if th == 0.0 && tw == 0.0 { return bl_size(0.0, 0.0) }
+        let band = pad + th
+        return BlNatural { w: tw, h: band + pad, dy: 0.0, band }
+    }
+    if shape == BLH_STADIUM {
+        let h = th + 24.0
+        return bl_size(std.f64.max(tw + 32.0 + h / 4.0, 1.5 * h), h)
+    }
+    if shape == BLH_SUBROUTINE { return bl_size(tw + 36.0, th + 12.0) }
+    if shape == BLH_CYLINDER { return BlNatural { w: tw + 16.0, h: th + 42.0, dy: 3.0, band: 0.0 } }
+    if shape == BLH_CIRCLE {
+        let d = std.f64.hypot(tw, th + 8.0) + 5.1
+        return bl_size(d, d)
+    }
+    if shape == BLH_DOUBLE {
+        let d = std.f64.hypot(tw, th + 8.0) + 45.1
+        return bl_size(d, d)
+    }
+    if shape == BLH_DIAMOND {
+        let s = tw + th + 8.0
+        return bl_size(s, s)
+    }
+    if shape == BLH_HEXAGON {
+        let h = th + 24.0
+        return bl_size(tw + 2.0 * (h / 3.5) + 62.0, h)
+    }
+    if shape == BLH_ODD {
+        let h = th + 24.0
+        return bl_size(tw + 34.0 + h / 4.0, h)
+    }
+    if shape == BLH_LEAN_RIGHT || shape == BLH_LEAN_LEFT || shape == BLH_TRAPEZOID {
+        let h = th + 8.0
+        return bl_size(tw + 8.0 + h / 2.0, h)
+    }
+    if shape == BLH_INV_TRAPEZOID {
+        let h = th + 16.0
+        return bl_size(tw + 24.0 + h / 2.0, h)
+    }
+    if shape == BLH_ARROW {
+        let h = th + 4.0 * (pad / 2.0)
+        let reach = if bl_all_sides(bl_sides(dirs)) && pad > 0.0 { pad } else { 0.0 }
+        return bl_size(tw + h + 2.0 * reach, h + 2.0 * reach)
+    }
+    bl_size(tw + 24.0, th + 24.0)
+}
+
+fn bl_rect(w: f64, h: f64, rx: f64) -> BlOutline { BlOutline { kind: BLO_RECT, w, h, r: std.f64.max(std.f64.min(std.f64.min(rx, w / 2.0), h / 2.0), 0.0), pts: [] } }
+
+fn bl_poly(move pts: Vec<BlPt>) -> BlOutline { BlOutline { kind: BLO_POLY, w: 0.0, h: 0.0, r: 0.0, pts: move pts } }
+
+fn bl_outline(mut it: BlItem, doc: BlDoc, cw: f64, ch: f64, pad: f64) {
+    let nw = it.nat_w
+    let nh = it.nat_h
+    let w = std.f64.max(nw, cw)
+    let h = std.f64.max(nh, ch)
+    let shape = it.shape
+    it.label = bl_pt(0.0, 0.0)
+    if shape == BLH_COMPOSITE {
+        if !it.lines.is_empty() { it.label = bl_pt(0.0, (0.0 - ch) / 2.0 + pad + it.th / 2.0) }
+        it.outline = BlOutline { kind: BLO_RECT, w: cw, h: ch, r: 0.0, pts: [] }
+    } else if shape == BLH_RECT || shape == BLH_SUBROUTINE {
+        it.outline = bl_rect(w, h, 0.0)
+    } else if shape == BLH_ROUND {
+        it.outline = bl_rect(w, h, 5.0)
+    } else if shape == BLH_STADIUM {
+        it.outline = bl_rect(w, h, h / 2.0)
+    } else if shape == BLH_CYLINDER {
+        it.label = bl_pt(0.0, it.dy)
+        it.outline = BlOutline { kind: BLO_CYL, w, h, r: std.f64.max(w * 0.107, 2.0), pts: [] }
+    } else if shape == BLH_CIRCLE || shape == BLH_DOUBLE {
+        it.outline = BlOutline { kind: BLO_ELLIPSE, w: 0.0, h: 0.0, r: nw / 2.0, pts: [] }
+    } else if shape == BLH_DIAMOND {
+        it.outline = bl_poly([bl_pt(0.0, (0.0 - nh) / 2.0), bl_pt(nw / 2.0, 0.0), bl_pt(0.0, nh / 2.0), bl_pt((0.0 - nw) / 2.0, 0.0)])
+    } else if shape == BLH_HEXAGON {
+        let m = h / 3.5
+        let x = w / 2.0
+        let y = h / 2.0
+        it.outline = bl_poly([bl_pt(-x + m, -y), bl_pt(x - m, -y), bl_pt(x, 0.0), bl_pt(x - m, y), bl_pt(-x + m, y), bl_pt(-x, 0.0)])
+    } else if shape == BLH_ODD {
+        let x = w / 2.0
+        let y = h / 2.0
+        it.outline = bl_poly([bl_pt(-x, -y), bl_pt(x, -y), bl_pt(x, y), bl_pt(-x, y), bl_pt(-x + h / 4.0, 0.0)])
+    } else if shape == BLH_ARROW {
+        let sides = bl_sides(doc.arena[it.block].directions)
+        let padding = pad / 2.0
+        let tall = it.th + 4.0 * padding
+        let mid = tall / 2.0
+        let reach = if bl_all_sides(sides) && pad > 0.0 { 2.0 * pad } else { 0.0 }
+        let width = if doc.arena[it.block].span > 1.0 && cw > nw { cw - reach } else { nw - reach }
+        let pts = bl_arrow_points(sides, tall, mid, padding, width)
+        for i in 0..pts.len() { pts[i] = bl_pt(pts[i].x - width / 2.0, pts[i].y + tall / 2.0) }
+        it.outline = bl_poly(move pts)
+    } else {
+        let s = h / 4.0
+        let l = (0.0 - w) / 2.0
+        let r = w / 2.0
+        let tl = shape == BLH_LEAN_RIGHT || shape == BLH_TRAPEZOID
+        let tr = shape == BLH_LEAN_LEFT || shape == BLH_TRAPEZOID
+        let br = shape == BLH_LEAN_RIGHT || shape == BLH_INV_TRAPEZOID
+        let bl = shape == BLH_LEAN_LEFT || shape == BLH_INV_TRAPEZOID
+        it.outline = bl_poly([bl_pt(if tl { l + s } else { l }, (0.0 - h) / 2.0), bl_pt(if tr { r - s } else { r }, (0.0 - h) / 2.0), bl_pt(if br { r - s } else { r }, h / 2.0), bl_pt(if bl { l + s } else { l }, h / 2.0)])
+    }
+}
+
+fn bl_clip(o: BlOutline, dx: f64, dy: f64) -> BlPt {
+    let size = std.f64.hypot(dx, dy)
+    if size == 0.0 { return bl_pt(0.0, 0.0) }
+    let ux = dx / size
+    let uy = dy / size
+    let t: f64 = 0.0
+    if o.kind == BLO_RECT || o.kind == BLO_CYL {
+        let tx = if std.f64.abs(ux) > 0.000000000001 { (o.w / 2.0) / std.f64.abs(ux) } else { std.f64.INFINITY }
+        let ty = if std.f64.abs(uy) > 0.000000000001 { (o.h / 2.0) / std.f64.abs(uy) } else { std.f64.INFINITY }
+        t = std.f64.min(tx, ty)
+    } else if o.kind == BLO_ELLIPSE {
+        t = o.r
+    } else {
+        let best = std.f64.INFINITY
+        for i in 0..o.pts.len() {
+            let a = o.pts[i]
+            let b = o.pts[(i + 1) % o.pts.len()]
+            let ex = b.x - a.x
+            let ey = b.y - a.y
+            let det = ux * (-ey) - uy * (-ex)
+            if std.f64.abs(det) < 0.000000000001 { continue }
+            let at = (a.x * (-ey) - a.y * (-ex)) / det
+            let s = (ux * a.y - uy * a.x) / det
+            if at >= 0.0 && s >= -0.000000001 && s <= 1.0 + 0.000000001 && at < best { best = at }
+        }
+        t = if std.f64.is_infinite(best) || std.f64.is_nan(best) { 0.0 } else { best }
+    }
+    bl_pt(ux * t, uy * t)
+}
+
+fn bl_label_lines(tm: KitTm, lines: [str]) -> f64 {
+    let widest: f64 = 0.0
+    for i in 0..lines.len() { widest = std.f64.max(widest, kit_width(tm, lines[i]).to_f64()) }
+    widest
+}
+
+fn bl_label_text(s: str, markdown: bool) -> Vec<str> {
+    let raw = if markdown && s.len() >= 2 { slice(s, 1, s.len() - 1).clone() } else { s.clone() }
+    let out: Vec<str> = []
+    for line in kit_plain(raw).split("\n") { out.push(line.clone()) }
+    out
+}
+
+fn bl_read_padding(src: str, mut notes: Vec<str>) -> f64 {
+    let s = sk_config(src, "block")
+    let .Some(v) = s.get("padding") else { return 8.0 }
+    let n: f64 = match v {
+        .Int { v: i } => i.to_f64(),
+        .Float { v: f } => f,
+        _ => std.f64.NAN,
+    }
+    if !std.f64.is_nan(n) && !std.f64.is_infinite(n) && n >= 0.0 { return std.f64.min(n, 1000.0) }
+    notes.push("block.padding is ${v.to_text(false)}, not a finite number of 0 or more; using 8")
+    8.0
+}
+
+fn bl_r2(v: f64) -> str { sk_js_num(std.f64.round(v * 100.0) / 100.0) }
+
+fn bl_put(mut o: std.bytes.Bytes, before: str, v: f64) {
+    o.push_str(before)
+    sk_n2(mut o, v)
+}
+
+fn bl_shorten(from: BlPt, to: BlPt, by: f64) -> BlPt {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let size = std.f64.hypot(dx, dy)
+    if size < 0.000000001 || size <= by { return to }
+    bl_pt(to.x - dx / size * by, to.y - dy / size * by)
+}
+
+fn bl_head_length(kind: str) -> f64 {
+    if kind == "arrow_point" { return 9.5 }
+    if kind == "arrow_circle" || kind == "arrow_cross" { return 6.0 }
+    0.0
+}
+
+fn bl_head(mut o: std.bytes.Bytes, kind: str, tip: BlPt, dx: f64, dy: f64, look: Look) {
+    let size = std.f64.hypot(dx, dy)
+    if size < 0.000000001 { return }
+    let ux = dx / size
+    let uy = dy / size
+    let nx = 0.0 - uy
+    let ny = ux
+    if kind == "arrow_point" {
+        let b = bl_pt(tip.x - ux * 10.5, tip.y - uy * 10.5)
+        o.push_str("<path d=\"M${bl_r2(tip.x)},${bl_r2(tip.y)}L${bl_r2(b.x + nx * 6.4)},${bl_r2(b.y + ny * 6.4)}L${bl_r2(b.x - nx * 6.4)},${bl_r2(b.y - ny * 6.4)}Z\" fill=\"${look.line}\" stroke=\"none\"/>")
+    } else if kind == "arrow_circle" {
+        let c = bl_pt(tip.x - ux * 5.0, tip.y - uy * 5.0)
+        o.push_str("<circle cx=\"${bl_r2(c.x)}\" cy=\"${bl_r2(c.y)}\" r=\"5\" fill=\"${look.bg}\" stroke=\"${look.line}\" stroke-width=\"1\"/>")
+    } else if kind == "arrow_cross" {
+        let c = bl_pt(tip.x - ux * 5.0, tip.y - uy * 5.0)
+        o.push_str("<path d=\"M${bl_r2(c.x - 4.0)},${bl_r2(c.y - 4.0)}L${bl_r2(c.x + 4.0)},${bl_r2(c.y + 4.0)}M${bl_r2(c.x - 4.0)},${bl_r2(c.y + 4.0)}L${bl_r2(c.x + 4.0)},${bl_r2(c.y - 4.0)}\" stroke=\"${look.line}\" stroke-width=\"2\" stroke-linecap=\"round\"/>")
+    }
+}
+
+struct BlTodo {
+    block: u64
+    parent: u64
+}
+
+struct BlBox {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+fn bl_grow(mut b: BlBox, a: f64, c: f64, d: f64, e: f64) {
+    b.x0 = std.f64.min(b.x0, a)
+    b.y0 = std.f64.min(b.y0, c)
+    b.x1 = std.f64.max(b.x1, d)
+    b.y1 = std.f64.max(b.y1, e)
+}
+
+fn bl_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let prepared = prepare_with(src, false)?
+    if !sk_detect_plain(src, "block") { fail failure("not a block diagram") }
+    let doc = bl_parse(prepared.text)?
+    let notes: Vec<str> = []
+    let pad = bl_read_padding(src, mut notes)
+    let tm = kit_tm(16.0)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+
+    let g: Vec<BlCell> = []
+    g.push(bl_cell(false, 1.0, .Some(doc.columns), 0.0, 0.0, 0.0))
+    let items: Vec<BlItem> = []
+    let stack: Vec<BlTodo> = []
+    for i in 0..doc.top.len() { stack.push(BlTodo { block: doc.top[doc.top.len() - 1 - i], parent: 0 }) }
+    while !stack.is_empty() {
+        let todo = stack.pop() catch { NotFound => BlTodo { block: 0, parent: 0 } }
+        let b = todo.block
+        let parent = todo.parent
+        if doc.arena[b].typ == "space" {
+            let cells = std.f64.max(doc.arena[b].cells ?? 1.0, 0.0)
+            let count: u64 = if std.f64.is_nan(cells) { 0 } else { cells.to_u64() }
+            if count > 2000000 - std.num.min<u64>(g.len(), 2000000) { fail failure("The diagram is too large to draw.") }
+            for n in 0..count {
+                let gi = g.len()
+                g.push(bl_cell(true, 1.0, .None, 0.0, 0.0, 0.0))
+                g[parent].kids.push(gi)
+                items.push(BlItem { cell: gi, block: b, space: true, shape: BLH_RECT, nat_w: 0.0, nat_h: 0.0, dy: 0.0, lines: [], th: 0.0, cx: 0.0, cy: 0.0, outline: bl_no_outline(), label: bl_pt(0.0, 0.0) })
+            }
+            continue
+        }
+        let shape = bl_shape_of(doc.arena[b].typ)
+        let lines: Vec<str> = []
+        if !(shape == BLH_COMPOSITE && doc.arena[b].label.is_empty()) { lines = bl_label_text(doc.arena[b].label, doc.arena[b].markdown) }
+        let tw = bl_label_lines(tm, lines)
+        let th = lines.len().to_f64() * BL_LH
+        let nat = bl_natural(shape, tw, th, pad, doc.arena[b].directions)
+        let gi = g.len()
+        g.push(bl_cell(false, doc.arena[b].span, doc.arena[b].columns, nat.band, nat.w, nat.h))
+        g[parent].kids.push(gi)
+        items.push(BlItem { cell: gi, block: b, space: false, shape, nat_w: nat.w, nat_h: nat.h, dy: nat.dy, lines: move lines, th, cx: 0.0, cy: 0.0, outline: bl_no_outline(), label: bl_pt(0.0, 0.0) })
+        let n = doc.arena[b].kids.len()
+        for i in 0..n { stack.push(BlTodo { block: doc.arena[b].kids[n - 1 - i], parent: gi }) }
+    }
+    bl_size_grid(mut g, pad)
+    bl_place_grid(mut g, pad)
+    if g[0].w > BL_MAX_SIDE || g[0].h > BL_MAX_SIDE || std.f64.is_nan(g[0].w) || std.f64.is_nan(g[0].h) || std.f64.is_infinite(g[0].w) || std.f64.is_infinite(g[0].h) { fail failure("The diagram is too large to draw.") }
+
+    let by_id: Map<str, u64> = Map.new()
+    for i in 0..items.len() {
+        let c = items[i].cell
+        items[i].cx = g[c].x
+        items[i].cy = g[c].y
+        if items[i].space { continue }
+        let id = doc.arena[items[i].block].id.clone()
+        if !by_id.contains(id) { by_id.insert(id, i) }
+        let cw = g[c].w
+        let ch = g[c].h
+        bl_outline(mut items[i], doc, cw, ch, pad)
+    }
+
+    let drawn: Vec<BlDrawn> = []
+    for ei in 0..doc.edges.len() {
+        let .Some(ai) = by_id.lookup(doc.edges[ei].start) else { continue }
+        let .Some(bi) = by_id.lookup(doc.edges[ei].end) else { continue }
+        let a = bl_pt(items[ai].cx, items[ai].cy)
+        let b = bl_pt(items[bi].cx, items[bi].cy)
+        let pts: Vec<BlPt> = []
+        let mid = bl_pt(0.0, 0.0)
+        let looped = ai == bi
+        if looped {
+            let sine: f64 = 0.49999999999999994
+            let cosine: f64 = 0.8660254037844387
+            let u1 = bl_pt(sine, 0.0 - cosine)
+            let u2 = bl_pt(cosine, 0.0 - sine)
+            let c1 = bl_clip(items[ai].outline, u1.x, u1.y)
+            let c2 = bl_clip(items[ai].outline, u2.x, u2.y)
+            let s = bl_pt(a.x + c1.x, a.y + c1.y)
+            let t = bl_pt(a.x + c2.x, a.y + c2.y)
+            let k1 = bl_pt(s.x + 24.0 * u1.x, s.y + 24.0 * u1.y)
+            let k2 = bl_pt(t.x + 24.0 * u2.x, t.y + 24.0 * u2.y)
+            mid = bl_pt(0.125 * (s.x + t.x) + 0.375 * (k1.x + k2.x), 0.125 * (s.y + t.y) + 0.375 * (k1.y + k2.y))
+            pts.push(s)
+            pts.push(k1)
+            pts.push(k2)
+            pts.push(t)
+        } else {
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let same = dx == 0.0 && dy == 0.0
+            if same {
+                dx = 0.0
+                dy = 1.0
+            }
+            let c1 = bl_clip(items[ai].outline, dx, dy)
+            let c2 = if same { bl_clip(items[bi].outline, dx, dy) } else { bl_clip(items[bi].outline, -dx, -dy) }
+            let s = bl_pt(a.x + c1.x, a.y + c1.y)
+            let t = bl_pt(b.x + c2.x, b.y + c2.y)
+            mid = bl_pt((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+            let ls = (s.x - a.x) * dx + (s.y - a.y) * dy
+            let lm = (mid.x - a.x) * dx + (mid.y - a.y) * dy
+            let lt = (t.x - a.x) * dx + (t.y - a.y) * dy
+            if !(std.f64.min(ls, lt) <= lm && lm <= std.f64.max(ls, lt)) { mid = bl_pt((s.x + t.x) / 2.0, (s.y + t.y) / 2.0) }
+            pts.push(s)
+            pts.push(t)
+        }
+        let lines: Vec<str> = []
+        let w: f64 = 0.0
+        let h: f64 = 0.0
+        if !doc.edges[ei].label.is_empty() {
+            let all = bl_label_text(doc.edges[ei].label, doc.edges[ei].markdown)
+            let blank = true
+            for i in 0..all.len() {
+                if !trim_matching(all[i], true, true, false).is_empty() { blank = false }
+            }
+            if !blank {
+                w = bl_label_lines(tm, all) + 8.0
+                h = all.len().to_f64() * BL_LH + 8.0
+                lines = move all
+            }
+        }
+        drawn.push(BlDrawn { edge: ei, pts: move pts, mid, looped, lines: move lines, w, h })
+    }
+
+    let area = BlBox { x0: std.f64.INFINITY, y0: std.f64.INFINITY, x1: std.f64.NEG_INFINITY, y1: std.f64.NEG_INFINITY }
+    for i in 0..items.len() {
+        let kind = items[i].outline.kind
+        if kind == BLO_NONE { continue }
+        let hw: f64 = 0.0
+        let hh: f64 = 0.0
+        if kind == BLO_RECT || kind == BLO_CYL {
+            hw = items[i].outline.w / 2.0
+            hh = items[i].outline.h / 2.0
+        } else if kind == BLO_ELLIPSE {
+            hw = items[i].outline.r
+            hh = items[i].outline.r
+        } else {
+            for p in 0..items[i].outline.pts.len() {
+                hw = std.f64.max(hw, std.f64.abs(items[i].outline.pts[p].x))
+                hh = std.f64.max(hh, std.f64.abs(items[i].outline.pts[p].y))
+            }
+        }
+        let cx = items[i].cx
+        let cy = items[i].cy
+        bl_grow(mut area, cx - hw, cy - hh, cx + hw, cy + hh)
+        let w = bl_label_lines(tm, items[i].lines)
+        let lx = items[i].label.x
+        let ly = items[i].label.y
+        let th = items[i].th
+        bl_grow(mut area, cx + lx - w / 2.0, cy + ly - th / 2.0, cx + lx + w / 2.0, cy + ly + th / 2.0)
+    }
+    for e in 0..drawn.len() {
+        for i in 0..drawn[e].pts.len() {
+            let p = drawn[e].pts[i]
+            bl_grow(mut area, p.x, p.y, p.x, p.y)
+        }
+        let mid = drawn[e].mid
+        if drawn[e].looped { bl_grow(mut area, mid.x, mid.y, mid.x, mid.y) }
+        if !drawn[e].lines.is_empty() {
+            let w = drawn[e].w
+            let h = drawn[e].h
+            bl_grow(mut area, mid.x - w / 2.0, mid.y - h / 2.0, mid.x + w / 2.0, mid.y + h / 2.0)
+        }
+    }
+    if std.f64.is_infinite(area.x0) || std.f64.is_nan(area.x0) { area = BlBox { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 } }
+    let vx = area.x0 - BL_MARGIN - 6.0
+    let vy = area.y0 - BL_MARGIN - 6.0
+    let vw = area.x1 - area.x0 + 2.0 * (BL_MARGIN + 6.0)
+    let vh = area.y1 - area.y0 + 2.0 * (BL_MARGIN + 6.0)
+
+    let o = std.bytes.Bytes.new()
+    bl_put(mut o, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"", vx)
+    bl_put(mut o, " ", vy)
+    bl_put(mut o, " ", vw)
+    bl_put(mut o, " ", vh)
+    bl_put(mut o, "\" width=\"", vw)
+    bl_put(mut o, "\" height=\"", vh)
+    o.push_str("\" font-family=\"${look.font}\" font-size=\"16\" role=\"img\" aria-roledescription=\"block\" stroke-width=\"2\">")
+    bl_put(mut o, "<rect x=\"", vx)
+    bl_put(mut o, "\" y=\"", vy)
+    bl_put(mut o, "\" width=\"", vw)
+    bl_put(mut o, "\" height=\"", vh)
+    o.push_str("\" fill=\"${look.bg}\" stroke=\"none\"/>")
+
+    let skipped: u64 = 0
+    for i in 0..items.len() {
+        let kind = items[i].outline.kind
+        if kind == BLO_NONE { continue }
+        let b = items[i].block
+        let shape = items[i].shape
+        let fill = look.node_fill.clone()
+        let stroke = look.node_stroke.clone()
+        if shape == BLH_COMPOSITE {
+            let s = look.series(doc.arena[b].color_index ?? 0)
+            fill = mix(s, look.bg, if look.dark { 0.2 } else { 0.12 })
+            stroke = s.clone()
+        }
+        let lines: Vec<str> = []
+        for c in 0..doc.arena[b].classes.len() {
+            if doc.class_ix.lookup(doc.arena[b].classes[c]) is .Some(d) {
+                for list in 0..2 {
+                    let count = if list == 0 { doc.class_styles[d].len() } else { doc.class_text_styles[d].len() }
+                    for s in 0..count {
+                        let entry = if list == 0 { doc.class_styles[d][s].clone() } else { doc.class_text_styles[d][s].clone() }
+                        for part in entry.split(",") { lines.push(part.clone()) }
+                    }
+                }
+            }
+        }
+        for s in 0..doc.arena[b].styles.len() { lines.push(doc.arena[b].styles[s].clone()) }
+        let st = flow_style()
+        skipped += st.apply(lines)
+        let text_color = look.node_text.clone()
+        if shape == BLH_COMPOSITE { text_color = look.text.clone() }
+        if st.fill is .Some(f) {
+            if parse_color(f) is .Some(c) { text_color = look.on(c) }
+        }
+        if st.color is .Some(c) { text_color = c.clone() }
+        fill = flow_or(st.fill, fill)
+        stroke = flow_or(st.stroke, stroke)
+        let attrs = " fill=\"$fill\" stroke=\"$stroke\""
+        if st.stroke_width is .Some(w) { attrs.push(" stroke-width=\"$w\"") }
+        if st.dash is .Some(d) { attrs.push(" stroke-dasharray=\"$d\"") }
+        bl_put(mut o, "<g transform=\"translate(", items[i].cx)
+        bl_put(mut o, ",", items[i].cy)
+        o.push_str(")\">")
+        let w = items[i].outline.w
+        let h = items[i].outline.h
+        let r = items[i].outline.r
+        if kind == BLO_RECT {
+            bl_put(mut o, "<rect x=\"", (0.0 - w) / 2.0)
+            bl_put(mut o, "\" y=\"", (0.0 - h) / 2.0)
+            bl_put(mut o, "\" width=\"", w)
+            bl_put(mut o, "\" height=\"", h)
+            if r > 0.0 { bl_put(mut o, "\" rx=\"", r) }
+            o.push_str("\"$attrs/>")
+            if shape == BLH_SUBROUTINE {
+                let x = w / 2.0 - 8.0
+                o.push_str("<path d=\"M${bl_r2(-x)},${bl_r2((0.0 - h) / 2.0)}L${bl_r2(-x)},${bl_r2(h / 2.0)}M${bl_r2(x)},${bl_r2((0.0 - h) / 2.0)}L${bl_r2(x)},${bl_r2(h / 2.0)}\" fill=\"none\" stroke=\"$stroke\"/>")
+            }
+        } else if kind == BLO_ELLIPSE {
+            bl_put(mut o, "<circle r=\"", r)
+            o.push_str("\"$attrs/>")
+            if shape == BLH_DOUBLE {
+                bl_put(mut o, "<circle r=\"", std.f64.max(r - 16.6, 0.0))
+                o.push_str("\" fill=\"none\" stroke=\"$stroke\"/>")
+            }
+        } else if kind == BLO_POLY {
+            o.push_str("<polygon points=\"")
+            for p in 0..items[i].outline.pts.len() {
+                if p > 0 { o.push_str(" ") }
+                sk_n2(mut o, items[i].outline.pts[p].x)
+                bl_put(mut o, ",", items[i].outline.pts[p].y)
+            }
+            o.push_str("\"$attrs/>")
+        } else {
+            let rx = w / 2.0
+            let top = h / 2.0 - r
+            let x = bl_r2(-rx)
+            let t = bl_r2(-top)
+            let px = bl_r2(rx)
+            let ry = bl_r2(r)
+            let bottom = bl_r2(top)
+            o.push_str("<path d=\"M$x,${t}A$px,$ry 0 0,1 $px,${t}L$px,${bottom}A$px,$ry 0 0,1 $x,${bottom}Z\"$attrs/>")
+            o.push_str("<path d=\"M$x,${t}A$px,$ry 0 0,0 $px,$t\" fill=\"none\" stroke=\"$stroke\"/>")
+        }
+        let n = items[i].lines.len()
+        for k in 0..n {
+            let cy = items[i].label.y - (n.to_f64() * BL_LH) / 2.0 + (k.to_f64() + 0.5) * BL_LH
+            bl_put(mut o, "<text x=\"", items[i].label.x)
+            bl_put(mut o, "\" y=\"", cy + BL_BASE)
+            o.push_str("\" text-anchor=\"middle\" fill=\"$text_color\" stroke=\"none\">")
+            sk_esc(items[i].lines[k], mut o)
+            o.push_str("</text>")
+        }
+        o.push_str("</g>")
+    }
+    if skipped > 0 { notes.push("$skipped entries in style and classDef lines are not drawn (fill, stroke, stroke-width, color and stroke-dasharray are)") }
+
+    for e in 0..drawn.len() {
+        let ei = drawn[e].edge
+        let sw = if doc.edges[ei].thick { "3.5" } else { "2" }
+        let pts: Vec<BlPt> = []
+        for i in 0..drawn[e].pts.len() { pts.push(drawn[e].pts[i]) }
+        let last = pts.len() - 1
+        let tip_end = pts[last]
+        let end_x = pts[last].x - pts[last - 1].x
+        let end_y = pts[last].y - pts[last - 1].y
+        let tip_start = pts[0]
+        let start_x = pts[0].x - pts[1].x
+        let start_y = pts[0].y - pts[1].y
+        let eb = bl_head_length(doc.edges[ei].arrow_end)
+        let sb = bl_head_length(doc.edges[ei].arrow_start)
+        if eb > 0.0 { pts[last] = bl_shorten(pts[last - 1], pts[last], eb) }
+        if sb > 0.0 { pts[0] = bl_shorten(pts[1], pts[0], sb) }
+        let dash = if doc.edges[ei].dotted { " stroke-dasharray=\"2\" stroke-linecap=\"butt\"" } else { " stroke-linecap=\"round\"" }
+        bl_put(mut o, "<path d=\"M", pts[0].x)
+        bl_put(mut o, ",", pts[0].y)
+        if drawn[e].looped {
+            o.push_str("C")
+            for k in 1..pts.len() {
+                if k > 1 { o.push_str(" ") }
+                sk_n2(mut o, pts[k].x)
+                bl_put(mut o, ",", pts[k].y)
+            }
+        } else {
+            bl_put(mut o, "L", pts[last].x)
+            bl_put(mut o, ",", pts[last].y)
+        }
+        o.push_str("\" fill=\"none\" stroke=\"${look.line}\" stroke-width=\"$sw\"$dash/>")
+        bl_head(mut o, doc.edges[ei].arrow_end, tip_end, end_x, end_y, look)
+        bl_head(mut o, doc.edges[ei].arrow_start, tip_start, start_x, start_y, look)
+    }
+    for e in 0..drawn.len() {
+        if drawn[e].lines.is_empty() { continue }
+        let mid = drawn[e].mid
+        let w = drawn[e].w
+        let h = drawn[e].h
+        bl_put(mut o, "<rect x=\"", mid.x - w / 2.0)
+        bl_put(mut o, "\" y=\"", mid.y - h / 2.0)
+        bl_put(mut o, "\" width=\"", w)
+        bl_put(mut o, "\" height=\"", h)
+        o.push_str("\" rx=\"6\" fill=\"${look.label_bg}\" stroke=\"${look.line}\" stroke-width=\"1\"/>")
+        let n = drawn[e].lines.len()
+        for k in 0..n {
+            bl_put(mut o, "<text x=\"", mid.x)
+            bl_put(mut o, "\" y=\"", mid.y - (n.to_f64() * BL_LH) / 2.0 + (k.to_f64() + 0.5) * BL_LH + BL_BASE)
+            o.push_str("\" text-anchor=\"middle\" fill=\"${look.text}\" stroke=\"none\">")
+            sk_esc(drawn[e].lines[k], mut o)
+            o.push_str("</text>")
+        }
+    }
+    o.push_str("</svg>")
+    let svg = o.to_str() catch { _ => fail failure("the drawing is not valid text") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}

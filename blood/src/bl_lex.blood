@@ -1,0 +1,468 @@
+namespace eel
+
+const BL_BLOCK: u8 = 0
+const BL_ID_BLOCK: u8 = 1
+const BL_COLUMNS: u8 = 2
+const BL_SPACE: u8 = 3
+const BL_DEFAULT: u8 = 4
+const BL_LINK_STYLE: u8 = 5
+const BL_INTERPOLATE: u8 = 6
+const BL_CLASS_DEF: u8 = 7
+const BL_DEFAULT_CLASS_DEF_ID: u8 = 8
+const BL_CLASS_DEF_ID: u8 = 9
+const BL_CLASS_DEF_STYLES: u8 = 10
+const BL_CLASS: u8 = 11
+const BL_CLASS_IDS: u8 = 12
+const BL_STYLE_CLASS: u8 = 13
+const BL_STYLE: u8 = 14
+const BL_STYLE_IDS: u8 = 15
+const BL_STYLE_DATA: u8 = 16
+const BL_END: u8 = 17
+const BL_NODE_START: u8 = 18
+const BL_NODE_END: u8 = 19
+const BL_ARROW_START: u8 = 20
+const BL_ARROW_END: u8 = 21
+const BL_NODE_ID: u8 = 22
+const BL_STR: u8 = 23
+const BL_MD_STR: u8 = 24
+const BL_DIR: u8 = 25
+const BL_LINK: u8 = 26
+const BL_START_LINK: u8 = 27
+const BL_LINK_LABEL: u8 = 28
+const BL_SIZE: u8 = 29
+const BL_ACC: u8 = 30
+const BL_EOF: u8 = 31
+const BL_TOKEN_NAMES: str = "Block IdBlock Columns SpaceBlock Default LinkStyle Interpolate ClassDef DefaultClassDefId ClassDefId ClassDefStyleOpts Class ClassEntityIds StyleClass Style StyleEntityIds StyleDefinitionData End NodeDStart NodeDEnd BlockArrowStart BlockArrowEnd NodeId Str MdStr Dir Link StartLink LinkLabel Size Acc Eof"
+
+const BLS_INITIAL: u8 = 0
+const BLS_STR: u8 = 1
+const BLS_MD_STR: u8 = 2
+const BLS_NODE: u8 = 3
+const BLS_ARROW: u8 = 4
+const BLS_ARROW_DIR: u8 = 5
+const BLS_LLABEL: u8 = 6
+const BLS_CLASS_DEF: u8 = 7
+const BLS_CLASS_DEF_ID: u8 = 8
+const BLS_CLASS: u8 = 9
+const BLS_CLASS_STYLE: u8 = 10
+const BLS_STYLE_STMNT: u8 = 11
+const BLS_STYLE_DEF: u8 = 12
+
+@derive(Copy)
+struct BlTok {
+    kind: u8
+    a: u64
+    b: u64
+}
+
+struct BlLexer {
+    text: str
+    n: u64
+    out: Vec<BlTok>
+    stack: Vec<u8>
+    state: u8
+    p: u64
+}
+
+fn bl_at(l: BlLexer, i: u64) -> u8 { if i < l.n { l.text.byte(i) } else { 0 } }
+
+fn bl_space_len(l: BlLexer, i: u64) -> u64 {
+    let c = bl_at(l, i)
+    if c < 128 { return if c == ' ' || (c >= 9 && c <= 13) { 1 } else { 0 } }
+    match char_at(l.text, i) {
+        .Some(ch) => if is_js_space(ch) { utf8_width(ch) } else { 0 },
+        .None => 0,
+    }
+}
+
+fn bl_spaces(l: BlLexer, from: u64) -> u64 {
+    let i = from
+    loop {
+        let w = if i < l.n { bl_space_len(l, i) } else { 0 }
+        if w == 0 { return i }
+        i += w
+    }
+}
+
+fn bl_spaces_after(l: BlLexer, i: u64) -> u64 { if i < l.n && bl_space_len(l, i) > 0 { bl_spaces(l, i) } else { i } }
+
+fn bl_word(l: BlLexer, from: u64) -> u64 {
+    let i = from
+    while i < l.n && is_word_b(l.text.byte(i)) { i += 1 }
+    i
+}
+
+fn bl_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn bl_digits(l: BlLexer, from: u64) -> u64 {
+    let i = from
+    while i < l.n && bl_digit(l.text.byte(i)) { i += 1 }
+    i
+}
+
+fn bl_exact(l: BlLexer, w: str, i: u64) -> bool { l.text.matches_at(i, w) }
+
+fn bl_keyword(l: BlLexer, w: str, i: u64) -> bool { bl_exact(l, w, i) && !is_word_b(bl_at(l, i + w.len())) }
+
+fn bl_emit(mut l: BlLexer, kind: u8, a: u64, b: u64) {
+    l.out.push(BlTok { kind, a, b })
+    l.p = b
+}
+
+fn bl_begin(mut l: BlLexer, kind: u8, end: u64, state: u8) {
+    bl_emit(mut l, kind, l.p, end)
+    l.stack.push(l.state)
+    l.state = state
+}
+
+fn bl_pop_state(mut l: BlLexer) {
+    l.state = l.stack.pop() catch { NotFound => BLS_INITIAL }
+}
+
+fn bl_pop(mut l: BlLexer, kind: u8, end: u64) {
+    bl_emit(mut l, kind, l.p, end)
+    bl_pop_state(mut l)
+}
+
+fn bl_swap(mut l: BlLexer, kind: u8, end: u64, state: u8) {
+    bl_emit(mut l, kind, l.p, end)
+    l.state = state
+}
+
+fn bl_id_stop(l: BlLexer, i: u64) -> bool {
+    let c = bl_at(l, i)
+    if c < 128 {
+        return c == ' ' || (c >= 9 && c <= 13) || c == '(' || c == '[' || c == '-' || c == ')' || c == '{' || c == '}' || c == '<' || c == '>' || c == ':' || c == '='
+    }
+    bl_space_len(l, i) > 0
+}
+
+fn bl_is_tip(c: u8, mark: u8) -> bool { c == mark || c == 'x' || c == 'o' || c == '>' }
+
+fn bl_dash_end(l: BlLexer, q: u64, c: u8) -> Option<u64> {
+    let e = q + 1
+    while bl_at(l, e) == c { e += 1 }
+    if e - q < 2 { return .None }
+    if bl_is_tip(bl_at(l, e), c) { return .Some(e + 1) }
+    if e - q >= 3 { .Some(e) } else { .None }
+}
+
+fn bl_link_end(l: BlLexer, q: u64) -> Option<u64> {
+    let c = bl_at(l, q)
+    if c == '-' || c == '=' {
+        if bl_dash_end(l, q, c) is .Some(e) { return .Some(e) }
+        if c == '=' { return .None }
+    }
+    let dots = if c == '-' { q + 1 } else { q }
+    if bl_at(l, dots) != '.' { return .None }
+    let de = dots
+    while bl_at(l, de) == '.' { de += 1 }
+    if bl_at(l, de) != '-' { return .None }
+    .Some(if bl_is_tip(bl_at(l, de + 1), '>') { de + 2 } else { de + 1 })
+}
+
+fn bl_start_link(mut l: BlLexer, q: u64) -> bool {
+    let d = bl_at(l, q)
+    let d2 = bl_at(l, q + 1)
+    if !((d == '-' && (d2 == '-' || d2 == '.')) || (d == '=' && d2 == '=')) { return false }
+    let e = bl_spaces_after(l, q + 2)
+    bl_begin(mut l, BL_START_LINK, e, BLS_LLABEL)
+    true
+}
+
+fn bl_link(mut l: BlLexer, labelled: bool) -> bool {
+    let p = l.p
+    let s = if labelled { p } else { bl_spaces_after(l, p) }
+    let c = bl_at(l, s)
+    let q = if c == 'x' || c == 'o' || c == '<' { s + 1 } else { s }
+    if bl_link_end(l, q) is .Some(end) {
+        let e = bl_spaces_after(l, end)
+        if labelled {
+            bl_emit(mut l, BL_LINK, p, e)
+        } else {
+            bl_pop(mut l, BL_LINK, e)
+        }
+        return true
+    }
+    labelled && bl_start_link(mut l, q)
+}
+
+fn bl_opener(c: u8, d: u8, e: u8) -> u64 {
+    if c == '-' { return if d == ')' { 2 } else { 0 } }
+    if c == '(' {
+        if d == '(' { return if e == '(' { 3 } else { 2 } }
+        return if d == '-' || d == '[' { 2 } else { 1 }
+    }
+    if c == ')' || c == '{' { return if d == c { 2 } else { 1 } }
+    if c == '>' { return 1 }
+    if c == '[' { return if d == '[' || d == '|' || d == '(' || d == '\\' || d == '/' { 2 } else { 1 } }
+    0
+}
+
+fn bl_closer(c: u8, d: u8, e: u8) -> u64 {
+    if c == '(' || c == ')' {
+        if d == c { return if e == c { 3 } else { 2 } }
+        let pair = if c == '(' { d == '-' } else { d == ']' }
+        return if pair { 2 } else { 1 }
+    }
+    if c == '}' { return if d == '}' { 2 } else { 1 } }
+    if c == '-' { return if d == ')' { 2 } else { 0 } }
+    if c == ']' { return if d == ']' || d == ')' || d == '>' { 2 } else { 1 } }
+    if c == '\\' || c == '/' { return if d == ']' { 2 } else { 0 } }
+    0
+}
+
+fn bl_quote(mut l: BlLexer, c: u8, label_kind: Option<u8>) -> bool {
+    if c != '"' { return false }
+    let p = l.p
+    if bl_at(l, p + 1) == '`' {
+        l.p = p + 2
+        l.stack.push(l.state)
+        l.state = BLS_MD_STR
+    } else if label_kind is .Some(k) {
+        bl_begin(mut l, k, p + 1, BLS_STR)
+    } else {
+        l.p = p + 1
+        l.stack.push(l.state)
+        l.state = BLS_STR
+    }
+    true
+}
+
+fn bl_keyword_blanks(l: BlLexer, w: str) -> Option<u64> {
+    let p = l.p
+    if !bl_exact(l, w, p) { return .None }
+    let e = bl_spaces(l, p + w.len())
+    if e > p + w.len() { .Some(e) } else { .None }
+}
+
+fn bl_kw_token(mut l: BlLexer, w: str, k: u8) -> bool {
+    if !bl_keyword(l, w, l.p) { return false }
+    bl_emit(mut l, k, l.p, l.p + w.len())
+    true
+}
+
+fn bl_statements(mut l: BlLexer, c: u8) -> bool {
+    let p = l.p
+    if c == 'c' {
+        if bl_keyword_blanks(l, "columns") is .Some(s) {
+            if bl_keyword(l, "auto", s) {
+                bl_emit(mut l, BL_COLUMNS, p, s + 4)
+                return true
+            }
+            let e = bl_digits(l, s)
+            if e > s {
+                bl_emit(mut l, BL_COLUMNS, p, e)
+                return true
+            }
+        }
+        if bl_keyword_blanks(l, "classDef") is .Some(e) {
+            bl_begin(mut l, BL_CLASS_DEF, e, BLS_CLASS_DEF)
+            return true
+        }
+        if bl_keyword_blanks(l, "class") is .Some(e) {
+            bl_begin(mut l, BL_CLASS, e, BLS_CLASS)
+            return true
+        }
+        return false
+    }
+    if c == 's' {
+        if bl_exact(l, "space", p) {
+            if bl_exact(l, "space:", p) {
+                let e = bl_digits(l, p + 6)
+                if e > p + 6 {
+                    bl_emit(mut l, BL_SPACE, p, e)
+                    return true
+                }
+            }
+            if bl_keyword(l, "space", p) {
+                bl_emit(mut l, BL_SPACE, p, p + 5)
+                return true
+            }
+        }
+        if bl_keyword_blanks(l, "style") is .Some(e) {
+            bl_begin(mut l, BL_STYLE, e, BLS_STYLE_STMNT)
+            return true
+        }
+        return false
+    }
+    if c == 'd' { return bl_kw_token(mut l, "default", BL_DEFAULT) }
+    if c == 'l' { return bl_kw_token(mut l, "linkStyle", BL_LINK_STYLE) }
+    if c == 'i' { return bl_kw_token(mut l, "interpolate", BL_INTERPOLATE) }
+    if c == 'a' {
+        let title = bl_exact(l, "accTitle", p)
+        if !title && !bl_exact(l, "accDescr", p) { return false }
+        let s = bl_spaces(l, p + 8)
+        let x = bl_at(l, s)
+        if x == ':' || (!title && x == '{') {
+            bl_emit(mut l, BL_ACC, p, s + 1)
+            return true
+        }
+        return false
+    }
+    if c == 'e' {
+        if !bl_keyword(l, "end", p) { return false }
+        let e = bl_spaces(l, p + 3)
+        bl_emit(mut l, BL_END, p, e)
+        return true
+    }
+    false
+}
+
+fn bl_initial(mut l: BlLexer, c: u8) -> bool {
+    let p = l.p
+    if c == 'b' {
+        if bl_keyword(l, "block-beta", p) {
+            bl_emit(mut l, BL_BLOCK, p, p + 10)
+            return true
+        }
+        if bl_exact(l, "block", p) {
+            if bl_at(l, p + 5) == ':' {
+                bl_emit(mut l, BL_ID_BLOCK, p, p + 6)
+                return true
+            }
+            if !is_word_b(bl_at(l, p + 5)) {
+                bl_emit(mut l, BL_BLOCK, p, p + 5)
+                return true
+            }
+        }
+    }
+    if bl_space_len(l, p) > 0 {
+        l.p = bl_spaces(l, p)
+        return true
+    }
+    if c == '"' {
+        bl_quote(mut l, c, .None)
+        return true
+    }
+    if (c == 'c' || c == 's' || c == 'd' || c == 'l' || c == 'i' || c == 'a' || c == 'e') && bl_statements(mut l, c) { return true }
+    if c == '<' {
+        if bl_at(l, p + 1) == '[' {
+            bl_begin(mut l, BL_ARROW_START, p + 2, BLS_ARROW)
+            return true
+        }
+    } else if c == '-' || c == '(' || c == ')' || c == '>' || c == '{' || c == '[' {
+        let o = bl_opener(c, bl_at(l, p + 1), bl_at(l, p + 2))
+        if o > 0 {
+            bl_begin(mut l, BL_NODE_START, p + o, BLS_NODE)
+            return true
+        }
+    }
+    if !bl_id_stop(l, p) {
+        let e = p + 1
+        while e < l.n && !bl_id_stop(l, e) { e += 1 }
+        bl_emit(mut l, BL_NODE_ID, p, e)
+        return true
+    }
+    if bl_link(mut l, true) { return true }
+    if c == ':' {
+        let d = bl_digits(l, p + 1)
+        if d > p + 1 {
+            bl_emit(mut l, BL_SIZE, p, d)
+            return true
+        }
+    }
+    false
+}
+
+fn bl_step(mut l: BlLexer) -> bool {
+    let p = l.p
+    let c = l.text.byte(p)
+    if l.state == BLS_INITIAL { return bl_initial(mut l, c) }
+    if l.state == BLS_STR {
+        if c == '"' {
+            l.p = p + 1
+            bl_pop_state(mut l)
+        } else {
+            bl_emit(mut l, BL_STR, p, find_at(l.text, "\"", p) ?? l.n)
+        }
+    } else if l.state == BLS_MD_STR {
+        if c != '`' && c != '"' {
+            let e = p + 1
+            while e < l.n && l.text.byte(e) != '`' && l.text.byte(e) != '"' { e += 1 }
+            bl_emit(mut l, BL_MD_STR, p, e)
+        } else if c == '`' && bl_at(l, p + 1) == '"' {
+            l.p = p + 2
+            bl_pop_state(mut l)
+        } else {
+            return false
+        }
+    } else if l.state == BLS_NODE {
+        let close = bl_closer(c, bl_at(l, p + 1), bl_at(l, p + 2))
+        if close > 0 {
+            bl_pop(mut l, BL_NODE_END, p + close)
+        } else if !bl_quote(mut l, c, .None) {
+            return false
+        }
+    } else if l.state == BLS_ARROW {
+        if bl_quote(mut l, c, .None) { return true }
+        if c == ']' && bl_at(l, p + 1) == '>' {
+            let s = bl_spaces(l, p + 2)
+            if bl_at(l, s) == '(' {
+                l.p = s + 1
+                l.state = BLS_ARROW_DIR
+                return true
+            }
+        }
+        return false
+    } else if l.state == BLS_ARROW_DIR {
+        let s = bl_spaces(l, if c == ',' { p + 1 } else { p })
+        let x = bl_at(l, s)
+        let size: u64 = 0
+        if x == 'r' && bl_exact(l, "right", s) { size = 5 }
+        if x == 'l' && bl_exact(l, "left", s) { size = 4 }
+        if x == 'x' || x == 'y' { size = 1 }
+        if x == 'u' && bl_exact(l, "up", s) { size = 2 }
+        if x == 'd' && bl_exact(l, "down", s) { size = 4 }
+        if size > 0 {
+            bl_emit(mut l, BL_DIR, p, bl_spaces(l, s + size))
+        } else if c == ')' {
+            bl_emit(mut l, BL_ARROW_END, p, bl_spaces(l, p + 1))
+            bl_pop_state(mut l)
+            bl_pop_state(mut l)
+        } else {
+            return false
+        }
+    } else if l.state == BLS_LLABEL {
+        if bl_quote(mut l, c, .Some(BL_LINK_LABEL)) { return true }
+        if !bl_link(mut l, false) { return false }
+    } else if l.state == BLS_CLASS_DEF {
+        if bl_keyword_blanks(l, "DEFAULT") is .Some(d) {
+            bl_swap(mut l, BL_DEFAULT_CLASS_DEF_ID, d, BLS_CLASS_DEF_ID)
+        } else {
+            let w = bl_word(l, p)
+            let e = if w > p { bl_spaces(l, w) } else { w }
+            if e <= w { return false }
+            bl_swap(mut l, BL_CLASS_DEF_ID, e, BLS_CLASS_DEF_ID)
+        }
+    } else if l.state == BLS_CLASS || l.state == BLS_STYLE_STMNT {
+        let e = bl_word(l, p)
+        if e == p { return false }
+        while bl_at(l, e) == ',' {
+            let s = bl_spaces(l, e + 1)
+            let w = bl_word(l, s)
+            if w == s { break }
+            e = w
+        }
+        if l.state == BLS_CLASS {
+            bl_swap(mut l, BL_CLASS_IDS, e, BLS_CLASS_STYLE)
+        } else {
+            bl_swap(mut l, BL_STYLE_IDS, e, BLS_STYLE_DEF)
+        }
+    } else {
+        let kind = if l.state == BLS_CLASS_DEF_ID { BL_CLASS_DEF_STYLES } else if l.state == BLS_CLASS_STYLE { BL_STYLE_CLASS } else { BL_STYLE_DATA }
+        bl_pop(mut l, kind, find_at(l.text, "\n", p) ?? l.n)
+    }
+    true
+}
+
+fn bl_lex(text: str) -> Vec<BlTok> fails { Fail } {
+    let l = BlLexer { text: text.clone(), n: text.len(), out: [], stack: [], state: BLS_INITIAL, p: 0 }
+    let fine = true
+    while fine && l.p < l.n { fine = bl_step(mut l) }
+    if !fine || l.state != BLS_INITIAL { fail failure("The text matches no block token, or ends inside a string, shape or statement.") }
+    l.out.push(BlTok { kind: BL_EOF, a: l.n, b: l.n })
+    let toks: Vec<BlTok> = []
+    for i in 0..l.out.len() { toks.push(l.out[i]) }
+    toks
+}

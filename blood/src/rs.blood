@@ -159,6 +159,7 @@ pub fn char_at(s: str, at: u64) -> Option<u32> {
     if at >= s.len() { return .None }
     let lead = s.byte(at).to_u32()
     if lead < 128 { return .Some(lead) }
+    if lead < 192 { return .None }
     let extra: u64 = if lead >= 240 { 3 } else if lead >= 224 { 2 } else { 1 }
     let value: u32 = if lead >= 240 { lead & 7 } else if lead >= 224 { lead & 15 } else { lead & 31 }
     for i in 1..=extra {

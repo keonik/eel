@@ -41,7 +41,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 |---|--:|--:|--:|--:|--:|
 | agentflow | 616 | 98 | 1 | 1 | 0.2% |
 | architecture | 294 | 141 | 4 | 4 | 1.4% |
-| block | 345 | 57 | 1 | 1 | 0.3% |
+| block | 345 | 345 | 345 | 345 | 100.0% |
 | c4 | 423 | 59 | 1 | 1 | 0.2% |
 | c4beta | 991 | 991 | 991 | 991 | 100.0% |
 | class | 830 | 830 | 830 | 830 | 100.0% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 11614 | 9281 | 9281 | 55.6% |
+| **total** | 16686 | 11902 | 9625 | 9625 | 57.7% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -127,7 +127,7 @@ A box is ticked when every scoreboard case for it matches.
 - [ ] C4 (five kinds)
 - [x] c4-beta
 - [ ] architecture
-- [ ] block
+- [x] block
 - [x] packet
 - [ ] json
 - [ ] yaml
