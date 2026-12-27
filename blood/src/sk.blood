@@ -1,0 +1,339 @@
+namespace eel
+
+struct SkDirective {
+    start: u64
+    end: u64
+    init: bool
+    args: Option<Json>
+}
+
+struct SkDirs {
+    dirs: Vec<SkDirective>
+    front: Option<Json>
+    body_start: u64
+}
+
+fn sk_read(src: str, open: u64, close: Option<u64>) -> Option<SkDirective> {
+    let name_start = spaces(src, open + 3)
+    let name_end = word_end(src, name_start)
+    if name_end == name_start { return .None }
+    let a = spaces(src, name_end)
+    if byte_at(src, a) == ':' { a = spaces(src, a + 1) }
+    let b: u64 = 0
+    let end: u64 = 0
+    match close {
+        .Some(c) => {
+            b = c
+            end = c + 3
+        }
+        .None => {
+            b = word_end(src, a)
+            if b == a {
+                let cut = src.len()
+                if find_at(src, "\u{2028}", b) is .Some(x) { cut = x }
+                if find_at(src, "\u{2029}", b) is .Some(x) { cut = std.num.min<u64>(cut, x) }
+                b = cut
+            }
+            end = spaces(src, b)
+        }
+    }
+    let name = slice(src, name_start, name_end)
+    let init = name == "init" || name == "initialize"
+    let body = if b > a { trim_matching(slice(src, a, b), false, true, true) } else { "" }
+    if body.is_empty() { return .Some(SkDirective { start: open, end, init, args: .None }) }
+    let args: Option<Json> = .None
+    if word_end(src, a) == a + body.len() {
+        args = .Some(Json.Str { v: body })
+    } else if read_directive(body) is .Some(v) {
+        args = .Some(v.clone())
+    }
+    .Some(SkDirective { start: open, end, init, args: move args })
+}
+
+fn sk_scan(src: str, from: u64, mut out: Vec<SkDirective>) {
+    let close: Option<u64> = .Some(0)
+    let failed = false
+    let at = find_at(src, "%%{", from)
+    while at is .Some(open) {
+        if !failed {
+            let stale = true
+            if close is .Some(c) { stale = c < open + 3 }
+            if stale {
+                close = find_at(src, "}%%", open + 3)
+                if close.is_none() { failed = true }
+            }
+        }
+        let next = open + 3
+        if sk_read(src, open, if failed { .None } else { close }) is .Some(d) {
+            next = d.end
+            out.push(SkDirective { start: d.start, end: d.end, init: d.init, args: d.args.clone() })
+        }
+        at = if next <= src.len() { find_at(src, "%%{", next) } else { .None }
+    }
+}
+
+fn sk_line_break(s: str, from: u64) -> Option<u64> {
+    let i = from
+    while i < s.len() {
+        if s.byte(i) == '\n' || s.byte(i) == '\r' || s.matches_at(i, "\u{2028}") || s.matches_at(i, "\u{2029}") { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+fn sk_directives(src: str) -> SkDirs {
+    let out: Vec<SkDirective> = []
+    let front = front_matter(src) catch { _ => return SkDirs { dirs: move out, front: .None, body_start: 0 } }
+    let above = slice(src, 0, front.fence_start)
+    let idx: u64 = 0
+    while idx < above.len() {
+        let ls = idx
+        let found = false
+        let at: u64 = 0
+        let lead: u64 = 0
+        loop {
+            let j = spaces(above, ls)
+            if j < above.len() && above.matches_at(j, "%%{") {
+                found = true
+                at = ls
+                lead = j
+                break
+            }
+            match sk_line_break(above, ls) {
+                .Some(p) => ls = p + step_at(above, p),
+                .None => break,
+            }
+        }
+        if !found { break }
+        let line_end = sk_line_break(above, lead) ?? above.len()
+        sk_scan(slice(src, 0, line_end), at, mut out)
+        idx = line_end
+    }
+    sk_scan(src, front.body_start, mut out)
+    SkDirs { dirs: move out, front: front.value.clone(), body_start: front.body_start }
+}
+
+fn sk_merge_section(mut out: Json, holder: Json, name: str) {
+    let .Some(s) = holder.get(name) else { return }
+    if s.is_object() { kit_merge(mut out, s) }
+}
+
+fn sk_config(src: str, name: str) -> Json {
+    let out = Json.object()
+    if !src.contains(name) { return out }
+    let d = sk_directives(src)
+    if d.front is .Some(fm) {
+        if fm.get("config") is .Some(c) { sk_merge_section(mut out, c, name) }
+    }
+    for i in 0..d.dirs.len() {
+        if !d.dirs[i].init { continue }
+        if d.dirs[i].args is .Some(a) { sk_merge_section(mut out, a, name) }
+    }
+    out
+}
+
+fn sk_skip(src: str, dirs: [SkDirective], from: u64) -> u64 {
+    let i = from
+    loop {
+        i = spaces(src, i)
+        let at_directive = false
+        for k in 0..dirs.len() {
+            if dirs[k].start == i { at_directive = true }
+        }
+        let comment = i < src.len() && src.matches_at(i, "%%")
+        if !comment || (at_directive && src.matches_at(i, "%%{")) { return i }
+        match find_at(src, "\n", i) {
+            .Some(p) => i = p,
+            .None => return src.len(),
+        }
+    }
+}
+
+fn sk_detect_text(src: str, start: u64, dirs: [SkDirective]) -> str {
+    let text = ""
+    let at = start
+    for i in 0..dirs.len() {
+        if dirs[i].end <= at { continue }
+        text.push(src[at..std.num.max<u64>(dirs[i].start, at)])
+        at = dirs[i].end
+    }
+    text.push(tail(src, std.num.min<u64>(at, src.len())))
+    let out = ""
+    let from: u64 = 0
+    let c = find_at(text, "%%", 0)
+    while c is .Some(ci) {
+        let .Some(eol) = find_at(text, "\n", ci) else { break }
+        let line = ci
+        while line > 0 && text.byte(line - 1) != '\n' { line -= 1 }
+        out.push(text[from..line])
+        out.push(trim_matching(slice(text, line, ci), false, true, true))
+        from = eol
+        c = find_at(text, "%%", from)
+    }
+    if from == 0 { return text }
+    out.push(tail(text, from))
+    out
+}
+
+fn sk_starts(text: str, keyword: str) -> bool { trim_matching(text, true, false, true).starts_with(keyword) }
+
+fn sk_detect_plain(src: str, keyword: str) -> bool {
+    let d = sk_directives(src)
+    let i = sk_skip(src, d.dirs, d.body_start)
+    for k in 0..d.dirs.len() {
+        if d.dirs[k].end <= i { continue }
+        if d.dirs[k].start > i { break }
+        i = sk_skip(src, d.dirs, d.dirs[k].end)
+    }
+    let body = tail(src, std.num.min<u64>(i, src.len()))
+    if sk_starts(body, "---") { return false }
+    sk_starts(body, keyword) || (body.contains("%%") && sk_starts(sk_detect_text(src, i, d.dirs), keyword))
+}
+
+fn sk_esc(s: str, mut out: std.bytes.Bytes) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '&' {
+            out.push_str("&amp;")
+        } else if b == '<' {
+            out.push_str("&lt;")
+        } else if b == '>' {
+            out.push_str("&gt;")
+        } else if b == '"' {
+            out.push_str("&quot;")
+        } else if !(b <= 8 || (b >= 11 && b <= 31)) {
+            out.push_byte(b)
+        }
+    }
+}
+
+fn sk_n2(mut o: std.bytes.Bytes, v: f64) {
+    let x = if std.f64.is_nan(v) || std.f64.is_infinite(v) { 0.0 } else { std.num.min<f64>(std.num.max<f64>(v, -1000000000000.0), 1000000000000.0) }
+    let t = std.f64.round(x * 100.0).to_i64()
+    if t < 0 { o.push_str("-") }
+    let a = if t < 0 { (0 - t).to_u64() } else { t.to_u64() }
+    let frac = a % 100
+    o.push_u64(a / 100)
+    if frac != 0 {
+        o.push_str(".")
+        if frac % 10 == 0 {
+            o.push_u64(frac / 10)
+        } else {
+            if frac < 10 { o.push_str("0") }
+            o.push_u64(frac)
+        }
+    }
+}
+
+fn sk_known(name: str) -> bool {
+    let legacy = ["amp", "lt", "gt", "quot", "nbsp", "shy", "copy", "reg", "deg", "plusmn", "times", "divide", "middot", "sect", "para", "pound", "yen", "cent", "laquo", "raquo"]
+    let rest = ["apos", "trade", "bull", "hellip", "ndash", "mdash", "lsquo", "rsquo", "ldquo", "rdquo", "euro", "larr", "rarr", "uarr", "darr", "harr", "rArr", "lArr", "hArr", "ne", "le", "ge", "infin", "check", "hearts", "colon", "semi", "vert", "verbar", "lpar", "rpar", "lsqb", "rsqb", "lcub", "rcub", "num", "excl", "quest", "commat", "equals", "plus", "comma", "period", "sol", "bsol", "grave", "lowbar", "percnt", "dollar", "ast"]
+    if name.len() < 2 && name.is_empty() { return false }
+    let first = name.byte(0)
+    if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) { return false }
+    let j: u64 = 1
+    while j < name.len() && name.byte(j) != '_' { j += 1 }
+    let seg = slice(name, 0, j)
+    if j == name.len() {
+        for k in 0..legacy.len() {
+            if legacy[k] == seg { return true }
+        }
+        for k in 0..rest.len() {
+            if rest[k] == seg { return true }
+        }
+    }
+    for k in 0..legacy.len() {
+        if seg.starts_with(legacy[k]) { return true }
+    }
+    false
+}
+
+fn sk_cook(s: str) -> str {
+    if !s.contains("#") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(s, "#", i) is .Some(at) {
+        let j = word_end(s, at + 1)
+        if j > at + 1 && byte_at(s, j) == ';' {
+            let name = slice(s, at + 1, j)
+            out.push(s[done..at])
+            let digits = true
+            for k in 0..name.len() {
+                if !(name.byte(k) >= '0' && name.byte(k) <= '9') { digits = false }
+            }
+            if digits {
+                out.push("&#$name;")
+            } else if sk_known(name) {
+                out.push("&$name;")
+            } else {
+                out.push(s[at..j + 1])
+            }
+            done = j + 1
+            i = j + 1
+        } else {
+            i = at + 1
+        }
+    }
+    out.push(tail(s, done))
+    out
+}
+
+fn sk_radix(t: str, radix: u64) -> f64 {
+    if t.len() <= 2 { return std.f64.NAN }
+    let total: f64 = 0.0
+    for i in 2..t.len() {
+        let c = t.byte(i)
+        let d: u64 = 99
+        if c >= '0' && c <= '9' { d = (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { d = (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { d = (c - 'A').to_u64() + 10 }
+        if d >= radix { return std.f64.NAN }
+        total = total * radix.to_f64() + d.to_f64()
+    }
+    total
+}
+
+fn sk_js_number(s: str) -> f64 {
+    let t = js_trim(s)
+    if t.is_empty() { return 0.0 }
+    if t.len() >= 2 && t.byte(0) == '0' {
+        let p = t.byte(1)
+        if p == 'x' || p == 'X' { return sk_radix(t, 16) }
+        if p == 'o' || p == 'O' { return sk_radix(t, 8) }
+        if p == 'b' || p == 'B' { return sk_radix(t, 2) }
+    }
+    let neg = t.byte(0) == '-'
+    let body = if t.byte(0) == '-' || t.byte(0) == '+' { tail(t, 1) } else { t.clone() }
+    if body == "Infinity" { return if neg { std.f64.NEG_INFINITY } else { std.f64.INFINITY } }
+    let i: u64 = 0
+    let digits: u64 = 0
+    while byte_at(body, i) >= '0' && byte_at(body, i) <= '9' {
+        i += 1
+        digits += 1
+    }
+    if byte_at(body, i) == '.' {
+        i += 1
+        while byte_at(body, i) >= '0' && byte_at(body, i) <= '9' {
+            i += 1
+            digits += 1
+        }
+    }
+    if digits > 0 && (byte_at(body, i) == 'e' || byte_at(body, i) == 'E') {
+        i += 1
+        if byte_at(body, i) == '+' || byte_at(body, i) == '-' { i += 1 }
+        let from = i
+        while byte_at(body, i) >= '0' && byte_at(body, i) <= '9' { i += 1 }
+        if i == from { digits = 0 }
+    }
+    if digits == 0 || i != body.len() { return std.f64.NAN }
+    let v = std.num.parse_f64(body) catch { _ => return std.f64.NAN }
+    if neg { 0.0 - v } else { v }
+}
+
+fn sk_js_num(v: f64) -> str {
+    if v == 0.0 { return "0" }
+    if std.f64.floor(v) == v && v > -1000000000000000.0 && v < 1000000000000000.0 {
+        let i = v.to_i64()
+        return "$i"
+    }
+    js_string(Json.Float { v })
+}

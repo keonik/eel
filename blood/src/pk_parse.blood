@@ -1,0 +1,394 @@
+namespace eel
+
+const PK_PACKET_BETA: u8 = 0
+const PK_PACKET: u8 = 1
+const PK_DASH: u8 = 2
+const PK_PLUS: u8 = 3
+const PK_COLON: u8 = 4
+const PK_ACC_DESCR: u8 = 5
+const PK_ACC_TITLE: u8 = 6
+const PK_TITLE: u8 = 7
+const PK_INT: u8 = 8
+const PK_STR: u8 = 9
+const PK_NEWLINE: u8 = 10
+const PK_EOF: u8 = 11
+
+struct PkTok {
+    kind: u8
+    a: u64
+    b: u64
+}
+
+struct PkLx {
+    text: str
+    yaml_fails: u64
+    directive_fails: u64
+}
+
+fn pk_blanks(s: str, from: u64) -> u64 { tv_skip_blanks(s, from) }
+
+fn pk_newline(s: str, q: u64) -> u64 {
+    if byte_at(s, q) == '\n' { return 1 }
+    if byte_at(s, q) == '\r' { return if byte_at(s, q + 1) == '\n' { 2 } else { 1 } }
+    0
+}
+
+fn pk_closer(s: str, q: u64) -> Option<u64> {
+    let nl = pk_newline(s, q)
+    if nl > 0 { return .Some(q + nl) }
+    if q >= s.len() || spaces(s, q) > q { return .Some(q) }
+    .None
+}
+
+fn pk_yaml(mut lx: PkLx, p: u64) -> Option<u64> {
+    if !lx.text.matches_at(p, "---") { return .None }
+    let b = pk_blanks(lx.text, p + 3)
+    let nl = pk_newline(lx.text, b)
+    if nl == 0 { return .None }
+    let body = b + nl
+    if body >= lx.yaml_fails { return .None }
+    let n = lx.text.len()
+    let k = body + 1
+    while k < n {
+        if tv_is_break(lx.text.byte(k - 1)) && lx.text.matches_at(k, "---") {
+            if pk_closer(lx.text, k + 3) is .Some(e) { return .Some(e) }
+        }
+        k += 1
+    }
+    if body < n && lx.text.matches_at(body, "---") {
+        if pk_closer(lx.text, body + 3) is .Some(e) { return .Some(e) }
+    }
+    lx.yaml_fails = body
+    .None
+}
+
+fn pk_directive(mut lx: PkLx, p: u64) -> Option<u64> {
+    if byte_at(lx.text, p + 2) != '{' { return .None }
+    let body = p + 3
+    if body >= lx.directive_fails { return .None }
+    let from = body
+    while find_at(lx.text, "}%%", from) is .Some(k) {
+        if pk_closer(lx.text, k + 3) is .Some(e) { return .Some(e) }
+        from = k + 1
+    }
+    lx.directive_fails = body
+    .None
+}
+
+fn pk_string(s: str, p: u64, quote: u8) -> Option<u64> {
+    let n = s.len()
+    let j = p + 1
+    while j < n {
+        let c = s.byte(j)
+        if c == quote { return .Some(j + 1) }
+        if c == '\\' {
+            let .Some(ch) = char_at(s, j + 1) else { return .None }
+            if ch == 10 || ch == 13 || ch == 8232 || ch == 8233 { return .None }
+            j += 1 + utf8_width(ch)
+        } else {
+            j += 1
+        }
+    }
+    .None
+}
+
+fn pk_int(s: str, p: u64) -> Option<u64> {
+    if s.byte(p) == '0' { return .Some(p + 1) }
+    let d = p + 1
+    while byte_at(s, d) >= '0' && byte_at(s, d) <= '9' { d += 1 }
+    if byte_at(s, d) != '.' { return .Some(d) }
+    if d - p >= 2 { return .Some(d - 1) }
+    .None
+}
+
+fn pk_is_keyword(s: str, p: u64) -> bool {
+    if !s.matches_at(p, "packet") { return false }
+    let q = p + 6
+    if q >= s.len() { return true }
+    if s.byte(q) == '%' && byte_at(s, q + 1) == '%' { return true }
+    spaces(s, q) > q
+}
+
+fn pk_lex(text: str) -> Option<Vec<PkTok>> {
+    let lx = PkLx { text: text.clone(), yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX }
+    let out: Vec<PkTok> = []
+    let p = spaces(text, 0)
+    let n = text.len()
+    while p < n {
+        let c = text.byte(p)
+        let kind = PK_EOF
+        let e: u64 = 0
+        let skip = false
+        if text.matches_at(p, "packet-beta") {
+            kind = PK_PACKET_BETA
+            e = p + 11
+        } else if pk_is_keyword(text, p) {
+            kind = PK_PACKET
+            e = p + 6
+        } else if c == '-' {
+            match pk_yaml(mut lx, p) {
+                .Some(end) => {
+                    skip = true
+                    e = end
+                }
+                .None => {
+                    kind = PK_DASH
+                    e = p + 1
+                }
+            }
+        } else if c == '+' {
+            kind = PK_PLUS
+            e = p + 1
+        } else if c == ':' {
+            kind = PK_COLON
+            e = p + 1
+        } else if c >= '0' && c <= '9' {
+            let .Some(end) = pk_int(text, p) else { return .None }
+            kind = PK_INT
+            e = end
+        } else if c == '"' || c == '\'' {
+            let .Some(end) = pk_string(text, p, c) else { return .None }
+            kind = PK_STR
+            e = end
+        } else {
+            let blank = c == ' ' || c == '\t'
+            let q = if blank { pk_blanks(text, p) } else { p }
+            if tv_accessibility_at(text, q) is .Some(hit) {
+                kind = if hit.kind == TV_ACC_DESCR { PK_ACC_DESCR } else if hit.kind == TV_ACC_TITLE { PK_ACC_TITLE } else { PK_TITLE }
+                e = hit.end
+            } else if tv_is_break(c) {
+                kind = PK_NEWLINE
+                e = p + pk_newline(text, p)
+            } else if blank {
+                skip = true
+                e = pk_blanks(text, p)
+            } else if c == '%' && byte_at(text, p + 1) == '%' {
+                skip = true
+                match pk_directive(mut lx, p) {
+                    .Some(end) => e = end,
+                    .None => e = tv_line_end(text, p + 2),
+                }
+            } else {
+                return .None
+            }
+        }
+        if !skip { out.push(PkTok { kind, a: p, b: e }) }
+        p = e
+    }
+    out.push(PkTok { kind: PK_EOF, a: n, b: n })
+    .Some(move out)
+}
+
+struct PkField {
+    start: f64
+    end: f64
+    label: str
+    markdown: bool
+}
+
+struct PkPart {
+    field: u64
+    start: f64
+    end: f64
+}
+
+struct PkRows {
+    fields: Vec<PkField>
+    parts: Vec<PkPart>
+    row_ends: Vec<u64>
+    row: f64
+    bits_per_row: f64
+}
+
+struct PkDoc {
+    rows: PkRows
+    bits_per_row: u64
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+fn pk_pending(rows: PkRows) -> bool {
+    let closed: u64 = if rows.row_ends.is_empty() { 0 } else { rows.row_ends[rows.row_ends.len() - 1] }
+    rows.parts.len() > closed
+}
+
+fn pk_add(mut rows: PkRows, start: f64, end: f64, label: str, markdown: bool) {
+    let index = rows.fields.len()
+    let at = start
+    let placed = false
+    loop {
+        if rows.row_ends.len() >= 10000 { break }
+        let row_end = rows.row * rows.bits_per_row - 1.0
+        let stop = if end < row_end { end } else { row_end }
+        rows.parts.push(PkPart { field: index, start: at, end: stop })
+        placed = true
+        if stop == row_end {
+            rows.row_ends.push(rows.parts.len())
+            rows.row += 1.0
+        }
+        if stop == end { break }
+        at = stop + 1.0
+    }
+    if placed { rows.fields.push(PkField { start, end, label: label.clone(), markdown }) }
+}
+
+fn pk_string_value(image: str) -> str {
+    let body = slice(image, 1, image.len() - 1)
+    if !body.contains("\\") { return body }
+    let out = ""
+    let i: u64 = 0
+    while i < body.len() {
+        let n = step_at(body, i)
+        if body.byte(i) != '\\' {
+            out.push(body[i..i + n])
+            i += n
+            continue
+        }
+        i += 1
+        if i >= body.len() { break }
+        let x = body.byte(i)
+        let w = step_at(body, i)
+        if x == 'b' {
+            out.push_scalar(8)
+        } else if x == 'f' {
+            out.push_scalar(12)
+        } else if x == 'n' {
+            out.push("\n")
+        } else if x == 'r' {
+            out.push("\r")
+        } else if x == 't' {
+            out.push("\t")
+        } else if x == 'v' {
+            out.push_scalar(11)
+        } else if x == '0' {
+            out.push_scalar(0)
+        } else {
+            out.push(body[i..i + w])
+        }
+        i += w
+    }
+    out
+}
+
+fn pk_is_markdown(image: str) -> bool {
+    let n = image.len()
+    n >= 4 && image.byte(1) == '`' && image.byte(n - 2) == '`' && !slice(image, 2, n - 2).contains("`")
+}
+
+fn pk_bits_per_row(src: str) -> u64 {
+    let section = sk_config(src, "packet")
+    let .Some(v) = section.get("bitsPerRow") else { return 32 }
+    let n: f64 = match v {
+        .Int { v: i } => i.to_f64(),
+        .Float { v: f } => f,
+        .Str { v: s } => if trim(s).is_empty() { std.f64.NAN } else { sk_js_number(s) },
+        _ => std.f64.NAN,
+    }
+    if !std.f64.is_nan(n) && !std.f64.is_infinite(n) && n >= 1.0 && n <= 1000000000000000.0 && std.f64.floor(n) == n { n.to_u64() } else { 32 }
+}
+
+fn pk_number(text: str) -> f64 {
+    let v = std.num.parse_f64(text) catch { _ => return std.f64.NAN }
+    v
+}
+
+fn pk_kind_name(kind: u8) -> str {
+    let names = ["PacketBeta", "Packet", "Dash", "Plus", "Colon", "AccDescr", "AccTitle", "Title", "Int", "Str", "Newline", "Eof"]
+    names[kind.to_u64()].clone()
+}
+
+fn pk_got(toks: [PkTok], i: u64) -> str { "got ${pk_kind_name(toks[i].kind)} at offset ${toks[i].a}." }
+
+fn pk_show(v: f64) -> str { sk_js_num(v) }
+
+fn pk_line_end(toks: [PkTok], i: u64) -> u64 fails { Fail } {
+    if toks[i].kind == PK_EOF { return i }
+    if toks[i].kind == PK_NEWLINE { return i + 1 }
+    fail failure("Expected a line break or the end of the text, got ${pk_kind_name(toks[i].kind)}: put each field and statement on a line of its own.")
+}
+
+fn pk_parse(src: str) -> PkDoc fails { Fail } {
+    let prepared = prepare_with(src, false)?
+    if !sk_detect_plain(src, "packet") { fail failure("not a packet diagram") }
+    let text = prepared.text.clone()
+    let .Some(toks) = pk_lex(text) else { fail failure("Unexpected character: no packet token matches the text.") }
+    let bpr = pk_bits_per_row(src)
+    let rows = PkRows { fields: [], parts: [], row_ends: [], row: 1.0, bits_per_row: bpr.to_f64() }
+    let in_title = ""
+    let acc_title = ""
+    let acc_descr = ""
+    let i: u64 = 0
+    while toks[i].kind == PK_NEWLINE { i += 1 }
+    if toks[i].kind != PK_PACKET && toks[i].kind != PK_PACKET_BETA { fail failure("Expected `packet`: a diagram starts with `packet` or `packet-beta`.") }
+    i += 1
+    let last_bit: f64 = -1.0
+    loop {
+        let kind = toks[i].kind
+        if kind == PK_EOF { break }
+        if kind == PK_NEWLINE {
+            i += 1
+        } else if kind == PK_TITLE || kind == PK_ACC_TITLE || kind == PK_ACC_DESCR {
+            let image = sk_cook(slice(text, toks[i].a, toks[i].b))
+            i += 1
+            if kind == PK_TITLE {
+                in_title = kit_title_value(image)
+            } else if kind == PK_ACC_TITLE {
+                acc_title = kit_acc_title_value(image)
+            } else {
+                acc_descr = kit_acc_descr_value(image)
+            }
+            i = pk_line_end(toks, i)?
+        } else if kind == PK_INT || kind == PK_PLUS {
+            let s: Option<f64> = .None
+            let e: Option<f64> = .None
+            let width: Option<f64> = .None
+            if kind == PK_PLUS {
+                i += 1
+                if toks[i].kind != PK_INT { fail failure("Expected a number of bits after `+`, ${pk_got(toks, i)}") }
+                width = .Some(pk_number(slice(text, toks[i].a, toks[i].b)))
+                i += 1
+            } else {
+                s = .Some(pk_number(slice(text, toks[i].a, toks[i].b)))
+                i += 1
+                if toks[i].kind == PK_INT { fail failure("A bit number has no leading zeros, and a range is written `0-15`.") }
+                if toks[i].kind == PK_DASH {
+                    i += 1
+                    if toks[i].kind != PK_INT { fail failure("Expected the last bit, ${pk_got(toks, i)}") }
+                    e = .Some(pk_number(slice(text, toks[i].a, toks[i].b)))
+                    i += 1
+                }
+            }
+            if s is .Some(a) {
+                if e is .Some(b) {
+                    if b < a { fail failure("Packet block ${pk_show(a)} - ${pk_show(b)} is invalid. End must be greater than start.") }
+                }
+            }
+            let next = last_bit + 1.0
+            let start = s ?? next
+            let end = e ?? start + (width ?? 1.0) - 1.0
+            if width is .Some(w) {
+                if w == 0.0 { fail failure("Packet block ${pk_show(start)} is invalid. Cannot have a zero bit field.") }
+            }
+            last_bit = end
+            if start != next { fail failure("Packet block ${pk_show(start)} - ${pk_show(e ?? start)} is not contiguous. It should start from ${pk_show(next)}.") }
+            if toks[i].kind != PK_COLON { fail failure("Expected `:` and a label, ${pk_got(toks, i)}") }
+            i += 1
+            if toks[i].kind != PK_STR { fail failure("Expected a label in quotes, such as `\"Source Port\"`, ${pk_got(toks, i)}") }
+            let image = sk_cook(slice(text, toks[i].a, toks[i].b))
+            i += 1
+            pk_add(mut rows, start, end, pk_string_value(image), pk_is_markdown(image))
+            i = pk_line_end(toks, i)?
+        } else {
+            fail failure("Expected a field such as `0-15: \"Source Port\"`, or `title`, `accTitle` or `accDescr`, got ${pk_kind_name(kind)}.")
+        }
+    }
+    if pk_pending(rows) { rows.row_ends.push(rows.parts.len()) }
+    let title: Option<str> = .None
+    if !in_title.is_empty() {
+        title = .Some(in_title)
+    } else if prepared.title is .Some(t) {
+        title = .Some(t.clone())
+    }
+    PkDoc { rows: move rows, bits_per_row: bpr, title: move title, acc_title, acc_descr }
+}

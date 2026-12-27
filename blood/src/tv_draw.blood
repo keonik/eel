@@ -176,23 +176,6 @@ fn tv_joined_label(d: str) -> str {
     out
 }
 
-fn tv_esc(s: str, mut out: std.bytes.Bytes) {
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if b == '&' {
-            out.push_str("&amp;")
-        } else if b == '<' {
-            out.push_str("&lt;")
-        } else if b == '>' {
-            out.push_str("&gt;")
-        } else if b == '"' {
-            out.push_str("&quot;")
-        } else if !(b <= 8 || (b >= 11 && b <= 31)) {
-            out.push_byte(b)
-        }
-    }
-}
-
 fn tv_label_x(row: TvRow, padding_x: f32) -> f32 {
     let slot: f32 = if row.icon.is_some() { 18.0 } else { 0.0 }
     row.x + padding_x + slot
@@ -216,13 +199,6 @@ fn tv_is_class_safe(c: str) -> bool {
         if !(is_word_b(c.byte(i)) || c.byte(i) == '-') { return false }
     }
     true
-}
-
-fn tv_at(mut o: std.bytes.Bytes, x: f32, y: f32) {
-    o.push_str("\" x=\"")
-    kit_num(mut o, x)
-    o.push_str("\" y=\"")
-    kit_num(mut o, y)
 }
 
 fn tv_box(mut o: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32) {
@@ -369,12 +345,12 @@ fn tv_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.
     o.push_str("\" font-family=\"$font\" font-size=\"16\">")
     if !doc.acc_title.is_empty() {
         o.push_str("<title>")
-        tv_esc(doc.acc_title, mut o)
+        sk_esc(doc.acc_title, mut o)
         o.push_str("</title>")
     }
     if !doc.acc_descr.is_empty() {
         o.push_str("<desc>")
-        tv_esc(doc.acc_descr, mut o)
+        sk_esc(doc.acc_descr, mut o)
         o.push_str("</desc>")
     }
     tv_box(mut o, vx, vy, vw, vh)
@@ -451,7 +427,7 @@ fn tv_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.
                 if tv_is_class_safe(c) { o.push_str(" class=\"$c\"") }
             }
             o.push_str(">")
-            tv_esc(rows[i].lines[k], mut o)
+            sk_esc(rows[i].lines[k], mut o)
             o.push_str("</text>")
         }
         if description is .Some(d) {
@@ -460,7 +436,7 @@ fn tv_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.
             o.push_str("\" y=\"")
             kit_num(mut o, cy + mid)
             o.push_str("\" fill=\"$desc_ink\" font-style=\"italic\">")
-            tv_esc(tv_joined_label(d), mut o)
+            sk_esc(tv_joined_label(d), mut o)
             o.push_str("</text>")
         }
     }
