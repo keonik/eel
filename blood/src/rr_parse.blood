@@ -1,0 +1,1319 @@
+namespace eel
+
+const RR_EOF: u8 = 0
+const RR_ERR: u8 = 1
+const RR_HEADER: u8 = 2
+const RR_TITLE: u8 = 3
+const RR_ACC_TITLE: u8 = 4
+const RR_ACC_DESCR: u8 = 5
+const RR_ID: u8 = 6
+const RR_STRING: u8 = 7
+const RR_EQUALS: u8 = 8
+const RR_SEMI: u8 = 9
+const RR_LPAREN: u8 = 10
+const RR_RPAREN: u8 = 11
+const RR_COMMA: u8 = 12
+const RR_NONTERMINAL: u8 = 13
+const RR_ZERO_OR_MORE: u8 = 14
+const RR_ONE_OR_MORE: u8 = 15
+const RR_SEQUENCE: u8 = 16
+const RR_OPTIONAL: u8 = 17
+const RR_TERMINAL: u8 = 18
+const RR_SPECIAL_KW: u8 = 19
+const RR_CHOICE: u8 = 20
+const RR_DEFINE: u8 = 21
+const RR_PIPE: u8 = 22
+const RR_LBRACKET: u8 = 23
+const RR_RBRACKET: u8 = 24
+const RR_LBRACE: u8 = 25
+const RR_RBRACE: u8 = 26
+const RR_QUESTION: u8 = 27
+const RR_STAR: u8 = 28
+const RR_PLUS: u8 = 29
+const RR_MINUS: u8 = 30
+const RR_SPECIAL: u8 = 31
+const RR_SLASH: u8 = 32
+const RR_NUMVAL: u8 = 33
+const RR_REPEAT: u8 = 34
+const RR_EXACT_REPEAT: u8 = 35
+const RR_ARROW: u8 = 36
+const RR_AMP: u8 = 37
+const RR_BANG: u8 = 38
+const RR_DOT: u8 = 39
+const RR_SKIP: u8 = 255
+
+const RR_IR: u8 = 0
+const RR_EBNF: u8 = 1
+const RR_ABNF: u8 = 2
+const RR_PEG: u8 = 3
+
+const RR_T_TERMINAL: u8 = 0
+const RR_T_NONTERMINAL: u8 = 1
+const RR_T_SPECIAL: u8 = 2
+const RR_T_SEQUENCE: u8 = 3
+const RR_T_CHOICE: u8 = 4
+const RR_T_OPTIONAL: u8 = 5
+const RR_T_REPETITION: u8 = 6
+
+const RR_MAX_DEPTH: u64 = 100
+const RR_NESTING_GUARD: u64 = 500
+
+struct RrLexer {
+    lx: KitLx
+    notation: u8
+    kind: u8
+    block_fails: u64
+    round_fails: u64
+}
+
+fn rr_m(mut l: RrLexer, kind: u8, end: u64) -> Option<u64> {
+    l.kind = kind
+    .Some(end)
+}
+
+fn rr_header_word(notation: u8) -> str {
+    if notation == RR_IR { return "railroad-beta" }
+    if notation == RR_EBNF { return "railroad-ebnf-beta" }
+    if notation == RR_ABNF { return "railroad-abnf-beta" }
+    "railroad-peg-beta"
+}
+
+fn rr_header(mut l: RrLexer, p: u64) -> Option<u64> {
+    let .Some(q) = kit_keyword(l.lx, rr_header_word(l.notation), p) else { return .None }
+    rr_m(mut l, RR_HEADER, q)
+}
+
+fn rr_alpha(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+fn rr_id_start(c: u8) -> bool { rr_alpha(c) || c == '_' }
+
+fn rr_id_end(l: RrLexer, p: u64) -> u64 {
+    let j = p + 1
+    while j < l.lx.n && (is_word_b(l.lx.t.byte(j)) || l.lx.t.byte(j) == '-') { j += 1 }
+    j
+}
+
+fn rr_accessibility(mut l: RrLexer, p: u64) -> Option<u64> {
+    let .Some(h) = kit_accessibility(l.lx, p) else { return .None }
+    let kind = if h.kind == KIT_ACC_DESCR { RR_ACC_DESCR } else if h.kind == KIT_ACC_TITLE { RR_ACC_TITLE } else { RR_TITLE }
+    rr_m(mut l, kind, h.e)
+}
+
+fn rr_string(mut l: RrLexer, p: u64, quote: u8) -> Option<u64> {
+    let .Some(e) = kit_string(mut l.lx, p, quote) else { return .None }
+    rr_m(mut l, RR_STRING, e)
+}
+
+fn rr_yaml(mut l: RrLexer, p: u64) -> Option<u64> {
+    let .Some(e) = kit_yaml(mut l.lx, p) else { return .None }
+    rr_m(mut l, RR_SKIP, e)
+}
+
+fn rr_comment(mut l: RrLexer, p: u64, open: u8, kind: u8) -> Option<u64> {
+    if kit_at(l.lx, p) != open || kit_at(l.lx, p + 1) != '*' { return .None }
+    let body = p + 2
+    let round = open == '('
+    let fails = if round { l.round_fails } else { l.block_fails }
+    if body >= fails { return .None }
+    if find_at(l.lx.t, if round { "*)" } else { "*/" }, body) is .Some(x) { return rr_m(mut l, kind, x + 2) }
+    if round { l.round_fails = body } else { l.block_fails = body }
+    .None
+}
+
+fn rr_white(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+fn rr_hidden(mut l: RrLexer, p: u64, c: u8, yaml: bool) -> Option<u64> {
+    if rr_white(c) {
+        let j = p + 1
+        while j < l.lx.n && rr_white(l.lx.t.byte(j)) { j += 1 }
+        return rr_m(mut l, RR_SKIP, j)
+    }
+    if yaml && c == '-' {
+        if rr_yaml(mut l, p) is .Some(e) { return .Some(e) }
+    }
+    if c == '%' && kit_at(l.lx, p + 1) == '%' {
+        if kit_directive(mut l.lx, p) is .Some(e) { return rr_m(mut l, RR_SKIP, e) }
+        let e = kit_line_end(l.lx, p + 2)
+        return rr_m(mut l, RR_SKIP, e)
+    }
+    .None
+}
+
+fn rr_keyword_kind(word: u64) -> u8 {
+    if word == 0 { return RR_NONTERMINAL }
+    if word == 1 { return RR_ZERO_OR_MORE }
+    if word == 2 { return RR_ONE_OR_MORE }
+    if word == 3 { return RR_SEQUENCE }
+    if word == 4 { return RR_OPTIONAL }
+    if word == 5 { return RR_TERMINAL }
+    if word == 6 { return RR_SPECIAL_KW }
+    RR_CHOICE
+}
+
+fn rr_scan_ir(mut l: RrLexer, p: u64, c: u8) -> Option<u64> {
+    if rr_id_start(c) {
+        if rr_header(mut l, p) is .Some(e) { return .Some(e) }
+        let words = ["nonterminal", "zeroOrMore", "oneOrMore", "sequence", "optional", "terminal", "special", "choice"]
+        for w in 0..8 {
+            if !l.lx.t.matches_at(p, words[w]) { continue }
+            let id = rr_id_end(l, p)
+            let after = p + words[w].len()
+            if id > after { return rr_m(mut l, RR_ID, id) }
+            return rr_m(mut l, rr_keyword_kind(w), after)
+        }
+    }
+    if c == '=' { return rr_m(mut l, RR_EQUALS, p + 1) }
+    if c == ';' { return rr_m(mut l, RR_SEMI, p + 1) }
+    if c == '(' { return rr_m(mut l, RR_LPAREN, p + 1) }
+    if c == ',' { return rr_m(mut l, RR_COMMA, p + 1) }
+    if c == ')' { return rr_m(mut l, RR_RPAREN, p + 1) }
+    if rr_id_start(c) {
+        if rr_accessibility(mut l, p) is .Some(e) { return .Some(e) }
+        let e = rr_id_end(l, p)
+        return rr_m(mut l, RR_ID, e)
+    }
+    if c == '"' || c == '\'' {
+        if rr_string(mut l, p, c) is .Some(e) { return .Some(e) }
+    }
+    if rr_hidden(mut l, p, c, true) is .Some(e) { return .Some(e) }
+    rr_comment(mut l, p, '/', RR_SKIP)
+}
+
+fn rr_special(mut l: RrLexer, p: u64) -> Option<u64> {
+    let filled = false
+    let j = p + 1
+    while j < l.lx.n {
+        let c = l.lx.t.byte(j)
+        if c == ';' { return .None }
+        if c == '?' {
+            if !filled { return .None }
+            return rr_m(mut l, RR_SPECIAL, j + 1)
+        }
+        if !filled {
+            let n = kit_space_len(l.lx, j)
+            if n > 0 {
+                j += n
+                continue
+            }
+            filled = true
+        }
+        j += 1
+    }
+    .None
+}
+
+fn rr_single_ebnf(c: u8) -> u8 {
+    if c == '=' { return RR_EQUALS }
+    if c == ';' { return RR_SEMI }
+    if c == '|' { return RR_PIPE }
+    if c == ',' { return RR_COMMA }
+    if c == ')' { return RR_RPAREN }
+    if c == '[' { return RR_LBRACKET }
+    if c == ']' { return RR_RBRACKET }
+    if c == '{' { return RR_LBRACE }
+    if c == '}' { return RR_RBRACE }
+    if c == '*' { return RR_STAR }
+    if c == '+' { return RR_PLUS }
+    0
+}
+
+fn rr_scan_ebnf(mut l: RrLexer, p: u64, c: u8) -> Option<u64> {
+    if rr_id_start(c) {
+        if rr_header(mut l, p) is .Some(e) { return .Some(e) }
+    }
+    if c == ':' && l.lx.t.matches_at(p, "::=") { return rr_m(mut l, RR_DEFINE, p + 3) }
+    if c == '(' {
+        if rr_comment(mut l, p, '(', RR_SKIP) is .Some(e) { return .Some(e) }
+        return rr_m(mut l, RR_LPAREN, p + 1)
+    }
+    if c == '?' {
+        if rr_special(mut l, p) is .Some(e) { return .Some(e) }
+        return rr_m(mut l, RR_QUESTION, p + 1)
+    }
+    if c == '-' {
+        if rr_yaml(mut l, p) is .Some(e) { return .Some(e) }
+        return rr_m(mut l, RR_MINUS, p + 1)
+    }
+    let kind = rr_single_ebnf(c)
+    if kind != 0 { return rr_m(mut l, kind, p + 1) }
+    if rr_id_start(c) {
+        if rr_accessibility(mut l, p) is .Some(e) { return .Some(e) }
+        let e = rr_id_end(l, p)
+        return rr_m(mut l, RR_ID, e)
+    }
+    if c == '"' || c == '\'' {
+        if rr_string(mut l, p, c) is .Some(e) { return .Some(e) }
+    }
+    if rr_hidden(mut l, p, c, false) is .Some(e) { return .Some(e) }
+    rr_comment(mut l, p, '/', RR_SKIP)
+}
+
+fn rr_hex(l: RrLexer, q: u64) -> u64 {
+    let j = q
+    loop {
+        if j >= l.lx.n { break }
+        let c = l.lx.t.byte(j)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { break }
+        j += 1
+    }
+    j
+}
+
+fn rr_numval(mut l: RrLexer, p: u64) -> Option<u64> {
+    let base = kit_at(l.lx, p + 1)
+    if !(base == 'x' || base == 'X' || base == 'd' || base == 'D' || base == 'b' || base == 'B') { return .None }
+    let j = rr_hex(l, p + 2)
+    if j == p + 2 { return .None }
+    loop {
+        let c = kit_at(l.lx, j)
+        if c != '-' && c != '.' { break }
+        let k = rr_hex(l, j + 1)
+        if k == j + 1 { break }
+        j = k
+    }
+    rr_m(mut l, RR_NUMVAL, j)
+}
+
+fn rr_repeat(mut l: RrLexer, p: u64) -> Option<u64> {
+    let j = kit_digits(l.lx, p)
+    if kit_at(l.lx, j) != '*' { return rr_m(mut l, RR_EXACT_REPEAT, j) }
+    let e = kit_digits(l.lx, j + 1)
+    rr_m(mut l, RR_REPEAT, e)
+}
+
+fn rr_single_abnf(c: u8) -> u8 {
+    if c == '=' { return RR_EQUALS }
+    if c == '/' { return RR_SLASH }
+    if c == '(' { return RR_LPAREN }
+    if c == ')' { return RR_RPAREN }
+    if c == '[' { return RR_LBRACKET }
+    if c == ']' { return RR_RBRACKET }
+    0
+}
+
+fn rr_scan_abnf(mut l: RrLexer, p: u64, c: u8) -> Option<u64> {
+    if rr_alpha(c) {
+        if rr_header(mut l, p) is .Some(e) { return .Some(e) }
+    }
+    if c == ';' {
+        let end = kit_line_end(l.lx, p + 1)
+        return if end > p + 1 { rr_m(mut l, RR_SKIP, end) } else { rr_m(mut l, RR_SEMI, p + 1) }
+    }
+    let kind = rr_single_abnf(c)
+    if kind != 0 { return rr_m(mut l, kind, p + 1) }
+    if rr_alpha(c) {
+        if rr_accessibility(mut l, p) is .Some(e) { return .Some(e) }
+        let j = p + 1
+        while j < l.lx.n && (is_alnum(l.lx.t.byte(j).to_u32()) || l.lx.t.byte(j) == '-') { j += 1 }
+        return rr_m(mut l, RR_ID, j)
+    }
+    if c == '"' {
+        if find_at(l.lx.t, "\"", p + 1) is .Some(x) { return rr_m(mut l, RR_STRING, x + 1) }
+    }
+    if c == '%' {
+        if rr_numval(mut l, p) is .Some(e) { return .Some(e) }
+    }
+    if (c >= '0' && c <= '9') || c == '*' { return rr_repeat(mut l, p) }
+    rr_hidden(mut l, p, c, true)
+}
+
+fn rr_single_peg(c: u8) -> u8 {
+    if c == ';' { return RR_SEMI }
+    if c == '/' { return RR_SLASH }
+    if c == '&' { return RR_AMP }
+    if c == '!' { return RR_BANG }
+    if c == '?' { return RR_QUESTION }
+    if c == '*' { return RR_STAR }
+    if c == '+' { return RR_PLUS }
+    if c == '(' { return RR_LPAREN }
+    if c == ')' { return RR_RPAREN }
+    if c == '.' { return RR_DOT }
+    0
+}
+
+fn rr_scan_peg(mut l: RrLexer, p: u64, c: u8) -> Option<u64> {
+    if rr_id_start(c) {
+        if rr_header(mut l, p) is .Some(e) { return .Some(e) }
+    }
+    if c == '<' && kit_at(l.lx, p + 1) == '-' { return rr_m(mut l, RR_ARROW, p + 2) }
+    let kind = rr_single_peg(c)
+    if kind != 0 { return rr_m(mut l, kind, p + 1) }
+    if rr_id_start(c) {
+        if rr_accessibility(mut l, p) is .Some(e) { return .Some(e) }
+        let e = rr_id_end(l, p)
+        return rr_m(mut l, RR_ID, e)
+    }
+    if c == '"' || c == '\'' {
+        if rr_string(mut l, p, c) is .Some(e) { return .Some(e) }
+    }
+    if rr_hidden(mut l, p, c, true) is .Some(e) { return .Some(e) }
+    if c == '#' {
+        let e = kit_line_end(l.lx, p + 1)
+        return rr_m(mut l, RR_SKIP, e)
+    }
+    .None
+}
+
+fn rr_lex(text: str, notation: u8) -> Vec<KitTok> {
+    let n = text.len()
+    let lx = KitLx { t: text.clone(), n, double_fails: 0, single_fails: 0, yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX }
+    let l = RrLexer { lx, notation, kind: RR_SKIP, block_fails: std.u64.MAX, round_fails: std.u64.MAX }
+    let toks: Vec<KitTok> = []
+    let len: u64 = if n > 0 { n - 1 } else { 0 }
+    let p: u64 = 0
+    while p < len {
+        let s = kit_space_len(l.lx, p)
+        if s == 0 { break }
+        p += s
+    }
+    let error: Option<u64> = .None
+    while p < n {
+        let c = text.byte(p)
+        let end: Option<u64> = if notation == RR_IR {
+            rr_scan_ir(mut l, p, c)
+        } else if notation == RR_EBNF {
+            rr_scan_ebnf(mut l, p, c)
+        } else if notation == RR_ABNF {
+            rr_scan_abnf(mut l, p, c)
+        } else {
+            rr_scan_peg(mut l, p, c)
+        }
+        if end is .Some(e) {
+            if error is .Some(s) {
+                toks.push(KitTok { kind: RR_ERR, s, e: p })
+                error = .None
+            }
+            if l.kind != RR_SKIP { toks.push(KitTok { kind: l.kind, s: p, e }) }
+            p = e
+        } else {
+            if error.is_none() { error = .Some(p) }
+            p += step_at(text, p)
+        }
+    }
+    if error is .Some(s) { toks.push(KitTok { kind: RR_ERR, s, e: n }) }
+    toks.push(KitTok { kind: RR_EOF, s: n, e: n })
+    toks
+}
+
+struct RrText {
+    text: str
+    map: Vec<u64>
+}
+
+struct RrEdit {
+    s: u64
+    e: u64
+    r: str
+}
+
+fn rr_source(t: RrText, at: u64, base: u64) -> u64 {
+    let n = t.map.len()
+    if at < n { return t.map[at] }
+    if n == 0 { return base + at }
+    t.map[n - 1] + 1 + (at - n)
+}
+
+fn rr_apply(mut t: RrText, edits: [RrEdit], base: u64) {
+    if edits.len() == 0 { return }
+    let out = ""
+    let map: Vec<u64> = Vec.with_capacity(t.map.len())
+    let done: u64 = 0
+    for i in 0..edits.len() {
+        let from = edits[i].s
+        if from < done { continue }
+        if from > done {
+            out.push(t.text[done..from])
+            for k in done..from { map.push(t.map[k]) }
+        }
+        let n = edits[i].r.len()
+        if n > 0 {
+            let at = rr_source(t, from, base)
+            for k in 0..n { map.push(at + k) }
+            out.push(edits[i].r)
+        }
+        done = edits[i].e
+    }
+    let end = t.text.len()
+    if end > done {
+        out.push(t.text[done..end])
+        for k in done..end { map.push(t.map[k]) }
+    }
+    t.text = out
+    t.map = map
+}
+
+fn rr_crlf_edits(text: str) -> Vec<RrEdit> {
+    let out: Vec<RrEdit> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '\r' {
+            let e = if byte_at(text, i + 1) == '\n' { i + 2 } else { i + 1 }
+            out.push(RrEdit { s: i, e, r: "\n" })
+            i = e
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+fn rr_tag_quote_edits(text: str) -> Vec<RrEdit> {
+    let out: Vec<RrEdit> = []
+    if !text.contains("<") || !text.contains("=\"") { return out }
+    let i: u64 = 0
+    while find_at(text, "<", i) is .Some(lt) {
+        i = lt + 1
+        if !is_word_b(byte_at(text, lt + 1)) { continue }
+        let j = word_end(text, lt + 1)
+        let .Some(gt) = find_at(text, ">", j) else { break }
+        let attrs = slice(text, j, gt)
+        if attrs.contains("=\"") {
+            let k: u64 = 0
+            while k < attrs.len() {
+                if attrs.byte(k) == '=' && byte_at(attrs, k + 1) == '"' {
+                    if find_at(attrs, "\"", k + 2) is .Some(q) {
+                        out.push(RrEdit { s: j + k + 1, e: j + k + 2, r: "'" })
+                        out.push(RrEdit { s: j + q, e: j + q + 1, r: "'" })
+                        k = q + 1
+                        continue
+                    }
+                }
+                k += step_at(attrs, k)
+            }
+        }
+        i = gt + 1
+    }
+    out
+}
+
+fn rr_directive_edits(text: str) -> Vec<RrEdit> {
+    let out: Vec<RrEdit> = []
+    if !text.contains("%%{") { return out }
+    let i: u64 = 0
+    while find_at(text, "%%{", i) is .Some(at) {
+        match directive_end(text, at) {
+            .None => i = at + 3,
+            .Some(end) => {
+                out.push(RrEdit { s: at, e: std.num.min<u64>(end, text.len()), r: "" })
+                i = end
+            }
+        }
+        if i >= text.len() { break }
+    }
+    out
+}
+
+fn rr_line_break_at(text: str, from: u64) -> Option<u64> {
+    let i = from
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\n' || b == '\r' { return .Some(i) }
+        if b == 226 && byte_at(text, i + 1) == 128 && (byte_at(text, i + 2) == 168 || byte_at(text, i + 2) == 169) { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+fn rr_comment_edits(text: str) -> Vec<RrEdit> {
+    let out: Vec<RrEdit> = []
+    if !text.contains("%%") { return out }
+    let i: u64 = 0
+    loop {
+        let j = spaces(text, i)
+        if byte_at(text, j) == '%' && byte_at(text, j + 1) == '%' && byte_at(text, j + 2) != '{' {
+            let k = find_at(text, "\n", std.num.min<u64>(j + 2, text.len())) ?? text.len()
+            if k > j + 2 {
+                let done = if k < text.len() { k + 1 } else { k }
+                out.push(RrEdit { s: i, e: done, r: "" })
+                i = done
+                if i >= text.len() { break }
+                continue()
+            }
+        }
+        let .Some(at) = rr_line_break_at(text, std.num.max<u64>(j, i)) else { break }
+        i = at + step_at(text, at)
+    }
+    out
+}
+
+fn rr_style_edits(text: str) -> Vec<RrEdit> {
+    let out: Vec<RrEdit> = []
+    if !text.contains(";") || !(text.contains("style") || text.contains("classDef")) { return out }
+    let ls: u64 = 0
+    loop {
+        let le = rr_line_break_at(text, ls) ?? text.len()
+        let line = slice(text, ls, le)
+        if line.contains(";") && (line.contains("style") || line.contains("classDef")) {
+            let cs = chars_of(line)
+            let at: Vec<u64> = []
+            let o = ls
+            for k in 0..cs.len() {
+                at.push(o)
+                o += utf8_width(cs[k])
+            }
+            for w in 0..2 {
+                let word = if w == 0 { "style" } else { "classDef" }
+                if style_semicolon(cs, word) is .Some(m) {
+                    let c = cs.remove(m) ?? 0
+                    let from = at.remove(m) ?? 0
+                    out.push(RrEdit { s: from, e: from + utf8_width(c), r: "" })
+                }
+            }
+        }
+        if le >= text.len() { break }
+        ls = le + step_at(text, le)
+    }
+    out.sort_by { a, b => a.s.cmp(b.s) }
+    out
+}
+
+const RR_PH_OPEN: str = "\u{FDD1}"
+const RR_PH_CLOSE: str = "\u{FDD2}"
+
+fn rr_entity_edits(text: str) -> Vec<RrEdit> {
+    let out: Vec<RrEdit> = []
+    if !text.contains("#") { return out }
+    let i: u64 = 0
+    while find_at(text, "#", i) is .Some(at) {
+        let j = word_end(text, at + 1)
+        if j > at + 1 && byte_at(text, j) == ';' {
+            let r = RR_PH_OPEN.clone()
+            r.push(text[at + 1..j])
+            r.push(RR_PH_CLOSE)
+            out.push(RrEdit { s: at, e: j + 1, r })
+            i = j + 1
+        } else {
+            i = at + 1
+        }
+    }
+    out
+}
+
+fn rr_prepare(src: str, body_start: u64) -> RrText {
+    let text = tail(src, body_start)
+    let map: Vec<u64> = Vec.with_capacity(text.len())
+    for k in 0..text.len() { map.push(body_start + k) }
+    let t = RrText { text, map }
+    if t.text.contains("\r") {
+        let ed = rr_crlf_edits(t.text)
+        rr_apply(mut t, ed, body_start)
+    }
+    let tags = rr_tag_quote_edits(t.text)
+    rr_apply(mut t, tags, body_start)
+    let directives = rr_directive_edits(t.text)
+    rr_apply(mut t, directives, body_start)
+    let comments = rr_comment_edits(t.text)
+    rr_apply(mut t, comments, body_start)
+    let styles = rr_style_edits(t.text)
+    rr_apply(mut t, styles, body_start)
+    let entities = rr_entity_edits(t.text)
+    rr_apply(mut t, entities, body_start)
+    let lead = spaces(t.text, 0)
+    if lead > 0 { rr_apply(mut t, [RrEdit { s: 0, e: lead, r: "" }], body_start) }
+    let last = rr_source(t, t.text.len(), body_start)
+    t.text.push("\n")
+    t.map.push(last)
+    t
+}
+
+fn rr_detection_text(src: str, body_start: u64) -> str {
+    let body = tail(src, body_start)
+    let ed = rr_directive_edits(body)
+    if ed.len() == 0 { return body }
+    let out = ""
+    let done: u64 = 0
+    for i in 0..ed.len() {
+        out.push(body[done..ed[i].s])
+        done = ed[i].e
+    }
+    out.push(body[done..body.len()])
+    out
+}
+
+fn rr_detect(detection: str) -> Option<u8> {
+    let i: u64 = 0
+    loop {
+        while i < detection.len() {
+            let c = char_at(detection, i) ?? 0
+            if !is_js_space(c) { break }
+            i += utf8_width(c)
+        }
+        if !detection.matches_at(i, "%%") { break }
+        let .Some(e) = find_at(detection, "\n", i) else { return .None }
+        i = e
+    }
+    for n in 0..4 {
+        let notation = n.to_u8()
+        let word = rr_header_word(notation)
+        if i + word.len() > detection.len() { continue }
+        let same = true
+        for k in 0..word.len() {
+            let c = detection.byte(i + k)
+            let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+            if lower != word.byte(k) { same = false }
+        }
+        if same { return .Some(notation) }
+    }
+    .None
+}
+
+fn rr_line(src: str, at: u64) -> u64 {
+    let stop = std.num.min<u64>(at, src.len())
+    let line: u64 = 1
+    let i: u64 = 0
+    while i < src.len() {
+        let c = src.byte(i)
+        if c == '\r' && byte_at(src, i + 1) == '\n' { i += 1 }
+        if c == '\n' || c == '\r' {
+            if i + 1 <= stop { line += 1 } else { break }
+        }
+        i += 1
+    }
+    line
+}
+
+struct RrEntity {
+    c: u32
+    n: u64
+}
+
+fn rr_named_code(name: str) -> Option<u32> {
+    let names = ["amp", "lt", "gt", "quot", "nbsp", "shy", "copy", "reg", "deg", "plusmn", "times", "divide", "middot", "sect", "para", "pound", "yen", "cent", "laquo", "raquo", "apos", "trade", "bull", "hellip", "ndash", "mdash", "lsquo", "rsquo", "ldquo", "rdquo", "euro", "larr", "rarr", "uarr", "darr", "harr", "rArr", "lArr", "hArr", "ne", "le", "ge", "infin", "check", "hearts", "colon", "semi", "vert", "verbar", "lpar", "rpar", "lsqb", "rsqb", "lcub", "rcub", "num", "excl", "quest", "commat", "equals", "plus", "comma", "period", "sol", "bsol", "grave", "lowbar", "percnt", "dollar", "ast"]
+    let codes: [u32; 70] = [38, 60, 62, 34, 160, 173, 169, 174, 176, 177, 215, 247, 183, 167, 182, 163, 165, 162, 171, 187, 39, 8482, 8226, 8230, 8211, 8212, 8216, 8217, 8220, 8221, 8364, 8592, 8594, 8593, 8595, 8596, 8658, 8656, 8660, 8800, 8804, 8805, 8734, 10003, 9829, 58, 59, 124, 124, 40, 41, 91, 93, 123, 125, 35, 33, 63, 64, 61, 43, 44, 46, 47, 92, 96, 95, 37, 36, 42]
+    for i in 0..70 {
+        if names[i] == name { return .Some(codes[i]) }
+    }
+    .None
+}
+
+fn rr_legacy_code(name: str) -> Option<u32> {
+    let .Some(c) = rr_named_code(name) else { return .None }
+    if known_legacy(name) { .Some(c) } else { .None }
+}
+
+fn known_legacy(name: str) -> bool { LEGACY_ENTITIES.contains(" $name ") }
+
+fn rr_digit(c: u8, radix: u32) -> Option<u32> {
+    let v: u32 = if c >= '0' && c <= '9' {
+        c.to_u32() - 48
+    } else if c >= 'a' && c <= 'f' {
+        c.to_u32() - 87
+    } else if c >= 'A' && c <= 'F' {
+        c.to_u32() - 55
+    } else {
+        99
+    }
+    if v < radix { .Some(v) } else { .None }
+}
+
+fn rr_reference(s: str, from: u64, radix: u32) -> RrEntity {
+    let j = from
+    let code: u32 = 0
+    let significant: u64 = 0
+    while j < s.len() {
+        let .Some(d) = rr_digit(s.byte(j), radix) else { break }
+        if significant > 0 || d != 0 { significant += 1 }
+        if significant <= 8 && code <= 1114111 { code = code * radix + d }
+        j += 1
+    }
+    if byte_at(s, j) == ';' { j += 1 }
+    let good = significant <= 8 && code > 0 && code <= 1114111 && !(code >= 55296 && code <= 57343)
+    RrEntity { c: if good { code } else { 65533 }, n: j }
+}
+
+fn rr_entity_at(s: str) -> Option<RrEntity> {
+    if byte_at(s, 0) != '&' { return .None }
+    if byte_at(s, 1) == '#' {
+        if rr_digit(byte_at(s, 2), 10).is_some() { return .Some(rr_reference(s, 2, 10)) }
+        if (byte_at(s, 2) == 'x' || byte_at(s, 2) == 'X') && rr_digit(byte_at(s, 3), 16).is_some() { return .Some(rr_reference(s, 3, 16)) }
+        return .None
+    }
+    if !rr_alpha(byte_at(s, 1)) { return .None }
+    let end: u64 = 1
+    while end < s.len() && is_alnum(s.byte(end).to_u32()) { end += 1 }
+    let name = slice(s, 1, end)
+    let semi = byte_at(s, end) == ';'
+    if semi {
+        if rr_named_code(name) is .Some(c) { return .Some(RrEntity { c, n: end + 1 }) }
+    }
+    let n = name.len()
+    while n >= 2 {
+        if rr_legacy_code(slice(name, 0, n)) is .Some(c) { return .Some(RrEntity { c, n: n + 1 }) }
+        n -= 1
+    }
+    .None
+}
+
+fn rr_decode_entities(text: str) -> str {
+    if !text.contains("&") { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(text, "&", i) is .Some(at) {
+        let j = at + 1
+        while j < text.len() && (text.byte(j) == '#' || is_word_b(text.byte(j))) { j += 1 }
+        if j == at + 1 {
+            i = j
+            continue
+        }
+        if byte_at(text, j) == ';' { j += 1 }
+        let all = slice(text, at, j)
+        if rr_entity_at(all) is .Some(found) {
+            out.push(text[done..at])
+            out.push_scalar(found.c)
+            out.push(all[found.n..all.len()])
+            done = j
+        }
+        i = j
+    }
+    out.push(text[done..text.len()])
+    out
+}
+
+fn rr_entity_ref(name: str) -> str {
+    let digits = true
+    for k in 0..name.len() {
+        if !(name.byte(k) >= '0' && name.byte(k) <= '9') { digits = false }
+    }
+    if digits { return "&#$name;" }
+    let r = "&$name;"
+    if rr_entity_at(r).is_some() { r } else { "#$name;" }
+}
+
+const RR_TYPED_AMP: u32 = 64976
+
+fn rr_cooked(raw: str, typed_amp: bool) -> str {
+    let out = ""
+    let rest = raw.clone()
+    loop {
+        let amp = find(rest, "&")
+        let ph = find(rest, RR_PH_OPEN)
+        let a = amp ?? rest.len()
+        let b = ph ?? rest.len()
+        let p = std.num.min<u64>(a, b)
+        if p >= rest.len() { break }
+        out.push(rest[0..p])
+        if a < b {
+            if typed_amp { out.push_scalar(RR_TYPED_AMP) } else { out.push("&") }
+            rest = tail(rest, p + 1)
+            continue
+        }
+        let after = tail(rest, p + RR_PH_OPEN.len())
+        if find(after, RR_PH_CLOSE) is .Some(q) {
+            out.push(rr_entity_ref(slice(after, 0, q)))
+            rest = tail(after, q + RR_PH_CLOSE.len())
+        } else {
+            out.push(RR_PH_OPEN)
+            rest = move after
+        }
+    }
+    out.push(rest)
+    out
+}
+
+fn rr_cook(raw: str) -> str {
+    if raw.contains(RR_PH_OPEN) { rr_cooked(raw, false) } else { raw.clone() }
+}
+
+fn rr_decode_escaped(image: str) -> str {
+    let body = rr_inner(image)
+    if !body.contains("\\") { return body }
+    let cs = chars_of(body)
+    let out = ""
+    let i: u64 = 0
+    while i < cs.len() {
+        let c = cs[i]
+        if c != 92 || i + 1 >= cs.len() {
+            out.push_scalar(c)
+            i += 1
+            continue
+        }
+        i += 1
+        let e = cs[i]
+        out.push_scalar(if e == 110 { 10 } else if e == 114 { 13 } else if e == 116 { 9 } else { e })
+        i += 1
+    }
+    out
+}
+
+fn rr_inner(image: str) -> str {
+    let cs = chars_of(image)
+    if cs.len() < 2 { return "" }
+    slice(image, utf8_width(cs[0]), image.len() - utf8_width(cs[cs.len() - 1]))
+}
+
+fn rr_string_value(abnf: bool, image: str) -> str {
+    if abnf { rr_inner(image) } else { rr_decode_escaped(image) }
+}
+
+fn rr_display(raw: str, abnf: bool) -> str {
+    if !raw.contains(RR_PH_OPEN) { return rr_string_value(abnf, raw) }
+    let converted = rr_string_value(abnf, rr_cooked(raw, true))
+    let typed = text_of([RR_TYPED_AMP])
+    rr_decode_entities(converted).replace(typed, "&")
+}
+
+struct RrNode {
+    ty: u8
+    s: u64
+    text: str
+    min_zero: bool
+    kids: Vec<u64>
+    height: u64
+    literal: bool
+}
+
+struct RrRule {
+    name: str
+    ast_id: str
+    root: u64
+}
+
+struct RrDoc {
+    notation: u8
+    nodes: Vec<RrNode>
+    rules: Vec<RrRule>
+    acc_title: str
+    acc_descr: str
+}
+
+struct RrParser {
+    src: str
+    text: str
+    map: Vec<u64>
+    base: u64
+    toks: Vec<KitTok>
+    i: u64
+    notation: u8
+    nest: u64
+    nodes: Vec<RrNode>
+    named: Map<str, u64>
+}
+
+fn rr_kind(p: RrParser, j: u64) -> u8 { if j < p.toks.len() { p.toks[j].kind } else { RR_EOF } }
+
+fn rr_k(p: RrParser) -> u8 { rr_kind(p, p.i) }
+
+fn rr_position(p: RrParser, at: u64) -> u64 {
+    let n = p.map.len()
+    if at < n { return p.map[at] }
+    if n == 0 { return p.base + at }
+    p.map[n - 1] + 1 + (at - n)
+}
+
+fn rr_start(p: RrParser, j: u64) -> u64 {
+    if rr_kind(p, j) == RR_EOF { return p.src.len() }
+    rr_position(p, p.toks[j].s)
+}
+
+fn rr_end(p: RrParser, j: u64) -> u64 {
+    if rr_kind(p, j) == RR_EOF { return p.src.len() }
+    rr_position(p, p.toks[j].e - 1) + 1
+}
+
+fn rr_tok_start(p: RrParser, j: u64) -> u64 { if j < p.toks.len() { p.toks[j].s } else { 0 } }
+
+fn rr_txt(p: RrParser, j: u64) -> str {
+    if rr_kind(p, j) == RR_EOF { return "" }
+    slice(p.text, p.toks[j].s, p.toks[j].e)
+}
+
+fn rr_error(p: RrParser, at: u64, message: str) -> Fail { failure("line ${rr_line(p.src, at)}: $message") }
+
+fn rr_first_24(s: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if n >= 24 { break }
+        out.push_scalar(c)
+        n += 1
+    }
+    out
+}
+
+fn rr_stop(p: RrParser, gap: bool) -> Fail {
+    let found = rr_first_24(rr_txt(p, p.i))
+    if rr_k(p) == RR_ERR { return rr_error(p, rr_start(p, p.i), "unexpected character `$found`") }
+    let at = if gap { if p.i == 0 { 0 } else { rr_end(p, p.i - 1) } } else { rr_start(p, p.i) }
+    rr_error(p, at, "unexpected `$found`")
+}
+
+fn rr_defines(p: RrParser, k: u8) -> bool {
+    if p.notation == RR_IR || p.notation == RR_ABNF { return k == RR_EQUALS }
+    if p.notation == RR_EBNF { return k == RR_EQUALS || k == RR_DEFINE }
+    k == RR_ARROW
+}
+
+fn rr_starts_rule(p: RrParser, j: u64) -> bool { rr_kind(p, j) == RR_ID && rr_defines(p, rr_kind(p, j + 1)) }
+
+fn rr_expect(mut p: RrParser, kind: u8) -> u64 fails { Fail } {
+    if rr_k(p) != kind { fail rr_stop(p, false) }
+    p.i += 1
+    p.i - 1
+}
+
+fn rr_push(mut p: RrParser, move node: RrNode) -> u64 {
+    p.nodes.push(move node)
+    p.nodes.len() - 1
+}
+
+fn rr_leaf(mut p: RrParser, ty: u8, text: str, s: u64, literal: bool) -> u64 {
+    rr_push(mut p, RrNode { ty, s, text: text.clone(), min_zero: false, kids: [], height: 1, literal })
+}
+
+fn rr_above(p: RrParser, items: [u64]) -> u64 {
+    let h: u64 = 0
+    for i in 0..items.len() { h = std.num.max<u64>(h, p.nodes[items[i]].height) }
+    h + 1
+}
+
+fn rr_group(mut p: RrParser, ty: u8, move items: Vec<u64>, s: Option<u64>) -> u64 {
+    if items.len() == 1 { return items[0] }
+    let first: u64 = if items.len() > 0 { p.nodes[items[0]].s } else { 0 }
+    let at = s ?? first
+    let height = rr_above(p, items)
+    rr_push(mut p, RrNode { ty, s: at, text: "", min_zero: false, kids: move items, height, literal: false })
+}
+
+fn rr_wrap(mut p: RrParser, ty: u8, item: u64, min_zero: bool, s: u64) -> u64 {
+    let height = p.nodes[item].height + 1
+    rr_push(mut p, RrNode { ty, s, text: "", min_zero, kids: [item], height, literal: false })
+}
+
+fn rr_deep(p: RrParser, d: u64) -> u64 fails { Fail } {
+    let height = p.nodes[d].height
+    if height <= RR_MAX_DEPTH { return d }
+    fail rr_error(p, rr_position(p, p.nodes[d].s), "expressions are nested $height deep here, over the limit of $RR_MAX_DEPTH")
+}
+
+fn rr_nested(mut p: RrParser, at: u64) fails { Fail } {
+    p.nest += 1
+    if p.nest > RR_NESTING_GUARD { fail rr_error(p, at, "groups are nested too deep") }
+}
+
+fn rr_start_element(p: RrParser) fails { Fail } {
+    if rr_starts_rule(p, p.i) || rr_k(p) == RR_EOF { fail rr_stop(p, true) }
+}
+
+fn rr_ir_expression(mut p: RrParser) -> u64 fails { Fail } {
+    rr_start_element(p)?
+    let k = rr_k(p)
+    if !(k >= RR_NONTERMINAL && k <= RR_CHOICE) { fail rr_stop(p, false) }
+    let kw = p.i
+    p.i += 1
+    let _ = rr_expect(mut p, RR_LPAREN)?
+    let at = rr_start(p, kw)
+    let s = rr_tok_start(p, kw)
+    if k == RR_TERMINAL || k == RR_NONTERMINAL || k == RR_SPECIAL_KW {
+        let st = rr_expect(mut p, RR_STRING)?
+        let _ = rr_expect(mut p, RR_RPAREN)?
+        let image = rr_txt(p, st)
+        if k == RR_TERMINAL { return rr_leaf(mut p, RR_T_TERMINAL, rr_display(image, false), s, false) }
+        if k == RR_NONTERMINAL { return rr_leaf(mut p, RR_T_NONTERMINAL, rr_display(image, false), s, false) }
+        return rr_leaf(mut p, RR_T_SPECIAL, rr_decode_escaped(rr_cook(image)), s, false)
+    }
+    if k == RR_OPTIONAL || k == RR_ONE_OR_MORE || k == RR_ZERO_OR_MORE {
+        rr_nested(mut p, at)?
+        let inner = rr_ir_expression(mut p)?
+        p.nest -= 1
+        let _ = rr_expect(mut p, RR_RPAREN)?
+        let d = if k == RR_OPTIONAL {
+            rr_wrap(mut p, RR_T_OPTIONAL, inner, false, s)
+        } else {
+            rr_wrap(mut p, RR_T_REPETITION, inner, k == RR_ZERO_OR_MORE, s)
+        }
+        return rr_deep(p, d)?
+    }
+    rr_nested(mut p, at)?
+    let items: Vec<u64> = []
+    let head = rr_ir_expression(mut p)?
+    items.push(head)
+    while rr_k(p) == RR_COMMA {
+        p.i += 1
+        let next = rr_ir_expression(mut p)?
+        items.push(next)
+    }
+    p.nest -= 1
+    let _ = rr_expect(mut p, RR_RPAREN)?
+    let d = rr_group(mut p, if k == RR_SEQUENCE { RR_T_SEQUENCE } else { RR_T_CHOICE }, move items, .Some(s))
+    rr_deep(p, d)?
+}
+
+fn rr_primary_atom(mut p: RrParser) -> u64 fails { Fail } {
+    rr_start_element(p)?
+    let k = rr_k(p)
+    let j = p.i
+    let s = rr_tok_start(p, j)
+    let abnf = p.notation == RR_ABNF
+    if k == RR_STRING {
+        p.i += 1
+        let image = rr_txt(p, j)
+        return rr_leaf(mut p, RR_T_TERMINAL, rr_display(image, abnf), s, false)
+    }
+    if k == RR_ID {
+        p.i += 1
+        let name = rr_txt(p, j)
+        return rr_leaf(mut p, RR_T_NONTERMINAL, name, s, false)
+    }
+    if p.notation == RR_EBNF && k == RR_SPECIAL {
+        p.i += 1
+        let inner = rr_inner(rr_cook(rr_txt(p, j)))
+        let trimmed = trim_matching(inner, true, true, true).clone()
+        return rr_leaf(mut p, RR_T_SPECIAL, trimmed, s, false)
+    }
+    if p.notation == RR_ABNF && k == RR_NUMVAL {
+        p.i += 1
+        let image = rr_txt(p, j)
+        return rr_leaf(mut p, RR_T_TERMINAL, image, s, false)
+    }
+    if p.notation == RR_PEG && k == RR_DOT {
+        p.i += 1
+        return rr_leaf(mut p, RR_T_SPECIAL, ".", s, true)
+    }
+    let wanted = k == RR_LPAREN || (k == RR_LBRACKET && (p.notation == RR_EBNF || p.notation == RR_ABNF)) || (k == RR_LBRACE && p.notation == RR_EBNF)
+    if !wanted { fail rr_stop(p, false) }
+    let closer = if k == RR_LPAREN { RR_RPAREN } else if k == RR_LBRACKET { RR_RBRACKET } else { RR_RBRACE }
+    p.i += 1
+    let at = rr_start(p, j)
+    rr_nested(mut p, at)?
+    let inner = if p.notation == RR_EBNF {
+        rr_eb_choice(mut p)?
+    } else if p.notation == RR_ABNF {
+        rr_ab_alternation(mut p)?
+    } else {
+        rr_pg_choice(mut p)?
+    }
+    p.nest -= 1
+    let _ = rr_expect(mut p, closer)?
+    if k == RR_LPAREN { return inner }
+    let d = if k == RR_LBRACKET {
+        rr_wrap(mut p, RR_T_OPTIONAL, inner, false, s)
+    } else {
+        rr_wrap(mut p, RR_T_REPETITION, inner, true, s)
+    }
+    rr_deep(p, d)?
+}
+
+fn rr_quantified(mut p: RrParser, inner: u64, op: u8, s: u64) -> u64 fails { Fail } {
+    let d = if op == RR_QUESTION {
+        rr_wrap(mut p, RR_T_OPTIONAL, inner, false, s)
+    } else {
+        rr_wrap(mut p, RR_T_REPETITION, inner, op != RR_PLUS, s)
+    }
+    rr_deep(p, d)?
+}
+
+fn rr_eb_primary_kind(k: u8) -> bool { k == RR_STRING || k == RR_ID || k == RR_SPECIAL || k == RR_LPAREN || k == RR_LBRACKET || k == RR_LBRACE }
+
+fn rr_eb_choice(mut p: RrParser) -> u64 fails { Fail } {
+    let items: Vec<u64> = []
+    let head = rr_eb_sequence(mut p)?
+    items.push(head)
+    while rr_k(p) == RR_PIPE {
+        p.i += 1
+        let next = rr_eb_sequence(mut p)?
+        items.push(next)
+    }
+    let d = rr_group(mut p, RR_T_CHOICE, move items, .None)
+    rr_deep(p, d)?
+}
+
+fn rr_eb_sequence(mut p: RrParser) -> u64 fails { Fail } {
+    let items: Vec<u64> = []
+    let head = rr_eb_term(mut p)?
+    items.push(head)
+    loop {
+        let k = rr_k(p)
+        if k == RR_COMMA {
+            p.i += 1
+        } else if !(rr_eb_primary_kind(k) && !rr_starts_rule(p, p.i)) {
+            break
+        }
+        let next = rr_eb_term(mut p)?
+        items.push(next)
+    }
+    let d = rr_group(mut p, RR_T_SEQUENCE, move items, .None)
+    rr_deep(p, d)?
+}
+
+fn rr_eb_term(mut p: RrParser) -> u64 fails { Fail } {
+    let start = rr_tok_start(p, p.i)
+    let d = rr_primary_atom(mut p)?
+    loop {
+        let k = rr_k(p)
+        if !(k == RR_QUESTION || k == RR_STAR || k == RR_PLUS || k == RR_MINUS) { return d }
+        let op = p.i
+        p.i += 1
+        if k == RR_MINUS {
+            let except = rr_primary_atom(mut p)?
+            let dash = rr_leaf(mut p, RR_T_TERMINAL, "-", rr_tok_start(p, op), false)
+            let group = rr_group(mut p, RR_T_SEQUENCE, [d, dash, except], .Some(start))
+            d = rr_deep(p, group)?
+        } else {
+            d = rr_quantified(mut p, d, k, start)?
+        }
+    }
+    d
+}
+
+fn rr_ab_alternation(mut p: RrParser) -> u64 fails { Fail } {
+    let items: Vec<u64> = []
+    let head = rr_ab_concatenation(mut p)?
+    items.push(head)
+    while rr_k(p) == RR_SLASH {
+        p.i += 1
+        let next = rr_ab_concatenation(mut p)?
+        items.push(next)
+    }
+    let d = rr_group(mut p, RR_T_CHOICE, move items, .None)
+    rr_deep(p, d)?
+}
+
+fn rr_ab_element_kind(k: u8) -> bool { k == RR_REPEAT || k == RR_EXACT_REPEAT || k == RR_STRING || k == RR_NUMVAL || k == RR_ID || k == RR_LPAREN || k == RR_LBRACKET }
+
+fn rr_ab_concatenation(mut p: RrParser) -> u64 fails { Fail } {
+    let items: Vec<u64> = []
+    let head = rr_ab_element(mut p)?
+    items.push(head)
+    while rr_ab_element_kind(rr_k(p)) && !rr_starts_rule(p, p.i) {
+        let next = rr_ab_element(mut p)?
+        items.push(next)
+    }
+    let d = rr_group(mut p, RR_T_SEQUENCE, move items, .None)
+    rr_deep(p, d)?
+}
+
+fn rr_without_zeros(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() && s.byte(i) == '0' { i += 1 }
+    tail(s, i)
+}
+
+fn rr_ab_element(mut p: RrParser) -> u64 fails { Fail } {
+    rr_start_element(p)?
+    let k = rr_k(p)
+    if !(k == RR_REPEAT || k == RR_EXACT_REPEAT) { return rr_primary_atom(mut p)? }
+    let r = p.i
+    p.i += 1
+    let inner = rr_primary_atom(mut p)?
+    let text = rr_txt(p, r)
+    let s = rr_tok_start(p, r)
+    let min_zero = false
+    let max_one = false
+    if find(text, "*") is .Some(star) {
+        min_zero = rr_without_zeros(slice(text, 0, star)).is_empty()
+        max_one = rr_without_zeros(tail(text, star + 1)) == "1"
+    } else {
+        min_zero = rr_without_zeros(text).is_empty()
+    }
+    let d = if min_zero && max_one {
+        rr_wrap(mut p, RR_T_OPTIONAL, inner, false, s)
+    } else {
+        rr_wrap(mut p, RR_T_REPETITION, inner, min_zero, s)
+    }
+    rr_deep(p, d)?
+}
+
+fn rr_pg_prefix_kind(k: u8) -> bool { k == RR_AMP || k == RR_BANG || k == RR_STRING || k == RR_ID || k == RR_LPAREN || k == RR_DOT }
+
+fn rr_pg_choice(mut p: RrParser) -> u64 fails { Fail } {
+    let items: Vec<u64> = []
+    let head = rr_pg_sequence(mut p)?
+    items.push(head)
+    while rr_k(p) == RR_SLASH {
+        p.i += 1
+        let next = rr_pg_sequence(mut p)?
+        items.push(next)
+    }
+    let d = rr_group(mut p, RR_T_CHOICE, move items, .None)
+    rr_deep(p, d)?
+}
+
+fn rr_pg_sequence(mut p: RrParser) -> u64 fails { Fail } {
+    let items: Vec<u64> = []
+    let head = rr_pg_prefix(mut p)?
+    items.push(head)
+    while rr_pg_prefix_kind(rr_k(p)) && !rr_starts_rule(p, p.i) {
+        let next = rr_pg_prefix(mut p)?
+        items.push(next)
+    }
+    let d = rr_group(mut p, RR_T_SEQUENCE, move items, .None)
+    rr_deep(p, d)?
+}
+
+fn rr_pg_prefix(mut p: RrParser) -> u64 fails { Fail } {
+    rr_start_element(p)?
+    let k = rr_k(p)
+    if !(k == RR_AMP || k == RR_BANG) { return rr_pg_suffix(mut p)? }
+    let op = p.i
+    p.i += 1
+    let inner = rr_pg_suffix(mut p)?
+    let ty = p.nodes[inner].ty
+    let body = p.nodes[inner].text.clone()
+    let label = if ty == RR_T_TERMINAL { "\"$body\"" } else if ty == RR_T_NONTERMINAL || ty == RR_T_SPECIAL { body.clone() } else { "(...)" }
+    let mark = if k == RR_AMP { "&" } else { "!" }
+    rr_leaf(mut p, RR_T_SPECIAL, "$mark$label", rr_tok_start(p, op), true)
+}
+
+fn rr_pg_suffix(mut p: RrParser) -> u64 fails { Fail } {
+    let start = rr_tok_start(p, p.i)
+    let inner = rr_primary_atom(mut p)?
+    let k = rr_k(p)
+    if !(k == RR_QUESTION || k == RR_STAR || k == RR_PLUS) { return inner }
+    p.i += 1
+    rr_quantified(mut p, inner, k, start)?
+}
+
+fn rr_parse(src: str) -> RrDoc fails { Fail } {
+    if src.len() > KIT_MAX_SOURCE {
+        let n = utf16_len(src)
+        if n > KIT_MAX_SOURCE { fail failure("line 1: The diagram text is $n characters long, over the limit of $KIT_MAX_SOURCE.") }
+    }
+    let front = front_matter(src) catch { e => fail failure("line 1: ${e.message}") }
+    let body_start = front.body_start
+    let .Some(notation) = rr_detect(rr_detection_text(src, body_start)) else { fail failure("line 1: not a railroad diagram") }
+    let prepared = rr_prepare(src, body_start)
+    let toks = rr_lex(prepared.text, notation)
+    let p = RrParser { src: src.clone(), text: prepared.text.clone(), map: prepared.map.clone(), base: body_start, toks, i: 0, notation, nest: 0, nodes: [], named: Map.new() }
+    let acc_title = ""
+    let acc_descr = ""
+    let rules: Vec<RrRule> = []
+    if rr_k(p) == RR_HEADER {
+        p.i += 1
+    } else {
+        fail rr_error(p, rr_start(p, p.i), "expected `${rr_header_word(notation)}`")
+    }
+    while rr_k(p) == RR_TITLE || rr_k(p) == RR_ACC_TITLE || rr_k(p) == RR_ACC_DESCR {
+        let k = rr_k(p)
+        let image = rr_cook(rr_txt(p, p.i))
+        p.i += 1
+        if k == RR_ACC_TITLE { acc_title = kit_acc_title_value(image) }
+        if k == RR_ACC_DESCR { acc_descr = kit_acc_descr_value(image) }
+    }
+    while rr_k(p) != RR_EOF {
+        if rr_k(p) != RR_ID { fail rr_stop(p, false) }
+        let n = p.i
+        p.i += 1
+        let name = rr_txt(p, n)
+        if !rr_defines(p, rr_k(p)) { fail rr_stop(p, false) }
+        p.i += 1
+        let root = if notation == RR_IR {
+            rr_ir_expression(mut p)?
+        } else if notation == RR_EBNF {
+            rr_eb_choice(mut p)?
+        } else if notation == RR_ABNF {
+            rr_ab_alternation(mut p)?
+        } else {
+            rr_pg_choice(mut p)?
+        }
+        if rr_k(p) != RR_SEMI && (rr_starts_rule(p, p.i) || rr_k(p) == RR_EOF) { fail rr_stop(p, true) }
+        let _ = rr_expect(mut p, RR_SEMI)?
+        let count = (p.named.lookup(name) ?? 0) + 1
+        p.named.insert(name.clone(), count)
+        let ast_id = if count == 1 { "rule:$name" } else { "rule:$name@$count" }
+        rules.push(RrRule { name: name.clone(), ast_id, root })
+    }
+    let nodes = std.mem.replace(mut p.nodes, [])
+    RrDoc { notation, nodes, rules, acc_title, acc_descr }
+}
