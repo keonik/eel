@@ -39,3 +39,10 @@ the team decides from the table below. Until then eel ships from Rust, and the p
   the `@keonik/eel` package and the playground would need, has not been tried.
 - Fidelity: Blood's `std.f32.cos` and `sin` differ from the system libm by one ulp on some inputs, enough to change
   which ER layout wins a tie, so the port calls libm through FFI. With that, every ER corpus case is byte-identical.
+- Fidelity: eel's layered layout sorts segments with Rust's unstable sort, and the order of tied keys reaches the
+  float sums. The port copies that algorithm; with it every flowchart corpus case is byte-identical.
+- Porting effort: parsers and the layered layout engine translated to Blood function by function and mostly
+  type-checked and matched on the first scored build. Blood has no crates to lean on, so standard-library behaviour
+  eel depends on (that sort, Unicode tables) is rewritten in the port.
+- Parallelism: eel runs parts of the layout on threads with the same result; the port is single-threaded, which the
+  speed row has to be read with.
