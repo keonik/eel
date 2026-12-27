@@ -1,0 +1,944 @@
+namespace eel
+
+const GT_DAY: i64 = 86400000
+const GT_MAX_TIME: i64 = 8640000000000000
+
+fn gt_fdiv(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b < 0 { q - 1 } else { q }
+}
+
+fn gt_fmod(a: i64, b: i64) -> i64 {
+    let r = a % b
+    if r < 0 { r + b } else { r }
+}
+
+@derive(Copy)
+struct GtYmd {
+    y: i64
+    m: i64
+    d: i64
+}
+
+fn gt_days_from_civil(year: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { year - 1 } else { year }
+    let era = gt_fdiv(y, 400)
+    let yoe = y - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+fn gt_civil_from_days(days: i64) -> GtYmd {
+    let z = days + 719468
+    let era = gt_fdiv(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    GtYmd { y: if m <= 2 { y + 1 } else { y }, m, d }
+}
+
+fn gt_is_leap(y: i64) -> bool { (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
+
+fn gt_days_in_month(y: i64, m0: i64) -> i64 {
+    if m0 == 0 || m0 == 2 || m0 == 4 || m0 == 6 || m0 == 7 || m0 == 9 || m0 == 11 { return 31 }
+    if m0 == 3 || m0 == 5 || m0 == 8 || m0 == 10 { return 30 }
+    if gt_is_leap(y) { 29 } else { 28 }
+}
+
+@derive(Copy)
+struct GtCivil {
+    year: i64
+    month: i64
+    day: i64
+    hours: i64
+    minutes: i64
+    seconds: i64
+    millis: i64
+    weekday: i64
+}
+
+fn gt_civil(t: i64) -> GtCivil {
+    let days = gt_fdiv(t, GT_DAY)
+    let rem = gt_fmod(t, GT_DAY)
+    let c = gt_civil_from_days(days)
+    GtCivil { year: c.y, month: c.m - 1, day: c.d, hours: rem / 3600000, minutes: rem / 60000 % 60, seconds: rem / 1000 % 60, millis: rem % 1000, weekday: gt_fmod(days + 4, 7) }
+}
+
+fn gt_clip(t: i64) -> Option<i64> {
+    if t > GT_MAX_TIME || t < 0 - GT_MAX_TIME { .None } else { .Some(t) }
+}
+
+fn gt_bad(x: f64) -> bool { std.f64.is_nan(x) || std.f64.is_infinite(x) }
+
+fn gt_make_with(year: f64, month: f64, day: f64, hours: f64, minutes: f64, seconds: f64, ms: f64, short_years: bool) -> Option<i64> {
+    if gt_bad(year) || gt_bad(month) || gt_bad(day) || gt_bad(hours) || gt_bad(minutes) || gt_bad(seconds) || gt_bad(ms) { return .None }
+    let y = std.f64.trunc(year)
+    let t1 = std.f64.trunc(month)
+    let t2 = std.f64.trunc(day)
+    let t3 = std.f64.trunc(hours)
+    let t4 = std.f64.trunc(minutes)
+    let t5 = std.f64.trunc(seconds)
+    let t6 = std.f64.trunc(ms)
+    if short_years && y >= 0.0 && y <= 99.0 { y += 1900.0 }
+    if std.f64.abs(y) > 1.0e15 || std.f64.abs(t1) > 1.0e15 || std.f64.abs(t2) > 1.0e15 || std.f64.abs(t3) > 1.0e11 || std.f64.abs(t4) > 1.0e13 || std.f64.abs(t5) > 1.0e15 || std.f64.abs(t6) > 1.0e15 { return .None }
+    let months = std.f64.to_i64(t1)
+    let ym = std.f64.to_i64(y) + gt_fdiv(months, 12)
+    if ym > 400000 || ym < -400000 { return .None }
+    let days = gt_days_from_civil(ym, gt_fmod(months, 12) + 1, 1) + std.f64.to_i64(t2) - 1
+    if days > 20000000000 || days < -20000000000 { return .None }
+    let time = std.f64.to_i64(t3) * 3600000 + std.f64.to_i64(t4) * 60000 + std.f64.to_i64(t5) * 1000 + std.f64.to_i64(t6)
+    gt_clip(days * GT_DAY + time)
+}
+
+fn gt_make(year: f64, month: f64, day: f64, hours: f64, minutes: f64, seconds: f64, ms: f64) -> Option<i64> {
+    gt_make_with(year, month, day, hours, minutes, seconds, ms, true)
+}
+
+fn gt_make_i(y: i64, m0: i64, d: i64, h: i64, mi: i64, s: i64, ms: i64) -> Option<i64> {
+    gt_make_with(y.to_f64(), m0.to_f64(), d.to_f64(), h.to_f64(), mi.to_f64(), s.to_f64(), ms.to_f64(), false)
+}
+
+fn gt_start_of_day(t: i64) -> i64 { gt_fdiv(t, GT_DAY) * GT_DAY }
+
+fn gt_add_days(t: i64, days: i64) -> Option<i64> {
+    let approx = t.to_f64() + days.to_f64() * 86400000.0
+    if std.f64.abs(approx) > 1.0e16 { return .None }
+    gt_clip(t + days * GT_DAY)
+}
+
+fn gt_iso_weekday(t: i64) -> i64 {
+    let w = gt_civil(t).weekday
+    if w == 0 { 7 } else { w }
+}
+
+fn gt_js_round(x: f64) -> f64 { std.f64.floor(x + 0.5) }
+
+fn gt_from_f64(x: f64) -> Option<i64> {
+    if gt_bad(x) { return .None }
+    let v = std.f64.trunc(x)
+    if std.f64.abs(v) <= 8640000000000000.0 { .Some(std.f64.to_i64(v)) } else { .None }
+}
+
+fn gt_set_calendar(t: i64, months: f64, years: f64) -> Option<i64> {
+    let c = gt_civil(t)
+    let y = c.year.to_f64()
+    let m = c.month.to_f64()
+    if months != 0.0 {
+        let total = std.f64.trunc(m + months)
+        y += std.f64.floor(total / 12.0)
+        m = total - 12.0 * std.f64.floor(total / 12.0)
+    }
+    if years != 0.0 { y = std.f64.trunc(y + years) }
+    if gt_bad(y) || std.f64.abs(y) > 400000.0 { return .None }
+    let yi = std.f64.to_i64(y)
+    let mi = std.f64.to_i64(m)
+    let dim_year = if yi >= 0 && yi <= 99 { yi + 1900 } else { yi }
+    let dim = gt_days_in_month(dim_year, mi)
+    let day = if c.day < dim { c.day } else { dim }
+    gt_make_i(yi, mi, day, c.hours, c.minutes, c.seconds, c.millis)
+}
+
+fn gt_add_day_amount(t: i64, days: f64) -> Option<i64> {
+    let d = gt_js_round(days)
+    if gt_bad(d) { return if std.f64.is_nan(d) { .Some(t) } else { .None } }
+    if std.f64.abs(d) > 1.0e15 { return .None }
+    gt_add_days(t, std.f64.to_i64(d))
+}
+
+fn gt_add(t: i64, amount: f64, unit: u8) -> Option<i64> {
+    if unit == 6 { return gt_set_calendar(t, amount, 0.0) }
+    if unit == 7 { return gt_set_calendar(t, 0.0, amount) }
+    if unit == 4 { return gt_add_day_amount(t, amount) }
+    if unit == 5 { return gt_add_day_amount(t, 7.0 * amount) }
+    let base = t.to_f64()
+    if unit == 3 { return gt_from_f64(base + amount * 3600000.0) }
+    if unit == 2 { return gt_from_f64(base + amount * 60000.0) }
+    if unit == 1 { return gt_from_f64(base + amount * 1000.0) }
+    gt_from_f64(base + amount)
+}
+
+fn gt_pad(value: i64, length: u64) -> str {
+    let s = "$value"
+    if s.len() >= length { return s }
+    let out = ""
+    for _ in s.len()..length { out.push("0") }
+    out.push(s)
+    out
+}
+
+fn gt_ordinal_suffix(i: i64) -> str {
+    if i == 1 { return "st" }
+    if i == 2 { return "nd" }
+    if i == 3 { return "rd" }
+    "th"
+}
+
+fn gt_ordinal(n: i64) -> str {
+    let v = n % 100
+    let first = (v - 20) % 10
+    let suffix = if first >= 0 && first < 4 {
+        gt_ordinal_suffix(first)
+    } else if v >= 0 && v < 4 {
+        gt_ordinal_suffix(v)
+    } else {
+        "th"
+    }
+    "$n$suffix"
+}
+
+fn gt_iso_week(t: i64) -> i64 {
+    let thursday = gt_add_days(t, 4 - gt_iso_weekday(t)) ?? t
+    let c = gt_civil(thursday)
+    let jan1 = gt_make(c.year.to_f64(), 0.0, 1.0, 0.0, 0.0, 0.0, 0.0) ?? 0
+    let weekday = gt_iso_weekday(jan1)
+    let extra: i64 = if weekday > 4 { 7 } else { 0 }
+    let first = gt_add_days(jan1, 4 - weekday + extra) ?? jan1
+    (thursday - first) / (7 * GT_DAY) + 1
+}
+
+fn gt_iso_date(t: i64) -> str {
+    let c = gt_civil(t)
+    let year = if c.year >= 1000 && c.year <= 9999 { "${c.year}" } else { gt_pad(c.year, 4) }
+    "$year-${gt_pad(c.month + 1, 2)}-${gt_pad(c.day, 2)}"
+}
+
+fn gt_hours12(h: i64) -> i64 { if h % 12 == 0 { 12 } else { h % 12 } }
+
+fn gt_month_name(i: i64) -> str {
+    if i == 0 { return "January" }
+    if i == 1 { return "February" }
+    if i == 2 { return "March" }
+    if i == 3 { return "April" }
+    if i == 4 { return "May" }
+    if i == 5 { return "June" }
+    if i == 6 { return "July" }
+    if i == 7 { return "August" }
+    if i == 8 { return "September" }
+    if i == 9 { return "October" }
+    if i == 10 { return "November" }
+    "December"
+}
+
+fn gt_day_name(i: i64) -> str {
+    if i == 0 { return "Sunday" }
+    if i == 1 { return "Monday" }
+    if i == 2 { return "Tuesday" }
+    if i == 3 { return "Wednesday" }
+    if i == 4 { return "Thursday" }
+    if i == 5 { return "Friday" }
+    "Saturday"
+}
+
+fn gt_bracket_len(s: str, i: u64) -> u64 {
+    let j = i + 1
+    while j < s.len() && s.byte(j) != ']' { j += 1 }
+    if j > i + 1 && j < s.len() { j - i + 1 } else { 0 }
+}
+
+fn gt_run(s: str, i: u64, c: u8, max: u64) -> u64 {
+    let n: u64 = 0
+    while n < max && i + n < s.len() && s.byte(i + n) == c { n += 1 }
+    n
+}
+
+fn gt_at(s: str, i: u64, word: str) -> bool { s.matches_at(i, word) }
+
+fn gt_advanced_len(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    if c == '[' {
+        let n = gt_bracket_len(s, i)
+        if n > 0 { return n }
+    }
+    if c == 'Q' { return 1 }
+    if c == 'w' { return if gt_at(s, i, "wo") || gt_at(s, i, "ww") { 2 } else { 1 } }
+    if c == 'W' { return if gt_at(s, i, "WW") { 2 } else { 1 } }
+    if c == 'z' { return if gt_at(s, i, "zzz") { 3 } else { 1 } }
+    if gt_at(s, i, "gggg") || gt_at(s, i, "GGGG") { return 4 }
+    if gt_at(s, i, "Do") { return 2 }
+    if c == 'X' || c == 'x' { return 1 }
+    if c == 'k' { return if gt_at(s, i, "kk") { 2 } else { 1 } }
+    if c == 'S' { return 1 }
+    0
+}
+
+fn gt_basic_len(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    if c == '[' { return gt_bracket_len(s, i) }
+    if c == 'Y' {
+        let n = gt_run(s, i, 'Y', 4)
+        return if n == 4 { 4 } else if n >= 2 { 2 } else { 0 }
+    }
+    if c == 'M' { return gt_run(s, i, 'M', 4) }
+    if c == 'D' { return gt_run(s, i, 'D', 2) }
+    if c == 'd' { return gt_run(s, i, 'd', 4) }
+    if c == 'H' { return gt_run(s, i, 'H', 2) }
+    if c == 'h' { return gt_run(s, i, 'h', 2) }
+    if c == 'a' || c == 'A' { return 1 }
+    if c == 'm' { return gt_run(s, i, 'm', 2) }
+    if c == 's' { return gt_run(s, i, 's', 2) }
+    if c == 'Z' { return gt_run(s, i, 'Z', 2) }
+    if c == 'S' { return if gt_run(s, i, 'S', 3) == 3 { 3 } else { 0 } }
+    0
+}
+
+fn gt_basic_value(tok: str, t: i64) -> Option<str> {
+    let c = gt_civil(t)
+    if tok == "YY" {
+        let y = "${c.year}"
+        return .Some(if y.len() > 2 { tail(y, y.len() - 2) } else { y })
+    }
+    if tok == "YYYY" { return .Some(gt_pad(c.year, 4)) }
+    if tok == "M" { return .Some("${c.month + 1}") }
+    if tok == "MM" { return .Some(gt_pad(c.month + 1, 2)) }
+    if tok == "MMM" { return .Some(slice(gt_month_name(c.month), 0, 3)) }
+    if tok == "MMMM" { return .Some(gt_month_name(c.month)) }
+    if tok == "D" { return .Some("${c.day}") }
+    if tok == "DD" { return .Some(gt_pad(c.day, 2)) }
+    if tok == "d" { return .Some("${c.weekday}") }
+    if tok == "dd" { return .Some(slice(gt_day_name(c.weekday), 0, 2)) }
+    if tok == "ddd" { return .Some(slice(gt_day_name(c.weekday), 0, 3)) }
+    if tok == "dddd" { return .Some(gt_day_name(c.weekday)) }
+    if tok == "H" { return .Some("${c.hours}") }
+    if tok == "HH" { return .Some(gt_pad(c.hours, 2)) }
+    if tok == "h" { return .Some("${gt_hours12(c.hours)}") }
+    if tok == "hh" { return .Some(gt_pad(gt_hours12(c.hours), 2)) }
+    if tok == "a" { return .Some(if c.hours < 12 { "am" } else { "pm" }) }
+    if tok == "A" { return .Some(if c.hours < 12 { "AM" } else { "PM" }) }
+    if tok == "m" { return .Some("${c.minutes}") }
+    if tok == "mm" { return .Some(gt_pad(c.minutes, 2)) }
+    if tok == "s" { return .Some("${c.seconds}") }
+    if tok == "ss" { return .Some(gt_pad(c.seconds, 2)) }
+    if tok == "SSS" { return .Some(gt_pad(c.millis, 3)) }
+    if tok == "Z" { return .Some("+00:00") }
+    if tok == "ZZ" { return .Some("+0000") }
+    .None
+}
+
+fn gt_advanced_value(tok: str, t: i64) -> Option<str> {
+    let c = gt_civil(t)
+    if tok == "Q" { return .Some("${(c.month + 3) / 3}") }
+    if tok == "Do" { return .Some("[${gt_ordinal(c.day)}]") }
+    if tok == "GGGG" { return .Some("${gt_civil(gt_add_days(t, 4 - gt_iso_weekday(t)) ?? t).year}") }
+    if tok == "W" { return .Some("${gt_iso_week(t)}") }
+    if tok == "WW" { return .Some(gt_pad(gt_iso_week(t), 2)) }
+    let hour = if c.hours == 0 { 24 } else { c.hours }
+    if tok == "k" { return .Some("$hour") }
+    if tok == "kk" { return .Some(gt_pad(hour, 2)) }
+    if tok == "X" { return .Some("${gt_fdiv(t, 1000)}") }
+    if tok == "x" { return .Some("$t") }
+    .None
+}
+
+fn gt_format(t: i64, template: str) -> Option<str> {
+    let s = if template.len() == 0 { "YYYY-MM-DDTHH:mm:ssZ" } else { template.clone() }
+    if s == "YYYY-MM-DD" { return .Some(gt_iso_date(t)) }
+    let adv = ""
+    let i: u64 = 0
+    let kept: u64 = 0
+    while i < s.len() {
+        let n = gt_advanced_len(s, i)
+        if n == 0 {
+            i += 1
+            continue
+        }
+        let tok = slice(s, i, i + n)
+        if tok == "gggg" || tok == "wo" || tok == "w" || tok == "ww" || tok == "z" || tok == "zzz" { return .None }
+        if gt_advanced_value(tok, t) is .Some(v) {
+            adv.push(s[kept..i])
+            adv.push(v)
+            kept = i + n
+        }
+        i += n
+    }
+    adv.push(s[kept..s.len()])
+    let out = ""
+    i = 0
+    kept = 0
+    while i < adv.len() {
+        let n = gt_basic_len(adv, i)
+        if n == 0 {
+            i += 1
+            continue
+        }
+        let tok = slice(adv, i, i + n)
+        if tok.starts_with("[") {
+            out.push(adv[kept..i])
+            out.push(tok[1..tok.len() - 1])
+            kept = i + n
+        } else if gt_basic_value(tok, t) is .Some(v) {
+            out.push(adv[kept..i])
+            out.push(v)
+            kept = i + n
+        }
+        i += n
+    }
+    out.push(adv[kept..adv.len()])
+    .Some(out)
+}
+
+struct GtFields {
+    year: Option<f64>
+    month: Option<f64>
+    day: Option<f64>
+    day_given: bool
+    hours: Option<f64>
+    minutes: Option<f64>
+    seconds: Option<f64>
+    millis: Option<f64>
+    week: Option<f64>
+    offset: Option<f64>
+    afternoon: Option<bool>
+}
+
+fn gt_re_d1() -> u8 { 1 }
+fn gt_re_d2() -> u8 { 2 }
+fn gt_re_d3() -> u8 { 3 }
+fn gt_re_d4() -> u8 { 4 }
+fn gt_re_d12() -> u8 { 5 }
+fn gt_re_signed() -> u8 { 6 }
+fn gt_re_offset() -> u8 { 7 }
+fn gt_re_word() -> u8 { 8 }
+
+@derive(Copy)
+struct GtStep {
+    lit: u64
+    re: u8
+    rd: u8
+}
+
+fn gt_reader(tok: str) -> Option<GtStep> {
+    if tok == "A" { return .Some(GtStep { lit: 0, re: gt_re_word(), rd: 1 }) }
+    if tok == "a" { return .Some(GtStep { lit: 0, re: gt_re_word(), rd: 2 }) }
+    if tok == "Q" { return .Some(GtStep { lit: 0, re: gt_re_d1(), rd: 3 }) }
+    if tok == "S" { return .Some(GtStep { lit: 0, re: gt_re_d1(), rd: 4 }) }
+    if tok == "SS" { return .Some(GtStep { lit: 0, re: gt_re_d2(), rd: 5 }) }
+    if tok == "SSS" { return .Some(GtStep { lit: 0, re: gt_re_d3(), rd: 6 }) }
+    if tok == "s" || tok == "ss" { return .Some(GtStep { lit: 0, re: gt_re_d12(), rd: 7 }) }
+    if tok == "m" || tok == "mm" { return .Some(GtStep { lit: 0, re: gt_re_d12(), rd: 8 }) }
+    if tok == "H" || tok == "h" || tok == "HH" || tok == "hh" { return .Some(GtStep { lit: 0, re: gt_re_d12(), rd: 9 }) }
+    if tok == "D" { return .Some(GtStep { lit: 0, re: gt_re_d12(), rd: 10 }) }
+    if tok == "DD" { return .Some(GtStep { lit: 0, re: gt_re_d2(), rd: 10 }) }
+    if tok == "Do" { return .Some(GtStep { lit: 0, re: gt_re_word(), rd: 11 }) }
+    if tok == "w" { return .Some(GtStep { lit: 0, re: gt_re_d12(), rd: 12 }) }
+    if tok == "ww" { return .Some(GtStep { lit: 0, re: gt_re_d2(), rd: 12 }) }
+    if tok == "M" { return .Some(GtStep { lit: 0, re: gt_re_d12(), rd: 13 }) }
+    if tok == "MM" { return .Some(GtStep { lit: 0, re: gt_re_d2(), rd: 13 }) }
+    if tok == "MMM" { return .Some(GtStep { lit: 0, re: gt_re_word(), rd: 14 }) }
+    if tok == "MMMM" { return .Some(GtStep { lit: 0, re: gt_re_word(), rd: 15 }) }
+    if tok == "Y" { return .Some(GtStep { lit: 0, re: gt_re_signed(), rd: 16 }) }
+    if tok == "YY" { return .Some(GtStep { lit: 0, re: gt_re_d2(), rd: 17 }) }
+    if tok == "YYYY" { return .Some(GtStep { lit: 0, re: gt_re_d4(), rd: 18 }) }
+    if tok == "Z" || tok == "ZZ" { return .Some(GtStep { lit: 0, re: gt_re_offset(), rd: 19 }) }
+    .None
+}
+
+fn gt_units(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = char_at(s, i) ?? 0
+        i += utf8_width(c)
+        if c >= 65536 {
+            out.push(55296 + (c - 65536) / 1024)
+            out.push(56320 + (c - 65536) % 1024)
+        } else {
+            out.push(c)
+        }
+    }
+    out
+}
+
+fn gt_dig(u: Vec<u32>, i: u64) -> bool { i < u.len() && u[i] >= 48 && u[i] <= 57 }
+
+fn gt_is_sign(c: u32) -> bool { c == 43 || c == 45 }
+
+fn gt_word_sep(c: u32) -> bool { c == 45 || c == 95 || c == 58 || c == 47 || c == 44 || c == 40 || c == 41 }
+
+@derive(Copy)
+struct GtHit {
+    a: u64
+    b: u64
+}
+
+fn gt_exec(re: u8, u: Vec<u32>, from: u64) -> Option<GtHit> {
+    let n = u.len()
+    for i in from..n {
+        let c = u[i]
+        let end: u64 = 0
+        if re == gt_re_d1() {
+            if gt_dig(u, i) { end = i + 1 }
+        } else if re == gt_re_d2() {
+            if gt_dig(u, i) && gt_dig(u, i + 1) { end = i + 2 }
+        } else if re == gt_re_d3() {
+            if gt_dig(u, i) && gt_dig(u, i + 1) && gt_dig(u, i + 2) { end = i + 3 }
+        } else if re == gt_re_d4() {
+            if gt_dig(u, i) && gt_dig(u, i + 1) && gt_dig(u, i + 2) && gt_dig(u, i + 3) { end = i + 4 }
+        } else if re == gt_re_d12() {
+            if gt_dig(u, i) { end = if gt_dig(u, i + 1) { i + 2 } else { i + 1 } }
+        } else if re == gt_re_signed() {
+            let j = i
+            if gt_is_sign(c) { j += 1 }
+            let start = j
+            while gt_dig(u, j) { j += 1 }
+            if j > start { end = j }
+        } else if re == gt_re_offset() {
+            if gt_is_sign(c) && gt_dig(u, i + 1) && gt_dig(u, i + 2) {
+                let j = i + 3
+                if j < n && u[j] == 58 { j += 1 }
+                if gt_dig(u, j) && gt_dig(u, j + 1) { j += 2 }
+                end = j
+            } else if c == 90 {
+                end = i + 1
+            }
+        } else {
+            let j = i
+            while gt_dig(u, j) { j += 1 }
+            let start = j
+            while j < n && !gt_word_sep(u[j]) && !is_js_space(u[j]) && !gt_dig(u, j) { j += 1 }
+            if j > start { end = j }
+        }
+        if end > 0 { return .Some(GtHit { a: i, b: end }) }
+    }
+    .None
+}
+
+fn gt_ascii(u: Vec<u32>, a: u64, b: u64) -> str {
+    let out: Vec<u32> = []
+    for i in a..b {
+        let c: u32 = if u[i] < 128 { u[i] } else { 63 }
+        out.push(c)
+    }
+    text_of(out)
+}
+
+fn gt_num_value(s: str) -> f64 {
+    let at: u64 = 0
+    while at < s.len() && s.byte(at) == '+' { at += 1 }
+    std.num.parse_f64(tail(s, at)) catch { _ => std.f64.NAN }
+}
+
+fn gt_read(rd: u8, mut f: GtFields, s: str) -> bool {
+    if rd == 1 {
+        f.afternoon = .Some(s == "PM")
+    } else if rd == 2 {
+        f.afternoon = .Some(s == "pm")
+    } else if rd == 3 {
+        f.month = .Some((gt_num_value(s) - 1.0) * 3.0 + 1.0)
+    } else if rd == 4 {
+        f.millis = .Some(gt_num_value(s) * 100.0)
+    } else if rd == 5 {
+        f.millis = .Some(gt_num_value(s) * 10.0)
+    } else if rd == 6 {
+        f.millis = .Some(gt_num_value(s))
+    } else if rd == 7 {
+        f.seconds = .Some(gt_num_value(s))
+    } else if rd == 8 {
+        f.minutes = .Some(gt_num_value(s))
+    } else if rd == 9 {
+        f.hours = .Some(gt_num_value(s))
+    } else if rd == 10 {
+        f.day = .Some(gt_num_value(s))
+    } else if rd == 11 {
+        let from: u64 = 0
+        while from < s.len() && !(s.byte(from) >= '0' && s.byte(from) <= '9') { from += 1 }
+        if from == s.len() { return false }
+        let to = from
+        while to < s.len() && s.byte(to) >= '0' && s.byte(to) <= '9' { to += 1 }
+        f.day = .Some(std.num.parse_f64(slice(s, from, to)) catch { _ => std.f64.NAN })
+        f.day_given = true
+        for i in 1..32 {
+            if gt_ordinal(i.to_i64()) == s { f.day = .Some(i.to_f64()) }
+        }
+    } else if rd == 12 {
+        f.week = .Some(gt_num_value(s))
+    } else if rd == 13 {
+        f.month = .Some(gt_num_value(s))
+    } else if rd == 14 || rd == 15 {
+        let found = false
+        for i in 0..12 {
+            let name = gt_month_name(i.to_i64())
+            let same = if rd == 14 { slice(name, 0, 3) == s } else { name == s }
+            if same {
+                f.month = .Some((i + 1).to_f64())
+                found = true
+                break
+            }
+        }
+        return found
+    } else if rd == 16 || rd == 18 {
+        f.year = .Some(gt_num_value(s))
+    } else if rd == 17 {
+        let v = gt_num_value(s)
+        let century = if v > 68.0 { 1900.0 } else { 2000.0 }
+        f.year = .Some(v + century)
+    } else {
+        if s == "Z" {
+            f.offset = .Some(0.0)
+            return true
+        }
+        let parts: Vec<str> = []
+        let i: u64 = 0
+        while i < s.len() {
+            let b = s.byte(i)
+            if b == '+' || b == '-' {
+                parts.push(if b == '+' { "+" } else { "-" })
+                i += 1
+            } else if i + 1 < s.len() && b >= '0' && b <= '9' && s.byte(i + 1) >= '0' && s.byte(i + 1) <= '9' {
+                parts.push(slice(s, i, i + 2))
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+        let hh: f64 = 0.0
+        let mm: f64 = 0.0
+        if parts.len() > 1 { hh = std.num.parse_f64(parts[1]) catch { _ => 0.0 } }
+        if parts.len() > 2 { mm = std.num.parse_f64(parts[2]) catch { _ => 0.0 } }
+        let minutes = hh * 60.0 + mm
+        let signed = if minutes == 0.0 { 0.0 } else if parts[0] == "+" { 0.0 - minutes } else { minutes }
+        f.offset = .Some(signed)
+    }
+    true
+}
+
+fn gt_has_localized(u: Vec<u32>) -> bool {
+    let i: u64 = 0
+    while i < u.len() {
+        if u[i] == '[' {
+            let j = i + 1
+            while j < u.len() && u[j] != ']' { j += 1 }
+            if j > i + 1 && j < u.len() {
+                i = j + 1
+                continue
+            }
+        }
+        if u[i] == 'L' || u[i] == 'l' { return true }
+        i += 1
+    }
+    false
+}
+
+fn gt_lit_units(u: Vec<u32>, a: u64, b: u64) -> u64 {
+    let n: u64 = 0
+    for i in a..b {
+        let w: u64 = if u[i] >= 65536 { 2 } else { 1 }
+        n += w
+    }
+    n
+}
+
+fn gt_sep_char(c: u32) -> bool { gt_word_sep(c) || c == 46 || is_js_space(c) }
+
+fn gt_crun(u: Vec<u32>, i: u64, c: u32, max: u64) -> u64 {
+    let n: u64 = 0
+    while n < max && i + n < u.len() && u[i + n] == c { n += 1 }
+    n
+}
+
+fn gt_repeat(s: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push(s) }
+    out
+}
+
+fn gt_format_token(u: Vec<u32>, i: u64) -> str {
+    let c = u[i]
+    if c == 'A' { return "A" }
+    if c == 'a' { return "a" }
+    if c == 'Q' { return "Q" }
+    if c == 'Y' { return if gt_crun(u, i, c, 4) == 4 { "YYYY" } else if gt_crun(u, i, c, 2) == 2 { "YY" } else { "Y" } }
+    if c == 'w' { return gt_repeat("w", gt_crun(u, i, c, 2)) }
+    if c == 'M' { return gt_repeat("M", gt_crun(u, i, c, 4)) }
+    if c == 'D' { return if i + 1 < u.len() && u[i + 1] == 'o' { "Do" } else { gt_repeat("D", gt_crun(u, i, c, 2)) } }
+    if c == 'h' { return gt_repeat("h", gt_crun(u, i, c, 2)) }
+    if c == 'H' { return gt_repeat("H", gt_crun(u, i, c, 2)) }
+    if c == 'm' { return gt_repeat("m", gt_crun(u, i, c, 2)) }
+    if c == 's' { return gt_repeat("s", gt_crun(u, i, c, 2)) }
+    if c == 'S' { return gt_repeat("S", gt_crun(u, i, c, 3)) }
+    if c == 'z' { return "z" }
+    if c == 'Z' { return gt_repeat("Z", gt_crun(u, i, c, 2)) }
+    ""
+}
+
+fn gt_compile(template: str) -> Option<Vec<GtStep>> {
+    let u = chars_of(template)
+    if gt_has_localized(u) { return .None }
+    let steps: Vec<GtStep> = []
+    let any = false
+    let i: u64 = 0
+    while i < u.len() {
+        let c = u[i]
+        if c == '[' {
+            let j = i + 1
+            while j < u.len() && u[j] != '[' { j += 1 }
+            let close: u64 = 0
+            let k = j
+            while k > i + 1 {
+                k -= 1
+                if u[k] == ']' {
+                    close = k
+                    break
+                }
+            }
+            if close > 0 {
+                steps.push(GtStep { lit: gt_lit_units(u, i + 1, close), re: 0, rd: 0 })
+                any = true
+                i = close + 1
+                continue
+            }
+        }
+        if gt_sep_char(c) {
+            let j = i
+            while j < u.len() && gt_sep_char(u[j]) { j += 1 }
+            steps.push(GtStep { lit: gt_lit_units(u, i, j), re: 0, rd: 0 })
+            any = true
+            i = j
+            continue
+        }
+        let tok = gt_format_token(u, i)
+        if tok.len() == 0 {
+            i += 1
+            continue
+        }
+        any = true
+        i += tok.len()
+        match gt_reader(tok) {
+            .Some(step) => steps.push(step),
+            .None => steps.push(GtStep { lit: tok.len(), re: 0, rd: 0 }),
+        }
+    }
+    if any { .Some(steps) } else { .None }
+}
+
+fn gt_truthy(v: Option<f64>) -> bool {
+    if v is .Some(x) { return x != 0.0 && !std.f64.is_nan(x) }
+    false
+}
+
+fn gt_resolve(mut f: GtFields, now: i64) -> Option<i64> {
+    if f.afternoon is .Some(after) && f.hours is .Some(h) {
+        if after {
+            if h < 12.0 { f.hours = .Some(h + 12.0) }
+        } else if h == 12.0 {
+            f.hours = .Some(0.0)
+        }
+    }
+    let n = gt_civil(now)
+    let day = 1.0
+    if f.day_given || gt_truthy(f.day) {
+        day = f.day ?? std.f64.NAN
+    } else if !gt_truthy(f.year) && !gt_truthy(f.month) {
+        day = n.day.to_f64()
+    }
+    let year = f.year ?? 0.0
+    if !gt_truthy(f.year) { year = n.year.to_f64() }
+    let month = 0.0
+    if !(gt_truthy(f.year) && !gt_truthy(f.month)) {
+        month = n.month.to_f64()
+        if f.month is .Some(m) {
+            if m > 0.0 { month = m - 1.0 }
+        }
+    }
+    let hours = f.hours ?? 0.0
+    let minutes = f.minutes ?? 0.0
+    let seconds = f.seconds ?? 0.0
+    let ms = f.millis ?? 0.0
+    if f.offset is .Some(off) { return gt_make(year, month, day, hours, minutes, seconds, ms + off * 60000.0) }
+    if gt_truthy(f.week) { return .None }
+    gt_make(year, month, day, hours, minutes, seconds, ms)
+}
+
+fn gt_hex_value(s: str) -> f64 {
+    let i: u64 = 0
+    let sign: f64 = 1.0
+    if i < s.len() && (s.byte(i) == '+' || s.byte(i) == '-') {
+        if s.byte(i) == '-' { sign = 0.0 - sign }
+        i = 1
+    }
+    if i == s.len() { return std.f64.NAN }
+    let v: f64 = 0.0
+    while i < s.len() {
+        let b = s.byte(i)
+        let d: u8 = 0
+        if b >= '0' && b <= '9' {
+            d = b - '0'
+        } else if b >= 'a' && b <= 'f' {
+            d = b - 'a' + 10
+        } else if b >= 'A' && b <= 'F' {
+            d = b - 'A' + 10
+        } else {
+            return std.f64.NAN
+        }
+        v = v * 16.0 + d.to_u64().to_f64()
+        i += 1
+    }
+    if v > 9223372036854775807.0 { return std.f64.NAN }
+    sign * v
+}
+
+fn gt_js_number(input: str) -> f64 {
+    let t = js_trim(input)
+    if t.len() == 0 { return 0.0 }
+    let first = t.byte(0)
+    let sign: f64 = 1.0
+    let body = t.clone()
+    if first == '-' || first == '+' {
+        if first == '-' { sign = 0.0 - sign }
+        body = tail(t, 1)
+    }
+    if body == "Infinity" { return sign * std.f64.INFINITY }
+    if first != '-' && first != '+' && (body.starts_with("0x") || body.starts_with("0X")) { return gt_hex_value(tail(body, 2)) }
+    let digit = false
+    for i in 0..body.len() {
+        let b = body.byte(i)
+        if b >= '0' && b <= '9' {
+            digit = true
+        } else if !(b == '.' || b == 'e' || b == 'E' || b == '+' || b == '-') {
+            return std.f64.NAN
+        }
+    }
+    if !digit { return std.f64.NAN }
+    sign * (std.num.parse_f64(body) catch { _ => std.f64.NAN })
+}
+
+fn gt_find_units(hay: Vec<u32>, needle: Vec<u32>) -> Option<u64> {
+    if needle.len() == 0 { return .Some(0) }
+    if needle.len() > hay.len() { return .None }
+    for p in 0..hay.len() - needle.len() + 1 {
+        let same = true
+        for k in 0..needle.len() {
+            if hay[p + k] != needle[k] {
+                same = false
+                break
+            }
+        }
+        if same { return .Some(p) }
+    }
+    .None
+}
+
+fn gt_loose(input: str, template: str, now: i64) -> Option<i64> {
+    if template == "x" || template == "X" {
+        let scale = if template == "X" { 1000.0 } else { 1.0 }
+        return gt_from_f64(gt_js_number(input) * scale)
+    }
+    let steps: Vec<GtStep> = []
+    match gt_compile(template) {
+        .Some(found) => steps = found.clone(),
+        .None => return .None,
+    }
+    let f = GtFields { year: .None, month: .None, day: .None, day_given: false, hours: .None, minutes: .None, seconds: .None, millis: .None, week: .None, offset: .None, afternoon: .None }
+    let rest = gt_units(input)
+    let start: u64 = 0
+    for step in steps {
+        if step.re == 0 {
+            start += step.lit
+            continue
+        }
+        if start >= rest.len() { return .None }
+        let a: u64 = 0
+        let b: u64 = 0
+        match gt_exec(step.re, rest, start) {
+            .Some(hit) => {
+                a = hit.a
+                b = hit.b
+            }
+            .None => return .None,
+        }
+        if !gt_read(step.rd, mut f, gt_ascii(rest, a, b)) { return .None }
+        let value: Vec<u32> = []
+        for i in a..b { value.push(rest[i]) }
+        if gt_find_units(rest, value) is .Some(p) {
+            let kept: Vec<u32> = []
+            for i in 0..rest.len() {
+                if i < p || i >= p + value.len() { kept.push(rest[i]) }
+            }
+            rest = move kept
+        }
+    }
+    gt_resolve(mut f, now)
+}
+
+fn gt_parse_strict(input: str, template: str, now: i64) -> Option<i64> {
+    let d: i64 = 0
+    match gt_loose(input, template, now) {
+        .Some(v) => d = v,
+        .None => return .None,
+    }
+    match gt_format(d, template) {
+        .Some(text) => if text == input { .Some(d) } else { .None },
+        .None => .None,
+    }
+}
+
+@derive(Copy)
+struct GtDur {
+    v: f64
+    unit: u8
+}
+
+fn gt_parse_duration(s: str) -> Option<GtDur> {
+    let t = js_trim(s)
+    let i: u64 = 0
+    while i < t.len() && t.byte(i) >= '0' && t.byte(i) <= '9' { i += 1 }
+    if i == 0 { return .None }
+    if i < t.len() && t.byte(i) == '.' {
+        let j = i + 1
+        while j < t.len() && t.byte(j) >= '0' && t.byte(j) <= '9' { j += 1 }
+        if j > i + 1 { i = j }
+    }
+    let name = tail(t, i)
+    let unit: u8 = 0
+    if name == "M" {
+        unit = 6
+    } else if name == "d" {
+        unit = 4
+    } else if name == "h" {
+        unit = 3
+    } else if name == "m" {
+        unit = 2
+    } else if name == "s" {
+        unit = 1
+    } else if name == "w" {
+        unit = 5
+    } else if name == "y" {
+        unit = 7
+    } else if name != "ms" {
+        return .None
+    }
+    let v = std.num.parse_f64(slice(t, 0, i)) catch { _ => return .None }
+    .Some(GtDur { v, unit })
+}
+
+fn gt_all_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        if !(s.byte(i) >= '0' && s.byte(i) <= '9') { return false }
+    }
+    true
+}
+
+fn gt_read_start_date(input: str, template: str, now: i64) -> Option<i64> {
+    let s = js_trim(input)
+    let fmt = js_trim(template)
+    if (fmt == "x" || fmt == "X") && s.len() > 0 && gt_all_digits(s) {
+        return gt_from_f64(std.num.parse_f64(s) catch { _ => std.f64.NAN })
+    }
+    if gt_parse_strict(s, fmt, now) is .Some(d) { return .Some(d) }
+    match gt_js_date(s) {
+        .Some(fallback) => {
+            let y = gt_civil(fallback).year
+            if y >= -10000 && y <= 10000 { .Some(fallback) } else { .None }
+        }
+        .None => .None,
+    }
+}
+
+fn gt_read_end_date(input: str, template: str, now: i64) -> Option<i64> {
+    gt_parse_strict(js_trim(input), js_trim(template), now)
+}
