@@ -1,0 +1,1095 @@
+namespace eel
+
+const CG_PERSON: u8 = 0
+const CG_ROUNDED: u8 = 1
+const CG_CYL: u8 = 2
+const CG_HCYL: u8 = 3
+const CG_FRRECT: u8 = 4
+const CG_FRAME: u8 = 5
+
+const CG_SHAPE_RADIUS: f64 = 12.0
+const CG_BOUNDARY_RADIUS: f64 = 2.5
+const CG_LOOP: f64 = 28.0
+const CG_LOOP_SPREAD: f64 = 10.0
+const CG_LOOP_SPREAD_INSET: f64 = 4.0
+const CG_PORT_INSET: f64 = 8.0
+const CG_PAIR_SHIFT: f64 = 7.0
+const CG_BESIDE_GAP: f64 = 2.0
+const CG_TAG_CLEAR: f64 = 6.0
+const CG_TAG_END_CLEAR: f64 = 17.0
+const CG_MAX_OFFSET: f64 = 2000.0
+const CG_NARROW: f64 = 88.0
+const CG_WIDE: f64 = 160.0
+
+const CG_NEAR: f64 = 6.0
+const CG_FRAME_NEAR: f64 = 3.0
+const CG_PORT_STEP: f64 = 12.0
+const CG_PORT_CANDIDATES: u64 = 4
+const CG_PORT_TRIES: u64 = 9
+const CG_LANE: f64 = 20.0
+const CG_LANE_STEP: f64 = 7.0
+const CG_LANE_TRIES: u64 = 4
+const CG_ACROSS_TRIES: u64 = 9
+const CG_LANE_SPLIT: f64 = 4.0
+const CG_ELBOW_COST: f64 = 1000000.0
+const CG_DETOUR_COST: f64 = 8.0
+const CG_LEAN: f64 = 30.0
+
+const CG_LEFT: u8 = 0
+const CG_RIGHT: u8 = 1
+const CG_TOP: u8 = 2
+const CG_BOTTOM: u8 = 3
+
+@derive(Copy)
+struct CgOutline {
+    id: u64
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    form: u8
+}
+
+@derive(Copy)
+struct CgXY {
+    x: f64
+    y: f64
+}
+
+fn cg_cx(o: CgOutline) -> f64 { o.x + o.w / 2.0 }
+
+fn cg_cy(o: CgOutline) -> f64 { o.y + o.h / 2.0 }
+
+fn cg_contains(a: CgOutline, o: CgOutline) -> bool {
+    a.x <= o.x && a.y <= o.y && a.x + a.w >= o.x + o.w && a.y + a.h >= o.y + o.h
+}
+
+fn cg_queue_rx(h: f64) -> f64 { std.f64.min(h / 4.0, 12.0) }
+
+fn cg_person_neck(r: f64) -> f64 { 2.0 * r - r * C4_OVERLAP }
+
+@derive(Copy)
+struct CgPersonParts {
+    hx: f64
+    hy: f64
+    hr: f64
+    bx: f64
+    by: f64
+    bw: f64
+    bh: f64
+}
+
+fn cg_person_parts(x: f64, y: f64, w: f64, h: f64) -> CgPersonParts {
+    let r = c4_person_head(w)
+    let top = cg_person_neck(r)
+    CgPersonParts { hx: x + w / 2.0, hy: y + r, hr: r, bx: x, by: y + top, bw: w, bh: h - top }
+}
+
+fn cg_port_box(o: CgOutline) -> CgOutline {
+    if o.form != CG_PERSON { return o }
+    let p = cg_person_parts(o.x, o.y, o.w, o.h)
+    CgOutline { id: o.id, x: p.bx, y: p.by, w: p.bw, h: p.bh, form: CG_ROUNDED }
+}
+
+fn cg_port_middle(shape: u8, w: f64, h: f64) -> f64 {
+    let p = cg_port_box(CgOutline { id: 0, x: 0.0, y: 0.0, w, h, form: shape })
+    p.y + p.h / 2.0
+}
+
+struct CgRoom {
+    pad: f64
+    least: f64
+    cyl_x: f64
+    cyl_y: f64
+    queue_x: f64
+    queue_y: f64
+    sub_x: f64
+    sub_y: f64
+}
+
+fn cg_shape_size(shape: u8, tw: f64, th: f64, r: CgRoom) -> C4Size {
+    if shape == CG_HCYL {
+        let qh = th + r.queue_y
+        let rx = cg_queue_rx(qh)
+        return C4Size { w: std.f64.max(tw + r.queue_x + 2.0 * rx, r.least), h: qh, dx: (0.0 - rx) / 2.0, dy: 0.0 }
+    }
+    if shape == CG_FRRECT { return C4Size { w: std.f64.max(tw + r.sub_x + 2.0 * C4_FRAME_INSET, r.least), h: th + r.sub_y, dx: 0.0, dy: 0.0 } }
+    c4_shape_size(shape, tw, th, r.pad, r.least, r.cyl_x, r.cyl_y)
+}
+
+@derive(Copy)
+struct CgPiece {
+    ellipse: bool
+    a: f64
+    b: f64
+    c: f64
+    d: f64
+}
+
+fn cg_rect_piece(a: f64, b: f64, c: f64, d: f64) -> CgPiece { CgPiece { ellipse: false, a, b, c, d } }
+
+fn cg_oval(a: f64, b: f64, c: f64, d: f64) -> CgPiece { CgPiece { ellipse: true, a, b, c, d } }
+
+fn cg_rounded_pieces(x: f64, y: f64, w: f64, h: f64, radius: f64, mut out: Vec<CgPiece>) {
+    let r = std.f64.min(std.f64.min(radius, w / 2.0), h / 2.0)
+    if !(r > 0.0) {
+        out.push(cg_rect_piece(x, y, x + w, y + h))
+        return
+    }
+    out.push(cg_rect_piece(x + r, y, x + w - r, y + h))
+    out.push(cg_rect_piece(x, y + r, x + w, y + h - r))
+    out.push(cg_oval(x + r, y + r, r, r))
+    out.push(cg_oval(x + w - r, y + r, r, r))
+    out.push(cg_oval(x + r, y + h - r, r, r))
+    out.push(cg_oval(x + w - r, y + h - r, r, r))
+}
+
+fn cg_pieces(o: CgOutline) -> Vec<CgPiece> {
+    let out: Vec<CgPiece> = []
+    let x = o.x
+    let y = o.y
+    let w = o.w
+    let h = o.h
+    if o.form == CG_PERSON {
+        let p = cg_person_parts(x, y, w, h)
+        cg_rounded_pieces(p.bx, p.by, p.bw, p.bh, CG_SHAPE_RADIUS, mut out)
+        out.push(cg_oval(p.hx, p.hy, p.hr, p.hr))
+    } else if o.form == CG_CYL {
+        let ry = c4_cap_ry(w)
+        out.push(cg_rect_piece(x, y + ry, x + w, y + h - ry))
+        out.push(cg_oval(x + w / 2.0, y + ry, w / 2.0, ry))
+        out.push(cg_oval(x + w / 2.0, y + h - ry, w / 2.0, ry))
+    } else if o.form == CG_HCYL {
+        let rx = cg_queue_rx(h)
+        out.push(cg_rect_piece(x + rx, y, x + w - rx, y + h))
+        out.push(cg_oval(x + rx, y + h / 2.0, rx, h / 2.0))
+        out.push(cg_oval(x + w - rx, y + h / 2.0, rx, h / 2.0))
+    } else if o.form == CG_FRAME {
+        cg_rounded_pieces(x, y, w, h, CG_BOUNDARY_RADIUS, mut out)
+    } else if o.form == CG_FRRECT {
+        out.push(cg_rect_piece(x, y, x + w, y + h))
+    } else {
+        cg_rounded_pieces(x, y, w, h, CG_SHAPE_RADIUS, mut out)
+    }
+    out
+}
+
+fn cg_hit_rect(x0: f64, y0: f64, x1: f64, y1: f64, px: f64, py: f64, dx: f64, dy: f64) -> f64 {
+    let t0: f64 = 0.0
+    let t1: f64 = 1.0
+    for axis in 0..2 {
+        let lo = if axis == 0 { x0 } else { y0 }
+        let hi = if axis == 0 { x1 } else { y1 }
+        let at = if axis == 0 { px } else { py }
+        let dd = if axis == 0 { dx } else { dy }
+        if dd == 0.0 {
+            if at < lo || at > hi { return std.f64.INFINITY }
+        } else {
+            let u = (lo - at) / dd
+            let v = (hi - at) / dd
+            let a = if u < v { u } else { v }
+            let c = if u < v { v } else { u }
+            t0 = std.f64.max(t0, a)
+            t1 = std.f64.min(t1, c)
+            if t0 > t1 { return std.f64.INFINITY }
+        }
+    }
+    t0
+}
+
+fn cg_hit_ellipse(e: CgPiece, px: f64, py: f64, dx: f64, dy: f64) -> f64 {
+    let ux = dx / e.c
+    let uy = dy / e.d
+    let vx = (px - e.a) / e.c
+    let vy = (py - e.b) / e.d
+    let a = ux * ux + uy * uy
+    let b = 2.0 * (ux * vx + uy * vy)
+    let c = vx * vx + vy * vy - 1.0
+    let disc = b * b - 4.0 * a * c
+    if a == 0.0 || disc < 0.0 { return std.f64.INFINITY }
+    let t = (0.0 - b - std.f64.sqrt(disc)) / (2.0 * a)
+    if t >= 0.0 && t <= 1.0 { return t }
+    if c <= 0.0 { 0.0 } else { std.f64.INFINITY }
+}
+
+fn cg_hit(o: CgOutline, px: f64, py: f64, qx: f64, qy: f64) -> f64 {
+    let dx = qx - px
+    let dy = qy - py
+    let ps = cg_pieces(o)
+    let t = std.f64.INFINITY
+    for i in 0..ps.len() {
+        let piece = ps[i]
+        let at = if piece.ellipse { cg_hit_ellipse(piece, px, py, dx, dy) } else { cg_hit_rect(piece.a, piece.b, piece.c, piece.d, px, py, dx, dy) }
+        if at < t { t = at }
+    }
+    t
+}
+
+fn cg_axis(lo: f64, hi: f64, at: f64, d: f64) -> Option<CgXY> {
+    if d == 0.0 {
+        if at >= lo && at <= hi { return .Some(CgXY { x: 0.0 - std.f64.INFINITY, y: std.f64.INFINITY }) }
+        return .None
+    }
+    let u = (lo - at) / d
+    let v = (hi - at) / d
+    .Some(CgXY { x: std.f64.min(u, v), y: std.f64.max(u, v) })
+}
+
+fn cg_reach(s: [CgXY]) -> f64 {
+    let far: f64 = 0.0
+    let grown = true
+    while grown {
+        grown = false
+        for i in 0..s.len() {
+            if s[i].x <= far && s[i].y > far {
+                far = s[i].y
+                grown = true
+            }
+        }
+    }
+    far
+}
+
+fn cg_inside_along(o: CgOutline, px: f64, py: f64, nx: f64, ny: f64) -> CgXY {
+    let ps = cg_pieces(o)
+    let spans: Vec<CgXY> = []
+    for i in 0..ps.len() {
+        let piece = ps[i]
+        if !piece.ellipse {
+            if cg_axis(piece.a, piece.c, px, nx) is .Some(a) && cg_axis(piece.b, piece.d, py, ny) is .Some(b) {
+                let lo = std.f64.max(a.x, b.x)
+                let hi = std.f64.min(a.y, b.y)
+                if lo <= hi { spans.push(CgXY { x: lo, y: hi }) }
+            }
+        } else {
+            let ux = nx / piece.c
+            let uy = ny / piece.d
+            let vx = (px - piece.a) / piece.c
+            let vy = (py - piece.b) / piece.d
+            let a = ux * ux + uy * uy
+            let b = 2.0 * (ux * vx + uy * vy)
+            let disc = b * b - 4.0 * a * (vx * vx + vy * vy - 1.0)
+            if a != 0.0 && disc >= 0.0 { spans.push(CgXY { x: (0.0 - b - std.f64.sqrt(disc)) / (2.0 * a), y: (0.0 - b + std.f64.sqrt(disc)) / (2.0 * a) }) }
+        }
+    }
+    let neg: Vec<CgXY> = []
+    for i in 0..spans.len() { neg.push(CgXY { x: 0.0 - spans[i].y, y: 0.0 - spans[i].x }) }
+    CgXY { x: cg_reach(neg), y: cg_reach(spans) }
+}
+
+struct CgRoute {
+    looped: bool
+    points: Vec<f64>
+    c0x: f64
+    c0y: f64
+    c1x: f64
+    c1y: f64
+    sdx: f64
+    sdy: f64
+    edx: f64
+    edy: f64
+    s0x: f64
+    s0y: f64
+    s1x: f64
+    s1y: f64
+    nx: f64
+    ny: f64
+    lean: f64
+    room: f64
+}
+
+@derive(Copy)
+struct CgSeg {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+fn cg_unit_normal(l: CgSeg) -> CgXY needs { Libm } {
+    let len = std.f64.hypot(l.x1 - l.x0, l.y1 - l.y0)
+    if len == 0.0 { len = 1.0 }
+    CgXY { x: (0.0 - (l.y1 - l.y0)) / len, y: (l.x1 - l.x0) / len }
+}
+
+fn cg_nearest_side(outer: CgOutline, inner: CgOutline) -> CgXY {
+    let left = inner.x - outer.x
+    let right = outer.x + outer.w - inner.x - inner.w
+    let top = inner.y - outer.y
+    let bottom = outer.y + outer.h - inner.y - inner.h
+    let least = std.f64.min(std.f64.min(std.f64.min(left, right), top), bottom)
+    if least == left || least == right { return CgXY { x: if least == left { outer.x } else { outer.x + outer.w }, y: cg_cy(inner) } }
+    CgXY { x: cg_cx(inner), y: if least == bottom { outer.y + outer.h } else { outer.y } }
+}
+
+fn cg_nested_line(outer: CgOutline, inner: CgOutline, down: bool, shift: f64) -> CgSeg needs { Libm } {
+    let o = cg_nearest_side(outer, inner)
+    let n = cg_unit_normal(CgSeg { x0: o.x, y0: o.y, x1: cg_cx(inner), y1: cg_cy(inner) })
+    let s = if down { shift } else { 0.0 - shift }
+    let sx = o.x + n.x * s
+    let sy = o.y + n.y * s
+    let ix = cg_cx(inner) + n.x * s
+    let iy = cg_cy(inner) + n.y * s
+    let t = std.f64.min(cg_hit(inner, sx, sy, ix, iy), 1.0)
+    let mx = sx + (ix - sx) * t
+    let my = sy + (iy - sy) * t
+    if down { CgSeg { x0: sx, y0: sy, x1: mx, y1: my } } else { CgSeg { x0: mx, y0: my, x1: sx, y1: sy } }
+}
+
+fn cg_base_line(oa: CgOutline, ob: CgOutline) -> CgSeg {
+    let a = cg_port_box(oa)
+    let b = cg_port_box(ob)
+    let x0 = std.f64.max(a.x, b.x)
+    let x1 = std.f64.min(a.x + a.w, b.x + b.w)
+    let y0 = std.f64.max(a.y, b.y)
+    let y1 = std.f64.min(a.y + a.h, b.y + b.h)
+    if x0 < x1 { return CgSeg { x0: (x0 + x1) / 2.0, y0: cg_cy(a), x1: (x0 + x1) / 2.0, y1: cg_cy(b) } }
+    if y0 < y1 { return CgSeg { x0: cg_cx(a), y0: (y0 + y1) / 2.0, x1: cg_cx(b), y1: (y0 + y1) / 2.0 } }
+    CgSeg { x0: cg_cx(a), y0: cg_cy(a), x1: cg_cx(b), y1: cg_cy(b) }
+}
+
+fn cg_apart_line(a: CgOutline, b: CgOutline, shift: f64) -> CgSeg needs { Libm } {
+    let base = cg_base_line(a, b)
+    let px = base.x0
+    let py = base.y0
+    let qx = base.x1
+    let qy = base.y1
+    let len = std.f64.hypot(qx - px, qy - py)
+    if len == 0.0 { len = 1.0 }
+    let nx = (0.0 - (qy - py)) / len * shift
+    let ny = (qx - px) / len * shift
+    let ta = cg_hit(a, qx + nx, qy + ny, px + nx, py + ny)
+    let tb = cg_hit(b, px + nx, py + ny, qx + nx, qy + ny)
+    if ta <= 1.0 && tb <= 1.0 {
+        px += nx
+        py += ny
+        qx += nx
+        qy += ny
+    } else {
+        px = cg_cx(a)
+        py = cg_cy(a)
+        qx = cg_cx(b)
+        qy = cg_cy(b)
+        ta = std.f64.min(cg_hit(a, qx, qy, px, py), 1.0)
+        tb = std.f64.min(cg_hit(b, px, py, qx, qy), 1.0)
+    }
+    CgSeg { x0: qx + (px - qx) * ta, y0: qy + (py - qy) * ta, x1: px + (qx - px) * tb, y1: py + (qy - py) * tb }
+}
+
+fn cg_connect(a: CgOutline, b: CgOutline, shift: f64) -> CgSeg needs { Libm } {
+    let down = cg_contains(a, b)
+    if down || cg_contains(b, a) {
+        if down { return cg_nested_line(a, b, true, shift) }
+        return cg_nested_line(b, a, false, shift)
+    }
+    cg_apart_line(a, b, shift)
+}
+
+fn cg_pair_room(a: CgOutline, b: CgOutline) -> f64 needs { Libm } {
+    let down = cg_contains(a, b)
+    if down || cg_contains(b, a) {
+        let outer = if down { a } else { b }
+        let inner = if down { b } else { a }
+        let mx = cg_cx(inner)
+        let my = cg_cy(inner)
+        let o = cg_nearest_side(outer, inner)
+        let n = cg_unit_normal(CgSeg { x0: o.x, y0: o.y, x1: mx, y1: my })
+        let uv = cg_inside_along(inner, mx, my, n.x, n.y)
+        return std.f64.max(std.f64.min(uv.x, uv.y) - CG_PORT_INSET, 0.0)
+    }
+    let line = cg_base_line(a, b)
+    let n = cg_unit_normal(line)
+    let r = cg_inside_along(cg_port_box(a), line.x0, line.y0, n.x, n.y)
+    let s = cg_inside_along(cg_port_box(b), line.x1, line.y1, n.x, n.y)
+    std.f64.max(std.f64.min(std.f64.min(std.f64.min(r.x, r.y), s.x), s.y) - CG_PORT_INSET, 0.0)
+}
+
+struct CgLanes {
+    upright: Vec<f64>
+    level: Vec<f64>
+    frames_upright: Vec<f64>
+    frames_level: Vec<f64>
+    taken_id: Vec<u64>
+    taken_side: Vec<u8>
+    taken_at: Vec<f64>
+}
+
+fn cg_three(mut v: Vec<f64>, a: f64, b: f64, c: f64) {
+    v.push(a)
+    v.push(b)
+    v.push(c)
+}
+
+fn cg_lane_frame(mut l: CgLanes, b: CgOutline) {
+    let x = b.x
+    let y = b.y
+    let w = b.w
+    let h = b.h
+    cg_three(mut l.frames_upright, x, y, y + h)
+    cg_three(mut l.frames_upright, x + w, y, y + h)
+    cg_three(mut l.frames_level, y, x, x + w)
+    cg_three(mut l.frames_level, y + h, x, x + w)
+}
+
+fn cg_near(list: [f64], at: f64, gap: f64, lo: f64, hi: f64) -> bool {
+    let i: u64 = 0
+    while i + 2 < list.len() {
+        if std.f64.abs(list[i] - at) < gap && list[i + 1] < hi && list[i + 2] > lo { return true }
+        i += 3
+    }
+    false
+}
+
+fn cg_free(l: CgLanes, upright: bool, at: f64, a0: f64, a1: f64) -> bool {
+    let lo = std.f64.min(a0, a1)
+    let hi = std.f64.max(a0, a1)
+    let taken = if upright { cg_near(l.upright, at, CG_NEAR, lo, hi) } else { cg_near(l.level, at, CG_NEAR, lo, hi) }
+    if taken { return false }
+    let framed = if upright { cg_near(l.frames_upright, at, CG_FRAME_NEAR, lo, hi) } else { cg_near(l.frames_level, at, CG_FRAME_NEAR, lo, hi) }
+    !framed
+}
+
+fn cg_count_in(list: [f64], lo: f64, hi: f64, at: f64) -> u64 {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i + 2 < list.len() {
+        if list[i] > lo && list[i] < hi && list[i + 1] < at && list[i + 2] > at { count += 1 }
+        i += 3
+    }
+    count
+}
+
+fn cg_crossings(l: CgLanes, p: [f64]) -> u64 {
+    let count: u64 = 0
+    let i: u64 = 2
+    while i + 1 < p.len() {
+        let upright = p[i] == p[i - 2]
+        let at = if upright { p[i] } else { p[i + 1] }
+        let a = if upright { p[i - 1] } else { p[i - 2] }
+        let b = if upright { p[i + 1] } else { p[i] }
+        let lo = std.f64.min(a, b)
+        let hi = std.f64.max(a, b)
+        count += if upright { cg_count_in(l.level, lo, hi, at) } else { cg_count_in(l.upright, lo, hi, at) }
+        i += 2
+    }
+    count
+}
+
+fn cg_take(mut l: CgLanes, p: [f64]) {
+    let i: u64 = 2
+    while i + 1 < p.len() {
+        if p[i] == p[i - 2] {
+            cg_three(mut l.upright, p[i], std.f64.min(p[i - 1], p[i + 1]), std.f64.max(p[i - 1], p[i + 1]))
+        } else if p[i + 1] == p[i - 1] {
+            cg_three(mut l.level, p[i + 1], std.f64.min(p[i - 2], p[i]), std.f64.max(p[i - 2], p[i]))
+        }
+        i += 2
+    }
+}
+
+fn cg_half_steps(k: u64) -> f64 {
+    let sign = if k % 2 == 1 { 1.0 } else { 0.0 - 1.0 }
+    sign * std.f64.ceil(k.to_f64() / 2.0)
+}
+
+fn cg_ports(l: CgLanes, id: u64, side: u8, want: f64, lo: f64, hi: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for k in 0..CG_PORT_TRIES {
+        if out.len() >= CG_PORT_CANDIDATES { break }
+        let at = want + cg_half_steps(k) * CG_PORT_STEP
+        if at < lo || at > hi { continue }
+        let clear = true
+        for i in 0..l.taken_id.len() {
+            if l.taken_id[i] == id && l.taken_side[i] == side && std.f64.abs(l.taken_at[i] - at) < CG_PORT_STEP { clear = false }
+        }
+        if clear { out.push(at) }
+    }
+    if out.is_empty() { out.push(want) }
+    out
+}
+
+fn cg_claim(mut l: CgLanes, id: u64, side: u8, at: f64) {
+    l.taken_id.push(id)
+    l.taken_side.push(side)
+    l.taken_at.push(at)
+}
+
+fn cg_crosses(points: [f64], x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+    let i: u64 = 2
+    while i + 1 < points.len() {
+        let px = points[i - 2]
+        let py = points[i - 1]
+        if cg_hit_rect(x0, y0, x1, y1, px, py, points[i] - px, points[i + 1] - py) <= 1.0 { return true }
+        i += 2
+    }
+    false
+}
+
+fn cg_clear_of(points: [f64], others: [CgOutline], a: u64, b: u64) -> bool {
+    for i in 0..others.len() {
+        let o = others[i]
+        if o.id != a && o.id != b && cg_crosses(points, o.x, o.y, o.x + o.w, o.y + o.h) { return false }
+    }
+    true
+}
+
+fn cg_sg(v: f64) -> f64 { if v > 0.0 { 1.0 } else if v < 0.0 { 0.0 - 1.0 } else { 0.0 } }
+
+fn cg_bent(move points: Vec<f64>, along: u64, nx: f64, ny: f64, lean: f64, room: f64) -> CgRoute {
+    let len = points.len()
+    let sdx = 0.0 - cg_sg(points[2] - points[0])
+    let sdy = 0.0 - cg_sg(points[3] - points[1])
+    let edx = cg_sg(points[len - 2] - points[len - 4])
+    let edy = cg_sg(points[len - 1] - points[len - 3])
+    let s0x = points[along]
+    let s0y = points[along + 1]
+    let s1x = points[along + 2]
+    let s1y = points[along + 3]
+    CgRoute { looped: false, sdx, sdy, edx, edy, s0x, s0y, s1x, s1y, nx, ny, lean, room, c0x: 0.0, c0y: 0.0, c1x: 0.0, c1y: 0.0, points: move points }
+}
+
+fn cg_across(lo: f64, hi: f64) -> Vec<f64> {
+    let mid = (lo + hi) / 2.0
+    let step = std.f64.max(CG_LANE_STEP, (hi - lo) / CG_LANE_SPLIT)
+    let out: Vec<f64> = []
+    for k in 0..CG_ACROSS_TRIES {
+        let at = mid + cg_half_steps(k) * step
+        if at >= lo + CG_NEAR && at <= hi - CG_NEAR { out.push(at) }
+    }
+    out
+}
+
+fn cg_ports_on(l: CgLanes, b: CgOutline, side: u8, want: f64) -> Vec<f64> {
+    let upright = side == CG_LEFT || side == CG_RIGHT
+    let port = if upright { cg_port_box(b) } else { b }
+    let lo = if upright { port.y + CG_PORT_INSET } else { port.x + CG_PORT_INSET }
+    let hi = if upright { port.y + port.h - CG_PORT_INSET } else { port.x + port.w - CG_PORT_INSET }
+    cg_ports(l, b.id, side, std.f64.min(std.f64.max(want, lo), hi), lo, hi)
+}
+
+fn cg_eight(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64) -> Vec<f64> {
+    let v: Vec<f64> = []
+    v.push(a)
+    v.push(b)
+    v.push(c)
+    v.push(d)
+    v.push(e)
+    v.push(f)
+    v.push(g)
+    v.push(h)
+    v
+}
+
+struct CgBest {
+    points: Vec<f64>
+    cost: f64
+    upright: bool
+    s0: u8
+    s1: u8
+    found: bool
+}
+
+fn cg_consider(l: CgLanes, mut best: CgBest, others: [CgOutline], a: u64, b: u64, move points: Vec<f64>, upright: bool, s0: u8, s1: u8) -> bool {
+    if !cg_clear_of(points, others, a, b) { return false }
+    let i: u64 = 2
+    while i + 1 < points.len() {
+        let up = points[i] == points[i - 2]
+        let at = if up { points[i] } else { points[i + 1] }
+        let from = if up { points[i - 1] } else { points[i - 2] }
+        let to = if up { points[i + 1] } else { points[i] }
+        if !cg_free(l, up, at, from, to) { return false }
+        i += 2
+    }
+    let cost = cg_crossings(l, points).to_f64() * CG_ELBOW_COST
+    i = 2
+    while i + 1 < points.len() {
+        cost += std.f64.abs(points[i] - points[i - 2]) + std.f64.abs(points[i + 1] - points[i - 1])
+        i += 2
+    }
+    if !best.found || cost < best.cost {
+        let changed = !best.found || cost != best.cost
+        best.points = move points
+        best.cost = cost
+        best.upright = upright
+        best.s0 = s0
+        best.s1 = s1
+        best.found = true
+        return changed
+    }
+    false
+}
+
+fn cg_elbow(a: CgOutline, b: CgOutline, others: [CgOutline], mut lanes: CgLanes) -> Option<CgRoute> {
+    let ax = cg_cx(a)
+    let ay = cg_cy(a)
+    let bx = cg_cx(b)
+    let by = cg_cy(b)
+    let best = CgBest { points: [], cost: 0.0, upright: false, s0: 0, s1: 0, found: false }
+    if a.x + a.w <= b.x || b.x + b.w <= a.x {
+        let right = bx > ax
+        let down = cg_sg(by - ay)
+        let s0 = if right { CG_RIGHT } else { CG_LEFT }
+        let s1 = if right { CG_LEFT } else { CG_RIGHT }
+        let p0s = cg_ports_on(lanes, a, s0, ay + down * a.h / 4.0)
+        let p1s = cg_ports_on(lanes, b, s1, by - down * b.h / 4.0)
+        let lns = cg_across(if right { a.x + a.w } else { b.x + b.w }, if right { b.x } else { a.x })
+        let done = false
+        for i in 0..p0s.len() {
+            for j in 0..p1s.len() {
+                for k in 0..lns.len() {
+                    if done { continue }
+                    let lane = lns[k]
+                    let y0 = p0s[i]
+                    let y1 = p1s[j]
+                    let x0 = lane + (ax - lane) * std.f64.min(cg_hit(a, lane, y0, ax, y0), 1.0)
+                    let x1 = lane + (bx - lane) * std.f64.min(cg_hit(b, lane, y1, bx, y1), 1.0)
+                    if cg_consider(lanes, mut best, others, a.id, b.id, cg_eight(x0, y0, lane, y0, lane, y1, x1, y1), true, s0, s1) { done = true }
+                }
+            }
+        }
+    }
+    if a.y + a.h <= b.y || b.y + b.h <= a.y {
+        let below = by > ay
+        let sideways = cg_sg(bx - ax)
+        let s0 = if below { CG_BOTTOM } else { CG_TOP }
+        let s1 = if below { CG_TOP } else { CG_BOTTOM }
+        let p0s = cg_ports_on(lanes, a, s0, ax + sideways * a.w / 4.0)
+        let p1s = cg_ports_on(lanes, b, s1, bx - sideways * b.w / 4.0)
+        let lns = cg_across(if below { a.y + a.h } else { b.y + b.h }, if below { b.y } else { a.y })
+        let done = false
+        for i in 0..p0s.len() {
+            for j in 0..p1s.len() {
+                for k in 0..lns.len() {
+                    if done { continue }
+                    let lane = lns[k]
+                    let x0 = p0s[i]
+                    let x1 = p1s[j]
+                    let y0 = lane + (ay - lane) * std.f64.min(cg_hit(a, x0, lane, x0, ay), 1.0)
+                    let y1 = lane + (by - lane) * std.f64.min(cg_hit(b, x1, lane, x1, by), 1.0)
+                    if cg_consider(lanes, mut best, others, a.id, b.id, cg_eight(x0, y0, x0, lane, x1, lane, x1, y1), false, s0, s1) { done = true }
+                }
+            }
+        }
+    }
+    if !best.found { return .None }
+    let points: Vec<f64> = best.points.clone()
+    cg_take(mut lanes, points)
+    cg_claim(mut lanes, a.id, best.s0, if best.upright { points[1] } else { points[0] })
+    cg_claim(mut lanes, b.id, best.s1, if best.upright { points[7] } else { points[6] })
+    let room = if best.upright { CG_NARROW } else { CG_WIDE }
+    .Some(cg_bent(move points, 2, 0.0, 0.0, 0.0, room))
+}
+
+fn cg_in_way(o: CgOutline, a: u64, b: u64, line: CgSeg) -> bool {
+    o.id != a && o.id != b && cg_hit_rect(o.x, o.y, o.x + o.w, o.y + o.h, line.x0, line.y0, line.x1 - line.x0, line.y1 - line.y0) <= 1.0
+}
+
+fn cg_widen(o: CgOutline, upright: bool, forward: bool, lane: f64) -> f64 {
+    let edge = if upright { o.x } else { o.y }
+    if forward { return std.f64.max(lane, edge + (if upright { o.w } else { o.h })) }
+    std.f64.min(lane, edge)
+}
+
+fn cg_lane_on(a: CgOutline, b: CgOutline, others: [CgOutline], upright: bool, forward: bool, line: CgSeg) -> f64 {
+    let lane = if forward { 0.0 - std.f64.INFINITY } else { std.f64.INFINITY }
+    lane = cg_widen(a, upright, forward, lane)
+    lane = cg_widen(b, upright, forward, lane)
+    for i in 0..others.len() {
+        if cg_in_way(others[i], a.id, b.id, line) { lane = cg_widen(others[i], upright, forward, lane) }
+    }
+    lane
+}
+
+fn cg_outside(a: CgOutline, b: CgOutline, others: [CgOutline], upright: bool, forward: bool, lane: f64) -> bool {
+    let lo = if upright { std.f64.min(a.y, b.y) } else { std.f64.min(a.x, b.x) }
+    let hi = if upright { std.f64.max(a.y + a.h, b.y + b.h) } else { std.f64.max(a.x + a.w, b.x + b.w) }
+    for i in 0..others.len() {
+        let o = others[i]
+        if o.id == a.id || o.id == b.id { continue }
+        let near = if upright { o.y < hi && o.y + o.h > lo } else { o.x < hi && o.x + o.w > lo }
+        let start = if upright { o.x } else { o.y }
+        let end = start + (if upright { o.w } else { o.h })
+        if near && (if forward { end > lane } else { start < lane }) { return false }
+    }
+    true
+}
+
+struct CgWay {
+    points: Vec<f64>
+    side: u8
+    p0: f64
+    p1: f64
+    step: u64
+}
+
+fn cg_points_at(a: CgOutline, b: CgOutline, upright: bool, at: f64, p0: f64, p1: f64) -> Vec<f64> {
+    if upright {
+        let ax = cg_cx(a)
+        let bx = cg_cx(b)
+        let x0 = at + (ax - at) * std.f64.min(cg_hit(a, at, p0, ax, p0), 1.0)
+        let x1 = at + (bx - at) * std.f64.min(cg_hit(b, at, p1, bx, p1), 1.0)
+        return cg_eight(x0, p0, at, p0, at, p1, x1, p1)
+    }
+    let ay = cg_cy(a)
+    let by = cg_cy(b)
+    let y0 = at + (ay - at) * std.f64.min(cg_hit(a, p0, at, p0, ay), 1.0)
+    let y1 = at + (by - at) * std.f64.min(cg_hit(b, p1, at, p1, by), 1.0)
+    cg_eight(p0, y0, p0, at, p1, at, p1, y1)
+}
+
+fn cg_along(a: CgOutline, b: CgOutline, others: [CgOutline], lanes: CgLanes, upright: bool, forward: bool, line: CgSeg) -> CgWay {
+    let ax = cg_cx(a)
+    let ay = cg_cy(a)
+    let bx = cg_cx(b)
+    let by = cg_cy(b)
+    let towards = if upright { cg_sg(by - ay) } else { cg_sg(bx - ax) }
+    let lane = cg_lane_on(a, b, others, upright, forward, line)
+    let sign = if forward { 1.0 } else { 0.0 - 1.0 }
+    let side = if upright { if forward { CG_RIGHT } else { CG_LEFT } } else { if forward { CG_BOTTOM } else { CG_TOP } }
+    let p0 = 0.0
+    let p1 = 0.0
+    if upright {
+        p0 = cg_ports_on(lanes, a, side, ay + towards * a.h / 4.0)[0]
+        p1 = cg_ports_on(lanes, b, side, by - towards * b.h / 4.0)[0]
+    } else {
+        p0 = cg_ports_on(lanes, a, side, ax + towards * a.w / 4.0)[0]
+        p1 = cg_ports_on(lanes, b, side, bx - towards * b.w / 4.0)[0]
+    }
+    let points = cg_points_at(a, b, upright, lane + sign * CG_LANE, p0, p1)
+    for k in 0..=CG_LANE_TRIES {
+        let at = lane + sign * (CG_LANE + k.to_f64() * CG_LANE_STEP)
+        let tried = cg_points_at(a, b, upright, at, p0, p1)
+        if !cg_clear_of(tried, others, a.id, b.id) { continue }
+        points = move tried
+        if cg_free(lanes, upright, at, p0, p1) { return CgWay { points: move points, side, p0, p1, step: k } }
+    }
+    CgWay { points: move points, side, p0, p1, step: CG_LANE_TRIES + 1 }
+}
+
+fn cg_way_cost(w: CgWay, lanes: CgLanes) -> f64 { cg_crossings(lanes, w.points).to_f64() * CG_DETOUR_COST + w.step.to_f64() }
+
+fn cg_detour(a: CgOutline, b: CgOutline, others: [CgOutline], mut lanes: CgLanes, upright: bool, line: CgSeg) -> CgRoute {
+    let natural = if upright { line.y1 > line.y0 } else { line.x1 < line.x0 }
+    let out = cg_outside(a, b, others, upright, natural, cg_lane_on(a, b, others, upright, natural, line))
+    let back = cg_outside(a, b, others, upright, !natural, cg_lane_on(a, b, others, upright, !natural, line))
+    let first = cg_along(a, b, others, lanes, upright, natural, line)
+    let forward = natural
+    if back && !out {
+        forward = !natural
+    } else if out == back {
+        let other = cg_along(a, b, others, lanes, upright, !natural, line)
+        if cg_way_cost(other, lanes) < cg_way_cost(first, lanes) { forward = !natural }
+    }
+    let way = if forward == natural { first } else { cg_along(a, b, others, lanes, upright, !natural, line) }
+    let sign = if forward { 1.0 } else { 0.0 - 1.0 }
+    cg_take(mut lanes, way.points)
+    cg_claim(mut lanes, a.id, way.side, way.p0)
+    cg_claim(mut lanes, b.id, way.side, way.p1)
+    let points: Vec<f64> = way.points.clone()
+    if upright { return cg_bent(move points, 2, sign, 0.0, CG_LEAN, CG_NARROW) }
+    cg_bent(move points, 2, 0.0, 0.0, 0.0, CG_WIDE)
+}
+
+fn cg_around(a: CgOutline, b: CgOutline, others: [CgOutline], mut lanes: CgLanes, line: CgSeg) -> Option<CgRoute> {
+    if cg_contains(a, b) || cg_contains(b, a) { return .None }
+    let blocked = false
+    for i in 0..others.len() {
+        if cg_in_way(others[i], a.id, b.id, line) { blocked = true }
+    }
+    if !blocked { return .None }
+    let upright = line.x0 == line.x1
+    if upright || line.y0 == line.y1 { return .Some(cg_detour(a, b, others, mut lanes, upright, line)) }
+    cg_elbow(a, b, others, mut lanes)
+}
+
+fn cg_route(a: CgOutline, b: CgOutline, shift: f64, same: bool, nth: u64, count: u64, others: [CgOutline], mut lanes: CgLanes) -> CgRoute needs { Libm } {
+    if same { return cg_loop_route(a, nth, count) }
+    let l = cg_connect(a, b, shift)
+    if cg_around(a, b, others, mut lanes, l) is .Some(r) { return r.clone() }
+    let len = std.f64.hypot(l.x1 - l.x0, l.y1 - l.y0)
+    if len == 0.0 { len = 1.0 }
+    let dx = (l.x1 - l.x0) / len
+    let dy = (l.y1 - l.y0) / len
+    let sign = cg_sg(shift)
+    let points: Vec<f64> = []
+    points.push(l.x0)
+    points.push(l.y0)
+    points.push(l.x1)
+    points.push(l.y1)
+    if l.x0 == l.x1 || l.y0 == l.y1 { cg_take(mut lanes, points) }
+    CgRoute { looped: false, points: move points, c0x: 0.0, c0y: 0.0, c1x: 0.0, c1y: 0.0, sdx: 0.0 - dx, sdy: 0.0 - dy, edx: dx, edy: dy, s0x: l.x0, s0y: l.y0, s1x: l.x1, s1y: l.y1, nx: sign * (0.0 - dy), ny: sign * dx, lean: 0.0, room: if std.f64.abs(dx) > std.f64.abs(dy) { CG_NARROW } else { CG_WIDE } }
+}
+
+fn cg_loop_route(a: CgOutline, nth: u64, count: u64) -> CgRoute needs { Libm } {
+    let middle = cg_cy(a)
+    let half = std.f64.max(a.h / 2.0 - CG_LOOP_SPREAD_INSET, 0.0)
+    if count != 1 {
+        let ud = cg_inside_along(a, a.x + a.w - CG_SHAPE_RADIUS, cg_cy(a), 0.0, 1.0)
+        middle = cg_cy(a) + (ud.y - ud.x) / 2.0
+        half = std.f64.max((ud.x + ud.y) / 2.0 - CG_LOOP_SPREAD_INSET, 0.0)
+    }
+    let spread = std.f64.min(half / (2.0 * count.to_f64() - 1.0), CG_LOOP_SPREAD)
+    let x = a.x + a.w
+    let y = middle + (4.0 * nth.to_f64() - 2.0 * (count.to_f64() - 1.0)) * spread
+    let far = x + CG_LOOP
+    let cx = cg_cx(a)
+    let sx = far + (cx - far) * std.f64.min(cg_hit(a, far, y - spread, cx, y - spread), 1.0)
+    let ex = far + (cx - far) * std.f64.min(cg_hit(a, far, y + spread, cx, y + spread), 1.0)
+    let len = std.f64.hypot(CG_LOOP, spread)
+    let ux = CG_LOOP / len
+    let uy = spread / len
+    let points: Vec<f64> = []
+    points.push(sx)
+    points.push(y - spread)
+    points.push(ex)
+    points.push(y + spread)
+    CgRoute { looped: true, points: move points, c0x: far, c0y: y - spread * 2.0, c1x: far, c1y: y + spread * 2.0, sdx: 0.0 - ux, sdy: uy, edx: 0.0 - ux, edy: 0.0 - uy, s0x: far + 4.0, s0y: y, s1x: far + 4.0, s1y: y, nx: 1.0, ny: 0.0, lean: 0.0, room: 64.0 }
+}
+
+@derive(Copy)
+struct CgBox {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    port_middle: Option<f64>
+    gap_after: f64
+}
+
+fn cg_box() -> CgBox { CgBox { x: 0.0, y: 0.0, w: 0.0, h: 0.0, port_middle: .None, gap_after: 0.0 } }
+
+struct CgGroup {
+    index: i64
+    parent: i64
+    depth: u64
+    kids: Vec<u64>
+    nodes: Vec<u64>
+    head: f64
+    head_w: f64
+    dir: u8
+    b: CgBox
+}
+
+struct CgRows {
+    per_row: u64
+    gap_x: f64
+    gap_y: f64
+    indent: f64
+}
+
+fn cg_middle_of(b: CgBox) -> f64 { b.port_middle ?? (b.h / 2.0) }
+
+struct CgLine {
+    from: u64
+    to: u64
+    aligned: bool
+    middle: f64
+    h: f64
+}
+
+fn cg_horizontal(mut boxes: Vec<CgBox>, r: CgRows, reversed: bool) -> CgXY {
+    let per = std.num.max<u64>(r.per_row, 1)
+    let least = if boxes.len() > per { std.f64.min(r.indent, 0.0) } else { 0.0 }
+    let lines: Vec<CgLine> = []
+    let width: f64 = 0.0
+    let from: u64 = 0
+    while from < boxes.len() {
+        let to = std.num.min<u64>(boxes.len(), from + per)
+        let at = (if from == 0 { 0.0 } else { r.indent }) - least
+        let i = from
+        while i < to {
+            boxes[i].x = at
+            at += boxes[i].w + (if i + 1 < to { std.f64.max(r.gap_x, boxes[i].gap_after) } else { 0.0 })
+            i += 1
+        }
+        width = std.f64.max(width, at)
+        let aligned = false
+        let middle = 0.0 - std.f64.INFINITY
+        i = from
+        while i < to {
+            if boxes[i].port_middle.is_some() { aligned = true }
+            middle = std.f64.max(middle, cg_middle_of(boxes[i]))
+            i += 1
+        }
+        let h: f64 = 0.0
+        i = from
+        while i < to {
+            h = std.f64.max(h, (if aligned { middle - cg_middle_of(boxes[i]) } else { 0.0 }) + boxes[i].h)
+            i += 1
+        }
+        lines.push(CgLine { from, to, aligned, middle, h })
+        from += per
+    }
+    let y: f64 = 0.0
+    for n in 0..lines.len() {
+        let li = if reversed { lines.len() - 1 - n } else { n }
+        let i = lines[li].from
+        while i < lines[li].to {
+            let off = 0.0
+            if lines[li].aligned {
+                off = lines[li].middle - cg_middle_of(boxes[i])
+            } else if reversed {
+                off = lines[li].h - boxes[i].h
+            }
+            boxes[i].y = y + off
+            i += 1
+        }
+        y += lines[li].h + r.gap_y
+    }
+    CgXY { x: width, y: if boxes.is_empty() { 0.0 } else { y - r.gap_y } }
+}
+
+fn cg_rows(mut boxes: Vec<CgBox>, r: CgRows, dir: u8) -> CgXY {
+    let columns = dir == 3 || dir == 4
+    let reversed = dir == 2 || dir == 4
+    if !columns { return cg_horizontal(mut boxes, r, reversed) }
+    let swapped: Vec<CgBox> = []
+    for i in 0..boxes.len() { swapped.push(CgBox { x: boxes[i].y, y: boxes[i].x, w: boxes[i].h, h: boxes[i].w, port_middle: .None, gap_after: 0.0 }) }
+    let size = cg_horizontal(mut swapped, CgRows { per_row: r.per_row, gap_x: r.gap_y, gap_y: r.gap_x, indent: r.indent }, false)
+    let height = size.x
+    let width = size.y
+    for i in 0..boxes.len() {
+        boxes[i].x = swapped[i].y
+        boxes[i].y = swapped[i].x
+    }
+    if reversed {
+        for i in 0..boxes.len() { boxes[i].x = width - boxes[i].x - boxes[i].w }
+    }
+    CgXY { x: width, y: height }
+}
+
+struct CgSpacing {
+    shape_gap_x: f64
+    shape_gap_y: f64
+    group_gap_x: f64
+    group_gap_y: f64
+    pad: f64
+    next_line_padding_x: f64
+    head_pad_x: f64
+    shape_in_row: u64
+    boundary_in_row: u64
+}
+
+struct CgOffsets {
+    nx: f64
+    ny: f64
+    kx: f64
+    ky: f64
+}
+
+struct CgHead {
+    label: Option<C4Txt>
+    kind: Option<C4Txt>
+    descr: Option<C4Txt>
+}
+
+struct CgHeadStyle {
+    size: f64
+    wrap_all: bool
+    width: f64
+}
+
+fn cg_header_of(doc: CgDoc, tm: C4Tm, style: CgHeadStyle, at: u64, content_w: f64, mut seen: CgSeen) -> CgHead {
+    let ww = if style.wrap_all { std.f64.max(content_w, style.width) } else { std.f64.INFINITY }
+    let label = c4_measure(tm, cg_field_text(doc.boundaries[at].f, "label", doc.boundaries[at].f.label, mut seen), style.size + 2.0, ww, true, false)
+    let kind: Option<C4Txt> = .None
+    if doc.boundaries[at].f.kind is .Some(t) && !t.is_empty() {
+        let text = cg_field_text(doc.boundaries[at].f, "type", t, mut seen)
+        kind = c4_measure(tm, "[$text]", style.size, ww, false, false)
+    }
+    let descr: Option<C4Txt> = .None
+    if doc.boundaries[at].f.descr is .Some(d) { descr = c4_measure(tm, cg_field_text(doc.boundaries[at].f, "descr", d, mut seen), std.f64.max(style.size - 2.0, 1.0), ww, false, false) }
+    CgHead { label: move label, kind: move kind, descr: move descr }
+}
+
+fn cg_place_grid(mut order: Vec<CgGroup>, mut nodes: Vec<CgBox>, s: CgSpacing, doc: CgDoc, tm: C4Tm, style: CgHeadStyle, mut headers: Vec<CgHead>, mut seen: CgSeen) {
+    let offsets: Vec<CgOffsets> = []
+    for _ in 0..order.len() { offsets.push(CgOffsets { nx: 0.0, ny: 0.0, kx: 0.0, ky: 0.0 }) }
+    let back = order.len()
+    while back > 0 {
+        back -= 1
+        let gi = back
+        let dir: u8 = if order[gi].dir == 0 { 1 } else { order[gi].dir }
+        let columns = dir == 3 || dir == 4
+        let reversed = dir == 2 || dir == 4
+        let nb: Vec<CgBox> = []
+        for i in 0..order[gi].nodes.len() { nb.push(nodes[order[gi].nodes[i]]) }
+        let grid = cg_rows(mut nb, CgRows { per_row: s.shape_in_row, gap_x: s.shape_gap_x, gap_y: s.shape_gap_y, indent: s.next_line_padding_x }, dir)
+        for i in 0..order[gi].nodes.len() {
+            let n = order[gi].nodes[i]
+            nodes[n].x = nb[i].x
+            nodes[n].y = nb[i].y
+        }
+        let kb: Vec<CgBox> = []
+        for i in 0..order[gi].kids.len() { kb.push(order[order[gi].kids[i]].b) }
+        let kids = cg_rows(mut kb, CgRows { per_row: s.boundary_in_row, gap_x: s.group_gap_x, gap_y: s.group_gap_y, indent: 0.0 }, dir)
+        for i in 0..order[gi].kids.len() {
+            let k = order[gi].kids[i]
+            order[k].b.x = kb[i].x
+            order[k].b.y = kb[i].y
+        }
+        let gap = if columns { s.group_gap_x } else { s.group_gap_y }
+        let nodes_size = if columns { grid.x } else { grid.y }
+        let kids_size = if columns { kids.x } else { kids.y }
+        let between = if nodes_size > 0.0 && kids_size > 0.0 { gap } else { 0.0 }
+        let after_nodes = nodes_size + between
+        let after_kids = kids_size + between
+        let n_off = if reversed { after_kids } else { 0.0 }
+        let k_off = if reversed { 0.0 } else { after_nodes }
+        offsets[gi] = if columns { CgOffsets { nx: n_off, ny: 0.0, kx: k_off, ky: 0.0 } } else { CgOffsets { nx: 0.0, ny: n_off, kx: 0.0, ky: k_off } }
+        let content_w = if columns { grid.x + between + kids.x } else { std.f64.max(grid.x, kids.x) }
+        if order[gi].index < 0 {
+            order[gi].b.w = content_w
+            order[gi].b.h = if columns { std.f64.max(grid.y, kids.y) } else { grid.y + between + kids.y }
+            continue
+        }
+        let header = cg_header_of(doc, tm, style, order[gi].index.to_u64(), content_w, mut seen)
+        let head = C4_BOUNDARY_LABEL_TOP
+        let head_w: f64 = 0.0
+        if header.label is .Some(t) {
+            head += t.h
+            head_w = std.f64.max(head_w, t.w)
+        }
+        if header.kind is .Some(t) {
+            head += C4_BOUNDARY_TYPE_GAP + t.h
+            head_w = std.f64.max(head_w, t.w)
+        }
+        if header.descr is .Some(t) {
+            head += C4_BOUNDARY_DESCR_GAP + t.h
+            head_w = std.f64.max(head_w, t.w)
+        }
+        headers[gi] = move header
+        order[gi].head = head
+        order[gi].head_w = head_w
+        order[gi].b.w = std.f64.max(content_w + 2.0 * s.pad, head_w + 2.0 * s.head_pad_x)
+        order[gi].b.h = if columns { head + s.pad + std.f64.max(grid.y, kids.y) + s.pad } else { head + s.pad + grid.y + between + kids.y + s.pad }
+    }
+    for gi in 0..order.len() {
+        let top = order[gi].index < 0
+        let left = order[gi].b.x + (if top { 0.0 } else { s.pad })
+        let first = order[gi].b.y + (if top { 0.0 } else { order[gi].head + s.pad })
+        for i in 0..order[gi].nodes.len() {
+            let n = order[gi].nodes[i]
+            nodes[n].x += left + offsets[gi].nx
+            nodes[n].y += first + offsets[gi].ny
+        }
+        let depth = order[gi].depth
+        for i in 0..order[gi].kids.len() {
+            let k = order[gi].kids[i]
+            order[k].b.x += left + offsets[gi].kx
+            order[k].b.y += first + offsets[gi].ky
+            order[k].depth = depth + 1
+        }
+    }
+}
+
+const CG_COLUMN: u8 = 0
+const CG_STAGGER: u8 = 1
+const CG_SQUEEZED: u8 = 2
+
+fn cg_stack_of(count: u64, room: f64, tag_step: f64) -> u8 {
+    let span = (if count > 0 { count - 1 } else { 0 }).to_f64() * tag_step
+    if span <= 2.0 * room { return CG_COLUMN }
+    if span / 2.0 <= 2.0 * room { return CG_STAGGER }
+    CG_SQUEEZED
+}
