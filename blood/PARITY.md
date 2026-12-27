@@ -40,7 +40,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | group | cases | same exit status | matching | byte-identical files | matching % |
 |---|--:|--:|--:|--:|--:|
 | agentflow | 616 | 616 | 616 | 616 | 100.0% |
-| architecture | 294 | 141 | 4 | 4 | 1.4% |
+| architecture | 294 | 294 | 294 | 294 | 100.0% |
 | block | 345 | 345 | 345 | 345 | 100.0% |
 | c4 | 423 | 423 | 423 | 423 | 100.0% |
 | c4beta | 991 | 991 | 991 | 991 | 100.0% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 16425 | 16265 | 16265 | 97.5% |
+| **total** | 16686 | 16578 | 16555 | 16555 | 99.2% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -126,7 +126,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] requirementDiagram
 - [x] C4 (five kinds)
 - [x] c4-beta
-- [ ] architecture
+- [x] architecture
 - [x] block
 - [x] packet
 - [x] json

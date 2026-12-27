@@ -1,0 +1,1074 @@
+namespace eel
+
+const AR_ARROW_TIP: f64 = 2.0
+const AR_GROUP_ICON_RATIO: f64 = 0.75
+const AR_GROUP_LABEL_GAP: f64 = 4.0
+const AR_ARIMO: str = "7q7q9vfgfgopij5b9999atg87q997q7qfgfgfgfgfgfgfgfgfgfg7q7qg8g8g8fgs7ijijk2k2ijgzlmk27qdwijfgn5k2lmijlmk2ijgzk2ijq8ijijgz7q7q7qd1fg99fgfgdwfgfg7qfgfg6666dw66n5fgfgfgfg99dw7qfgdwk2dwdwdw9a789ag87q99fgfgfgfg78fg99khaafgg800khfcb4f9999999g0ex999999a5fgn6n6n6gzijijijijijijrsk2ijijijij7q7q7q7qk2k2lmlmlmlmlmg8lmk2k2k2k2ijijgzfgfgfgfgfgfgopdwfgfgfgfg7q7q7q7qfgfgfgfgfgfgfgf9gzfgfgfgfgdwfgdw"
+
+struct ArTm {
+    table: Vec<u64>
+    other: f64
+    fs: f64
+    lh: f64
+    base: f64
+}
+
+fn ar_digit36(c: u8) -> u64 {
+    if uc_digit(c) { (c - '0').to_u64() } else if c >= 'a' && c <= 'z' { (c - 'a').to_u64() + 10 } else { 0 }
+}
+
+fn ar_tm(fs: f64) -> ArTm {
+    let table: Vec<u64> = []
+    let i: u64 = 0
+    while i < AR_ARIMO.len() {
+        table.push(ar_digit36(AR_ARIMO.byte(i)) * 36 + ar_digit36(byte_at(AR_ARIMO, i + 1)))
+        i += 2
+    }
+    let sum = 0.0
+    for c in 97..123 { sum += table[c - 32].to_f64() }
+    ArTm { table: move table, other: std.f64.round(sum / 26.0), fs, lh: fs * 1.15, base: fs * 0.905 }
+}
+
+fn ar_wide(cp: u32) -> bool {
+    (cp >= 4352 && cp <= 4447) || (cp >= 11904 && cp <= 42191) || (cp >= 44032 && cp <= 55203) || (cp >= 63744 && cp <= 64255) || (cp >= 65072 && cp <= 65135) || (cp >= 65280 && cp <= 65376) || (cp >= 65504 && cp <= 65510) || (cp >= 127744 && cp <= 129791) || (cp >= 131072 && cp <= 262141)
+}
+
+fn ar_units(tm: ArTm, cp: u32) -> f64 {
+    if cp >= 32 && cp < 127 { return tm.table[(cp - 32).to_u64()].to_f64() }
+    if cp >= 160 && cp <= 255 { return tm.table[(cp - 160).to_u64() + 95].to_f64() }
+    if cp < 32 || (cp >= 127 && cp < 160) || (cp >= 8203 && cp <= 8207) || cp == 65039 || (cp >= 768 && cp <= 879) { return 0.0 }
+    if ar_wide(cp) { 1000.0 } else { tm.other }
+}
+
+fn ar_width(tm: ArTm, s: str) -> f64 {
+    let sum = 0.0
+    for c in chars_of(s) { sum += ar_units(tm, c) }
+    sum * tm.fs / 1000.0
+}
+
+struct ArLabel {
+    lines: Vec<str>
+    widths: Vec<f64>
+    width: f64
+    height: f64
+}
+
+struct ArLines {
+    lines: Vec<str>
+    widths: Vec<f64>
+}
+
+fn ar_label_from(move l: ArLines, lh: f64) -> ArLabel {
+    let width = 0.0
+    for i in 0..l.widths.len() { width = std.f64.max(width, l.widths[i]) }
+    let height = l.lines.len().to_f64() * lh
+    let lines: Vec<str> = []
+    let widths: Vec<f64> = []
+    for i in 0..l.lines.len() {
+        lines.push(l.lines[i].clone())
+        widths.push(l.widths[i])
+    }
+    ArLabel { lines: move lines, widths: move widths, width, height }
+}
+
+fn ar_add_line(mut out: ArLines, move text: str, width: f64) {
+    out.lines.push(move text)
+    out.widths.push(width)
+}
+
+fn ar_text_of(s: str, markdown: bool) -> str {
+    let s = if markdown && s.len() >= 2 { slice(s, 1, s.len() - 1) } else { s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '<' {
+            if find_at(s, ">", i) is .Some(end) {
+                let inner = trim(slice(s, i + 1, end))
+                while inner.ends_with("/") { inner = slice(inner, 0, inner.len() - 1) }
+                let tag = std.text.ascii_lower_str(trim(inner))
+                if tag == "br" {
+                    out.push(s[done..i])
+                    out.push("\n")
+                    i = end + 1
+                    done = i
+                    continue
+                }
+                if !tag.is_empty() && (uc_letter(tag.byte(0)) || tag.byte(0) == '/') {
+                    out.push(s[done..i])
+                    i = end + 1
+                    done = i
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    out.push(s[done..s.len()])
+    let decoded = ar_decode(out)
+    if markdown { return decoded.replace("**", "").replace("__", "").replace("*", "").replace("`", "") }
+    decoded
+}
+
+fn ar_decode(text: str) -> str {
+    if !text.contains("&") { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '&' {
+            if wd_entity_at(tail(text, i)) is .Some(r) {
+                out.push(text[done..i])
+                out.push(r.value)
+                i += r.used
+                done = i
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(text[done..text.len()])
+    out
+}
+
+fn ar_collapse(s: str) -> str {
+    let t = trim(s)
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        if !uc_blank(t.byte(i)) {
+            i += 1
+            continue
+        }
+        out.push(t[done..i])
+        while i < t.len() && uc_blank(t.byte(i)) { i += 1 }
+        out.push(" ")
+        done = i
+    }
+    out.push(t[done..t.len()])
+    out
+}
+
+fn ar_pieces(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        let brk = c == ' ' || (c == '-' && i + 1 < line.len() && line.byte(i + 1) != ' ' && i > start)
+        if brk {
+            out.push(slice(line, start, i + 1))
+            start = i + 1
+        }
+    }
+    if start < line.len() { out.push(tail(line, start)) }
+    out
+}
+
+fn ar_trim_spaces(s: str) -> str {
+    let e = s.len()
+    while e > 0 && s.byte(e - 1) == ' ' { e -= 1 }
+    slice(s, 0, e)
+}
+
+fn ar_flush(tm: ArTm, mut cur: str, mut out: ArLines) {
+    let t = ar_trim_spaces(cur)
+    let w = ar_width(tm, t)
+    ar_add_line(mut out, move t, w)
+    cur.clear()
+}
+
+fn ar_wrap_line(tm: ArTm, line: str, max: f64, mut out: ArLines) {
+    let cur = ""
+    let cur_w = 0.0
+    let pieces = ar_pieces(line)
+    for n in 0..pieces.len() {
+        let piece = pieces[n].clone()
+        let core = ar_trim_spaces(piece)
+        let core_w = ar_width(tm, core)
+        if !(cur_w + core_w <= max) && !cur.is_empty() {
+            ar_flush(tm, mut cur, mut out)
+            cur_w = 0.0
+        }
+        if cur.is_empty() && core_w > max {
+            let chunk = ""
+            let cw = 0.0
+            for ch in chars_of(core) {
+                let one = text_of([ch])
+                let w = ar_width(tm, one)
+                if !chunk.is_empty() && cw + w > max {
+                    ar_add_line(mut out, chunk.clone(), cw)
+                    chunk.clear()
+                    cw = 0.0
+                }
+                chunk.push(one)
+                cw += w
+            }
+            cur = move chunk
+            cur_w = cw
+            if piece.len() > core.len() {
+                cur.push(" ")
+                cur_w += ar_width(tm, " ")
+            }
+            continue
+        }
+        cur.push(piece)
+        cur_w += ar_width(tm, piece)
+    }
+    if !cur.is_empty() { ar_flush(tm, mut cur, mut out) }
+}
+
+fn ar_wrap(tm: ArTm, text: str, max: f64) -> ArLabel {
+    let out = ArLines { lines: [], widths: [] }
+    for raw in text.split("\n") {
+        let line = ar_collapse(raw)
+        if line.is_empty() {
+            ar_add_line(mut out, "", 0.0)
+            continue
+        }
+        let whole = ar_width(tm, line)
+        if whole <= max {
+            ar_add_line(mut out, move line, whole)
+            continue
+        }
+        ar_wrap_line(tm, line, max, mut out)
+    }
+    ar_label_from(move out, tm.lh)
+}
+
+struct ArCut {
+    text: str
+    width: f64
+}
+
+fn ar_ellipsis(tm: ArTm, t: str, room: f64, force: bool) -> ArCut {
+    let dots = ar_width(tm, "…")
+    if !force && ar_width(tm, t) <= room { return ArCut { text: t.clone(), width: ar_width(tm, t) } }
+    let keep = ""
+    for c in chars_of(t) {
+        let next = keep.clone()
+        next.push(text_of([c]))
+        if ar_width(tm, next) + dots > room { break }
+        keep = move next
+    }
+    keep.push("…")
+    let w = ar_width(tm, keep)
+    ArCut { text: move keep, width: w }
+}
+
+fn ar_fit_text_icon(tm: ArTm, text: str, room: f64) -> Option<ArLabel> {
+    if !(room > 0.0) { return .None }
+    let label = ar_wrap(tm, text, room)
+    let blank = true
+    for i in 0..label.lines.len() {
+        if !label.lines[i].is_empty() { blank = false }
+    }
+    if blank { return .None }
+    let most: u64 = 0
+    while most < label.lines.len() && (most + 1).to_f64() * tm.lh <= room { most += 1 }
+    if most < 1 { return .None }
+    let cut = label.lines.len() > most
+    if !cut && label.width <= room { return .Some(label) }
+    let out = ArLines { lines: [], widths: [] }
+    for i in 0..most {
+        let t = label.lines[i].clone()
+        let w = label.widths[i]
+        if w > room || (cut && i == most - 1) {
+            let c = ar_ellipsis(tm, t, room, cut && i == most - 1)
+            t = c.text.clone()
+            w = c.width
+        }
+        ar_add_line(mut out, move t, w)
+    }
+    .Some(ar_label_from(move out, tm.lh))
+}
+
+fn ar_num_text(v: f64) -> str {
+    let r = std.f64.round(v * 100.0) / 100.0
+    wd_js_num(r)
+}
+
+fn ar_num(mut o: str, v: f64) { o.push(ar_num_text(v)) }
+
+fn ar_esc(s: str, mut out: str) {
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' || c == '<' || c == '>' || c == '"' || (c < 32 && c != '\t' && c != '\n') {
+            out.push(s[done..i])
+            if c == '&' { out.push("&amp;") }
+            else if c == '<' { out.push("&lt;") }
+            else if c == '>' { out.push("&gt;") }
+            else if c == '"' { out.push("&quot;") }
+            done = i + 1
+        }
+    }
+    out.push(s[done..s.len()])
+}
+
+struct ArSettings {
+    icon_size: f64
+    padding: f64
+    layout: Option<str>
+    font_size: f64
+}
+
+fn ar_json_number(v: Json) -> Option<f64> {
+    match v {
+        .Int { v: n } => .Some(n.to_f64()),
+        .Float { v: n } => .Some(n),
+        _ => .None,
+    }
+}
+
+fn ar_length(section: Json, key: str, current: f64) -> f64 {
+    let .Some(found) = section.get(key) else { return current }
+    let .Some(n) = ar_json_number(found) else { return current }
+    if std.f64.is_finite(n) && n >= 0.0 && n <= 10000.0 { n } else { current }
+}
+
+fn ar_string_at(section: Json, key: str) -> Option<str> {
+    let .Some(found) = section.get(key) else { return .None }
+    match found {
+        .Str { v: s } => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+fn ar_settings(src: str, theme: str, mut notes: Vec<str>) -> ArSettings {
+    let c = ArSettings { icon_size: 80.0, padding: 40.0, layout: .None, font_size: 14.0 }
+    let name = theme.clone()
+    let font_size: Option<f64> = .None
+    for cfg in configs(src) {
+        if cfg.get("architecture") is .Some(a) {
+            c.icon_size = ar_length(a, "iconSize", c.icon_size)
+            c.padding = ar_length(a, "padding", c.padding)
+            if ar_string_at(a, "layout") is .Some(l) { c.layout = .Some(l.clone()) }
+        }
+        if ar_string_at(cfg, "layout") is .Some(l) { c.layout = .Some(l.clone()) }
+        if ar_string_at(cfg, "theme") is .Some(t) { name = t.clone() }
+        if cfg.get("themeVariables") is .Some(vars) {
+            if vars.get("fontSize") is .Some(v) {
+                let px = ar_json_number(v)
+                match v {
+                    .Str { v: s } => {
+                        let t = trim(s)
+                        while t.ends_with("px") { t = slice(t, 0, t.len() - 2) }
+                        let n = std.num.parse_f64(trim(t)) catch { _ => std.f64.NAN }
+                        px = .Some(n)
+                    }
+                    _ => {}
+                }
+                if px is .Some(n) {
+                    if std.f64.is_finite(n) && n > 0.0 && n <= 200.0 { font_size = .Some(n) }
+                }
+            }
+        }
+    }
+    let big = name == "forest" || name == "neutral" || name == "base" || name == "classic" || name == "classic-dark"
+    c.font_size = font_size ?? (if big { 16.0 } else { 14.0 })
+    if c.layout is .Some(l) {
+        if l != "compass" { notes.push("layout `$l` is not supported; the diagram is laid out with `compass`, Mermaid's default for architecture diagrams") }
+    }
+    c
+}
+
+fn ar_is_level(e: ArLEdge) -> bool {
+    e.labelled && ((e.sa == AR_RIGHT && e.sb == AR_LEFT) || (e.sa == AR_LEFT && e.sb == AR_RIGHT))
+}
+
+fn ar_laid_out(mut graph: ArGraph) -> ArLaid needs { Libm } {
+    let was: Vec<bool> = []
+    let any = false
+    for i in 0..graph.edges.len() {
+        was.push(ar_is_level(graph.edges[i]))
+        if was[i] { any = true }
+    }
+    if !any { return ar_layout(graph) }
+    let labelled: Vec<bool> = []
+    for i in 0..graph.edges.len() { labelled.push(graph.edges[i].labelled) }
+    for i in 0..graph.edges.len() {
+        if was[i] { graph.edges[i].labelled = false }
+    }
+    let trial = ar_layout(graph)
+    let straight: Vec<bool> = []
+    let all = true
+    for k in 0..labelled.len() {
+        let ok = false
+        if was[k] && trial.edges[k].points.len() == 4 { ok = std.f64.abs(trial.edges[k].points[1] - trial.edges[k].points[3]) < 0.5 }
+        straight.push(ok)
+        if was[k] && !ok { all = false }
+    }
+    if all { return trial }
+    for k in 0..graph.edges.len() {
+        graph.edges[k].labelled = if was[k] && straight[k] { false } else { labelled[k] }
+    }
+    ar_layout(graph)
+}
+
+fn ar_horizontal(side: u8) -> bool { side == 'L' || side == 'R' }
+
+fn ar_side_index(c: u8) -> u64 { if c == 'L' { AR_LEFT } else if c == 'R' { AR_RIGHT } else if c == 'T' { AR_TOP } else { AR_BOTTOM } }
+
+fn ar_label_of(tm: ArTm, title: Option<str>, markdown: bool, wrap_at: f64, mut used: Vec<bool>) -> Option<ArLabel> {
+    let .Some(t) = title else { return .None }
+    if trim(t).is_empty() { return .None }
+    if markdown { used.push(true) }
+    let l = ar_wrap(tm, ar_text_of(t, markdown), wrap_at)
+    if l.lines.len() == 0 { .None } else { .Some(move l) }
+}
+
+fn ar_copy_label(l: ArLabel) -> ArLabel {
+    let lines: Vec<str> = []
+    let widths: Vec<f64> = []
+    for i in 0..l.lines.len() {
+        lines.push(l.lines[i].clone())
+        widths.push(l.widths[i])
+    }
+    ArLabel { lines: move lines, widths: move widths, width: l.width, height: l.height }
+}
+
+struct ArPlaced {
+    label: ArLabel
+    at: WdPoint
+    angle: f64
+    about: WdPoint
+}
+
+struct ArScene {
+    points: Vec<WdPoint>
+    heads: Vec<Vec<f64>>
+    label: Option<ArPlaced>
+}
+
+struct ArItem {
+    junction: bool
+    label: Option<ArLabel>
+    icon: Option<str>
+    text_icon: Option<ArLabel>
+}
+
+fn ar_arrowhead(side: u8, end: WdPoint, size: f64, tip: f64) -> Vec<f64> {
+    let h = size / 2.0
+    let x = 0.0
+    let y = 0.0
+    let out: Vec<f64> = []
+    for i in 0..6 { out.push(0.0) }
+    if side == 'L' {
+        x = end.x - size + tip
+        y = end.y - h
+        out[0] = size
+        out[1] = h
+        out[3] = size
+    } else if side == 'R' {
+        x = end.x - tip
+        y = end.y - h
+        out[1] = h
+        out[2] = size
+        out[4] = size
+        out[5] = size
+    } else if side == 'T' {
+        x = end.x - h
+        y = end.y - size + tip
+        out[2] = size
+        out[4] = h
+        out[5] = size
+    } else {
+        x = end.x - h
+        y = end.y - tip
+        out[0] = h
+        out[2] = size
+        out[3] = size
+        out[5] = size
+    }
+    for i in 0..6 { out[i] += if i % 2 == 0 { x } else { y } }
+    out
+}
+
+fn ar_corners(points: [WdPoint]) -> Vec<WdPoint> {
+    let out: Vec<WdPoint> = []
+    for i in 0..points.len() {
+        let p = points[i]
+        if out.len() > 0 {
+            let last = out[out.len() - 1]
+            if last.x == p.x && last.y == p.y { continue }
+        }
+        let n = out.len()
+        if n >= 2 {
+            let before = out[n - 2]
+            let last = out[n - 1]
+            if (before.x == last.x && last.x == p.x) || (before.y == last.y && last.y == p.y) {
+                let keep: Vec<WdPoint> = []
+                for k in 0..n - 1 { keep.push(out[k]) }
+                out = move keep
+            }
+        }
+        out.push(p)
+    }
+    out
+}
+
+struct ArEndBox {
+    x: f64
+    w: f64
+    y: f64
+    junction: bool
+}
+
+fn ar_end_point(p: WdPoint, side: u8, group: bool, end: ArEndBox, icon: f64) -> WdPoint {
+    if group { return p }
+    if end.junction {
+        return if ar_horizontal(side) { WdPoint { x: end.x, y: p.y } } else { WdPoint { x: p.x, y: end.y } }
+    }
+    if ar_horizontal(side) && end.w > icon {
+        let half = icon / 2.0
+        return WdPoint { x: if side == 'L' { end.x - half } else { end.x + half }, y: p.y }
+    }
+    p
+}
+
+fn ar_dist(a: WdPoint, b: WdPoint) -> f64 needs { Libm } { Libm.hypotenuse(b.x - a.x, b.y - a.y) }
+
+fn ar_middle_of(points: [WdPoint]) -> WdPoint needs { Libm } {
+    let total = 0.0
+    for i in 1..points.len() { total += ar_dist(points[i - 1], points[i]) }
+    let half = total / 2.0
+    let walked = 0.0
+    for i in 1..points.len() {
+        let a = points[i - 1]
+        let b = points[i]
+        let step = ar_dist(a, b)
+        if walked + step >= half && step > 0.0 {
+            let t = (half - walked) / step
+            return WdPoint { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+        }
+        walked += step
+    }
+    points[0]
+}
+
+fn ar_bend_fx(lhs: u8, rhs: u8) -> f64 {
+    if lhs == 'L' || rhs == 'L' { return 1.0 }
+    -1.0
+}
+
+fn ar_bend_fy(lhs: u8, rhs: u8) -> f64 {
+    let has_t = lhs == 'T' || rhs == 'T'
+    if lhs == 'L' || rhs == 'L' { return if has_t { 1.0 } else { -1.0 } }
+    if lhs == 'B' || rhs == 'B' { -1.0 } else { 1.0 }
+}
+
+fn ar_place_label(tm: ArTm, lhs: u8, rhs: u8, engine: Option<WdPoint>, raw: [WdPoint], line: [WdPoint], measured: ArLabel) -> Option<ArPlaced> needs { Libm } {
+    let bends = line.len() - 2
+    if bends > 1 {
+        let at = engine ?? ar_middle_of(line)
+        return .Some(ArPlaced { label: ar_copy_label(measured), at, angle: 0.0, about: at })
+    }
+    let start = line[0]
+    let end = line[line.len() - 1]
+    let mid = if bends == 1 { line[1] } else { engine ?? WdPoint { x: (raw[0].x + raw[raw.len() - 1].x) / 2.0, y: (raw[0].y + raw[raw.len() - 1].y) / 2.0 } }
+    let dx = std.f64.abs(start.x - end.x)
+    let dy = std.f64.abs(start.y - end.y)
+    let bend = ar_horizontal(lhs) != ar_horizontal(rhs)
+    let across = !bend && ar_horizontal(lhs)
+    let wrap_w = if across { dx } else if !bend { dy / 1.5 } else { dx / 2.0 }
+    let text = std.text.join(ar_lines_of(measured), "\n")
+    let label = ar_wrap(tm, text, if wrap_w > 0.0 { wrap_w } else { std.f64.INFINITY })
+    if label.lines.len() == 0 { return .None }
+    if bend {
+        let fx = ar_bend_fx(lhs, rhs)
+        let fy = ar_bend_fy(lhs, rhs)
+        let angle = (0.0 - fx) * fy * 45.0
+        let root2: f64 = 1.4142135623730951
+        let side = (label.width + label.height) / root2
+        let at = WdPoint { x: mid.x + fx * side / 2.0, y: mid.y + fy * side / 2.0 }
+        return .Some(ArPlaced { label: move label, at, angle, about: at })
+    }
+    let drop = tm.fs + (label.height - tm.lh) / 2.0
+    let at = WdPoint { x: mid.x, y: mid.y + drop }
+    .Some(ArPlaced { label: move label, at, angle: if across { 0.0 } else { -90.0 }, about: mid })
+}
+
+fn ar_lines_of(l: ArLabel) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..l.lines.len() { out.push(l.lines[i].clone()) }
+    out
+}
+
+fn ar_label_text(mut o: str, tm: ArTm, label: ArLabel, cx: f64, cy: f64, start: bool, fill: str, class: str) {
+    let top = cy - label.height / 2.0
+    o.push("<text")
+    if !class.is_empty() {
+        o.push(" class=\"")
+        o.push(class)
+        o.push("\"")
+    }
+    o.push(" fill=\"$fill\"")
+    let anchor = if start { "start" } else { "middle" }
+    if label.lines.len() == 1 {
+        o.push(" x=\"")
+        ar_num(mut o, cx)
+        o.push("\" y=\"")
+        ar_num(mut o, top + tm.base)
+        o.push("\" text-anchor=\"$anchor\">")
+        ar_esc(label.lines[0], mut o)
+    } else {
+        o.push(" text-anchor=\"$anchor\">")
+        for i in 0..label.lines.len() {
+            o.push("<tspan x=\"")
+            ar_num(mut o, cx)
+            o.push("\" y=\"")
+            ar_num(mut o, top + i.to_f64() * tm.lh + tm.base)
+            o.push("\">")
+            ar_esc(label.lines[i], mut o)
+            o.push("</tspan>")
+        }
+    }
+    o.push("</text>")
+}
+
+struct ArExtent {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+fn ar_turned(mut x: ArExtent, at: WdPoint, width: f64, height: f64, angle: f64) needs { Libm } {
+    let r = angle * (WD_PI / 180.0)
+    let c = std.f64.abs(Libm.cosine_wide(r))
+    let s = std.f64.abs(Libm.sine_wide(r))
+    let hw = (width * c + height * s) / 2.0
+    let hh = (width * s + height * c) / 2.0
+    x.x0 = std.f64.min(x.x0, at.x - hw)
+    x.y0 = std.f64.min(x.y0, at.y - hh)
+    x.x1 = std.f64.max(x.x1, at.x + hw)
+    x.y1 = std.f64.max(x.y1, at.y + hh)
+}
+
+fn ar_builtin_name(name: str) -> str {
+    if name.starts_with("mermaid-architecture:") { tail(name, 21) } else { name.clone() }
+}
+
+fn ar_is_builtin(name: str) -> bool {
+    let b = ar_builtin_name(name)
+    b == "database" || b == "server" || b == "disk" || b == "internet" || b == "cloud" || b == "unknown" || b == "blank"
+}
+
+fn ar_art(name: str) -> str {
+    let b = ar_builtin_name(name)
+    if b == "database" || b == "server" || b == "disk" || b == "internet" || b == "cloud" || b == "blank" { b } else { "unknown" }
+}
+
+fn ar_place_icon(mut o: str, name: str, x: f64, y: f64, k: f64) {
+    o.push("<use href=\"#arch-$name\"")
+    if x != 0.0 || y != 0.0 || k != 1.0 {
+        o.push(" transform=\"")
+        if x != 0.0 || y != 0.0 { o.push("translate(${ar_num_text(x)} ${ar_num_text(y)})") }
+        if k != 1.0 {
+            if x != 0.0 || y != 0.0 { o.push(" ") }
+            o.push("scale(${wd_js_num(std.f64.round(k * 1000.0) / 1000.0)})")
+        }
+        o.push("\"")
+    }
+    o.push("/>")
+}
+
+const AR_LINE_STYLE: str = "fill=\"none\" stroke=\"#fff\" stroke-miterlimit=\"10\" stroke-width=\"2\""
+
+fn ar_define_icon(mut o: str, name: str) {
+    o.push("<g id=\"arch-$name\"><rect width=\"80\" height=\"80\" fill=\"#087ebf\"/>")
+    if name == "database" {
+        o.push("<g $AR_LINE_STYLE>")
+        for y in ["57.86", "45.95", "34.05"] { o.push("<path d=\"m20,${y}c0,3.94,8.95,7.14,20,7.14s20-3.2,20-7.14\"/>") }
+        o.push("<ellipse cx=\"40\" cy=\"22.14\" rx=\"20\" ry=\"7.14\"/><line x1=\"20\" y1=\"57.86\" x2=\"20\" y2=\"22.14\"/><line x1=\"60\" y1=\"57.86\" x2=\"60\" y2=\"22.14\"/></g>")
+    } else if name == "server" {
+        o.push("<g $AR_LINE_STYLE><rect x=\"17.5\" y=\"17.5\" width=\"45\" height=\"45\" rx=\"2\" ry=\"2\"/><line x1=\"17.5\" y1=\"32.5\" x2=\"62.5\" y2=\"32.5\"/><line x1=\"17.5\" y1=\"47.5\" x2=\"62.5\" y2=\"47.5\"/></g>")
+        for y in ["25", "40", "55"] {
+            let handle = "m56.25,${y}c0,.27-.45.5-1,.5h-10.5c-.55,0-1-.23-1-.5s.45-.5,1-.5h10.5c.55,0,1,.23,1,.5Z"
+            o.push("<path d=\"$handle\" fill=\"#fff\" stroke-width=\"0\"/><path d=\"$handle\" fill=\"none\" stroke=\"#fff\" stroke-miterlimit=\"10\"/>")
+            for cx in ["32.5", "27.5", "22.5"] { o.push("<circle cx=\"$cx\" cy=\"$y\" r=\"0.75\" fill=\"#fff\" stroke=\"#fff\" stroke-miterlimit=\"10\"/>") }
+        }
+    } else if name == "disk" {
+        o.push("<g $AR_LINE_STYLE><rect x=\"20\" y=\"15\" width=\"40\" height=\"50\" rx=\"1\" ry=\"1\"/>")
+        o.push("<ellipse cx=\"24\" cy=\"19.17\" rx=\"0.8\" ry=\"0.83\"/><ellipse cx=\"56\" cy=\"19.17\" rx=\"0.8\" ry=\"0.83\"/><ellipse cx=\"24\" cy=\"60.83\" rx=\"0.8\" ry=\"0.83\"/><ellipse cx=\"56\" cy=\"60.83\" rx=\"0.8\" ry=\"0.83\"/>")
+        o.push("<ellipse cx=\"40\" cy=\"33.75\" rx=\"14\" ry=\"14.58\"/><ellipse cx=\"40\" cy=\"33.75\" rx=\"4\" ry=\"4.17\" fill=\"#fff\"/></g>")
+        o.push("<path d=\"m37.51,42.52l-4.83,13.22c-.26.71-1.1,1.02-1.76.64l-4.18-2.42c-.66-.38-.81-1.26-.33-1.84l9.01-10.8c.88-1.05,2.56-.08,2.09,1.2Z\" fill=\"#fff\" stroke-width=\"0\"/>")
+    } else if name == "internet" {
+        o.push("<g $AR_LINE_STYLE><circle cx=\"40\" cy=\"40\" r=\"22.5\"/><line x1=\"40\" y1=\"17.5\" x2=\"40\" y2=\"62.5\"/><line x1=\"17.5\" y1=\"40\" x2=\"62.5\" y2=\"40\"/><path d=\"m39.99,17.51c-15.28,11.1-15.28,33.88,0,44.98\"/><path d=\"m40.01,17.51c15.28,11.1,15.28,33.88,0,44.98\"/><line x1=\"19.75\" y1=\"30.1\" x2=\"60.25\" y2=\"30.1\"/><line x1=\"19.75\" y1=\"49.9\" x2=\"60.25\" y2=\"49.9\"/></g>")
+    } else if name == "cloud" {
+        o.push("<path $AR_LINE_STYLE d=\"m65,47.5c0,2.76-2.24,5-5,5H20c-2.76,0-5-2.24-5-5,0-1.87,1.03-3.51,2.56-4.36-.04-.21-.06-.42-.06-.64,0-2.6,2.48-4.74,5.65-4.97,1.65-4.51,6.34-7.76,11.85-7.76.86,0,1.69.08,2.5.23,2.09-1.57,4.69-2.5,7.5-2.5,6.1,0,11.19,4.38,12.28,10.17,2.14.56,3.72,2.51,3.72,4.83,0,.03,0,.07-.01.1,2.29.46,4.01,2.48,4.01,4.9Z\"/>")
+    } else if name == "unknown" {
+        o.push("<text x=\"21.16\" y=\"64.67\" fill=\"#fff\" font-family=\"ArialMT, Arial\" font-size=\"67.75px\">?</text>")
+    }
+    o.push("</g>")
+}
+
+fn ar_sorted_unique(mut v: Vec<str>) -> Vec<str> {
+    v.sort()
+    let out: Vec<str> = []
+    for i in 0..v.len() {
+        if out.len() == 0 || out[out.len() - 1] != v[i] { out.push(v[i].clone()) }
+    }
+    out
+}
+
+fn ar_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let parsed = parse_architecture(src)?
+    let notes: Vec<str> = []
+    let cfg = ar_settings(src, theme, mut notes)
+    let tm = ar_tm(cfg.font_size)
+    let icon_size = cfg.icon_size
+    let label_gap = tm.fs - tm.lh / 2.0
+
+    let node_ix: Map<str, u64> = Map.new()
+    let group_ix: Map<str, u64> = Map.new()
+    for i in 0..parsed.doc.groups.len() { group_ix.insert(parsed.doc.groups[i].id.clone(), i) }
+    let items: Vec<ArItem> = []
+    let nodes: Vec<ArLNode> = []
+    let unresolved: Vec<str> = []
+    let used_md: Vec<bool> = []
+    for i in 0..parsed.doc.services.len() {
+        let title: Option<str> = .None
+        if parsed.doc.services[i].label is .Some(t) { title = .Some(t.clone()) }
+        let label = ar_label_of(tm, title, parsed.doc.services[i].label_md, icon_size * 1.5, mut used_md)
+        let text_icon: Option<ArLabel> = .None
+        if parsed.doc.services[i].icon_text is .Some(t) {
+            if parsed.doc.services[i].icon_md { used_md.push(true) }
+            text_icon = ar_fit_text_icon(tm, ar_text_of(t, parsed.doc.services[i].icon_md), icon_size - 2.0)
+        }
+        let icon: Option<str> = .None
+        if parsed.doc.services[i].icon is .Some(n) {
+            if !ar_is_builtin(n) { unresolved.push(n.clone()) }
+            icon = .Some(n.clone())
+        }
+        let w = icon_size
+        let h = icon_size
+        if label is .Some(l) {
+            w = std.f64.max(icon_size, l.width)
+            h = icon_size + (label_gap + l.height)
+        }
+        let parent: i64 = -1
+        if parsed.doc.services[i].parent is .Some(p) {
+            if group_ix.lookup(p.clone()) is .Some(g) { parent = g.to_i64() }
+        }
+        node_ix.insert(parsed.doc.services[i].id.clone(), items.len())
+        nodes.push(ArLNode { w, h, anchor_y: icon_size / 2.0, parent })
+        items.push(ArItem { junction: false, label, icon: move icon, text_icon })
+    }
+    for i in 0..parsed.doc.junctions.len() {
+        let parent: i64 = -1
+        if parsed.doc.junctions[i].parent is .Some(p) {
+            if group_ix.lookup(p.clone()) is .Some(g) { parent = g.to_i64() }
+        }
+        node_ix.insert(parsed.doc.junctions[i].id.clone(), items.len())
+        nodes.push(ArLNode { w: icon_size, h: icon_size, anchor_y: icon_size / 2.0, parent })
+        items.push(ArItem { junction: true, label: .None, icon: .None, text_icon: .None })
+    }
+
+    let group_icon = cfg.padding * AR_GROUP_ICON_RATIO
+    let group_labels: Vec<Option<ArLabel>> = []
+    let groups: Vec<ArLGroup> = []
+    for i in 0..parsed.doc.groups.len() {
+        let title: Option<str> = .None
+        if parsed.doc.groups[i].label is .Some(t) { title = .Some(t.clone()) }
+        let label = ar_label_of(tm, title, parsed.doc.groups[i].label_md, std.f64.INFINITY, mut used_md)
+        let has_icon = false
+        if parsed.doc.groups[i].icon is .Some(n) {
+            has_icon = true
+            if !ar_is_builtin(n) { unresolved.push(n.clone()) }
+        }
+        let title_w = if has_icon { group_icon } else { 0.0 }
+        let title_h = title_w
+        let titled = has_icon
+        if label is .Some(l) {
+            titled = true
+            title_w += AR_GROUP_LABEL_GAP + l.width
+            title_h = std.f64.max(title_h, l.height)
+        }
+        let parent: i64 = -1
+        if parsed.doc.groups[i].parent is .Some(p) {
+            if group_ix.lookup(p.clone()) is .Some(g) { parent = g.to_i64() }
+        }
+        groups.push(ArLGroup { parent, pad: cfg.padding, titled, title_w, title_h })
+        group_labels.push(label)
+    }
+
+    let edge_labels: Vec<Option<ArLabel>> = []
+    let edges: Vec<ArLEdge> = []
+    for i in 0..parsed.doc.edges.len() {
+        let title: Option<str> = .None
+        if parsed.doc.edges[i].label is .Some(t) { title = .Some(t.clone()) }
+        let label = ar_label_of(tm, title, parsed.doc.edges[i].label_md, std.f64.INFINITY, mut used_md)
+        let lw = 0.0
+        let lh = 0.0
+        let labelled = false
+        if label is .Some(l) {
+            labelled = true
+            lw = l.width
+            lh = l.height
+        }
+        let a = node_ix.lookup(parsed.doc.edges[i].lhs.id.clone()) ?? 0
+        let b = node_ix.lookup(parsed.doc.edges[i].rhs.id.clone()) ?? 0
+        edges.push(ArLEdge { a, b, sa: ar_side_index(parsed.doc.edges[i].lhs.side), sb: ar_side_index(parsed.doc.edges[i].rhs.side), border_a: parsed.doc.edges[i].lhs.group, border_b: parsed.doc.edges[i].rhs.group, labelled, lw, lh })
+        edge_labels.push(label)
+    }
+    let hints: Vec<ArHint> = []
+    for i in 0..parsed.doc.aligns.len() {
+        for k in 1..parsed.doc.aligns[i].members.len() {
+            let a = node_ix.lookup(parsed.doc.aligns[i].members[k - 1].clone()) ?? 0
+            let b = node_ix.lookup(parsed.doc.aligns[i].members[k].clone()) ?? 0
+            hints.push(ArHint { row: parsed.doc.aligns[i].row, a, b })
+        }
+    }
+    let graph = ArGraph { nodes: move nodes, groups: move groups, edges: move edges, hints: move hints, padding: cfg.padding }
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let laid = ar_laid_out(mut graph)
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let svg = ar_svg(parsed, items, group_labels, edge_labels, laid, look, cfg, tm, node_ix)
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+    if unresolved.len() > 0 {
+        let names = ar_sorted_unique(mut unresolved)
+        let shown: Vec<str> = []
+        for i in 0..names.len() {
+            if i >= 8 { break }
+            shown.push("`${names[i]}`")
+        }
+        notes.push("icons ${std.text.join(shown, ", ")} are not built in (only database, server, disk, internet, cloud, blank and unknown are); they are drawn as Mermaid's `?` square")
+    }
+    if used_md.len() > 0 { notes.push("markdown strings are drawn as plain text") }
+    Rendered { svg: move svg, notes: move notes, built_ms, layout_ms, draw_ms }
+}
+
+fn ar_svg(parsed: ArDocTitled, items: [ArItem], group_labels: [Option<ArLabel>], edge_labels: [Option<ArLabel>], laid: ArLaid, look: Look, cfg: ArSettings, tm: ArTm, node_ix: Map<str, u64>) -> str needs { Libm } {
+    let icon_size = cfg.icon_size
+    let arrow = icon_size / 6.0
+    let label_gap = tm.fs - tm.lh / 2.0
+    let scenes: Vec<ArScene> = []
+    for k in 0..parsed.doc.edges.len() {
+        let lhs = parsed.doc.edges[k].lhs.side
+        let rhs = parsed.doc.edges[k].rhs.side
+        let lhs_into = parsed.doc.edges[k].lhs.into
+        let rhs_into = parsed.doc.edges[k].rhs.into
+        let raw: Vec<WdPoint> = []
+        let i: u64 = 0
+        while i < laid.edges[k].points.len() {
+            raw.push(WdPoint { x: laid.edges[k].points[i], y: laid.edges[k].points[i + 1] })
+            i += 2
+        }
+        let si = node_ix.lookup(parsed.doc.edges[k].lhs.id.clone()) ?? 0
+        let ti = node_ix.lookup(parsed.doc.edges[k].rhs.id.clone()) ?? 0
+        let sb = ArEndBox { x: laid.nodes[si].x, w: ar_node_width(items, si, icon_size), y: laid.nodes[si].y, junction: items[si].junction }
+        let tb = ArEndBox { x: laid.nodes[ti].x, w: ar_node_width(items, ti, icon_size), y: laid.nodes[ti].y, junction: items[ti].junction }
+        let start = ar_end_point(raw[0], lhs, parsed.doc.edges[k].lhs.group, sb, icon_size)
+        let end = ar_end_point(raw[raw.len() - 1], rhs, parsed.doc.edges[k].rhs.group, tb, icon_size)
+        let pts: Vec<WdPoint> = []
+        pts.push(start)
+        for n in 1..raw.len() - 1 { pts.push(raw[n]) }
+        pts.push(end)
+        let line = ar_corners(pts)
+        if line.len() < 2 {
+            let two: Vec<WdPoint> = []
+            two.push(start)
+            two.push(end)
+            line = move two
+        }
+        let n = line.len()
+        let first = ar_dist(line[0], line[1])
+        let last = ar_dist(line[n - 2], line[n - 1])
+        let shared = n == 2 && lhs_into && rhs_into
+        let hs = std.f64.max(std.f64.min(arrow, (if shared { first / 2.0 } else { first }) + AR_ARROW_TIP), 0.0)
+        let he = std.f64.max(std.f64.min(arrow, (if shared { last / 2.0 } else { last }) + AR_ARROW_TIP), 0.0)
+        let heads: Vec<Vec<f64>> = []
+        if lhs_into { heads.push(ar_arrowhead(lhs, start, hs, AR_ARROW_TIP)) }
+        if rhs_into { heads.push(ar_arrowhead(rhs, end, he, AR_ARROW_TIP)) }
+        let label: Option<ArPlaced> = .None
+        if edge_labels[k] is .Some(l) { label = ar_place_label(tm, lhs, rhs, laid.edges[k].label, raw, line, l) }
+        scenes.push(ArScene { points: move line, heads: move heads, label })
+    }
+
+    let ext = ArExtent { x0: 0.0, y0: 0.0, x1: laid.width, y1: laid.height }
+    for s in 0..scenes.len() {
+        for h in 0..scenes[s].heads.len() {
+            for i in 0..3 {
+                ext.x0 = std.f64.min(ext.x0, scenes[s].heads[h][2 * i])
+                ext.x1 = std.f64.max(ext.x1, scenes[s].heads[h][2 * i])
+                ext.y0 = std.f64.min(ext.y0, scenes[s].heads[h][2 * i + 1])
+                ext.y1 = std.f64.max(ext.y1, scenes[s].heads[h][2 * i + 1])
+            }
+        }
+        if scenes[s].label is .Some(l) {
+            let at = l.at
+            if l.angle == -90.0 {
+                let drop = l.at.y - l.about.y
+                at = WdPoint { x: l.about.x + drop, y: l.about.y }
+            }
+            ar_turned(mut ext, at, l.label.width, l.label.height, l.angle)
+        }
+    }
+    let bx0 = std.f64.floor(ext.x0)
+    let by0 = std.f64.floor(ext.y0)
+    let w = std.f64.max(std.f64.ceil(ext.x1) - bx0, 1.0)
+    let h = std.f64.max(std.f64.ceil(ext.y1) - by0, 1.0)
+
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\""
+    ar_num(mut o, bx0)
+    o.push(" ")
+    ar_num(mut o, by0)
+    o.push(" ")
+    ar_num(mut o, w)
+    o.push(" ")
+    ar_num(mut o, h)
+    o.push("\" width=\"")
+    ar_num(mut o, w)
+    o.push("\" height=\"")
+    ar_num(mut o, h)
+    o.push("\" font-family=\"${look.font}\" font-size=\"${wd_js_num(tm.fs)}\" role=\"graphics-document document\" aria-roledescription=\"architecture\">")
+    if !parsed.doc.acc_title.is_empty() {
+        o.push("<title>")
+        ar_esc(parsed.doc.acc_title, mut o)
+        o.push("</title>")
+    }
+    if !parsed.doc.acc_descr.is_empty() {
+        o.push("<desc>")
+        ar_esc(parsed.doc.acc_descr, mut o)
+        o.push("</desc>")
+    }
+    o.push("<rect x=\"")
+    ar_num(mut o, bx0)
+    o.push("\" y=\"")
+    ar_num(mut o, by0)
+    o.push("\" width=\"")
+    ar_num(mut o, w)
+    o.push("\" height=\"")
+    ar_num(mut o, h)
+    o.push("\" fill=\"${look.bg}\"/>")
+
+    let used: Vec<str> = []
+    for i in 0..parsed.doc.services.len() {
+        if parsed.doc.services[i].icon is .Some(n) {
+            used.push(ar_art(n))
+        } else if !flow_or(parsed.doc.services[i].icon_text, "").is_empty() {
+            used.push("blank")
+        }
+    }
+    for i in 0..parsed.doc.groups.len() {
+        if parsed.doc.groups[i].icon is .Some(n) { used.push(ar_art(n)) }
+    }
+    let art = ar_sorted_unique(mut used)
+    if art.len() > 0 {
+        o.push("<defs>")
+        for i in 0..art.len() { ar_define_icon(mut o, art[i]) }
+        o.push("</defs>")
+    }
+
+    let line = look.line.clone()
+    o.push("<g class=\"architecture-edges\">")
+    for s in 0..scenes.len() {
+        o.push("<g><path class=\"edge\" d=\"")
+        for i in 0..scenes[s].points.len() {
+            o.push(if i == 0 { "M" } else { "L" })
+            ar_num(mut o, scenes[s].points[i].x)
+            o.push(",")
+            ar_num(mut o, scenes[s].points[i].y)
+        }
+        o.push("\" fill=\"none\" stroke=\"$line\" stroke-width=\"3\"/>")
+        for hd in 0..scenes[s].heads.len() {
+            o.push("<polygon class=\"arrow\" points=\"")
+            for i in 0..scenes[s].heads[hd].len() {
+                if i > 0 { o.push(if i % 2 == 0 { " " } else { "," }) }
+                ar_num(mut o, scenes[s].heads[hd][i])
+            }
+            o.push("\" fill=\"$line\"/>")
+        }
+        if scenes[s].label is .Some(l) {
+            if l.angle != 0.0 {
+                o.push("<g transform=\"rotate(${wd_js_num(l.angle)} ")
+                ar_num(mut o, l.about.x)
+                o.push(" ")
+                ar_num(mut o, l.about.y)
+                o.push(")\">")
+            }
+            ar_label_text(mut o, tm, l.label, l.at.x, l.at.y, false, look.text, "")
+            if l.angle != 0.0 { o.push("</g>") }
+        }
+        o.push("</g>")
+    }
+    o.push("</g>")
+
+    o.push("<g class=\"architecture-services\">")
+    for i in 0..items.len() {
+        if items[i].junction { continue }
+        let cx = laid.nodes[i].x
+        let cy = laid.nodes[i].y
+        let nh = icon_size
+        if items[i].label is .Some(l) { nh = icon_size + (label_gap + l.height) }
+        o.push("<g class=\"architecture-service\" transform=\"translate(")
+        ar_num(mut o, cx - icon_size / 2.0)
+        o.push(",")
+        ar_num(mut o, cy - nh / 2.0)
+        o.push(")\">")
+        if items[i].label is .Some(l) { ar_label_text(mut o, tm, l, icon_size / 2.0, icon_size + label_gap + l.height / 2.0, false, look.text, "architecture-service-label") }
+        let k = icon_size / 80.0
+        if items[i].icon is .Some(n) {
+            ar_place_icon(mut o, ar_art(n), 0.0, 0.0, k)
+        } else if !flow_or(parsed.doc.services[i].icon_text, "").is_empty() {
+            ar_place_icon(mut o, "blank", 0.0, 0.0, k)
+            if items[i].text_icon is .Some(t) { ar_label_text(mut o, tm, t, icon_size / 2.0, icon_size / 2.0, false, "#fff", "node-icon-text") }
+        } else {
+            let s = icon_size
+            let r = std.f64.min(5.0, icon_size / 2.0)
+            let ss = wd_js_num(s)
+            let rs = wd_js_num(r)
+            o.push("<path class=\"node-bkg\" d=\"M0,${ss}L0,${rs}Q0,0 $rs,0L${wd_js_num(s - r)},0Q$ss,0 $ss,${rs}L$ss,${ss}Z\" fill=\"none\" stroke=\"$line\" stroke-width=\"2\" stroke-dasharray=\"8\"/>")
+        }
+        o.push("</g>")
+    }
+    for i in 0..items.len() {
+        if !items[i].junction { continue }
+        o.push("<g class=\"architecture-junction\" transform=\"translate(")
+        ar_num(mut o, laid.nodes[i].x - icon_size / 2.0)
+        o.push(",")
+        ar_num(mut o, laid.nodes[i].y - icon_size / 2.0)
+        let side = wd_js_num(icon_size)
+        o.push(")\"><rect width=\"$side\" height=\"$side\" fill-opacity=\"0\"/></g>")
+    }
+    o.push("</g>")
+
+    o.push("<g class=\"architecture-groups\">")
+    let group_icon = cfg.padding * AR_GROUP_ICON_RATIO
+    for gi in 0..parsed.doc.groups.len() {
+        let b = laid.groups[gi]
+        o.push("<g class=\"architecture-group\"><rect class=\"node-bkg\" x=\"")
+        ar_num(mut o, b.x - b.w / 2.0)
+        o.push("\" y=\"")
+        ar_num(mut o, b.y - b.h / 2.0)
+        o.push("\" width=\"")
+        ar_num(mut o, b.w)
+        o.push("\" height=\"")
+        ar_num(mut o, b.h)
+        o.push("\" fill=\"none\" stroke=\"$line\" stroke-width=\"2\" stroke-dasharray=\"8\"/>")
+        let icon_w = 0.0
+        if parsed.doc.groups[gi].icon.is_some() { icon_w = group_icon }
+        let has_label = group_labels[gi].is_some()
+        if parsed.doc.groups[gi].icon.is_some() || has_label {
+            let tw = icon_w
+            if group_labels[gi] is .Some(l) { tw += AR_GROUP_LABEL_GAP + l.width }
+            let left = b.tx - tw / 2.0
+            let middle = b.ty
+            if parsed.doc.groups[gi].icon is .Some(n) { ar_place_icon(mut o, ar_art(n), left, middle - group_icon / 2.0, group_icon / 80.0) }
+            if group_labels[gi] is .Some(l) { ar_label_text(mut o, tm, l, left + icon_w + AR_GROUP_LABEL_GAP, middle, true, look.text, "architecture-service-label") }
+        }
+        o.push("</g>")
+    }
+    o.push("</g></svg>")
+    o
+}
+
+fn ar_node_width(items: [ArItem], i: u64, icon_size: f64) -> f64 {
+    if items[i].junction { return icon_size }
+    if items[i].label is .Some(l) { return std.f64.max(icon_size, l.width) }
+    icon_size
+}

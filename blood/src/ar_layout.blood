@@ -1,0 +1,534 @@
+namespace eel
+
+const AR_ICON_SIZE: f64 = 80.0
+const AR_GAP: f64 = 60.0
+const AR_EMPTY_HEIGHT: f64 = 40.0
+const AR_LABEL_GAP_X: f64 = 28.0
+const AR_LABEL_GAP_Y: f64 = 24.0
+const AR_LABEL_PAD: f64 = 8.0
+const AR_TITLE_GAP: f64 = 12.0
+const AR_TITLE_TOP: f64 = 6.0
+const AR_TITLE_LEFT: f64 = 10.0
+const AR_TITLE_CLEAR: f64 = 6.0
+const AR_TITLE_RIGHT: f64 = 4.0
+const AR_TITLE_ROOM: f64 = 20.0
+const AR_LOOP_PART: f64 = 8.0
+const AR_ROUTE_MARGIN: f64 = 4.0
+
+@derive(Copy)
+struct ArLNode {
+    w: f64
+    h: f64
+    anchor_y: f64
+    parent: i64
+}
+
+@derive(Copy)
+struct ArLGroup {
+    parent: i64
+    pad: f64
+    titled: bool
+    title_w: f64
+    title_h: f64
+}
+
+@derive(Copy)
+struct ArLEdge {
+    a: u64
+    b: u64
+    sa: u64
+    sb: u64
+    border_a: bool
+    border_b: bool
+    labelled: bool
+    lw: f64
+    lh: f64
+}
+
+struct ArGraph {
+    nodes: Vec<ArLNode>
+    groups: Vec<ArLGroup>
+    edges: Vec<ArLEdge>
+    hints: Vec<ArHint>
+    padding: f64
+}
+
+struct ArLaidEdge {
+    points: Vec<f64>
+    label: Option<WdPoint>
+}
+
+@derive(Copy)
+struct ArLaidGroup {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    tx: f64
+    ty: f64
+}
+
+struct ArLaid {
+    width: f64
+    height: f64
+    nodes: Vec<WdPoint>
+    edges: Vec<ArLaidEdge>
+    groups: Vec<ArLaidGroup>
+}
+
+struct ArPixels {
+    n: u64
+    gn: u64
+    grid: ArGrid
+    anchor: Vec<f64>
+    col_vals: Vec<i64>
+    row_vals: Vec<i64>
+    col_w: Vec<f64>
+    row_a: Vec<f64>
+    row_d: Vec<f64>
+    row_h: Vec<f64>
+    gap_x: Vec<f64>
+    gap_y: Vec<f64>
+    node_col: Vec<u64>
+    node_row: Vec<u64>
+    c0: Vec<u64>
+    c1: Vec<u64>
+    r0: Vec<u64>
+    r1: Vec<u64>
+    ins_l: Vec<f64>
+    ins_r: Vec<f64>
+    ins_t: Vec<f64>
+    ins_b: Vec<f64>
+    head_w: Vec<f64>
+    head_h: Vec<f64>
+    col_l: Vec<f64>
+    col_r: Vec<f64>
+    row_t: Vec<f64>
+    row_b: Vec<f64>
+    xs: Vec<f64>
+    ys: Vec<f64>
+    node_rects: Vec<ArRect>
+    bounds: ArRect
+    world: ArWorld
+    runs: Vec<f64>
+}
+
+fn ar_zeros(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..n { out.push(0.0) }
+    out
+}
+
+fn ar_rank(mut values: Vec<i64>) -> Vec<i64> {
+    values.sort()
+    let out: Vec<i64> = []
+    for i in 0..values.len() {
+        if out.len() == 0 || out[out.len() - 1] != values[i] { out.push(values[i]) }
+    }
+    out
+}
+
+fn ar_index_of(ranked: [i64], v: i64) -> u64 {
+    let lo: u64 = 0
+    let hi = ranked.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ranked[mid] < v { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < ranked.len() && ranked[lo] == v { lo } else { 0 }
+}
+
+fn ar_new_pixels(g: ArGraph) -> ArPixels {
+    let n = g.nodes.len()
+    let gn = g.groups.len()
+    let node_parent: Vec<i64> = []
+    for i in 0..n { node_parent.push(g.nodes[i].parent) }
+    let group_parent: Vec<i64> = []
+    for i in 0..gn { group_parent.push(g.groups[i].parent) }
+    let edges: Vec<ArGridEdge> = []
+    for i in 0..g.edges.len() { edges.push(ArGridEdge { a: g.edges[i].a, b: g.edges[i].b, sa: g.edges[i].sa, sb: g.edges[i].sb }) }
+    let grid = ar_place_on_grid(n, node_parent, group_parent, edges, g.hints)
+    let anchor: Vec<f64> = []
+    for i in 0..n { anchor.push(std.f64.min(g.nodes[i].h, g.nodes[i].anchor_y)) }
+    ArPixels { n, gn, grid: move grid, anchor: move anchor, col_vals: [], row_vals: [], col_w: [], row_a: [], row_d: [], row_h: [], gap_x: [], gap_y: [], node_col: [], node_row: [], c0: [], c1: [], r0: [], r1: [], ins_l: [], ins_r: [], ins_t: [], ins_b: [], head_w: [], head_h: [], col_l: [], col_r: [], row_t: [], row_b: [], xs: [], ys: [], node_rects: [], bounds: ArRect { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }, world: ArWorld { nodes: ar_space(1.0), lines: ar_space(1.0), paths: [] }, runs: [] }
+}
+
+fn ar_size_cells(mut p: ArPixels, g: ArGraph) needs { Libm } {
+    let col_values: Vec<i64> = []
+    let row_values: Vec<i64> = []
+    for i in 0..p.grid.col.len() {
+        col_values.push(p.grid.col[i])
+        row_values.push(p.grid.row[i])
+    }
+    for gi in 0..p.gn {
+        if p.grid.group_empty[gi] {
+            col_values.push(p.grid.group_col[gi])
+            row_values.push(p.grid.group_row[gi])
+        }
+    }
+    p.col_vals = ar_rank(mut col_values)
+    p.row_vals = ar_rank(mut row_values)
+    let cn = p.col_vals.len()
+    let rn = p.row_vals.len()
+    p.col_w = ar_zeros(cn)
+    p.row_a = ar_zeros(rn)
+    p.row_d = ar_zeros(rn)
+    p.row_h = ar_zeros(rn)
+    for i in 0..cn { p.gap_x.push(AR_GAP) }
+    for i in 0..rn { p.gap_y.push(AR_GAP) }
+    for i in 0..p.n {
+        let c = ar_index_of(p.col_vals, p.grid.col[i])
+        let r = ar_index_of(p.row_vals, p.grid.row[i])
+        p.node_col.push(c)
+        p.node_row.push(r)
+        p.col_w[c] = std.f64.max(p.col_w[c], g.nodes[i].w)
+        p.row_a[r] = std.f64.max(p.row_a[r], p.anchor[i])
+        p.row_d[r] = std.f64.max(p.row_d[r], g.nodes[i].h - p.anchor[i])
+    }
+    for r in 0..rn { p.row_h[r] = p.row_a[r] + p.row_d[r] }
+    for gi in 0..p.gn {
+        if !p.grid.group_empty[gi] { continue }
+        let c = ar_index_of(p.col_vals, p.grid.group_col[gi])
+        let r = ar_index_of(p.row_vals, p.grid.group_row[gi])
+        p.col_w[c] = std.f64.max(p.col_w[c], AR_ICON_SIZE)
+        p.row_h[r] = std.f64.max(p.row_h[r], AR_EMPTY_HEIGHT)
+    }
+}
+
+fn ar_label_gaps(mut p: ArPixels, g: ArGraph) {
+    for i in 0..g.edges.len() {
+        let e = g.edges[i]
+        if !e.labelled || e.lw == 0.0 { continue }
+        let a = e.a
+        let b = e.b
+        if p.node_col[a] != p.node_col[b] {
+            let c = std.num.min(p.node_col[a], p.node_col[b])
+            p.gap_x[c] = std.f64.max(p.gap_x[c], std.f64.ceil(e.lw) + AR_LABEL_GAP_X)
+            continue
+        }
+        let c = p.node_col[a]
+        p.col_w[c] = std.f64.max(p.col_w[c], 2.0 * std.f64.ceil(e.lw / 2.0) + AR_LABEL_PAD)
+        if p.node_row[a] != p.node_row[b] {
+            let r = std.num.min(p.node_row[a], p.node_row[b])
+            p.gap_y[r] = std.f64.max(p.gap_y[r], std.f64.ceil(e.lh) + AR_LABEL_GAP_Y)
+        }
+    }
+}
+
+fn ar_group_cells(mut p: ArPixels) {
+    for gi in 0..p.gn {
+        p.c0.push(ar_index_of(p.col_vals, p.grid.group_col[gi]))
+        p.c1.push(ar_index_of(p.col_vals, p.grid.group_col[gi] + p.grid.group_cols[gi] - 1))
+        p.r0.push(ar_index_of(p.row_vals, p.grid.group_row[gi]))
+        p.r1.push(ar_index_of(p.row_vals, p.grid.group_row[gi] + p.grid.group_rows[gi] - 1))
+    }
+}
+
+fn ar_inset(mut p: ArPixels, g: ArGraph, gi: u64) {
+    let pad = g.groups[gi].pad
+    let left = pad + p.ins_l[gi]
+    let right = pad + p.ins_r[gi]
+    let c0 = p.c0[gi]
+    let c1 = p.c1[gi]
+    let r0 = p.r0[gi]
+    let r1 = p.r1[gi]
+    let head_h = p.head_h[gi]
+    let top = (if head_h > 0.0 { std.f64.max(pad, head_h + AR_TITLE_GAP) } else { pad }) + p.ins_t[gi]
+    let bottom = pad + p.ins_b[gi]
+    if p.head_w[gi] > 0.0 {
+        let inner = left + right
+        for c in c0..c1 + 1 {
+            inner += p.col_w[c] + (if c < c1 { p.col_r[c] + p.gap_x[c] + p.col_l[c + 1] } else { 0.0 })
+        }
+        if p.head_w[gi] + AR_TITLE_ROOM > inner { right += std.f64.ceil(p.head_w[gi] + AR_TITLE_ROOM - inner) }
+    }
+    p.ins_l[gi] = left
+    p.ins_r[gi] = right
+    p.ins_t[gi] = top
+    p.ins_b[gi] = bottom
+    p.col_l[c0] = std.f64.max(p.col_l[c0], left)
+    p.col_r[c1] = std.f64.max(p.col_r[c1], right)
+    p.row_t[r0] = std.f64.max(p.row_t[r0], top)
+    p.row_b[r1] = std.f64.max(p.row_b[r1], bottom)
+    let parent = g.groups[gi].parent
+    if parent < 0 { return }
+    let q = parent.to_u64()
+    if p.c0[q] == c0 { p.ins_l[q] = std.f64.max(p.ins_l[q], left) }
+    if p.c1[q] == c1 { p.ins_r[q] = std.f64.max(p.ins_r[q], right) }
+    if p.r0[q] == r0 { p.ins_t[q] = std.f64.max(p.ins_t[q], top) }
+    if p.r1[q] == r1 { p.ins_b[q] = std.f64.max(p.ins_b[q], bottom) }
+}
+
+fn ar_inset_groups(mut p: ArPixels, g: ArGraph) {
+    p.ins_l = ar_zeros(p.gn)
+    p.ins_r = ar_zeros(p.gn)
+    p.ins_t = ar_zeros(p.gn)
+    p.ins_b = ar_zeros(p.gn)
+    p.col_l = ar_zeros(p.col_vals.len())
+    p.col_r = ar_zeros(p.col_vals.len())
+    p.row_t = ar_zeros(p.row_vals.len())
+    p.row_b = ar_zeros(p.row_vals.len())
+    for gi in 0..p.gn {
+        p.head_w.push(if g.groups[gi].titled { g.groups[gi].title_w } else { 0.0 })
+        p.head_h.push(if g.groups[gi].titled { g.groups[gi].title_h } else { 0.0 })
+    }
+    let gi = p.gn
+    while gi > 0 {
+        gi -= 1
+        ar_inset(mut p, g, gi)
+    }
+}
+
+fn ar_position(mut p: ArPixels, g: ArGraph) {
+    let cn = p.col_w.len()
+    let rn = p.row_h.len()
+    p.xs = ar_zeros(cn)
+    p.ys = ar_zeros(rn)
+    let inner_w = 0.0
+    for c in 0..cn {
+        p.xs[c] = inner_w + p.col_l[c]
+        inner_w = p.xs[c] + p.col_w[c] + p.col_r[c] + (if c + 1 < cn { p.gap_x[c] } else { 0.0 })
+    }
+    let inner_h = 0.0
+    for r in 0..rn {
+        p.ys[r] = inner_h + p.row_t[r]
+        inner_h = p.ys[r] + p.row_h[r] + p.row_b[r] + (if r + 1 < rn { p.gap_y[r] } else { 0.0 })
+    }
+    p.bounds = ArRect { x0: 0.0, y0: 0.0, x1: inner_w, y1: inner_h }
+    for i in 0..p.n {
+        let w = g.nodes[i].w
+        let h = g.nodes[i].h
+        let c = p.node_col[i]
+        let r = p.node_row[i]
+        let cx = p.xs[c] + p.col_w[c] / 2.0
+        let top = p.ys[r] + p.row_a[r] - p.anchor[i]
+        p.node_rects.push(ArRect { x0: cx - w / 2.0, y0: top, x1: cx + w / 2.0, y1: top + h })
+    }
+    let mean = 0.0
+    for c in 0..cn { mean += p.col_w[c] / cn.to_f64() }
+    p.world.nodes = ar_space(AR_GAP + mean)
+    p.world.lines = ar_space(AR_GAP + mean)
+    for i in 0..p.node_rects.len() { ar_space_add(mut p.world.nodes, p.node_rects[i], i) }
+}
+
+fn ar_grow_bounds(mut p: ArPixels, r: ArRect) {
+    p.bounds.x0 = std.f64.min(p.bounds.x0, r.x0)
+    p.bounds.y0 = std.f64.min(p.bounds.y0, r.y0)
+    p.bounds.x1 = std.f64.max(p.bounds.x1, r.x1)
+    p.bounds.y1 = std.f64.max(p.bounds.y1, r.y1)
+}
+
+fn ar_group_rect(p: ArPixels, g: u64) -> ArRect {
+    ArRect { x0: p.xs[p.c0[g]] - p.ins_l[g], y0: p.ys[p.r0[g]] - p.ins_t[g], x1: p.xs[p.c1[g]] + p.col_w[p.c1[g]] + p.ins_r[g], y1: p.ys[p.r1[g]] + p.row_h[p.r1[g]] + p.ins_b[g] }
+}
+
+fn ar_pick(d: f64, lo: f64, mid: f64, hi: f64) -> f64 { if d < 0.0 { lo } else if d > 0.0 { hi } else { mid } }
+
+fn ar_port(p: ArPixels, g: ArGraph, end: u64, side: u64, border: bool) -> ArPort {
+    let dx = ar_dx(side).to_f64()
+    let dy = ar_dy(side).to_f64()
+    let pg = g.nodes[end].parent
+    let r = if border && pg >= 0 { ar_group_rect(p, pg.to_u64()) } else { p.node_rects[end] }
+    let node = p.node_rects[end]
+    let mid_y = node.y0 + p.anchor[end]
+    let mid_x = (node.x0 + node.x1) / 2.0
+    ArPort { x: ar_pick(dx, r.x0, mid_x, r.x1), y: ar_pick(dy, r.y0, mid_y, r.y1), dx, dy, r }
+}
+
+fn ar_face(p: ArPixels, end: u64, port: ArPort, border: bool) -> ArPort {
+    if border { return port }
+    let a = p.anchor[end]
+    let mid = (port.r.x0 + port.r.x1) / 2.0
+    let x0 = std.f64.max(port.r.x0, mid - a)
+    let x1 = std.f64.min(port.r.x1, mid + a)
+    ArPort { x: port.x, y: port.y, dx: port.dx, dy: port.dy, r: ArRect { x0, x1, y0: port.r.y0, y1: std.f64.min(port.r.y1, port.r.y0 + 2.0 * a) } }
+}
+
+fn ar_same(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn ar_route_points(p: ArPixels, edge: ArLEdge, s: ArPort, e: ArPort) -> Vec<f64> {
+    let on_node = ArBlock { either: false, a: edge.a, b: edge.b, s, e }
+    let either = ArBlock { either: true, a: edge.a, b: edge.b, s, e }
+    let first = ar_route(s, e)
+    let routed = ar_simplify(first)
+    let kept = if routed.len() >= 8 { ar_cleared(routed, p.world, on_node, true) } else { ar_floats(routed) }
+    if ar_is_clear(kept, p.world, either) { return kept }
+    let apart = ar_cleared(kept, p.world, either, false)
+    if ar_same(apart, kept) { return kept }
+    let out: Vec<f64> = []
+    if s.dx == e.dx && s.dy == e.dy {
+        out = ar_floats(apart)
+    } else {
+        let q = ar_floats(apart)
+        ar_fold_jog(mut q, ar_face(p, edge.a, s, edge.border_a), false)
+        ar_fold_jog(mut q, ar_face(p, edge.b, e, edge.border_b), true)
+        let folded = ar_simplify(q)
+        out = if ar_is_clear(folded, p.world, either) { move folded } else { ar_floats(apart) }
+    }
+    if routed.len() > 4 || out.len() == 4 { out } else { kept }
+}
+
+fn ar_route_edge(mut p: ArPixels, g: ArGraph, k: u64) -> ArLaidEdge {
+    let edge = g.edges[k]
+    let s = ar_port(p, g, edge.a, edge.sa, edge.border_a)
+    let e = ar_port(p, g, edge.b, edge.sb, edge.border_b)
+    if s.x == e.x && s.y == e.y && s.dx == e.dx {
+        if s.dx != 0.0 {
+            s.y = std.f64.max(s.r.y0, s.y - AR_LOOP_PART)
+            e.y = std.f64.min(e.r.y1, e.y + AR_LOOP_PART)
+        } else {
+            s.x = std.f64.max(s.r.x0, s.x - AR_LOOP_PART)
+            e.x = std.f64.min(e.r.x1, e.x + AR_LOOP_PART)
+        }
+    }
+    let points = ar_route_points(p, edge, s, e)
+    if points.len() < 4 {
+        points.push(e.x)
+        points.push(e.y)
+    }
+    let m = AR_ROUTE_MARGIN
+    let i: u64 = 0
+    while i < points.len() {
+        let x = points[i]
+        let y = points[i + 1]
+        ar_grow_bounds(mut p, ArRect { x0: x - m, y0: y - m, x1: x + m, y1: y + m })
+        i += 2
+    }
+    let j: u64 = 0
+    while j + 3 < points.len() {
+        let x0 = if points[j] < points[j + 2] { points[j] } else { points[j + 2] }
+        let x1 = if points[j] < points[j + 2] { points[j + 2] } else { points[j] }
+        let y0 = if points[j + 1] < points[j + 3] { points[j + 1] } else { points[j + 3] }
+        let y1 = if points[j + 1] < points[j + 3] { points[j + 3] } else { points[j + 1] }
+        ar_space_add(mut p.world.lines, ArRect { x0, y0, x1, y1 }, k)
+        j += 2
+    }
+    let label = ar_place_edge_label(mut p, edge, points, s, e)
+    p.world.paths.push(ar_floats(points))
+    ArLaidEdge { points: move points, label }
+}
+
+fn ar_place_edge_label(mut p: ArPixels, edge: ArLEdge, points: [f64], s: ArPort, e: ArPort) -> Option<WdPoint> {
+    let best: u64 = 0
+    let best_length = -1.0
+    let flat: u64 = 0
+    let flat_length = -1.0
+    let i: u64 = 0
+    while i + 3 < points.len() {
+        let horizontal = std.f64.abs(points[i + 1] - points[i + 3]) < 0.01
+        let length = std.f64.abs(points[i] - points[i + 2]) + std.f64.abs(points[i + 1] - points[i + 3])
+        if !horizontal {
+            p.runs.push(points[i])
+            p.runs.push(std.f64.min(points[i + 1], points[i + 3]))
+            p.runs.push(std.f64.max(points[i + 1], points[i + 3]))
+        }
+        if length > best_length {
+            best = i
+            best_length = length
+        }
+        if horizontal && length > flat_length {
+            flat = i
+            flat_length = length
+        }
+        i += 2
+    }
+    if !edge.labelled { return .None }
+    let at = if flat_length >= edge.lw + AR_LABEL_PAD { flat } else { best }
+    let x = (points[at] + points[at + 2]) / 2.0
+    let y = (points[at + 1] + points[at + 3]) / 2.0
+    let w = edge.lw + AR_LABEL_PAD
+    let h = edge.lh
+    let upright = std.f64.abs(points[at] - points[at + 2]) < 0.01
+    for n in 0..2 {
+        let r = if n == 0 { s.r } else { e.r }
+        if !ar_rect_hits(r, ar_box_at(x, y, w, h)) { continue }
+        if upright {
+            x = if x >= (r.x0 + r.x1) / 2.0 { r.x1 + w / 2.0 + AR_LABEL_CLEAR } else { r.x0 - w / 2.0 - AR_LABEL_CLEAR }
+        } else {
+            y = if y >= (r.y0 + r.y1) / 2.0 { r.y1 + h / 2.0 + AR_LABEL_CLEAR } else { r.y0 - h / 2.0 - AR_LABEL_CLEAR }
+        }
+    }
+    let spot = ar_clear_spot(points, WdPoint { x, y }, w, h, upright, p.world.nodes)
+    ar_grow_bounds(mut p, ar_box_at(spot.x, spot.y, w, h))
+    .Some(spot)
+}
+
+struct ArBoxed {
+    r: ArRect
+    tx: f64
+    ty: f64
+}
+
+fn ar_group_box(mut p: ArPixels, g: u64) -> ArBoxed {
+    let r = ar_group_rect(p, g)
+    let x = r.x0
+    let y = r.y0
+    let w = r.x1 - r.x0
+    let head_w = p.head_w[g]
+    let depth = p.head_h[g] + AR_TITLE_GAP
+    let lo = y
+    let hi = y + depth
+    let crossings: Vec<f64> = []
+    let i: u64 = 0
+    while i + 2 < p.runs.len() {
+        let rx = p.runs[i]
+        if p.runs[i + 1] < hi && p.runs[i + 2] > lo && rx > x && rx < x + w { crossings.push(rx) }
+        i += 3
+    }
+    let order = vn_rising(crossings)
+    let sorted: Vec<f64> = []
+    for k in 0..order.len() { sorted.push(crossings[order[k]]) }
+    sorted.push(x + w - AR_TITLE_RIGHT)
+    let start = x + AR_TITLE_LEFT
+    for k in 0..sorted.len() {
+        let c = sorted[k]
+        if c - AR_TITLE_CLEAR - start >= head_w { break }
+        start = std.f64.max(start, c + AR_TITLE_CLEAR)
+    }
+    if start + head_w > x + w - AR_TITLE_RIGHT { start = x + AR_TITLE_LEFT }
+    ar_grow_bounds(mut p, r)
+    let drop = AR_TITLE_TOP + p.head_h[g] / 2.0
+    ArBoxed { r, tx: start + head_w / 2.0, ty: y + drop }
+}
+
+fn ar_layout(g: ArGraph) -> ArLaid needs { Libm } {
+    let p = ar_new_pixels(g)
+    ar_size_cells(mut p, g)
+    ar_group_cells(mut p)
+    ar_label_gaps(mut p, g)
+    ar_inset_groups(mut p, g)
+    ar_position(mut p, g)
+    let edges: Vec<ArLaidEdge> = []
+    for k in 0..g.edges.len() { edges.push(ar_route_edge(mut p, g, k)) }
+    let boxes: Vec<ArBoxed> = []
+    for i in 0..p.gn { boxes.push(ar_group_box(mut p, i)) }
+    let pad = g.padding
+    let ox = pad - p.bounds.x0
+    let oy = pad - p.bounds.y0
+    for k in 0..edges.len() {
+        let i: u64 = 0
+        while i < edges[k].points.len() {
+            edges[k].points[i] += ox
+            edges[k].points[i + 1] += oy
+            i += 2
+        }
+        if edges[k].label is .Some(l) { edges[k].label = .Some(WdPoint { x: l.x + ox, y: l.y + oy }) }
+    }
+    let groups: Vec<ArLaidGroup> = []
+    for i in 0..boxes.len() {
+        let r = boxes[i].r
+        groups.push(ArLaidGroup { x: (r.x0 + r.x1) / 2.0 + ox, y: (r.y0 + r.y1) / 2.0 + oy, w: r.x1 - r.x0, h: r.y1 - r.y0, tx: boxes[i].tx + ox, ty: boxes[i].ty + oy })
+    }
+    let nodes: Vec<WdPoint> = []
+    for i in 0..p.node_rects.len() {
+        let r = p.node_rects[i]
+        nodes.push(WdPoint { x: (r.x0 + r.x1) / 2.0 + ox, y: (r.y0 + r.y1) / 2.0 + oy })
+    }
+    ArLaid { width: p.bounds.x1 - p.bounds.x0 + 2.0 * pad, height: p.bounds.y1 - p.bounds.y0 + 2.0 * pad, nodes: move nodes, edges: move edges, groups: move groups }
+}
