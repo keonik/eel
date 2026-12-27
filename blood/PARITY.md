@@ -75,7 +75,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | state | 445 | 445 | 445 | 445 | 100.0% |
 | themes | 89 | 79 | 78 | 78 | 87.6% |
 | timeline | 197 | 197 | 197 | 197 | 100.0% |
-| treemap | 319 | 97 | 1 | 1 | 0.3% |
+| treemap | 319 | 319 | 319 | 319 | 100.0% |
 | treeview | 413 | 413 | 413 | 413 | 100.0% |
 | usecase | 421 | 180 | 2 | 2 | 0.5% |
 | venn | 370 | 149 | 5 | 5 | 1.4% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 11902 | 9625 | 9625 | 57.7% |
+| **total** | 16686 | 12124 | 9943 | 9943 | 59.6% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -144,7 +144,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] xychart
 - [x] radar
 - [ ] mindmap
-- [ ] treemap
+- [x] treemap
 - [x] treeView
 - [ ] ishikawa
 - [ ] wardley

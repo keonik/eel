@@ -1,0 +1,301 @@
+namespace eel
+
+const TR_HEADER: f64 = 25.0
+const TR_SIDE: f64 = 10.0
+const TR_GOLDEN: f64 = 1.618033988749895
+
+struct TrTile {
+    node: Option<u64>
+    depth: u64
+    parent: u64
+    children: Vec<u64>
+    value: f64
+    weight: f64
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+struct TrTiled {
+    tiles: Vec<TrTile>
+    branches: Vec<u64>
+    leaves: Vec<u64>
+}
+
+struct TrRows {
+    parent: u64
+    node: Option<u64>
+}
+
+@derive(Copy)
+struct TrSpan {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+fn tr_js_round(x: f64) -> f64 {
+    let r = std.f64.floor(x)
+    if x - r >= 0.5 { r + 1.0 } else { r }
+}
+
+fn tr_new_tile(node: Option<u64>, depth: u64, parent: u64) -> TrTile { TrTile { node, depth, parent, children: [], value: 0.0, weight: 0.0, x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 } }
+
+fn tr_each_before(tiles: [TrTile]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let stack: Vec<u64> = [0]
+    while !stack.is_empty() {
+        let t = stack.pop() catch { NotFound => 0 }
+        out.push(t)
+        let n = tiles[t].children.len()
+        for i in 0..n { stack.push(tiles[t].children[n - 1 - i]) }
+    }
+    out
+}
+
+fn tr_sort_by_value(mut kids: Vec<u64>, tiles: [TrTile]) {
+    let n = kids.len()
+    let other: Vec<u64> = []
+    for i in 0..n { other.push(kids[i]) }
+    let width: u64 = 1
+    while width < n {
+        let lo: u64 = 0
+        while lo < n {
+            let mid = std.num.min<u64>(lo + width, n)
+            let hi = std.num.min<u64>(lo + 2 * width, n)
+            let a = lo
+            let b = mid
+            for at in lo..hi {
+                if a < mid && (b >= hi || !(tiles[kids[b]].value - tiles[kids[a]].value > 0.0)) {
+                    other[at] = kids[a]
+                    a += 1
+                } else {
+                    other[at] = kids[b]
+                    b += 1
+                }
+            }
+            lo = hi
+        }
+        for i in 0..n { kids[i] = other[i] }
+        width *= 2
+    }
+}
+
+fn tr_ceil_log2(x: f64) -> f64 {
+    let bits = std.f64.to_bits(x)
+    let raw = (bits >> 52) & 2047
+    let fraction = bits & 4503599627370495
+    let e = raw.to_i64() - 1023
+    if fraction != 0 { e += 1 }
+    e.to_f64()
+}
+
+fn tr_tile(doc: TrDoc, width: f64, height: f64, padding: f64) -> TrTiled needs { Libm } {
+    let tiles: Vec<TrTile> = []
+    tiles.push(tr_new_tile(.None, 0, 0))
+    let stack: Vec<TrRows> = []
+    if !doc.roots.is_empty() { stack.push(TrRows { parent: 0, node: .None }) }
+    while !stack.is_empty() {
+        let next = stack.pop() catch { NotFound => TrRows { parent: 0, node: .None } }
+        let rows: Vec<u64> = []
+        match next.node {
+            .Some(n) => for i in 0..doc.nodes[n].kids.len() { rows.push(doc.nodes[n].kids[i]) },
+            .None => for i in 0..doc.roots.len() { rows.push(doc.roots[i]) },
+        }
+        let depth = tiles[next.parent].depth + 1
+        let kids: Vec<u64> = []
+        for i in 0..rows.len() {
+            let id = tiles.len()
+            tiles.push(tr_new_tile(.Some(rows[i]), depth, next.parent))
+            if !doc.nodes[rows[i]].kids.is_empty() { stack.push(TrRows { parent: id, node: .Some(rows[i]) }) }
+            kids.push(id)
+        }
+        tiles[next.parent].children = move kids
+    }
+    let order = tr_each_before(tiles)
+    let largest: f64 = 0.0
+    let leaf_count: u64 = 0
+    for at in 0..order.len() {
+        let i = order[order.len() - 1 - at]
+        let value: f64 = 0.0
+        if tiles[i].node is .Some(n) {
+            if doc.nodes[n].value is .Some(v) {
+                if !std.f64.is_nan(v) { value = v }
+            }
+        }
+        let weight: f64 = 0.0
+        let count = tiles[i].children.len()
+        if count == 0 {
+            if !std.f64.is_nan(value) && !std.f64.is_infinite(value) && value > 0.0 { weight = value }
+            largest = std.f64.max(largest, weight)
+            leaf_count += 1
+        } else {
+            for k in 0..count {
+                let c = tiles[i].children[count - 1 - k]
+                value += tiles[c].value
+                weight += tiles[c].weight
+            }
+        }
+        tiles[i].value = value
+        tiles[i].weight = weight
+    }
+    if tiles[0].weight > 3.273390607896142e150 {
+        let power = 500.0 - tr_ceil_log2(largest) - tr_ceil_log2(leaf_count.to_f64())
+        let scale = Libm.power(2.0, power)
+        for at in 0..order.len() {
+            let i = order[order.len() - 1 - at]
+            if tiles[i].children.is_empty() {
+                tiles[i].weight = tiles[i].weight * scale
+            } else {
+                let sum: f64 = 0.0
+                for k in 0..tiles[i].children.len() { sum += tiles[tiles[i].children[k]].weight }
+                tiles[i].weight = sum
+            }
+        }
+    }
+    for i in 0..tiles.len() {
+        if tiles[i].children.len() > 1 {
+            let kids: Vec<u64> = []
+            for k in 0..tiles[i].children.len() { kids.push(tiles[i].children[k]) }
+            tr_sort_by_value(mut kids, tiles)
+            tiles[i].children = move kids
+        }
+    }
+    let sorted = tr_each_before(tiles)
+    tr_position(mut tiles, sorted, width, height, padding)
+    let leaves: Vec<u64> = []
+    for i in 0..sorted.len() {
+        if tiles[sorted[i]].children.is_empty() { leaves.push(sorted[i]) }
+    }
+    let branches: Vec<u64> = []
+    if !tiles[0].children.is_empty() {
+        branches.push(0)
+        let k: u64 = 0
+        while k < branches.len() {
+            let t = branches[k]
+            for c in 0..tiles[t].children.len() {
+                let child = tiles[t].children[c]
+                if !tiles[child].children.is_empty() { branches.push(child) }
+            }
+            k += 1
+        }
+    }
+    TrTiled { tiles: move tiles, branches: move branches, leaves: move leaves }
+}
+
+fn tr_position(mut tiles: Vec<TrTile>, order: [u64], width: f64, height: f64, padding: f64) {
+    tiles[0].x0 = 0.0
+    tiles[0].y0 = 0.0
+    tiles[0].x1 = width
+    tiles[0].y1 = height
+    let inner = padding / 2.0
+    let pad_top = TR_HEADER + TR_SIDE
+    for at in 0..order.len() {
+        let i = order[at]
+        let p: f64 = if tiles[i].depth == 0 { 0.0 } else { inner }
+        let x0 = tiles[i].x0 + p
+        let y0 = tiles[i].y0 + p
+        let x1 = tiles[i].x1 - p
+        let y1 = tiles[i].y1 - p
+        if x1 < x0 {
+            x0 = (x0 + x1) / 2.0
+            x1 = x0
+        }
+        if y1 < y0 {
+            y0 = (y0 + y1) / 2.0
+            y1 = y0
+        }
+        tiles[i].x0 = x0
+        tiles[i].y0 = y0
+        tiles[i].x1 = x1
+        tiles[i].y1 = y1
+        if !tiles[i].children.is_empty() {
+            let a = TrSpan { x0: x0 + (TR_SIDE - inner), y0: y0 + (pad_top - inner), x1: x1 - (TR_SIDE - inner), y1: y1 - (TR_SIDE - inner) }
+            if a.x1 < a.x0 {
+                a.x0 = (a.x0 + a.x1) / 2.0
+                a.x1 = a.x0
+            }
+            if a.y1 < a.y0 {
+                a.y0 = (a.y0 + a.y1) / 2.0
+                a.y1 = a.y0
+            }
+            tr_squarify(mut tiles, i, a)
+        }
+    }
+    for i in 0..tiles.len() {
+        tiles[i].x0 = tr_js_round(tiles[i].x0)
+        tiles[i].y0 = tr_js_round(tiles[i].y0)
+        tiles[i].x1 = tr_js_round(tiles[i].x1)
+        tiles[i].y1 = tr_js_round(tiles[i].y1)
+    }
+}
+
+fn tr_squarify(mut tiles: Vec<TrTile>, parent: u64, from: TrSpan) {
+    let area = from
+    let nodes: Vec<u64> = []
+    for i in 0..tiles[parent].children.len() { nodes.push(tiles[parent].children[i]) }
+    let n = nodes.len()
+    let value = tiles[parent].weight
+    let i0: u64 = 0
+    let i1: u64 = 0
+    while i0 < n {
+        let dx = area.x1 - area.x0
+        let dy = area.y1 - area.y0
+        let sum: f64 = 0.0
+        loop {
+            sum = tiles[nodes[i1]].weight
+            i1 += 1
+            if !(sum == 0.0 && i1 < n) { break }
+        }
+        let low = sum
+        let high = sum
+        let alpha = std.f64.max(dy / dx, dx / dy) / (value * TR_GOLDEN)
+        let beta = sum * sum * alpha
+        let ratio = std.f64.max(high / beta, beta / low)
+        while i1 < n {
+            let v = tiles[nodes[i1]].weight
+            sum += v
+            if v < low { low = v }
+            if v > high { high = v }
+            beta = sum * sum * alpha
+            let next = std.f64.max(high / beta, beta / low)
+            if next > ratio {
+                sum -= v
+                break
+            }
+            ratio = next
+            i1 += 1
+        }
+        if dx < dy {
+            let end = if value != 0.0 { area.y0 + dy * sum / value } else { area.y1 }
+            let k = if sum != 0.0 { (area.x1 - area.x0) / sum } else { 0.0 }
+            let x = area.x0
+            for r in i0..i1 {
+                let t = nodes[r]
+                tiles[t].y0 = area.y0
+                tiles[t].y1 = end
+                tiles[t].x0 = x
+                x += tiles[t].weight * k
+                tiles[t].x1 = x
+            }
+            if value != 0.0 { area.y0 = end }
+        } else {
+            let end = if value != 0.0 { area.x0 + dx * sum / value } else { area.x1 }
+            let k = if sum != 0.0 { (area.y1 - area.y0) / sum } else { 0.0 }
+            let y = area.y0
+            for r in i0..i1 {
+                let t = nodes[r]
+                tiles[t].x0 = area.x0
+                tiles[t].x1 = end
+                tiles[t].y0 = y
+                y += tiles[t].weight * k
+                tiles[t].y1 = y
+            }
+            if value != 0.0 { area.x0 = end }
+        }
+        value -= sum
+        i0 = i1
+    }
+}

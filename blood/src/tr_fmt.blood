@@ -1,0 +1,697 @@
+namespace eel
+
+const TR_MAX_WIDTH: u64 = 65536
+
+struct TrDigits {
+    d: str
+    e: i64
+}
+
+struct TrSpec {
+    fill: u32
+    align: u32
+    sign: u32
+    symbol: u32
+    zero: bool
+    width: Option<u64>
+    comma: bool
+    precision: Option<u64>
+    trim: bool
+    ty: u32
+}
+
+struct TrFormat {
+    dollar: bool
+    plain: bool
+    spec: TrSpec
+    p: u64
+    prefix: str
+    suffix: str
+}
+
+fn tr_digit_char(v: u64) -> u8 { "0123456789abcdefghijklmnopqrstuvwxyz".byte(v) }
+
+fn tr_times(mut limbs: Vec<u64>, by: u64, base: u64) {
+    let carry: u64 = 0
+    for i in 0..limbs.len() {
+        let cur = limbs[i] * by + carry
+        limbs[i] = cur % base
+        carry = cur / base
+    }
+    while carry > 0 {
+        limbs.push(carry % base)
+        carry = carry / base
+    }
+}
+
+fn tr_limbs(start: u64, base: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let v = start
+    while v > 0 {
+        out.push(v % base)
+        v = v / base
+    }
+    out
+}
+
+fn tr_text(limbs: [u64]) -> str {
+    let out = ""
+    for i in 0..limbs.len() { out.push_byte(tr_digit_char(limbs[limbs.len() - 1 - i])) }
+    out
+}
+
+fn tr_trim_zeros(d: str) -> str {
+    let n = d.len()
+    while n > 1 && d.byte(n - 1) == '0' { n -= 1 }
+    slice(d, 0, n)
+}
+
+fn tr_exact(x: f64) -> TrDigits {
+    let bits = std.f64.to_bits(x)
+    let raw = (bits >> 52) & 2047
+    let fraction = bits & 4503599627370495
+    let mantissa: u64 = if raw == 0 { fraction } else { fraction + 4503599627370496 }
+    let exponent: i64 = (if raw == 0 { 1 } else { raw.to_i64() }) - 1075
+    let limbs = tr_limbs(mantissa, 10)
+    let shift: i64 = 0
+    if exponent >= 0 {
+        for i in 0..exponent.to_u64() { tr_times(mut limbs, 2, 10) }
+    } else {
+        for i in 0..(0 - exponent).to_u64() { tr_times(mut limbs, 5, 10) }
+        shift = exponent
+    }
+    let all = tr_text(limbs)
+    TrDigits { d: tr_trim_zeros(all), e: all.len().to_i64() - 1 + shift }
+}
+
+fn tr_shortest(x: f64) -> TrDigits {
+    let shown = "$x"
+    let digits = ""
+    let point: i64 = 0
+    let seen = false
+    let exponent: i64 = 0
+    let i: u64 = 0
+    while i < shown.len() {
+        let c = shown.byte(i)
+        if c == 'e' || c == 'E' {
+            let j = i + 1
+            let negative = byte_at(shown, j) == '-'
+            if byte_at(shown, j) == '-' || byte_at(shown, j) == '+' { j += 1 }
+            while j < shown.len() {
+                exponent = exponent * 10 + (shown.byte(j) - '0').to_u64().to_i64()
+                j += 1
+            }
+            if negative { exponent = 0 - exponent }
+            break
+        }
+        if c == '.' {
+            seen = true
+        } else if digits.is_empty() && c == '0' {
+            if seen { point -= 1 }
+        } else {
+            digits.push_byte(c)
+            if !seen { point += 1 }
+        }
+        i += 1
+    }
+    TrDigits { d: tr_trim_zeros(digits), e: point + exponent - 1 }
+}
+
+fn tr_round_sig(digits: str, n: u64) -> TrDigits {
+    let out: Vec<u8> = []
+    for i in 0..n { out.push(if i < digits.len() { digits.byte(i) } else { '0' }) }
+    let carried: i64 = 0
+    if n < digits.len() && digits.byte(n) >= '5' {
+        let i = n
+        loop {
+            if i == 0 {
+                carried = 1
+                break
+            }
+            i -= 1
+            if out[i] == '9' {
+                out[i] = '0'
+            } else {
+                out[i] += 1
+                break
+            }
+        }
+    }
+    let text = ""
+    if carried == 1 {
+        text.push("1")
+        for i in 1..n { text.push_byte(out[i - 1]) }
+    } else {
+        for i in 0..n { text.push_byte(out[i]) }
+    }
+    TrDigits { d: text, e: carried }
+}
+
+fn tr_zeros(n: u64) -> str {
+    let out = ""
+    for i in 0..n { out.push("0") }
+    out
+}
+
+fn tr_exp_text(e: i64) -> str { if e < 0 { "e-${0 - e}" } else { "e+$e" } }
+
+fn tr_mantissa(d: str) -> str {
+    let out = slice(d, 0, 1).clone()
+    if d.len() > 1 {
+        out.push(".")
+        out.push(tail(d, 1))
+    }
+    out
+}
+
+fn tr_to_exponential(x: f64, p: Option<u64>) -> str {
+    if std.f64.is_nan(x) { return "NaN" }
+    if std.f64.is_infinite(x) { return if x < 0.0 { "-Infinity" } else { "Infinity" } }
+    if x == 0.0 {
+        if p is .Some(n) {
+            if n > 0 { return "0.${tr_zeros(n)}e+0" }
+        }
+        return "0e+0"
+    }
+    let sign = if x < 0.0 { "-" } else { "" }
+    let a = if x < 0.0 { 0.0 - x } else { x }
+    let digits = tr_shortest(a)
+    if p is .Some(n) {
+        let full = tr_exact(a)
+        let r = tr_round_sig(full.d, n + 1)
+        digits = TrDigits { d: r.d.clone(), e: full.e + r.e }
+    }
+    "$sign${tr_mantissa(digits.d)}${tr_exp_text(digits.e)}"
+}
+
+fn tr_to_fixed(x: f64, f: u64) -> str {
+    if std.f64.is_nan(x) { return "NaN" }
+    if std.f64.is_infinite(x) { return "Infinity" }
+    if x >= 1000000000000000000000.0 { return tr_number(x) }
+    let n = "0"
+    if x != 0.0 {
+        let full = tr_exact(x)
+        let k = full.e + 1 + f.to_i64()
+        if k == 0 {
+            n = if full.d.byte(0) >= '5' { "1" } else { "0" }
+        } else if k > 0 {
+            let r = tr_round_sig(full.d, k.to_u64())
+            n = r.d.clone()
+            if r.e == 1 { n.push("0") }
+        }
+    }
+    if n.len() <= f {
+        let padded = tr_zeros(f + 1 - n.len())
+        padded.push(n)
+        n = padded
+    }
+    if f == 0 { return n }
+    let at = n.len() - f
+    "${slice(n, 0, at)}.${tail(n, at)}"
+}
+
+fn tr_to_precision(x: f64, p: u64) -> str {
+    if std.f64.is_nan(x) { return "NaN" }
+    if std.f64.is_infinite(x) { return "Infinity" }
+    if x == 0.0 { return if p > 1 { "0.${tr_zeros(p - 1)}" } else { "0" } }
+    let full = tr_exact(x)
+    let r = tr_round_sig(full.d, p)
+    let e = full.e + r.e
+    if e < -6 || e >= p.to_i64() {
+        let m = if p > 1 { tr_mantissa(r.d) } else { slice(r.d, 0, 1).clone() }
+        return "$m${tr_exp_text(e)}"
+    }
+    if e >= 0 {
+        let at = e.to_u64() + 1
+        return if p > at { "${slice(r.d, 0, at)}.${tail(r.d, at)}" } else { r.d.clone() }
+    }
+    "0.${tr_zeros((0 - (e + 1)).to_u64())}${r.d}"
+}
+
+fn tr_number(x: f64) -> str {
+    if std.f64.is_nan(x) { return "NaN" }
+    if x == 0.0 { return "0" }
+    if std.f64.is_infinite(x) { return if x < 0.0 { "-Infinity" } else { "Infinity" } }
+    let sign = if x < 0.0 { "-" } else { "" }
+    let digits = tr_shortest(if x < 0.0 { 0.0 - x } else { x })
+    let ds = digits.d.clone()
+    let k = ds.len().to_i64()
+    let n = digits.e + 1
+    let body = ""
+    if k <= n && n <= 21 {
+        body = "$ds${tr_zeros((n - k).to_u64())}"
+    } else if 0 < n && n <= 21 {
+        body = "${slice(ds, 0, n.to_u64())}.${tail(ds, n.to_u64())}"
+    } else if -6 < n && n <= 0 {
+        body = "0.${tr_zeros((0 - n).to_u64())}$ds"
+    } else {
+        body = "${tr_mantissa(ds)}${tr_exp_text(n - 1)}"
+    }
+    "$sign$body"
+}
+
+fn tr_radix(x: f64, base: u64) -> str {
+    let r = tr_js_round(x)
+    if r == 0.0 { return "0" }
+    let a = if r < 0.0 { 0.0 - r } else { r }
+    let bits = std.f64.to_bits(a)
+    let ex = ((bits >> 52) & 2047).to_i64()
+    let fraction = bits & 4503599627370495
+    let m: u64 = if ex == 0 { fraction } else { fraction + 4503599627370496 }
+    let e: i64 = if ex == 0 { -1074 } else { ex - 1075 }
+    let v = m
+    if e < 0 { v = m >> std.num.min<u64>((0 - e).to_u64(), 63) }
+    let limbs = tr_limbs(v, base)
+    if e > 0 {
+        for i in 0..e.to_u64() { tr_times(mut limbs, 2, base) }
+    }
+    let out = if r < 0.0 { "-" } else { "" }
+    out.push(tr_text(limbs))
+    out
+}
+
+fn tr_decimal_parts(x: f64, p: Option<u64>) -> Option<TrDigits> {
+    if std.f64.is_nan(x) || std.f64.is_infinite(x) || x == 0.0 { return .None }
+    let less: Option<u64> = .None
+    if p is .Some(n) {
+        if n != 0 { less = .Some(n - 1) }
+    }
+    let s = tr_to_exponential(x, less)
+    let .Some(at) = find_at(s, "e", 0) else { return .None }
+    let c = slice(s, 0, at).replace(".", "")
+    let text = tail(s, at + 1)
+    let negative = text.starts_with("-")
+    let e: i64 = 0
+    for i in 1..text.len() { e = e * 10 + (text.byte(i) - '0').to_u64().to_i64() }
+    if negative { e = 0 - e }
+    .Some(TrDigits { d: c, e })
+}
+
+fn tr_format_decimal(x: f64) -> str {
+    let r = tr_js_round(x)
+    let a = if r < 0.0 { 0.0 - r } else { r }
+    if a >= 1000000000000000000000.0 {
+        if std.f64.is_infinite(r) { return "∞" }
+        let digits = tr_shortest(a)
+        let sign = if r < 0.0 { "-" } else { "" }
+        return "$sign${digits.d}${tr_zeros((digits.e + 1).to_u64() - digits.d.len())}"
+    }
+    tr_number(r)
+}
+
+fn tr_format_rounded(x: f64, p: u64) -> str {
+    let .Some(parts) = tr_decimal_parts(x, .Some(p)) else { return tr_number(x) }
+    let c = parts.d.clone()
+    if parts.e < 0 { return "0.${tr_zeros((0 - parts.e - 1).to_u64())}$c" }
+    let at = parts.e.to_u64() + 1
+    if c.len() > at { "${slice(c, 0, at)}.${tail(c, at)}" } else { "$c${tr_zeros(at - c.len())}" }
+}
+
+struct TrPrefixed {
+    text: str
+    exp: Option<i64>
+}
+
+fn tr_prefix_auto(x: f64, p: u64) -> TrPrefixed {
+    let .Some(parts) = tr_decimal_parts(x, .Some(p)) else { return TrPrefixed { text: tr_to_precision(x, p), exp: .None } }
+    let c = parts.d.clone()
+    let third = if parts.e >= 0 { parts.e / 3 } else { 0 - ((0 - parts.e + 2) / 3) }
+    if third < -8 { third = -8 }
+    if third > 8 { third = 8 }
+    let pe = third * 3
+    let i = parts.e - pe + 1
+    let n = c.len().to_i64()
+    let text = ""
+    if i == n {
+        text = c.clone()
+    } else if i > n {
+        text = "$c${tr_zeros((i - n).to_u64())}"
+    } else if i > 0 {
+        text = "${slice(c, 0, i.to_u64())}.${tail(c, i.to_u64())}"
+    } else {
+        let q = p.to_i64() + i - 1
+        if q < 0 { q = 0 }
+        let rest = ""
+        if tr_decimal_parts(x, .Some(q.to_u64())) is .Some(d) { rest = d.d.clone() }
+        text = "0.${tr_zeros((0 - i).to_u64())}$rest"
+    }
+    TrPrefixed { text, exp: .Some(pe) }
+}
+
+fn tr_format_trim(s: str) -> str {
+    let i0: i64 = -1
+    let i1: u64 = 0
+    let i: u64 = 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '.' {
+            i0 = i.to_i64()
+            i1 = i
+        } else if c == '0' {
+            if i0 == 0 { i0 = i.to_i64() }
+            i1 = i
+        } else if c >= '1' && c <= '9' {
+            if i0 > 0 { i0 = 0 }
+        } else {
+            break
+        }
+        i += 1
+    }
+    if i0 > 0 { return "${slice(s, 0, i0.to_u64())}${tail(s, i1 + 1)}" }
+    s.clone()
+}
+
+fn tr_group(value: str, width: u64) -> str {
+    let v = chars_of(value)
+    let i = v.len().to_i64()
+    let parts: Vec<str> = []
+    let g: i64 = 3
+    let size: i64 = 0
+    let w: i64 = if width > 4611686018427387903 { 4611686018427387903 } else { width.to_i64() }
+    while i > 0 && g > 0 {
+        if size + g + 1 > w { g = if w - size > 1 { w - size } else { 1 } }
+        let start: i64 = if i - g > 0 { i - g } else { 0 }
+        let part = ""
+        for k in start.to_u64()..i.to_u64() { part.push_scalar(v[k]) }
+        parts.push(part)
+        i -= g
+        size += g + 1
+        if size > w { break }
+        g = 3
+    }
+    let out = ""
+    for k in 0..parts.len() {
+        if k > 0 { out.push(",") }
+        out.push(parts[parts.len() - 1 - k])
+    }
+    out
+}
+
+fn tr_is_align(c: u32) -> bool { c == '<' || c == '>' || c == '=' || c == '^' }
+
+struct TrCur {
+    c: Vec<u32>
+    i: u64
+}
+
+fn tr_peek(cur: TrCur, at: u64) -> u32 { if at < cur.c.len() { cur.c[at] } else { 0 } }
+
+fn tr_number_run(mut cur: TrCur, cap: u64) -> Option<u64> {
+    let any = false
+    let v: u64 = 0
+    while cur.i < cur.c.len() && is_digit(cur.c[cur.i]) {
+        if v <= cap { v = v * 10 + (cur.c[cur.i] - 48).to_u64() }
+        any = true
+        cur.i += 1
+    }
+    if !any { return .None }
+    .Some(if v > cap { cap } else { v })
+}
+
+fn tr_known_type(c: u32) -> bool {
+    for k in "%bcdefgoprsXx".chars() {
+        let x: u32 = k
+        if x == c { return true }
+    }
+    false
+}
+
+fn tr_try_spec(c: [u32], start: u64, fill: u32, align: u32) -> Option<TrSpec> {
+    let chars: Vec<u32> = []
+    for i in 0..c.len() { chars.push(c[i]) }
+    let cur = TrCur { c: move chars, i: start }
+    let sign: u32 = '-'
+    let x = tr_peek(cur, cur.i)
+    if x == '+' || x == '-' || x == '(' || x == ' ' {
+        sign = x
+        cur.i += 1
+    }
+    let symbol: u32 = 0
+    x = tr_peek(cur, cur.i)
+    if x == '$' || x == '#' {
+        symbol = x
+        cur.i += 1
+    }
+    let zero = tr_peek(cur, cur.i) == '0'
+    if zero { cur.i += 1 }
+    let width = tr_number_run(mut cur, TR_MAX_WIDTH)
+    let comma = tr_peek(cur, cur.i) == ','
+    if comma { cur.i += 1 }
+    let precision: Option<u64> = .None
+    if tr_peek(cur, cur.i) == '.' && is_digit(tr_peek(cur, cur.i + 1)) {
+        cur.i += 1
+        precision = tr_number_run(mut cur, 1000000000)
+    }
+    let trim = tr_peek(cur, cur.i) == '~'
+    if trim { cur.i += 1 }
+    let ty: u32 = 0
+    x = tr_peek(cur, cur.i)
+    if is_alpha(x) || x == '%' {
+        ty = x
+        cur.i += 1
+    }
+    if cur.i != c.len() { return .None }
+    let sp = TrSpec { fill, align, sign, symbol, zero, width, comma, precision, trim, ty }
+    if sp.ty == 'n' {
+        sp.comma = true
+        sp.ty = 'g'
+    } else if !tr_known_type(sp.ty) {
+        sp.precision = .Some(sp.precision ?? 12)
+        sp.trim = true
+        sp.ty = 'g'
+    }
+    if sp.zero || (sp.fill == '0' && sp.align == '=') {
+        sp.zero = true
+        sp.fill = '0'
+        sp.align = '='
+    }
+    .Some(sp)
+}
+
+fn tr_parse_spec(s: str) -> Option<TrSpec> {
+    let c = chars_of(s)
+    for i in 0..c.len() {
+        if c[i] > 65535 { return .None }
+    }
+    let space: u32 = ' '
+    let right: u32 = '>'
+    if c.len() >= 2 && tr_is_align(c[1]) && !(c[0] == 10 || c[0] == 13 || c[0] == 8232 || c[0] == 8233) {
+        if tr_try_spec(c, 2, c[0], c[1]) is .Some(sp) { return .Some(sp) }
+    }
+    if c.len() > 0 && tr_is_align(c[0]) {
+        if tr_try_spec(c, 1, space, c[0]) is .Some(sp) { return .Some(sp) }
+    }
+    tr_try_spec(c, 0, space, right)
+}
+
+fn tr_d3(specifier: str) -> Option<TrFormat> {
+    let .Some(sp) = tr_parse_spec(specifier) else { return .None }
+    let p: u64 = 6
+    if sp.precision is .Some(n) {
+        let ty = sp.ty
+        if ty == 'g' || ty == 'p' || ty == 'r' || ty == 's' {
+            p = if n < 1 { 1 } else if n > 21 { 21 } else { n }
+        } else {
+            p = std.num.min<u64>(n, 20)
+        }
+    }
+    let prefix = ""
+    if sp.symbol == '$' {
+        prefix.push("$")
+    } else if sp.symbol == '#' && (sp.ty == 'b' || sp.ty == 'o' || sp.ty == 'x' || sp.ty == 'X') {
+        prefix.push("0")
+        prefix.push_scalar(if sp.ty == 'X' { 'x' } else { sp.ty })
+    }
+    let suffix = if sp.ty == '%' || sp.ty == 'p' { "%" } else { "" }
+    .Some(TrFormat { dollar: false, plain: false, spec: sp, p, prefix, suffix: suffix.clone() })
+}
+
+fn tr_comma_format() -> TrFormat {
+    let sp = TrSpec { fill: ' ', align: '>', sign: '-', symbol: 0, zero: false, width: .None, comma: true, precision: .Some(12), trim: true, ty: 'g' }
+    TrFormat { dollar: false, plain: true, spec: sp, p: 12, prefix: "", suffix: "" }
+}
+
+fn tr_value_format(text: str) -> TrFormat {
+    if text.is_empty() || text == "," { return tr_comma_format() }
+    if text == "$$0,0" {
+        let f = tr_comma_format()
+        f.dollar = true
+        return f
+    }
+    if text.starts_with("$$") {
+        match tr_d3(tail(text, 1)) {
+            .Some(f) => {
+                let out = tr_copy_format(f)
+                out.dollar = true
+                return out
+            }
+            .None => return tr_comma_format(),
+        }
+    }
+    match tr_d3(text) {
+        .Some(f) => tr_copy_format(f),
+        .None => tr_comma_format(),
+    }
+}
+
+fn tr_copy_format(f: TrFormat) -> TrFormat {
+    let s = f.spec
+    let spec = TrSpec { fill: s.fill, align: s.align, sign: s.sign, symbol: s.symbol, zero: s.zero, width: s.width, comma: s.comma, precision: s.precision, trim: s.trim, ty: s.ty }
+    TrFormat { dollar: f.dollar, plain: f.plain, spec, p: f.p, prefix: f.prefix.clone(), suffix: f.suffix.clone() }
+}
+
+fn tr_format(f: TrFormat, x: f64) -> str {
+    let out = ""
+    if f.dollar { out.push("$") }
+    if f.plain && std.f64.floor(x) == x && x >= 0.0 && x < 1000000.0 && std.f64.to_bits(x) >> 63 == 0 {
+        let n = x.to_u64()
+        if n < 1000 {
+            out.push("$n")
+        } else {
+            let low = n % 1000
+            let pad = if low < 10 { "00" } else if low < 100 { "0" } else { "" }
+            out.push("${n / 1000},$pad$low")
+        }
+        return out
+    }
+    out.push(tr_d3_format(f, x))
+    out
+}
+
+fn tr_len16(s: str) -> u64 {
+    let n: u64 = 0
+    for k in s.chars() {
+        let c: u32 = k
+        n += if c > 65535 { 2 } else { 1 }
+    }
+    n
+}
+
+fn tr_fill(c: u32, n: u64) -> str {
+    let out = ""
+    for i in 0..n { out.push_scalar(c) }
+    out
+}
+
+fn tr_pad(sp: TrSpec, prefix: str, digits: str, suffix: str) -> str {
+    let value = if sp.comma && !sp.zero { tr_group(digits, 4611686018427387903) } else { digits.clone() }
+    let size = tr_len16(prefix) + tr_len16(value) + tr_len16(suffix)
+    let padding = ""
+    let count: u64 = 0
+    if sp.width is .Some(w) {
+        if size < w {
+            count = w - size
+            padding = tr_fill(sp.fill, count)
+        }
+    }
+    if sp.comma && sp.zero {
+        let w: u64 = 4611686018427387903
+        if !padding.is_empty() {
+            let after = tr_len16(suffix)
+            let want = sp.width ?? 0
+            w = if want > after { want - after } else { 0 }
+        }
+        let joined = padding.clone()
+        joined.push(value)
+        value = tr_group(joined, w)
+        padding = ""
+        count = 0
+    }
+    if sp.align == '<' { return "$prefix$value$suffix$padding" }
+    if sp.align == '=' { return "$prefix$padding$value$suffix" }
+    if sp.align == '^' {
+        let half = count >> 1
+        return "${tr_fill(sp.fill, half)}$prefix$value$suffix${tr_fill(sp.fill, count - half)}"
+    }
+    "$padding$prefix$value$suffix"
+}
+
+fn tr_si(k: i64) -> str {
+    let names = ["y", "z", "a", "f", "p", "n", "µ", "m", "", "k", "M", "G", "T", "P", "E", "Z", "Y"]
+    names[(8 + k).to_u64()].clone()
+}
+
+fn tr_d3_format(f: TrFormat, x: f64) -> str {
+    let ty = f.spec.ty
+    if ty == 'c' {
+        let suffix = "${tr_number(x)}${f.suffix}"
+        return tr_pad(f.spec, f.prefix, "", suffix)
+    }
+    let negative = x < 0.0 || (x == 0.0 && std.f64.to_bits(x) >> 63 == 1)
+    let value = "NaN"
+    let exp: Option<i64> = .None
+    if !std.f64.is_nan(x) {
+        let a = std.f64.abs(x)
+        let p = f.p
+        if ty == '%' {
+            value = tr_to_fixed(a * 100.0, p)
+        } else if ty == 'd' {
+            value = tr_format_decimal(a)
+        } else if ty == 'e' {
+            value = tr_to_exponential(a, .Some(p))
+        } else if ty == 'f' {
+            value = tr_to_fixed(a, p)
+        } else if ty == 'g' {
+            value = tr_to_precision(a, p)
+        } else if ty == 'p' {
+            value = tr_format_rounded(a * 100.0, p)
+        } else if ty == 'r' {
+            value = tr_format_rounded(a, p)
+        } else if ty == 's' {
+            let r = tr_prefix_auto(a, p)
+            exp = r.exp
+            value = r.text.clone()
+        } else if std.f64.is_infinite(a) {
+            value = if ty == 'X' { "INFINITY" } else { "Infinity" }
+        } else {
+            let base: u64 = if ty == 'b' { 2 } else if ty == 'o' { 8 } else { 16 }
+            value = tr_radix(a, base)
+            if ty == 'X' { value = tr_upper(value) }
+        }
+    }
+    if f.spec.trim { value = tr_format_trim(value) }
+    let numeric = true
+    let parsed: f64 = 0.0
+    if value == "NaN" {
+        parsed = std.f64.NAN
+    } else if value == "Infinity" {
+        parsed = std.f64.INFINITY
+    } else if !value.is_empty() {
+        parsed = std.num.parse_f64(value) catch { _ => std.f64.NAN }
+    }
+    if negative && parsed == 0.0 && f.spec.sign != '+' { negative = false }
+    let si = ""
+    if ty == 's' && !std.f64.is_nan(parsed) {
+        if exp is .Some(e) { si = tr_si(e / 3) }
+    }
+    let close = if negative && f.spec.sign == '(' { ")" } else { "" }
+    let suffix = "$si${f.suffix}$close"
+    if ty == 'd' || ty == 'e' || ty == 'f' || ty == 'g' || ty == 'p' || ty == 'r' || ty == 's' || ty == '%' {
+        let at: u64 = 0
+        while at < value.len() && value.byte(at) >= '0' && value.byte(at) <= '9' { at += 1 }
+        if at < value.len() {
+            let joined = tail(value, at).clone()
+            joined.push(suffix)
+            suffix = joined
+            value = slice(value, 0, at).clone()
+        }
+    }
+    let sign = ""
+    if negative {
+        sign = if f.spec.sign == '(' { "(" } else { "−" }
+    } else if f.spec.sign == '+' {
+        sign = "+"
+    } else if f.spec.sign == ' ' {
+        sign = " "
+    }
+    tr_pad(f.spec, "$sign${f.prefix}", value, suffix)
+}
+
+fn tr_upper(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'a' && c <= 'z' { c - 32 } else { c })
+    }
+    out
+}
