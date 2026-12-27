@@ -2,59 +2,54 @@ namespace eel
 
 const LAYOUT_ORIGIN: str = "top-left of each box; +x right, +y down; same coordinate space as the SVG viewBox"
 
-fn flow_tenth(v: f32) -> Json { .Float { v: std.f64.round(v.to_f64() * 10.0) / 10.0 } }
-
-fn flow_point(p: Pt) -> Json { .Arr { items: [flow_tenth(p.x), flow_tenth(p.y)] } }
-
-fn flow_layout_json(flow: Flow, sized: [FlowSized], lay: LyLayout) -> Json {
-    let nodes: Vec<Json> = []
-    for i in 0..flow.nodes.len() {
-        let node = Json.object()
-        node.set("h", flow_tenth(sized[i].h))
-        node.set("id", Json.text(flow.nodes[i].id))
-        node.set("w", flow_tenth(sized[i].w))
-        node.set("x", flow_tenth(lay.pos[i].x))
-        node.set("y", flow_tenth(lay.pos[i].y))
-        nodes.push(move node)
-    }
-    let seen: Map<str, u64> = Map.new()
-    let edges: Vec<Json> = []
+fn flow_ends(flow: Flow, mut from: Vec<str>, mut to: Vec<str>) {
     for k in 0..flow.edges.len() {
-        let from = flow.nodes[flow.edges[k].from].id.clone()
-        let to = flow.nodes[flow.edges[k].to].id.clone()
-        let pair = "${from.len()}:$from$to"
-        let count = (seen.lookup(pair) ?? 0) + 1
-        seen.insert(move pair, count)
-        let key = if count == 1 { "$from>$to" } else { "$from>$to#${count - 1}" }
-        let route: Vec<Json> = []
-        if k < lay.routes.len() {
-            for i in 0..lay.routes[k].len() { route.push(flow_point(lay.routes[k][i])) }
-        }
-        let edge = Json.object()
-        edge.set("from", Json.text(from))
-        edge.set("id", Json.text(key))
-        edge.set("ortho", .Bool { v: false })
-        edge.set("route", .Arr { items: move route })
-        edge.set("to", Json.text(to))
-        edge.set("via", .Arr { items: [] })
-        edges.push(move edge)
+        from.push(flow.nodes[flow.edges[k].from].id.clone())
+        to.push(flow.nodes[flow.edges[k].to].id.clone())
     }
-    let doc = Json.object()
-    doc.set("edges", .Arr { items: move edges })
-    doc.set("format", Json.text("eel-layout"))
-    doc.set("nodes", .Arr { items: move nodes })
-    doc.set("origin", Json.text(LAYOUT_ORIGIN))
-    doc.set("units", Json.text("px"))
-    doc.set("version", .Int { v: 1 })
-    doc
 }
 
-fn flow_embed_layout(svg: str, json: str) -> str {
-    let block = "<metadata id=\"eel-layout\"><![CDATA[$json]]></metadata>"
-    if find(svg, "<svg") is .Some(open) {
-        if find_at(svg, ">", open) is .Some(close) { return "${slice(svg, 0, close + 1)}$block${tail(svg, close + 1)}" }
+fn flow_layout_json(flow: Flow, sized: [FlowSized], lay: LyLayout, pins: Option<Pins>, used: [bool]) -> Json {
+    let nodes: Vec<Json> = []
+    for i in 0..flow.nodes.len() { nodes.push(pins_node(flow.nodes[i].id, lay.pos[i], sized[i].w, sized[i].h)) }
+    let from: Vec<str> = []
+    let to: Vec<str> = []
+    flow_ends(flow, mut from, mut to)
+    let keys = pins_edge_keys(from, to)
+    let edges: Vec<Json> = []
+    for k in 0..keys.len() {
+        let route: Vec<Pt> = []
+        if k < lay.routes.len() { route = pin_pts(lay.routes[k]) }
+        let via = pins_via_of(pins, k < used.len() && used[k], keys[k])
+        edges.push(pins_edge(keys[k], from[k], to[k], route, via, false))
     }
-    "$svg$block"
+    pins_document(move nodes, move edges)
+}
+
+fn flow_pin(built: Built, sized: [FlowSized], m: Metrics, pins: Pins, mut lay: LyLayout, mut unknown: Vec<str>) -> Vec<bool> needs { Libm } {
+    let ids: Vec<Option<str>> = []
+    for i in 0..built.flow.nodes.len() { ids.push(.Some(built.flow.nodes[i].id.clone())) }
+    let pinned = pins_resolve(pins, ids, mut unknown)
+    let from: Vec<str> = []
+    let to: Vec<str> = []
+    flow_ends(built.flow, mut from, mut to)
+    let names = pins_edge_keys(from, to)
+    let keys: Vec<Option<str>> = []
+    for k in 0..names.len() { keys.push(.Some(names[k].clone())) }
+    let vias = pins_resolve_vias(pins, keys)
+    let nodes: Vec<LyNode> = []
+    for i in 0..sized.len() { nodes.push(LyNode { w: sized[i].w, h: sized[i].h }) }
+    let edges: Vec<LyEdge> = []
+    for i in 0..built.flow.edges.len() {
+        let label: Option<Size> = .None
+        if !built.flow.edges[i].label.is_empty() { label = .Some(flow_label_size(m, built.flow.edges[i].label)) }
+        edges.push(LyEdge { from: built.flow.edges[i].from, to: built.flow.edges[i].to, label, min_len: built.flow.edges[i].min_len })
+    }
+    let inp = PinIn.plain(move pinned, move vias, built.direction, true)
+    let marks = pin_layout(nodes, edges, built.clusters, inp, mut lay)
+    let used: Vec<bool> = []
+    for k in 0..marks.via_used.len() { used.push(marks.via_used[k]) }
+    used
 }
 
 fn flow_writable(output: str) -> bool {
@@ -63,12 +58,14 @@ fn flow_writable(output: str) -> bool {
 
 fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, parsed_ms: f64, output: str, notes: [str]) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let look = resolve_look(job.theme, source, "paper")?
-    if job.layout_in.is_some() { fail failure("the Blood port does not read --layout yet") }
-    if job.check { fail failure("the Blood port does not run --check yet") }
     let timer = std.time.Timer.start()
     let sized = size_flow_nodes(built.flow, metrics)
     let size_ms = timer.elapsed_ns().to_f64() / 1000000.0
     let lay = layout_flow(built, sized, metrics, job.fast)
+    let pins = pins_load(job)?
+    let unknown: Vec<str> = []
+    let used: Vec<bool> = []
+    if pins is .Some(p) { used = flow_pin(built, sized, metrics, p, mut lay, mut unknown) }
     let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - size_ms
     let svg = ""
     if output.ends_with(".drawio") {
@@ -80,10 +77,10 @@ fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, pars
     } else {
         svg = flow_svg(built.flow, sized, lay, look, metrics)
     }
-    if job.json_out is .Some(j) {
-        let layout = flow_layout_json(built.flow, sized, lay)
-        if output.ends_with(".svg") || output.ends_with(".excalidraw.svg") || output.ends_with(".png") { svg = flow_embed_layout(svg, layout.to_text(false)) }
-        write_text(j, layout.to_text(true))?
+    if pins.is_some() {
+        let layout = flow_layout_json(built.flow, sized, lay, pins, used)
+        if output.ends_with(".svg") || output.ends_with(".png") { svg = pins_embed(svg, layout.to_text(false)) }
+        if job.json_out is .Some(j) { write_text(j, layout.to_text(true))? }
     }
     if xp_is_excalidraw_svg(output) { svg = xp_embed_scene(svg, xp_flow_excalidraw(built.flow, sized, lay, look, metrics)) }
     let svg_ms = timer.elapsed_ns().to_f64() / 1000000.0 - size_ms - layout_ms
@@ -91,7 +88,29 @@ fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, pars
     if !flow_writable(output) { fail failure("flowcharts are written as .svg, .png, .excalidraw, .drawio or .tldr") }
     if output.ends_with(".png") { fail failure("the Blood port does not write PNG yet") }
     write_text(output, svg)?
+    if job.check {
+        let names: Vec<str> = []
+        let rects: Vec<PnRect> = []
+        for i in 0..built.flow.nodes.len() {
+            names.push(built.flow.nodes[i].id.clone())
+            rects.push(PnRect { x0: lay.pos[i].x, y0: lay.pos[i].y, x1: lay.pos[i].x + sized[i].w, y1: lay.pos[i].y + sized[i].h })
+        }
+        let from: Vec<u64> = []
+        let to: Vec<u64> = []
+        for k in 0..built.flow.edges.len() {
+            from.push(built.flow.edges[k].from)
+            to.push(built.flow.edges[k].to)
+        }
+        let routes: Vec<Vec<Pt>> = []
+        for k in 0..lay.routes.len() {
+            let route: Vec<Pt> = []
+            for q in 0..lay.routes[k].len() { route.push(lay.routes[k][q]) }
+            routes.push(move route)
+        }
+        print_line(chk_measure(ChkGraph { names: move names, rects: move rects, from: move from, to: move to, routes: move routes }, false))?
+    }
     for note in notes { std.sys.Stdio.eprintln(note) }
+    if pins_unknown_note(unknown) is .Some(n) { std.sys.Stdio.eprintln("warning: $n") }
     if built.skipped > 0 { std.sys.Stdio.eprintln("note: ${built.skipped} in style lines are not drawn (fill, stroke, stroke-width, color and stroke-dasharray are)") }
     std.sys.Stdio.eprintln("${built.flow.nodes.len()} nodes, ${built.flow.edges.len()} edges | parse+build ${fixed(parsed_ms, 1)} ms, measure ${fixed(size_ms, 1)}, layout ${fixed(layout_ms, 1)}, svg ${fixed(svg_ms, 1)} ms")
 }

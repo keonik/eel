@@ -44,7 +44,7 @@ fn wide_points(pts: [Pt]) -> Json {
     .Arr { items: move items }
 }
 
-pub fn layout_json(s: ErScene) -> Json {
+pub fn layout_json(s: ErScene, used: [Vec<Pt>]) -> Json {
     let b = er_bounds(s)
     let canvas_keys: Vec<str> = ["x", "y", "w", "h"]
     let canvas_values: Vec<Json> = [narrow(tenth(b.x0)), narrow(tenth(b.y0)), narrow(tenth(b.x1 - b.x0)), narrow(tenth(b.y1 - b.y0))]
@@ -71,8 +71,11 @@ pub fn layout_json(s: ErScene) -> Json {
         let a = s.model.rels[k].a
         let c = s.model.rels[k].b
         let keys: Vec<str> = ["from", "id", "ortho", "route", "to", "via"]
-        let none: Vec<Json> = []
-        let values: Vec<Json> = [Json.text(s.model.entities[a].name), Json.text(lines[k]), .Bool { v: false }, wide_points(s.edges[k].pts), Json.text(s.model.entities[c].name), .Arr { items: move none }]
+        let via: Vec<Pt> = []
+        if k < used.len() {
+            for i in 0..used[k].len() { via.push(used[k][i]) }
+        }
+        let values: Vec<Json> = [Json.text(s.model.entities[a].name), Json.text(lines[k]), .Bool { v: false }, wide_points(s.edges[k].pts), Json.text(s.model.entities[c].name), wide_points(via)]
         edges.push(.Obj { keys: move keys, values: move values })
     }
 

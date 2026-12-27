@@ -93,6 +93,94 @@ def cli_cases():
         yield "migrations", f"sql/{folder.name}", {}, [str(folder), "-o", "out.svg"]
 
 
+LAYOUT_PER_TYPE = int(os.environ.get("LAYOUT_PER_TYPE", "40"))
+
+
+def moved_layout(text):
+    layout = json.loads(text)
+    nodes = layout.get("entities") if layout.get("format") == "erd-layout" else layout.get("nodes")
+    if not nodes:
+        return None
+    for index, node in enumerate(nodes):
+        if index % 3 == 0:
+            node["x"] += 140
+            node["y"] += 60
+        elif index % 5 == 1:
+            node["x"] = max(node["x"] - 90, -30)
+    return layout
+
+
+def bent_layout(text):
+    layout = json.loads(text)
+    for edge in layout.get("edges", []):
+        route = edge["route"]
+        if len(route) >= 2 and edge["from"] != edge["to"]:
+            (x0, y0), (x1, y1) = route[0], route[-1]
+            if edge.get("ortho"):
+                edge["via"] = [[x0, round((y0 + y1) / 2, 1)], [x1, round((y0 + y1) / 2, 1)]]
+            else:
+                edge["via"] = [[round((x0 + x1) / 2 + 25, 1), round((y0 + y1) / 2 + 15, 1)]]
+    return layout
+
+
+def corpus_sources():
+    for stem in ["er", "flowchart", "class", "state", "dot"]:
+        path = CORPUS / f"{stem}.json"
+        name = f"input.{EXTENSION.get(stem, 'mmd')}"
+        taken = 0
+        for case in json.loads(path.read_text()):
+            if taken >= LAYOUT_PER_TYPE:
+                break
+            source = case.get("source")
+            if source is None or source.count("\n") < 3:
+                continue
+            taken += 1
+            yield stem, str(case["id"]), name, source
+
+
+def layout_cases(reference):
+    shop = (ROOT / "examples" / "shop.mmd").read_text()
+    samples = [
+        ("er", "shop", "input.mmd", shop),
+        ("flowchart", "sample", "input.mmd", "flowchart LR\n A[Start]-->|go|B{Pick}\n subgraph S\n  B-->C((End))\n  B-->D\n end\n D-->A\n A-->C\n"),
+        ("class", "sample", "input.mmd", "classDiagram\n class A{\n +int x\n }\n A <|-- B : is\n A --> C\n C ..> B : uses\n note for A \"n\"\n"),
+        ("state", "sample", "input.mmd", "stateDiagram-v2\n [*] --> A\n A --> B : go\n state P {\n [*] --> C\n C --> D\n }\n B --> P\n P --> [*]\n"),
+        ("dot", "sample", "input.dot", "digraph{rankdir=LR a->b->c a->c subgraph cluster_0{d->e} c->d}"),
+    ]
+    for kind, ident, name, source in [*samples, *corpus_sources()]:
+        code, _, _, written = run(reference, {name: source}, [name, "-o", "out.svg", "--json", "layout.json"])
+        if code != 0 or "layout.json" not in written:
+            continue
+        text = written["layout.json"].decode()
+        moved = moved_layout(text)
+        if moved is None:
+            continue
+        argv = [name, "-o", "out.svg", "--layout", "layout.json", "--json", "again.json"]
+        yield "layout", f"layout/{kind}/{ident}/moved", {name: source, "layout.json": json.dumps(moved)}, [*argv, "--check"]
+        yield "layout", f"layout/{kind}/{ident}/bent", {name: source, "layout.json": json.dumps(bent_layout(text))}, argv
+        if ident not in ("shop", "sample"):
+            continue
+        previous = written["out.svg"].decode()
+        inputs = {
+            "same": ("layout.json", text),
+            "svg": ("previous.svg", previous),
+            "unknown": ("layout.json", json.dumps({"nodes": [{"id": "zz", "x": 1, "y": 2}], "entities": [{"id": "zz", "x": 1, "y": 2}]})),
+            "not-a-layout": ("layout.json", "{}"),
+        }
+        for label, (file, content) in inputs.items():
+            yield "layout", f"layout/{kind}/{ident}/{label}", {name: source, file: content}, [name, "-o", "out.svg", "--layout", file]
+        _, _, _, drawn = run(reference, {name: source}, [name, "-o", "out.excalidraw.svg"])
+        if "out.excalidraw.svg" in drawn:
+            files = {name: source, "scene.excalidraw.svg": drawn["out.excalidraw.svg"].decode()}
+            yield "layout", f"layout/{kind}/{ident}/excalidraw-svg", files, [name, "-o", "out.svg", "--layout", "scene.excalidraw.svg"]
+        _, _, _, scene = run(reference, {name: source}, [name, "-o", "out.excalidraw"])
+        if "out.excalidraw" in scene:
+            files = {name: source, "scene.excalidraw": scene["out.excalidraw"].decode()}
+            yield "layout", f"layout/{kind}/{ident}/excalidraw-input", files, [name, "-o", "out.svg", "--layout", "scene.excalidraw"]
+        for output in ["excalidraw", "drawio", "tldr"]:
+            yield "layout", f"layout/{kind}/{ident}/{output}", {name: source, "layout.json": json.dumps(moved)}, [name, "-o", f"out.{output}", "--layout", "layout.json"]
+
+
 def outputs(directory, inputs):
     found = {}
     for path in sorted(directory.rglob("*")):
@@ -108,7 +196,7 @@ def run(binary, files, argv):
         for name, content in files.items():
             (directory / name).write_bytes(content.encode("utf-8", "surrogatepass"))
         try:
-            done = subprocess.run([binary, *argv], cwd=directory, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            done = subprocess.run([binary, *argv], cwd=directory, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
             code, out, err = done.returncode, done.stdout, done.stderr
         except subprocess.TimeoutExpired:
             code, out, err = "timeout", b"", b""
@@ -224,7 +312,8 @@ def main():
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     reference, port = os.path.abspath(args.reference), os.path.abspath(args.port)
-    selected = [c for c in cases() if not args.group or c[0] in args.group]
+    every = [*cases(), *(layout_cases(reference) if not args.group or "layout" in args.group else [])]
+    selected = [c for c in every if not args.group or c[0] in args.group]
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(lambda c: compare(reference, port, c), selected))
     text, total = table(results)

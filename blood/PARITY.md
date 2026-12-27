@@ -25,6 +25,11 @@ The cases are every source in `tests/corpus/*.json` drawn to SVG, the SQL dumps 
 and a command-line matrix of outputs, themes, flags and errors. Unit-level oracles without a command-line form
 (`gantt-dates`, `treemap-value-format`) are not counted.
 
+The `layout` group feeds `--layout` what the Rust binary wrote for ER, flowchart, class, state and DOT sources: the
+layout with every third box moved, the same layout with a bend point on each line, and for one source of each type the
+layout unchanged, an SVG, an `.excalidraw`, an `.excalidraw.svg`, an unknown id and `{}`. It takes the first 40 corpus
+sources of each type; `LAYOUT_PER_TYPE=1000` runs all of them.
+
 ## Run it
 
 ```sh
@@ -51,7 +56,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | dot | 96 | 96 | 96 | 96 | 100.0% |
 | er | 861 | 861 | 861 | 861 | 100.0% |
 | eventmodeling | 316 | 316 | 316 | 316 | 100.0% |
-| flags | 42 | 29 | 24 | 24 | 57.1% |
+| flags | 42 | 34 | 34 | 34 | 81.0% |
 | flowchart | 1209 | 1209 | 1209 | 1209 | 100.0% |
 | gantt | 505 | 505 | 505 | 505 | 100.0% |
 | gitgraph | 367 | 367 | 367 | 367 | 100.0% |
@@ -61,6 +66,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | journey | 154 | 154 | 154 | 154 | 100.0% |
 | json | 63 | 63 | 63 | 63 | 100.0% |
 | kanban | 239 | 239 | 239 | 239 | 100.0% |
+| layout | 303 | 303 | 303 | 303 | 100.0% |
 | migrations | 6 | 6 | 6 | 6 | 100.0% |
 | mindmap | 256 | 256 | 256 | 256 | 100.0% |
 | outputs | 48 | 40 | 40 | 33 | 83.3% |
@@ -84,7 +90,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 97 | 97 | 97 | 100.0% |
-| **total** | 16686 | 16665 | 16660 | 16653 | 99.8% |
+| **total** | 16989 | 16973 | 16973 | 16966 | 99.9% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -96,9 +102,9 @@ A box is ticked when every scoreboard case for it matches.
 - [ ] `eel <input|folder|-> -o <output>`, usage text and exit status 2
 - [ ] `--from mermaid|sql|json|dbml|dot|graphql`, guessed from the extension, `{` on stdin means JSON
 - [ ] `--theme NAME|FILE.json`
-- [ ] `--layout FILE` (layout JSON, previous SVG, `.excalidraw`, `.excalidraw.svg`)
-- [ ] `--json FILE`
-- [ ] `--check` (ER, flowchart, DOT, class, state)
+- [x] `--layout FILE` (layout JSON, previous SVG, `.excalidraw`, `.excalidraw.svg`)
+- [x] `--json FILE`
+- [x] `--check` (ER, flowchart, DOT, class, state)
 - [ ] `--fast`
 - [ ] `--scale N` (PNG, default 2, capped near 50 megapixels)
 - [ ] `note:` and `warning:` lines, summary line, every error message
@@ -173,7 +179,7 @@ A box is ticked when every scoreboard case for it matches.
 
 ### Layout and limits
 
-- [ ] the layered layout, the ER layout, pinned layout and re-routing
+- [x] the layered layout, the ER layout, pinned layout and re-routing
 - [ ] eel's input limits (the same refusals at the same sizes), with no other ceiling
 - [ ] no cap on node count beyond eel's
 

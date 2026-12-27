@@ -70,6 +70,7 @@ struct SdGeo {
     labels: Vec<Option<Pt>>
     cl_rect: Vec<LyRect>
     size: Pt
+    fixed: Vec<bool>
 }
 
 struct SdFinals {
@@ -583,6 +584,22 @@ fn sd_border_point(n: SdNode, at: Pt, cross: f32, far: bool, vertical: bool) -> 
     if vertical { Pt { x: cx + da, y: b } } else { Pt { x: b, y: cy + da } }
 }
 
+fn sd_snap_end(n: SdNode, pos: Pt, q: Pt, u: Pt) -> Pt {
+    if n.sh != SH_START_S && n.sh != SH_END_S && n.sh != SH_CHOICE_S { return q }
+    let on_box = abs32(q.x - pos.x) < 0.5 || abs32(q.x - pos.x - n.w) < 0.5 || abs32(q.y - pos.y) < 0.5 || abs32(q.y - pos.y - n.h) < 0.5
+    if !on_box { return q }
+    let cx = pos.x + n.w / 2.0
+    let cy = pos.y + n.h / 2.0
+    let horizontal = abs32(u.x) > abs32(u.y)
+    let ha = if horizontal { n.h / 2.0 } else { n.w / 2.0 }
+    let hb = if horizontal { n.w / 2.0 } else { n.h / 2.0 }
+    let da = sd_clamp(if horizontal { q.y - cy } else { q.x - cx }, 0.0 - ha + 0.1, ha - 0.1)
+    let reach = if n.sh == SH_CHOICE_S { hb * (1.0 - abs32(da) / ha) } else { std.f32.sqrt(max32(ha * ha - da * da, 0.0)) }
+    let lead = if horizontal { u.x } else { u.y }
+    let sign: f32 = if lead < 0.0 { -1.0 } else { 1.0 }
+    if horizontal { Pt { x: cx - sign * reach, y: cy + da } } else { Pt { x: cx + da, y: cy - sign * reach } }
+}
+
 fn sd_clamp(v: f32, lo: f32, hi: f32) -> f32 {
     if v < lo { lo } else if v > hi { hi } else { v }
 }
@@ -739,7 +756,7 @@ fn sd_final_routes(d: SdDrawing, g: SdGeo, me: SdMeas) -> SdFinals {
         let count = g.routes[k].len()
         let from = d.edges[k].from
         let to = d.edges[k].to
-        if count < 2 || from == to { continue }
+        if count < 2 || from == to || g.fixed[k] { continue }
         for side in 0..2 {
             let node = if side == 0 { from } else { to }
             let other = if side == 0 { to } else { from }
@@ -810,6 +827,16 @@ fn sd_final_routes(d: SdDrawing, g: SdGeo, me: SdMeas) -> SdFinals {
         }
         if count < 2 {
             out.push([])
+            continue
+        }
+        if g.fixed[k] {
+            let pts = pin_pts(g.routes[k])
+            let m = pts.len()
+            let a = e.from
+            let b = e.to
+            pts[0] = sd_snap_end(d.nodes[a], g.pos[a], pts[0], Pt { x: pts[0].x - pts[1].x, y: pts[0].y - pts[1].y })
+            pts[m - 1] = sd_snap_end(d.nodes[b], g.pos[b], pts[m - 1], Pt { x: pts[m - 1].x - pts[m - 2].x, y: pts[m - 1].y - pts[m - 2].y })
+            out.push(move pts)
             continue
         }
         if e.from == e.to {
@@ -1298,9 +1325,30 @@ fn sd_cluster_order(mut d: SdDrawing) -> Vec<u64> {
     order
 }
 
+fn sd_geo(d: SdDrawing, lay_of: [u64], new_of: [u64], move lay: LyLayout, fixed_lay: [bool]) -> SdGeo {
+    let cl_rect: Vec<LyRect> = []
+    for old in 0..d.clusters.len() {
+        let at = new_of[old]
+        cl_rect.push(if at < lay.clusters.len() { lay.clusters[at] } else { LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } })
+    }
+    let routes: Vec<Vec<Pt>> = []
+    let labels: Vec<Option<Pt>> = []
+    let fixed: Vec<bool> = []
+    for _k in 0..d.edges.len() {
+        routes.push([])
+        labels.push(.None)
+        fixed.push(false)
+    }
+    for i in 0..lay.routes.len() {
+        let k = lay_of[i]
+        routes[k] = pin_pts(lay.routes[i])
+        if i < lay.labels.len() { labels[k] = lay.labels[i] }
+        if i < fixed_lay.len() { fixed[k] = fixed_lay[i] }
+    }
+    SdGeo { pos: pin_pts(lay.pos), routes: move routes, labels: move labels, cl_rect: move cl_rect, size: lay.size, fixed: move fixed }
+}
+
 fn run_state(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
-    if job.layout_in.is_some() { fail failure("the Blood port does not read --layout yet") }
-    if job.check { fail failure("the Blood port does not run --check yet") }
     let timer = std.time.Timer.start()
     let look = resolve_look(.Some(flow_or(job.theme, "paper")), .Some(src.clone()), "paper")?
     let doc = parse_state(src)?
@@ -1342,36 +1390,96 @@ fn run_state(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.s
     params.direction = d.direction
     params.fast = job.fast
     let lay = ly_layout(nodes, edges, clusters, params)
+    let pins = pins_load(job)?
+    let via_used = ly_flags(edges.len())
+    let fixed = ly_flags(edges.len())
+    let ids: Vec<Option<str>> = []
+    for i in 0..d.nodes.len() {
+        ids.push(if d.nodes[i].state != SD_NONE && d.nodes[i].sh != SH_HIDDEN_S { .Some(doc.states[d.nodes[i].state].id.clone()) } else { .None })
+    }
+    let from: Vec<str> = []
+    let to: Vec<str> = []
+    for i in 0..lay_of.len() {
+        let head = d.edges[lay_of[i]].from
+        let tip = d.edges[lay_of[i]].to
+        from.push(flow_or(ids[head].clone(), "[*]"))
+        to.push(flow_or(ids[tip].clone(), "[*]"))
+    }
+    let names = pins_edge_keys(from, to)
+    if pins is .Some(p) {
+        let unknown: Vec<str> = []
+        let pinned = pins_resolve(p, ids, mut unknown)
+        if pins_unknown_note(unknown) is .Some(n) { notes.push(n) }
+        let keys: Vec<Option<str>> = []
+        for i in 0..names.len() { keys.push(if d.edges[lay_of[i]].note { .None } else { .Some(names[i].clone()) }) }
+        let vias = pins_resolve_vias(p, keys)
+        let inp = PinIn.plain(move pinned, move vias, d.direction, false)
+        for i in 0..lay_of.len() { inp.own.push(d.edges[lay_of[i]].from_cluster != SD_NONE || d.edges[lay_of[i]].to_cluster != SD_NONE) }
+        if inp.pins.len() > 0 {
+            let natural = sd_geo(d, lay_of, new_of, ly_layout(nodes, edges, clusters, params), ly_flags(edges.len()))
+            let finals = sd_final_routes(d, natural, me)
+            for i in 0..lay_of.len() {
+                inp.drawn_routes.push(pin_pts(finals.routes[lay_of[i]]))
+                inp.drawn_labels.push(finals.labels[lay_of[i]])
+            }
+            inp.has_drawn = true
+        }
+        let marks = pin_layout(nodes, edges, clusters, inp, mut lay)
+        for i in 0..edges.len() {
+            fixed[i] = marks.fixed[i]
+            via_used[i] = marks.via_used[i]
+        }
+    }
     let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms
 
-    let cl_rect: Vec<LyRect> = []
-    for old in 0..d.clusters.len() {
-        let at = new_of[old]
-        cl_rect.push(if at < lay.clusters.len() { lay.clusters[at] } else { LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } })
+    let geo = sd_geo(d, lay_of, new_of, move lay, fixed)
+    let layout: Option<str> = .None
+    if pins.is_some() {
+        let nodes_out: Vec<Json> = []
+        for i in 0..ids.len() {
+            if ids[i] is .Some(id) { nodes_out.push(pins_node(id, geo.pos[i], nodes[i].w, nodes[i].h)) }
+        }
+        let finals = sd_final_routes(d, geo, me)
+        let edges_json: Vec<Json> = []
+        for i in 0..lay_of.len() {
+            if d.edges[lay_of[i]].note { continue }
+            let via = pins_via_of(pins, via_used[i], names[i])
+            edges_json.push(pins_edge(names[i], from[i], to[i], pin_pts(finals.routes[lay_of[i]]), via, true))
+        }
+        let doc_json = pins_document(move nodes_out, move edges_json)
+        layout = .Some(doc_json.to_text(false))
+        if job.json_out is .Some(j) { write_text(j, doc_json.to_text(true))? }
     }
-    let routes: Vec<Vec<Pt>> = []
-    let labels: Vec<Option<Pt>> = []
-    for _k in 0..d.edges.len() {
-        routes.push([])
-        labels.push(.None)
-    }
-    for i in 0..lay.routes.len() {
-        let k = lay_of[i]
-        let route: Vec<Pt> = []
-        for n in 0..lay.routes[i].len() { route.push(lay.routes[i][n]) }
-        routes[k] = move route
-        if i < lay.labels.len() { labels[k] = lay.labels[i] }
-    }
-    let pos: Vec<Pt> = []
-    for i in 0..lay.pos.len() { pos.push(lay.pos[i]) }
-    let geo = SdGeo { pos: move pos, routes: move routes, labels: move labels, cl_rect: move cl_rect, size: lay.size }
     if xp_format(output) {
         write_scene("state", xp_state_scene(doc, d, geo, look, me), notes, output)?
         return
     }
     let svg = sd_draw(doc, d, geo, look, me)
+    if layout is .Some(text) { svg = pins_embed(svg, text) }
     if xp_is_excalidraw_svg(output) { svg = xp_embed_scene(svg, xp_scene_excalidraw(xp_state_scene(doc, d, geo, look, me))) }
     let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms - layout_ms
     let rendered = Rendered { svg, notes: move notes, built_ms: parsed_ms, layout_ms, draw_ms }
     write_output("state", rendered, output)?
+    if job.check { print_line(chk_measure(chk_state(doc, d, geo, me), true))? }
+}
+
+fn chk_state(doc: StDoc, d: SdDrawing, g: SdGeo, me: SdMeas) -> ChkGraph {
+    let finals = sd_final_routes(d, g, me)
+    let names: Vec<str> = []
+    let rects: Vec<PnRect> = []
+    for i in 0..d.nodes.len() {
+        if d.nodes[i].state != SD_NONE { names.push(doc.states[d.nodes[i].state].id.clone()) } else { names.push("#$i") }
+        rects.push(PnRect { x0: g.pos[i].x, y0: g.pos[i].y, x1: g.pos[i].x + d.nodes[i].w, y1: g.pos[i].y + d.nodes[i].h })
+    }
+    let from: Vec<u64> = []
+    let to: Vec<u64> = []
+    let routes: Vec<Vec<Pt>> = []
+    for k in 0..d.edges.len() {
+        from.push(d.edges[k].from)
+        to.push(d.edges[k].to)
+        let route: Vec<Pt> = []
+        for q in 0..finals.routes[k].len() { route.push(finals.routes[k][q]) }
+        routes.push(move route)
+    }
+    ChkGraph { names: move names, rects: move rects, from: move from, to: move to, routes: move routes }
 }

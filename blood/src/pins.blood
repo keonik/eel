@@ -1,0 +1,428 @@
+namespace eel
+
+const PINS_META_OPEN: str = "<metadata id=\"eel-layout\"><![CDATA["
+
+pub struct Pins {
+    ids: Vec<str>
+    at: Vec<Pt>
+    via_keys: Vec<str>
+    vias: Vec<Vec<Pt>>
+}
+
+fn Pins.empty() -> Pins { Pins { ids: [], at: [], via_keys: [], vias: [] } }
+
+fn pins_put(mut p: Pins, id: str, at: Pt) {
+    for i in 0..p.ids.len() {
+        if p.ids[i] == id {
+            p.at[i] = at
+            return
+        }
+    }
+    p.ids.push(id.clone())
+    p.at.push(at)
+}
+
+fn pins_put_via(mut p: Pins, key: str, move pts: Vec<Pt>) {
+    for i in 0..p.via_keys.len() {
+        if p.via_keys[i] == key {
+            p.vias[i] = pts
+            return
+        }
+    }
+    p.via_keys.push(key.clone())
+    p.vias.push(move pts)
+}
+
+fn pins_edge_keys(from: [str], to: [str]) -> Vec<str> {
+    let seen: Map<str, u64> = Map.new()
+    let keys: Vec<str> = []
+    for k in 0..from.len() {
+        let a = from[k].clone()
+        let b = to[k].clone()
+        let pair = "${a.len()}:$a$b"
+        let count = (seen.lookup(pair) ?? 0) + 1
+        seen.insert(move pair, count)
+        keys.push(if count == 1 { "$a>$b" } else { "$a>$b#${count - 1}" })
+    }
+    keys
+}
+
+fn pins_tenth(v: f32) -> Json { .Float { v: std.f64.round(v.to_f64() * 10.0) / 10.0 } }
+
+fn pins_points(route: [Pt]) -> Json {
+    let items: Vec<Json> = []
+    for i in 0..route.len() { items.push(.Arr { items: [pins_tenth(route[i].x), pins_tenth(route[i].y)] }) }
+    .Arr { items: move items }
+}
+
+fn pins_node(id: str, at: Pt, w: f32, h: f32) -> Json {
+    let node = Json.object()
+    node.set("h", pins_tenth(h))
+    node.set("id", Json.text(id))
+    node.set("w", pins_tenth(w))
+    node.set("x", pins_tenth(at.x))
+    node.set("y", pins_tenth(at.y))
+    node
+}
+
+fn pins_edge(key: str, from: str, to: str, route: [Pt], via: [Pt], ortho: bool) -> Json {
+    let edge = Json.object()
+    edge.set("from", Json.text(from))
+    edge.set("id", Json.text(key))
+    edge.set("ortho", .Bool { v: ortho })
+    edge.set("route", pins_points(route))
+    edge.set("to", Json.text(to))
+    edge.set("via", pins_points(via))
+    edge
+}
+
+fn pins_document(move nodes: Vec<Json>, move edges: Vec<Json>) -> Json {
+    let doc = Json.object()
+    doc.set("edges", .Arr { items: move edges })
+    doc.set("format", Json.text("eel-layout"))
+    doc.set("nodes", .Arr { items: move nodes })
+    doc.set("origin", Json.text("top-left of each box; +x right, +y down; same coordinate space as the SVG viewBox"))
+    doc.set("units", Json.text("px"))
+    doc.set("version", .Int { v: 1 })
+    doc
+}
+
+fn pins_via_of(pins: Option<Pins>, used: bool, key: str) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    if !used { return out }
+    let .Some(p) = pins else { return out }
+    for i in 0..p.via_keys.len() {
+        if p.via_keys[i] == key {
+            for j in 0..p.vias[i].len() { out.push(p.vias[i][j]) }
+        }
+    }
+    out
+}
+
+fn pins_embed(svg: str, json: str) -> str {
+    let block = "$PINS_META_OPEN$json]]></metadata>"
+    if find(svg, "<svg") is .Some(open) {
+        if find_at(svg, ">", open) is .Some(close) { return "${slice(svg, 0, close + 1)}$block${tail(svg, close + 1)}" }
+    }
+    "$svg$block"
+}
+
+fn pins_number(v: Option<Json>) -> Option<f64> {
+    let .Some(j) = v else { return .None }
+    match j {
+        .Int { v: n } => .Some(n.to_f64()),
+        .Float { v: n } => .Some(n),
+        _ => .None,
+    }
+}
+
+fn pins_items(v: Option<Json>) -> Vec<Json> {
+    let out: Vec<Json> = []
+    let .Some(j) = v else { return out }
+    match j {
+        .Arr { items } => {
+            for i in 0..items.len() { out.push(items[i].clone()) }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn pins_is_array(v: Option<Json>) -> bool {
+    let .Some(j) = v else { return false }
+    match j {
+        .Arr { .. } => true,
+        _ => false,
+    }
+}
+
+fn pins_string(v: Json, key: str) -> Option<str> {
+    let .Some(j) = v.get(key) else { return .None }
+    j.as_str()
+}
+
+fn pins_at(v: Json, i: u64) -> Option<f64> {
+    let items = pins_items(.Some(v.clone()))
+    if i >= items.len() { return .None }
+    pins_number(.Some(items[i].clone()))
+}
+
+fn pins_finite(x: Option<f64>, y: Option<f64>, id: str) -> Pt fails { Fail } {
+    let .Some(a) = x else { fail failure("node $id: x and y must be finite numbers") }
+    let .Some(b) = y else { fail failure("node $id: x and y must be finite numbers") }
+    if !std.f64.is_finite(a) || !std.f64.is_finite(b) { fail failure("node $id: x and y must be finite numbers") }
+    Pt { x: a.to_f32(), y: b.to_f32() }
+}
+
+fn pins_json(json: str) -> Json fails { Fail } {
+    Json.parse(json) catch { e => fail failure("layout JSON: ${e.message}") }
+}
+
+fn pins_from_layout(json: str) -> Pins fails { Fail } {
+    let v = pins_json(json)?
+    let list = if v.get("nodes").is_some() { v.get("nodes") } else { v.get("entities") }
+    if !pins_is_array(list) { fail failure("layout JSON has no `nodes` array") }
+    let pins = Pins.empty()
+    let nodes = pins_items(list)
+    for i in 0..nodes.len() {
+        let .Some(id) = pins_string(nodes[i], "id") else { fail failure("a node in the layout has no `id`") }
+        let at = pins_finite(pins_number(nodes[i].get("x")), pins_number(nodes[i].get("y")), id)?
+        pins_put(mut pins, id, at)
+    }
+    let edges = pins_items(v.get("edges"))
+    for i in 0..edges.len() {
+        let .Some(key) = pins_string(edges[i], "id") else { continue }
+        let points = pins_items(edges[i].get("via"))
+        let pts: Vec<Pt> = []
+        for j in 0..points.len() {
+            let x = pins_at(points[j], 0)
+            let y = pins_at(points[j], 1)
+            if x.is_none() || y.is_none() { fail failure("line $key: bend points must be [x, y] finite numbers") }
+            pts.push(pins_finite(x, y, key)?)
+        }
+        if pts.len() > 0 { pins_put_via(mut pins, key, move pts) }
+    }
+    pins
+}
+
+fn pins_from_excalidraw(text: str) -> Pins fails { Fail } {
+    let doc = Json.parse(text) catch { e => fail failure("excalidraw JSON: ${e.message}") }
+    let list = doc.get("elements")
+    if !pins_is_array(list) { fail failure("no `elements` array: is this an .excalidraw file?") }
+    let els = pins_items(list)
+    let pins = Pins.empty()
+    let seen = false
+    for i in 0..els.len() {
+        let .Some(custom) = els[i].get("customData") else { continue }
+        let .Some(eel) = custom.get("eel") else { continue }
+        let .Some(pin) = eel.get("pin") else { continue }
+        if els[i].get("isDeleted") is .Some(flag) {
+            if flag.to_text(false) == "true" { continue }
+        }
+        seen = true
+        let .Some(id) = pins_string(pin, "id") else { fail failure("an eel node in the .excalidraw file has no id") }
+        let p = pins_finite(pins_number(pin.get("x")), pins_number(pin.get("y")), id)?
+        let at = pins_items(pin.get("at"))
+        let ax: Option<f64> = .None
+        let ay: Option<f64> = .None
+        if at.len() > 0 { ax = pins_number(.Some(at[0].clone())) }
+        if at.len() > 1 { ay = pins_number(.Some(at[1].clone())) }
+        let e = pins_finite(pins_number(els[i].get("x")), pins_number(els[i].get("y")), id)?
+        let a = pins_finite(ax, ay, id)?
+        pins_put(mut pins, id, Pt { x: p.x + e.x - a.x, y: p.y + e.y - a.y })
+    }
+    if !seen { fail failure("no eel nodes found in that .excalidraw file (was it written by eel?)") }
+    pins
+}
+
+fn pins_attr(tag: str, name: str) -> Option<str> {
+    let key = " $name=\""
+    let .Some(found) = find(tag, key) else { return .None }
+    let s = found + key.len()
+    let .Some(end) = find_at(tag, "\"", s) else { return .None }
+    .Some(slice(tag, s, end))
+}
+
+fn pins_parse_f32(s: str) -> Option<f32> {
+    let n = std.num.parse_f64(s) catch { _ => return .None }
+    .Some(n.to_f32())
+}
+
+fn pins_num(tag: str, name: str) -> Option<f32> {
+    let .Some(a) = pins_attr(tag, name) else { return .None }
+    pins_parse_f32(a)
+}
+
+fn pins_shape_origin(shape: str) -> Option<Pt> {
+    let start: u64 = 0
+    while start < shape.len() && shape.byte(start) == '<' { start += 1 }
+    let tag = tail(shape, start)
+    if tag.starts_with("rect") {
+        let .Some(x) = pins_num(shape, "x") else { return .None }
+        let .Some(y) = pins_num(shape, "y") else { return .None }
+        return .Some(Pt { x, y })
+    }
+    if tag.starts_with("circle") {
+        let .Some(x) = pins_num(shape, "cx") else { return .None }
+        let .Some(y) = pins_num(shape, "cy") else { return .None }
+        let .Some(r) = pins_num(shape, "r") else { return .None }
+        return .Some(Pt { x: x - r, y: y - r })
+    }
+    if tag.starts_with("ellipse") {
+        let .Some(x) = pins_num(shape, "cx") else { return .None }
+        let .Some(y) = pins_num(shape, "cy") else { return .None }
+        let .Some(rx) = pins_num(shape, "rx") else { return .None }
+        let .Some(ry) = pins_num(shape, "ry") else { return .None }
+        return .Some(Pt { x: x - rx, y: y - ry })
+    }
+    if tag.starts_with("polygon") {
+        let .Some(points) = pins_attr(shape, "points") else { return .None }
+        let values: Vec<f32> = []
+        for part in points.split(",") {
+            for word in part.split(" ") {
+                if word.is_empty() { continue }
+                if pins_parse_f32(word) is .Some(n) { values.push(n) }
+            }
+        }
+        if values.len() < 2 { return .None }
+        let at = Pt { x: std.f32.INFINITY, y: std.f32.INFINITY }
+        for i in 0..values.len() {
+            if i % 2 == 0 { at.x = min32(at.x, values[i]) } else { at.y = min32(at.y, values[i]) }
+        }
+        return .Some(at)
+    }
+    .None
+}
+
+fn pins_from_svg_nodes(svg: str) -> Pins fails { Fail } {
+    let pins = Pins.empty()
+    let parts = svg.split("<g class=\"node\"")
+    for i in 1..parts.len() {
+        let g = parts[i].clone()
+        let .Some(open_end) = find(g, ">") else { continue }
+        let head = slice(g, 0, open_end + 1)
+        let .Some(id) = pins_attr(head, "data-id") else { continue }
+        let body = tail(g, open_end + 1)
+        let .Some(shape_end) = find(body, ">") else { continue }
+        if pins_shape_origin(slice(body, 0, shape_end)) is .Some(p) { pins_put(mut pins, id, p) }
+    }
+    if pins.ids.len() == 0 { fail failure("no node positions in that SVG (was it written by eel?)") }
+    pins
+}
+
+fn pins_base64_digit(c: u8) -> Option<u32> {
+    if c >= 'A' && c <= 'Z' { return .Some((c - 'A').to_u32()) }
+    if c >= 'a' && c <= 'z' { return .Some((c - 'a').to_u32() + 26) }
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u32() + 52) }
+    if c == '+' { return .Some(62) }
+    if c == '/' { return .Some(63) }
+    .None
+}
+
+fn pins_unbase64(s: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let acc: u32 = 0
+    let bits: u32 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == ' ' || b == '\n' || b == '\r' || b == '\t' || b == '=' { continue }
+        let .Some(digit) = pins_base64_digit(b) else { return .None }
+        acc = ((acc << 6) | digit) & 16777215
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            out.push(((acc >> bits) & 255).to_u8())
+        }
+    }
+    .Some(out)
+}
+
+fn pins_latin1_text(bytes: [u8]) -> str {
+    let cs: Vec<u32> = []
+    for i in 0..bytes.len() { cs.push(bytes[i].to_u32()) }
+    text_of(cs)
+}
+
+fn pins_extract_scene(svg: str) -> Option<str> {
+    if !svg.contains("payload-type:application/vnd.excalidraw+json") { return .None }
+    let open = "<!-- payload-start -->"
+    let .Some(found) = find(svg, open) else { return .None }
+    let start = found + open.len()
+    let .Some(end) = find_at(svg, "<!-- payload-end -->", start) else { return .None }
+    let .Some(mark) = find(svg, "<!-- payload-version:") else { return .None }
+    if !tail(svg, mark).starts_with("<!-- payload-version:2 ") { return .None }
+    let .Some(bytes) = pins_unbase64(trim(slice(svg, start, end))) else { return .None }
+    let outer_text = pins_latin1_text(bytes)
+    let outer = Json.parse(outer_text) catch { _ => return .None }
+    let .Some(encoded) = pins_string(outer, "encoded") else { return .None }
+    let raw: Vec<u8> = []
+    for c in chars_of(encoded) { raw.push((c & 255).to_u8()) }
+    let packed = outer.get("compressed") is .Some(flag) && flag.to_text(false) == "true"
+    let plain: Vec<u8> = raw
+    if packed {
+        if plain.len() < 6 { return .None }
+        let body: Vec<u8> = []
+        for i in 2..plain.len() - 4 { body.push(plain[i]) }
+        plain = std.compress.deflate.inflate(body, std.compress.deflate.Options.default()) catch { _ => return .None }
+    }
+    let text = std.text.from_utf8_slice(plain) catch { _ => return .None }
+    .Some(text)
+}
+
+fn pins_parse(text: str) -> Pins fails { Fail } {
+    let t = trim(text)
+    if t.starts_with("<") {
+        if find(t, PINS_META_OPEN) is .Some(found) {
+            let start = found + PINS_META_OPEN.len()
+            let .Some(end) = find_at(t, "]]>", start) else { fail failure("unterminated eel-layout metadata") }
+            return pins_from_layout(slice(t, start, end))?
+        }
+        if pins_extract_scene(t) is .Some(scene) { return pins_from_excalidraw(scene)? }
+        return pins_from_svg_nodes(t)?
+    }
+    let v = pins_json(t)?
+    if v.get("elements").is_some() { return pins_from_excalidraw(t)? }
+    pins_from_layout(t)?
+}
+
+struct PinsAt {
+    index: u64
+    at: Pt
+}
+
+struct PinsVia {
+    index: u64
+    pts: Vec<Pt>
+}
+
+fn pins_resolve(p: Pins, ids: [Option<str>], mut unknown: Vec<str>) -> Vec<PinsAt> {
+    let index: Map<str, u64> = Map.new()
+    for i in 0..ids.len() {
+        if ids[i] is .Some(id) { index.insert(id.clone(), i) }
+    }
+    let out: Vec<PinsAt> = []
+    for n in 0..p.ids.len() {
+        if index.lookup(p.ids[n].clone()) is .Some(i) {
+            out.push(PinsAt { index: i, at: p.at[n] })
+        } else {
+            unknown.push(p.ids[n].clone())
+        }
+    }
+    out.sort_by { a, b => if a.index < b.index { .Less } else if a.index > b.index { .Greater } else { .Equal } }
+    unknown.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+fn pins_resolve_vias(p: Pins, keys: [Option<str>]) -> Vec<PinsVia> {
+    let index: Map<str, u64> = Map.new()
+    for i in 0..keys.len() {
+        if keys[i] is .Some(k) { index.insert(k.clone(), i) }
+    }
+    let out: Vec<PinsVia> = []
+    for n in 0..p.via_keys.len() {
+        if index.lookup(p.via_keys[n].clone()) is .Some(i) {
+            let pts: Vec<Pt> = []
+            for j in 0..p.vias[n].len() { pts.push(p.vias[n][j]) }
+            out.push(PinsVia { index: i, pts: move pts })
+        }
+    }
+    out.sort_by { a, b => if a.index < b.index { .Less } else if a.index > b.index { .Greater } else { .Equal } }
+    out
+}
+
+fn pins_unknown_note(unknown: [str]) -> Option<str> {
+    if unknown.len() == 0 { return .None }
+    let names = unknown[0].clone()
+    for i in 1..unknown.len() { names = "$names, ${unknown[i]}" }
+    .Some("layout names nodes that are not in the diagram: $names")
+}
+
+fn pins_load(job: Job) -> Option<Pins> needs { std.sys.Fs } fails { Fail } {
+    if job.layout_in is .Some(path) {
+        let text = read_text(path) catch { e => fail failure("layout error: $path: ${e.message}") }
+        let pins = pins_parse(text) catch { e => fail failure("layout error: ${e.message}") }
+        return .Some(move pins)
+    }
+    if job.json_out.is_some() { return .Some(Pins.empty()) }
+    .None
+}

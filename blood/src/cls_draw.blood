@@ -291,9 +291,12 @@ struct ClsLaid {
     cluster_titles: Vec<str>
     lay: LyLayout
     skipped: u64
+    fixed: Vec<bool>
+    via_used: Vec<bool>
+    unknown: Vec<str>
 }
 
-fn cls_lay_out(doc: ClsDoc, tm: ClsTm, fast: bool) -> ClsLaid {
+fn cls_lay_out(doc: ClsDoc, tm: ClsTm, fast: bool, pins: Option<Pins>) -> ClsLaid needs { Libm } {
     let skipped: Vec<u64> = [0]
     let class_ix: Map<str, u64> = Map.new()
     let views: Vec<ClsView> = []
@@ -388,7 +391,40 @@ fn cls_lay_out(doc: ClsDoc, tm: ClsTm, fast: bool) -> ClsLaid {
     params.direction = flow_direction(doc.direction)
     params.fast = fast
     let lay = ly_layout(nodes, edges, clusters, params)
-    ClsLaid { views: move views, edges: move edges, rel_labels: move rel_labels, note_edges: move note_edges, cluster_titles: move cluster_titles, lay: move lay, skipped: skipped[0] }
+    let fixed = ly_flags(edges.len())
+    let via_used = ly_flags(edges.len())
+    let unknown: Vec<str> = []
+    if pins is .Some(p) {
+        let ids: Vec<Option<str>> = []
+        for i in 0..views.len() { ids.push(.Some(views[i].id.clone())) }
+        let pinned = pins_resolve(p, ids, mut unknown)
+        let from: Vec<str> = []
+        let to: Vec<str> = []
+        for k in 0..edges.len() {
+            from.push(views[edges[k].from].id.clone())
+            to.push(views[edges[k].to].id.clone())
+        }
+        let names = pins_edge_keys(from, to)
+        let keys: Vec<Option<str>> = []
+        for k in 0..names.len() { keys.push(if k < doc.relations.len() { .Some(names[k].clone()) } else { .None }) }
+        let vias = pins_resolve_vias(p, keys)
+        let inp = PinIn.plain(move pinned, move vias, params.direction, false)
+        if inp.pins.len() > 0 {
+            let natural = ly_layout(nodes, edges, clusters, params)
+            let vertical = doc.direction == "TB" || doc.direction == "BT"
+            for k in 0..edges.len() {
+                inp.drawn_routes.push(cls_route(natural, edges, views, k, vertical))
+                inp.drawn_labels.push(if k < natural.labels.len() { natural.labels[k] } else { .None })
+            }
+            inp.has_drawn = true
+        }
+        let marks = pin_layout(nodes, edges, clusters, inp, mut lay)
+        for k in 0..edges.len() {
+            fixed[k] = marks.fixed[k]
+            via_used[k] = marks.via_used[k]
+        }
+    }
+    ClsLaid { views: move views, edges: move edges, rel_labels: move rel_labels, note_edges: move note_edges, cluster_titles: move cluster_titles, lay: move lay, skipped: skipped[0], fixed: move fixed, via_used: move via_used, unknown: move unknown }
 }
 
 fn cls_left_out(doc: ClsDoc, skipped: u64) -> Vec<str> {
@@ -462,18 +498,23 @@ fn cls_orthogonal(route: [Pt], vertical: bool) -> Vec<Pt> {
     out
 }
 
-fn cls_rect(laid: ClsLaid, i: u64) -> LyRect {
-    LyRect { x: laid.lay.pos[i].x, y: laid.lay.pos[i].y, w: laid.views[i].w, h: laid.views[i].h }
+fn cls_rect(lay: LyLayout, views: [ClsView], i: u64) -> LyRect {
+    LyRect { x: lay.pos[i].x, y: lay.pos[i].y, w: views[i].w, h: views[i].h }
+}
+
+fn cls_route(lay: LyLayout, edges: [LyEdge], views: [ClsView], k: u64, vertical: bool) -> Vec<Pt> {
+    let fixed_route: Vec<Pt> = []
+    if k >= lay.routes.len() || lay.routes[k].len() < 2 { return fixed_route }
+    for i in 0..lay.routes[k].len() { fixed_route.push(lay.routes[k][i]) }
+    let from = edges[k].from
+    let to = edges[k].to
+    if from != to { cls_fix_ends(mut fixed_route, cls_rect(lay, views, from), cls_rect(lay, views, to), vertical) }
+    cls_orthogonal(fixed_route, vertical)
 }
 
 fn cls_final_route(laid: ClsLaid, k: u64, vertical: bool) -> Vec<Pt> {
-    let fixed_route: Vec<Pt> = []
-    if k >= laid.lay.routes.len() || laid.lay.routes[k].len() < 2 { return fixed_route }
-    for i in 0..laid.lay.routes[k].len() { fixed_route.push(laid.lay.routes[k][i]) }
-    let from = laid.edges[k].from
-    let to = laid.edges[k].to
-    if from != to { cls_fix_ends(mut fixed_route, cls_rect(laid, from), cls_rect(laid, to), vertical) }
-    cls_orthogonal(fixed_route, vertical)
+    if k < laid.fixed.len() && laid.fixed[k] && k < laid.lay.routes.len() && laid.lay.routes[k].len() >= 2 { return pin_pts(laid.lay.routes[k]) }
+    cls_route(laid.lay, laid.edges, laid.views, k, vertical)
 }
 
 fn cls_unit(a: Pt, b: Pt) -> Option<Pt> {
@@ -738,22 +779,74 @@ fn cls_svg(doc: ClsDoc, laid: ClsLaid, p: Look) -> str {
 }
 
 fn run_class(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
-    if job.layout_in.is_some() { fail failure("the Blood port does not read --layout yet") }
-    if job.check { fail failure("the Blood port does not run --check yet") }
     let timer = std.time.Timer.start()
     let look = resolve_look(.Some(flow_or(job.theme, "paper")), .Some(src.clone()), "paper")?
     let tm = cls_tm()
     let doc = parse_class(src, 18446744073709551615)?
     let parsed_ms = timer.elapsed_ns().to_f64() / 1000000.0
-    let laid = cls_lay_out(doc, tm, job.fast)
+    let pins = pins_load(job)?
+    let laid = cls_lay_out(doc, tm, job.fast, pins)
     let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms
+    let layout: Option<str> = .None
+    if pins.is_some() {
+        let doc_json = cls_layout_json(doc, laid, pins)
+        layout = .Some(doc_json.to_text(false))
+        if job.json_out is .Some(j) { write_text(j, doc_json.to_text(true))? }
+    }
     if xp_format(output) {
-        write_scene("class", xp_cls_scene(doc, laid, look, tm), cls_left_out(doc, laid.skipped), output)?
+        write_scene("class", xp_cls_scene(doc, laid, look, tm), cls_notes(doc, laid), output)?
         return
     }
     let svg = cls_svg(doc, laid, look)
+    if layout is .Some(text) { svg = pins_embed(svg, text) }
     if xp_is_excalidraw_svg(output) { svg = xp_embed_scene(svg, xp_scene_excalidraw(xp_cls_scene(doc, laid, look, tm))) }
     let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms - layout_ms
-    let rendered = Rendered { svg, notes: cls_left_out(doc, laid.skipped), built_ms: parsed_ms, layout_ms, draw_ms }
+    let rendered = Rendered { svg, notes: cls_notes(doc, laid), built_ms: parsed_ms, layout_ms, draw_ms }
     write_output("class", rendered, output)?
+    if job.check { print_line(chk_measure(chk_class(doc, laid), true))? }
+}
+
+fn chk_class(doc: ClsDoc, laid: ClsLaid) -> ChkGraph {
+    let names: Vec<str> = []
+    let rects: Vec<PnRect> = []
+    for i in 0..laid.views.len() {
+        names.push(laid.views[i].id.clone())
+        rects.push(PnRect { x0: laid.lay.pos[i].x, y0: laid.lay.pos[i].y, x1: laid.lay.pos[i].x + laid.views[i].w, y1: laid.lay.pos[i].y + laid.views[i].h })
+    }
+    let vertical = doc.direction == "TB" || doc.direction == "BT"
+    let from: Vec<u64> = []
+    let to: Vec<u64> = []
+    let routes: Vec<Vec<Pt>> = []
+    for k in 0..laid.edges.len() {
+        from.push(laid.edges[k].from)
+        to.push(laid.edges[k].to)
+        routes.push(cls_final_route(laid, k, vertical))
+    }
+    ChkGraph { names: move names, rects: move rects, from: move from, to: move to, routes: move routes }
+}
+
+fn cls_layout_json(doc: ClsDoc, laid: ClsLaid, pins: Option<Pins>) -> Json {
+    let nodes: Vec<Json> = []
+    for i in 0..laid.views.len() { nodes.push(pins_node(laid.views[i].id, laid.lay.pos[i], laid.views[i].w, laid.views[i].h)) }
+    let n = doc.relations.len()
+    let from: Vec<str> = []
+    let to: Vec<str> = []
+    for k in 0..n {
+        from.push(laid.views[laid.edges[k].from].id.clone())
+        to.push(laid.views[laid.edges[k].to].id.clone())
+    }
+    let keys = pins_edge_keys(from, to)
+    let vertical = doc.direction == "TB" || doc.direction == "BT"
+    let edges: Vec<Json> = []
+    for k in 0..n {
+        let via = pins_via_of(pins, laid.via_used[k], keys[k])
+        edges.push(pins_edge(keys[k], from[k], to[k], cls_final_route(laid, k, vertical), via, true))
+    }
+    pins_document(move nodes, move edges)
+}
+
+fn cls_notes(doc: ClsDoc, laid: ClsLaid) -> Vec<str> {
+    let notes = cls_left_out(doc, laid.skipped)
+    if pins_unknown_note(laid.unknown) is .Some(n) { notes.push(n) }
+    notes
 }

@@ -117,7 +117,12 @@ fn write_scene(kind: str, scene: XpScene, notes: [str], output: str) needs { std
     std.sys.Stdio.eprintln("$kind | ${scene.items.len()} shapes")
 }
 
-fn write_er(job: Job, drawn: ErDrawn, look: Look, metrics: Metrics, output: str) needs { Libm, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn print_line(text: str) needs { std.sys.Stdio } fails { Fail } {
+    let out = std.bytes.of_str("$text\n")
+    std.sys.Stdio.write_out(out) catch { e => fail failure("${e}") }
+}
+
+fn write_er(job: Job, drawn: ErDrawn, look: Look, metrics: Metrics, unknown: [str], output: str) needs { Libm, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     if job.json_out is .Some(j) { write_text(j, drawn.doc.to_text(true))? }
     make_parent(output)?
     if output.ends_with(".png") { fail failure("the Blood port does not write PNG yet") }
@@ -132,15 +137,30 @@ fn write_er(job: Job, drawn: ErDrawn, look: Look, metrics: Metrics, output: str)
     } else {
         write_text(output, drawn.svg)?
     }
+    for id in unknown { std.sys.Stdio.eprintln("warning: layout names an entity that is not in the diagram: $id") }
     for note in drawn.scene.model.notes { std.sys.Stdio.eprintln("note: $note") }
+    if job.check { print_line(chk_er(drawn.scene, metrics))? }
     std.sys.Stdio.eprintln("${drawn.scene.model.entities.len()} entities, ${drawn.scene.model.rels.len()} relations | layout ${fixed(drawn.layout_ms, 1)} ms")
 }
 
 fn run_model(job: Job, move model: Model, src: Option<str>, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let look = resolve_look(job.theme, src, "paper")?
     let metrics = Metrics.new()
-    let drawn = lay_er(move model, look, metrics, job.fast)
-    write_er(job, drawn, look, metrics, output)?
+    let shape = Pins.empty()
+    let unknown: Vec<str> = []
+    if job.layout_in is .Some(path) {
+        let vias = Pins.empty()
+        let readable = try read_text(path)
+        if readable is .Ok(text) { vias = er_vias_of(text) }
+        let text = read_text(path) catch { e => fail failure("layout error: $path: ${e.message}") }
+        er_read_layout(text, model, mut shape, mut unknown) catch { e => fail failure("layout error: ${e.message}") }
+        for i in 0..vias.via_keys.len() {
+            let pts = pin_pts(vias.vias[i])
+            pins_put_via(mut shape, vias.via_keys[i], move pts)
+        }
+    }
+    let drawn = lay_er(move model, look, metrics, job.fast, shape)
+    write_er(job, drawn, look, metrics, unknown, output)?
 }
 
 const SQL_AS_MARKDOWN: str = "SQL input cannot be written as .md yet; use .svg, .png or a drawing format"
