@@ -90,6 +90,7 @@ fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs
     if name == "sequence" { return sq_render(src, theme)? }
     if name == "requirement" { return req_render(src, theme, fast)? }
     if name == "railroad" { return rr_render(src, theme)? }
+    if name == "eventmodeling" { return em_render(src, theme)? }
     fail failure("the Blood port does not draw $name yet")
 }
 

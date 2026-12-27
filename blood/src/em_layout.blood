@@ -1,0 +1,1431 @@
+namespace eel
+
+const EM_FONT: f64 = 14.0
+const EM_LANE_FONT: f64 = 12.0
+const EM_LANE_SPACING: f64 = 0.4
+const EM_ASCENT: f64 = 0.905
+const EM_LINE_H: f64 = 1.150
+const EM_TEXT_WRAP: f64 = 430.0
+
+const EM_DOWN: u8 = 0
+const EM_UP: u8 = 1
+const EM_ALONG: u8 = 2
+const EM_UNDER: u8 = 3
+const EM_SELF: u8 = 4
+
+const EM_ARIMO: str = "7q7q9vfgfgopij5b9999atg87q997q7qfgfgfgfgfgfgfgfgfgfg7q7qg8g8g8fgs7ijijk2k2ijgzlmk27qdwijfgn5k2lmijlmk2ijgzk2ijq8ijijgz7q7q7qd1fg99fgfgdwfgfg7qfgfg6666dw66n5fgfgfgfg99dw7qfgdwk2dwdwdw9a789ag87q99fgfgfgfg78fg99khaafgg800khfcb4f9999999g0ex999999a5fgn6n6n6gzijijijijijijrsk2ijijijij7q7q7q7qk2k2lmlmlmlmlmg8lmk2k2k2k2ijijgzfgfgfgfgfgfgopdwfgfgfgfg7q7q7q7qfgfgfgfgfgfgfgf9gzfgfgfgfgdwfgdw"
+
+struct EmMeasure {
+    table: Vec<f64>
+    other: f64
+}
+
+fn em_base36(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'z' { c.to_u32() - 87 } else { 0 }
+}
+
+fn em_measure() -> EmMeasure {
+    let table: Vec<f64> = []
+    let i: u64 = 0
+    while i + 1 < EM_ARIMO.len() {
+        table.push((em_base36(EM_ARIMO.byte(i)) * 36 + em_base36(EM_ARIMO.byte(i + 1))).to_f64())
+        i += 2
+    }
+    let sum = 0.0
+    for c in 97..123 { sum += table[c - 32] }
+    EmMeasure { table, other: std.f64.round(sum / 26.0) }
+}
+
+fn em_wide(cp: u32) -> bool {
+    (cp >= 4352 && cp <= 4447) || (cp >= 11904 && cp <= 42191) || (cp >= 44032 && cp <= 55203) || (cp >= 63744 && cp <= 64255) || (cp >= 65072 && cp <= 65135) || (cp >= 65280 && cp <= 65376) || (cp >= 65504 && cp <= 65510) || (cp >= 127744 && cp <= 129791) || (cp >= 131072 && cp <= 262141)
+}
+
+fn em_invisible(cp: u32) -> bool { (cp >= 8203 && cp <= 8207) || cp == 65039 || (cp >= 768 && cp <= 879) }
+
+fn em_units(m: EmMeasure, cp: u32) -> f64 {
+    if cp >= 32 && cp < 127 { return m.table[cp.to_u64() - 32] }
+    if cp >= 160 && cp <= 255 { return m.table[cp.to_u64() - 160 + 95] }
+    if cp < 32 || (cp >= 127 && cp < 160) || em_invisible(cp) { return 0.0 }
+    if em_wide(cp) { 1000.0 } else { m.other }
+}
+
+fn em_mono_units(cp: u32) -> f64 {
+    if cp < 32 || em_invisible(cp) { 0.0 } else if em_wide(cp) { 1200.0 } else { 600.0 }
+}
+
+fn em_width(m: EmMeasure, s: str, size: f64, mono: bool) -> f64 {
+    let sum = 0.0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        sum += if mono { em_mono_units(c) } else { em_units(m, c) }
+    }
+    sum * size / 1000.0
+}
+
+struct EmLabel {
+    lines: Vec<str>
+    indents: Vec<f64>
+    widths: Vec<f64>
+    width: f64
+    height: f64
+}
+
+struct EmLine {
+    s: str
+    w: f64
+}
+
+fn em_trim_blank(s: str) -> str {
+    let end = s.len()
+    loop {
+        if end >= 1 && s.byte(end - 1) == ' ' {
+            end -= 1
+        } else if end >= 2 && s.byte(end - 2) == 194 && s.byte(end - 1) == 160 {
+            end -= 2
+        } else {
+            break
+        }
+    }
+    slice(s, 0, end)
+}
+
+fn em_split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    let prev = false
+    while i < text.len() {
+        let n = step_at(text, i)
+        let sp = text.byte(i) == ' ' || (text.byte(i) == 194 && byte_at(text, i + 1) == 160)
+        if prev && !sp {
+            out.push(slice(text, start, i))
+            start = i
+        }
+        prev = sp
+        i += n
+    }
+    out.push(tail(text, start))
+    out
+}
+
+fn em_wrap_lines(m: EmMeasure, text: str, max: f64, mono: bool) -> Vec<EmLine> {
+    let lines: Vec<EmLine> = []
+    let cur = ""
+    let words = em_split_words(text)
+    for k in 0..words.len() {
+        let joined = cur.clone()
+        joined.push(words[k])
+        if cur.is_empty() || em_width(m, em_trim_blank(joined), EM_FONT, mono) <= max {
+            cur = joined
+        } else {
+            let t = em_trim_blank(cur)
+            let tw = em_width(m, t, EM_FONT, mono)
+            lines.push(EmLine { s: t, w: tw })
+            cur = words[k].clone()
+        }
+        if em_width(m, em_trim_blank(cur), EM_FONT, mono) > max {
+            let rest = cur.clone()
+            cur = ""
+            let at: u64 = 0
+            loop {
+                let taken = at
+                let tw = 0.0
+                while taken < rest.len() {
+                    let n = step_at(rest, taken)
+                    let cw = em_width(m, rest[taken..taken + n], EM_FONT, mono)
+                    if tw + cw > max && taken > at { break }
+                    tw += cw
+                    taken += n
+                }
+                if taken >= rest.len() {
+                    cur = tail(rest, at)
+                    break
+                }
+                lines.push(EmLine { s: slice(rest, at, taken), w: tw })
+                at = taken
+            }
+        }
+    }
+    if !cur.is_empty() || lines.len() == 0 {
+        let t = em_trim_blank(cur)
+        let tw = em_width(m, t, EM_FONT, mono)
+        lines.push(EmLine { s: t, w: tw })
+    }
+    lines
+}
+
+fn em_empty_label() -> EmLabel { EmLabel { lines: [], indents: [], widths: [], width: 0.0, height: 0.0 } }
+
+fn em_label_of(lines: [EmLine]) -> EmLabel {
+    let l = em_empty_label()
+    for i in 0..lines.len() {
+        l.width = std.f64.max(l.width, lines[i].w)
+        l.lines.push(lines[i].s.clone())
+        l.widths.push(lines[i].w)
+        l.indents.push(0.0)
+    }
+    l.height = l.lines.len().to_f64() * EM_FONT * EM_LINE_H
+    l
+}
+
+fn em_up_to(l: EmLabel, room: f64) -> EmLabel {
+    let out = em_empty_label()
+    let lh = EM_FONT * EM_LINE_H
+    let n = l.lines.len()
+    let cut = l.height > room
+    if cut {
+        let fit = std.f64.max(std.f64.floor(room / lh), 0.0)
+        if fit < n.to_f64() { n = fit.to_u64() }
+    }
+    let widest = 0.0
+    for i in 0..n {
+        out.lines.push(l.lines[i].clone())
+        out.indents.push(l.indents[i])
+        out.widths.push(l.widths[i])
+        widest = std.f64.max(widest, l.widths[i])
+    }
+    if cut {
+        out.width = widest
+        out.height = n.to_f64() * lh
+    } else {
+        out.width = l.width
+        out.height = l.height
+    }
+    out
+}
+
+fn em_data_label(m: EmMeasure, text: str) -> EmLabel {
+    let l = em_empty_label()
+    for written in text.split("\n") {
+        let body: str = trim_matching(written, true, false, true).clone()
+        let lead = slice(written, 0, written.len() - body.len())
+        let indent: f64 = 0.0
+        if !lead.is_empty() { indent = std.f64.min(em_width(m, lead, EM_FONT, true), EM_TEXT_WRAP / 2.0) }
+        if body.is_empty() {
+            l.lines.push("")
+            l.indents.push(0.0)
+            l.widths.push(0.0)
+            continue
+        }
+        let wrapped = em_wrap_lines(m, body, EM_TEXT_WRAP - indent, true)
+        for i in 0..wrapped.len() {
+            l.lines.push(wrapped[i].s.clone())
+            l.indents.push(indent)
+            l.widths.push(indent + wrapped[i].w)
+        }
+    }
+    let widest = 0.0
+    for i in 0..l.widths.len() { widest = std.f64.max(widest, l.widths[i]) }
+    l.width = widest
+    l.height = l.lines.len().to_f64() * EM_FONT * EM_LINE_H
+    l
+}
+
+struct EmBoxText {
+    name: EmLabel
+    data: Option<EmLabel>
+    gap: f64
+    width: f64
+    height: f64
+}
+
+fn em_box_text(m: EmMeasure, name: str, data: Option<str>) -> EmBoxText {
+    let room = 750.0 - 2.0 * 10.0
+    let full_name = em_label_of(em_wrap_lines(m, name, EM_TEXT_WRAP, false))
+    let name_l = em_up_to(full_name, room)
+    let gap = EM_FONT * EM_LINE_H
+    let shown: Option<EmLabel> = .None
+    let full_count: u64 = 0
+    let shown_count: u64 = 0
+    let shown_width = 0.0
+    let shown_height = 0.0
+    let has = false
+    let had_data = false
+    if data is .Some(d) {
+        if !d.is_empty() {
+            had_data = true
+            let full = em_data_label(m, d)
+            full_count = full.lines.len()
+            let fit = em_up_to(full, room - name_l.height - gap)
+            if fit.lines.len() > 0 {
+                has = true
+                shown_count = fit.lines.len()
+                shown_width = fit.width
+                shown_height = fit.height
+                shown = .Some(move fit)
+            }
+        }
+    }
+    let clipped = name_l.lines.len() < full_name.lines.len() || (had_data && shown_count < full_count)
+    let width = std.f64.max(name_l.width, shown_width)
+    let height = if clipped { room } else { name_l.height + (if has { gap + shown_height } else { 0.0 }) }
+    EmBoxText { name: name_l, data: shown, gap, width, height }
+}
+
+@derive(Copy)
+struct EmPt {
+    x: f64
+    y: f64
+}
+
+@derive(Copy)
+struct EmRect {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+struct EmLane {
+    index: i64
+    label: str
+    label_w: f64
+    rect: EmRect
+}
+
+struct EmBox {
+    lane: u64
+    rect: EmRect
+    name: EmLabel
+    name_at: EmPt
+    data: Option<EmLabel>
+    data_at: EmPt
+}
+
+struct EmRel {
+    id: str
+    route: u8
+    points: Vec<EmPt>
+    head: Vec<EmPt>
+}
+
+struct EmLayout {
+    lanes: Vec<EmLane>
+    boxes: Vec<EmBox>
+    relations: Vec<EmRel>
+    bounds: EmRect
+}
+
+struct EmLaneInfo {
+    index: i64
+    label: str
+}
+
+struct EmBoxInfo {
+    lane: u64
+    name: str
+    data: Option<str>
+}
+
+struct EmRelation {
+    source: u64
+    target: u64
+    id: str
+}
+
+struct EmStructure {
+    lanes: Vec<EmLaneInfo>
+    boxes: Vec<EmBoxInfo>
+    relations: Vec<EmRelation>
+}
+
+struct EmRawLane {
+    index: i64
+    label: str
+    order: u64
+}
+
+fn em_band(kind: str) -> u64 {
+    if kind == "ui" || kind == "pcr" { 0 } else if kind == "cmd" || kind == "rmo" { 1 } else { 2 }
+}
+
+fn em_structure(doc: EmDoc) -> EmStructure {
+    let by_key: Map<str, u64> = Map.new()
+    let lane_list: Vec<EmRawLane> = []
+    let next: Vec<i64> = [1, 101, 201]
+    let lane_of: Vec<u64> = []
+    let first_data: Map<str, str> = Map.new()
+    for i in 0..doc.blocks.len() {
+        if !first_data.contains(doc.blocks[i].name) { first_data.insert(doc.blocks[i].name.clone(), doc.blocks[i].text.clone()) }
+    }
+    let boxes: Vec<EmBoxInfo> = []
+    for f in 0..doc.frames.len() {
+        let band = em_band(doc.frames[f].kind)
+        let parts: Vec<str> = []
+        for part in doc.frames[f].name.split(".") { parts.push(part.clone()) }
+        let two = parts.len() == 2
+        let key = if two { "$band.${parts[0]}" } else { "$band" }
+        let lane: u64 = 0
+        if by_key.lookup(key) is .Some(found) {
+            lane = found
+        } else {
+            let index: i64 = if band == 0 { 0 } else if band == 1 { 100 } else { 200 }
+            let label: str = if band == 0 { "UI/Automation" } else if band == 1 { "Command/Read Model" } else { "Events" }
+            if two {
+                let prefix = if band == 0 { "UI/A: " } else if band == 1 { "C/RM: " } else { "Stream: " }
+                index = next[band]
+                next[band] = index + 1
+                label = "$prefix${parts[0]}"
+            }
+            lane_list.push(EmRawLane { index, label, order: lane_list.len() })
+            lane = lane_list.len() - 1
+            by_key.insert(key, lane)
+        }
+        lane_of.push(lane)
+        let name = if two { parts[1].clone() } else { doc.frames[f].name.clone() }
+        let data: Option<str> = .None
+        let referred = false
+        if doc.frames[f].data_ref is .Some(r) {
+            if first_data.lookup(r) is .Some(t) {
+                data = .Some(t.clone())
+                referred = true
+            }
+        }
+        if !referred {
+            if doc.frames[f].data is .Some(d) { data = .Some(d.clone()) }
+        }
+        boxes.push(EmBoxInfo { lane, name, data })
+    }
+    let order: Vec<u64> = []
+    for i in 0..lane_list.len() { order.push(i) }
+    order.sort_by { a, b =>
+        if lane_list[a].index != lane_list[b].index { lane_list[a].index.cmp(lane_list[b].index) } else { a.cmp(b) }
+    }
+    let at: Vec<u64> = []
+    for _ in 0..lane_list.len() { at.push(0) }
+    let lanes: Vec<EmLaneInfo> = []
+    for pos in 0..order.len() {
+        let i = order[pos]
+        at[i] = pos
+        lanes.push(EmLaneInfo { index: lane_list[i].index, label: lane_list[i].label.clone() })
+    }
+    for i in 0..boxes.len() { boxes[i].lane = at[boxes[i].lane] }
+    let relations = em_relations(doc, lane_of)
+    EmStructure { lanes, boxes, relations }
+}
+
+fn em_relation_id(s: str, t: str) -> str { "relation:$s->$t" }
+
+fn em_relations(doc: EmDoc, lane_of: [u64]) -> Vec<EmRelation> {
+    let first_of: Map<str, u64> = Map.new()
+    for k in 0..doc.frames.len() {
+        if !first_of.contains(doc.frames[k].id) { first_of.insert(doc.frames[k].id.clone(), k) }
+    }
+    let out: Vec<EmRelation> = []
+    let run_start: Vec<u64> = []
+    for target in 0..doc.frames.len() {
+        let rs = if target > 0 && lane_of[target - 1] == lane_of[target] { run_start[target - 1] } else { target }
+        run_start.push(rs)
+        if doc.frames[target].sources.len() > 0 {
+            let seen: Set<str> = Set.new()
+            let srcs: Vec<u64> = []
+            for s in 0..doc.frames[target].sources.len() {
+                if seen.insert(doc.frames[target].sources[s].clone()) {
+                    if first_of.lookup(doc.frames[target].sources[s]) is .Some(k) {
+                        if k <= target { srcs.push(k) }
+                    }
+                }
+            }
+            srcs.sort()
+            for s in 0..srcs.len() {
+                out.push(EmRelation { source: srcs[s], target, id: em_relation_id(doc.frames[srcs[s]].id, doc.frames[target].id) })
+            }
+            continue
+        }
+        if target == 0 || doc.frames[target].reset { continue }
+        let before = target - 1
+        if lane_of[before] == lane_of[target] {
+            if run_start[before] >= 1 { out.push(EmRelation { source: run_start[before] - 1, target, id: "" }) }
+        } else {
+            out.push(EmRelation { source: before, target, id: "" })
+        }
+    }
+    let used: Set<str> = Set.new()
+    for i in 0..out.len() {
+        if !out[i].id.is_empty() { let _ = used.insert(out[i].id.clone()) }
+    }
+    let tried: Map<str, u64> = Map.new()
+    for i in 0..out.len() {
+        if !out[i].id.is_empty() { continue }
+        let base = em_relation_id(doc.frames[out[i].source].id, doc.frames[out[i].target].id)
+        let id = base.clone()
+        let n = tried.lookup(base) ?? 2
+        while used.contains(id) {
+            id = "$base@$n"
+            n += 1
+        }
+        tried.insert(base, n)
+        let _ = used.insert(id.clone())
+        out[i].id = id
+    }
+    out
+}
+
+fn em_share(width: f64, n: f64, d: f64) -> f64 { (width * n) / d }
+
+fn em_source_share(width: f64) -> f64 { em_share(width, 2.0, 3.0) }
+
+fn em_target_share(width: f64) -> f64 { em_share(width, 1.0, 3.0) }
+
+fn em_departure(width: f64, k: u64, n: u64) -> f64 {
+    if k == 0 { em_source_share(width) } else { em_source_share(width) + (em_target_share(width) * k.to_f64()) / (n.to_f64() + 1.0) }
+}
+
+fn em_departure_before_loop(width: f64, k: u64, n: u64) -> f64 {
+    let leg = width - 10.0 - 20.0
+    let two_thirds = em_source_share(width)
+    let last = if two_thirds < leg { two_thirds } else { leg - 8.0 }
+    last - (em_target_share(width) * (n - 1 - k).to_f64()) / (n.to_f64() + 1.0)
+}
+
+@derive(Copy)
+struct EmSpan {
+    lo: f64
+    hi: f64
+}
+
+fn em_clip_segment(p: EmPt, d: EmPt, x0: f64, y0: f64, x1: f64, y1: f64) -> Option<EmSpan> {
+    let enter = 0.0
+    let leave = 1.0
+    for side in 0..4 {
+        let dd = if side == 0 { -d.x } else if side == 1 { d.x } else if side == 2 { -d.y } else { d.y }
+        let room = if side == 0 { p.x - x0 } else if side == 1 { x1 - p.x } else if side == 2 { p.y - y0 } else { y1 - p.y }
+        if dd == 0.0 {
+            if room < 0.0 { return .None }
+        } else if dd < 0.0 {
+            enter = std.f64.max(enter, room / dd)
+        } else {
+            leave = std.f64.min(leave, room / dd)
+        }
+    }
+    if enter <= leave { .Some(EmSpan { lo: enter, hi: leave }) } else { .None }
+}
+
+fn em_segment_meets(p: EmPt, q: EmPt, r: EmRect) -> bool {
+    em_clip_segment(p, EmPt { x: q.x - p.x, y: q.y - p.y }, r.x, r.y, r.x + r.w, r.y + r.h).is_some()
+}
+
+fn em_head_of(points: [EmPt]) -> Vec<EmPt> needs { Libm } {
+    let tip = points[points.len() - 1]
+    let from = if points.len() >= 2 { points[points.len() - 2] } else { tip }
+    let dx = tip.x - from.x
+    let dy = tip.y - from.y
+    let len = std.f64.hypot(dx, dy)
+    let ux = if len > 0.0 { dx / len } else { 0.0 }
+    let uy = if len > 0.0 { dy / len } else { 1.0 }
+    let bx = tip.x - ux * 10.0
+    let by = tip.y - uy * 10.0
+    let half = 7.0 / 2.0
+    [EmPt { x: bx - uy * half, y: by + ux * half }, tip, EmPt { x: bx + uy * half, y: by - ux * half }]
+}
+
+struct EmArc {
+    index: u64
+    lane: u64
+    a: u64
+    b: u64
+    forward: bool
+    depth: f64
+    left: f64
+    right: f64
+}
+
+@derive(Copy)
+struct EmUnderRoute {
+    from: f64
+    to: f64
+    depth: f64
+}
+
+@derive(Copy)
+struct EmRowBox {
+    lane: u64
+    x: f64
+    width: f64
+    height: f64
+}
+
+struct EmUnder {
+    routes: Vec<Option<EmUnderRoute>>
+    depth: Vec<f64>
+}
+
+@derive(Copy)
+struct EmEnd {
+    arc: u64
+    right: bool
+    seq: u64
+}
+
+fn em_bottom(b: EmRowBox) -> f64 { 15.0 + b.height }
+
+fn em_plan_under(rels: [EmRelation], boxes: [EmRowBox], lane_count: u64) -> EmUnder {
+    let rows: Vec<Vec<u64>> = []
+    for _ in 0..lane_count {
+        let row: Vec<u64> = []
+        rows.push(move row)
+    }
+    let place: Vec<u64> = []
+    for k in 0..boxes.len() {
+        let lane = boxes[k].lane
+        place.push(rows[lane].len())
+        rows[lane].push(k)
+    }
+    let depth: Vec<f64> = []
+    for _ in 0..lane_count { depth.push(0.0) }
+    let looped: Vec<bool> = []
+    for _ in 0..boxes.len() { looped.push(false) }
+    for i in 0..rels.len() {
+        let s = rels[i].source
+        if s != rels[i].target { continue }
+        looped[s] = true
+        let lane = boxes[s].lane
+        depth[lane] = std.f64.max(depth[lane], em_bottom(boxes[s]) + 25.0)
+    }
+    let arcs: Vec<EmArc> = []
+    for index in 0..rels.len() {
+        let s = rels[index].source
+        let t = rels[index].target
+        if boxes[s].lane != boxes[t].lane { continue }
+        let from = place[s]
+        let to = place[t]
+        let a = std.num.min<u64>(from, to)
+        let b = std.num.max<u64>(from, to)
+        if b - a > 1 { arcs.push(EmArc { index, lane: boxes[s].lane, a, b, forward: from < to, depth: 0.0, left: 0.0, right: 0.0 }) }
+    }
+    arcs.sort_by { p, q =>
+        if p.b - p.a != q.b - q.a { (p.b - p.a).cmp(q.b - q.a) } else if p.a != q.a { p.a.cmp(q.a) } else { p.index.cmp(q.index) }
+    }
+    let taken: Vec<Vec<f64>> = []
+    for r in 0..lane_count {
+        let gaps: Vec<f64> = []
+        for _ in 0..rows[r].len() { gaps.push(0.0) }
+        taken.push(move gaps)
+    }
+    for i in 0..arcs.len() {
+        let lane = arcs[i].lane
+        let a = arcs[i].a
+        let b = arcs[i].b
+        let y = 0.0
+        for p in a..=b {
+            let k = rows[lane][p]
+            y = std.f64.max(y, em_bottom(boxes[k]) + 25.0)
+            if looped[k] { y = std.f64.max(y, em_bottom(boxes[k]) + 25.0 + 10.0) }
+        }
+        for p in a..b {
+            let g = taken[lane][p]
+            if g > 0.0 { y = std.f64.max(y, g + 10.0) }
+        }
+        for p in a..b { taken[lane][p] = std.f64.max(taken[lane][p], y) }
+        arcs[i].depth = y
+        depth[lane] = std.f64.max(depth[lane], y)
+    }
+    let ends: Vec<Vec<EmEnd>> = []
+    for _ in 0..boxes.len() {
+        let list: Vec<EmEnd> = []
+        ends.push(move list)
+    }
+    let order: Vec<u64> = []
+    for i in 0..arcs.len() {
+        for side in 0..2 {
+            let right = side == 0
+            let k = rows[arcs[i].lane][if right { arcs[i].a } else { arcs[i].b }]
+            if ends[k].len() == 0 { order.push(k) }
+            let seq = ends[k].len()
+            ends[k].push(EmEnd { arc: i, right, seq })
+        }
+    }
+    for o in 0..order.len() {
+        let k = order[o]
+        let list: Vec<EmEnd> = []
+        for i in 0..ends[k].len() { list.push(ends[k][i]) }
+        list.sort_by { p, q =>
+            if p.right != q.right {
+                if p.right { Ordering.Greater } else { Ordering.Less }
+            } else {
+                let rp = if p.right { -arcs[p.arc].depth } else { arcs[p.arc].depth }
+                let rq = if q.right { -arcs[q.arc].depth } else { arcs[q.arc].depth }
+                if rp < rq { Ordering.Less } else if rp > rq { Ordering.Greater } else { p.seq.cmp(q.seq) }
+            }
+        }
+        let lo = em_target_share(boxes[k].width)
+        let room = em_source_share(boxes[k].width) - lo
+        let n = list.len()
+        for i in 0..n {
+            let x = boxes[k].x + lo + (room * (i.to_f64() + 1.0)) / (n.to_f64() + 1.0)
+            let ai = list[i].arc
+            if list[i].right { arcs[ai].left = x } else { arcs[ai].right = x }
+        }
+    }
+    let routes: Vec<Option<EmUnderRoute>> = []
+    for _ in 0..rels.len() {
+        let none: Option<EmUnderRoute> = .None
+        routes.push(none)
+    }
+    for i in 0..arcs.len() {
+        let from = if arcs[i].forward { arcs[i].left } else { arcs[i].right }
+        let to = if arcs[i].forward { arcs[i].right } else { arcs[i].left }
+        routes[arcs[i].index] = .Some(EmUnderRoute { from, to, depth: arcs[i].depth })
+    }
+    EmUnder { routes, depth }
+}
+
+@derive(Copy)
+struct EmOutgoing {
+    k: u64
+    target_x: f64
+    target_y: f64
+}
+
+@derive(Copy)
+struct EmPlaced {
+    o: EmOutgoing
+    from_x: f64
+}
+
+fn em_upward(s: u64, t: u64, boxes: [EmBox], lanes: [EmLane]) -> Option<bool> {
+    if boxes[s].lane == boxes[t].lane { return .None }
+    .Some(lanes[boxes[s].lane].rect.y > lanes[boxes[t].lane].rect.y)
+}
+
+fn em_sort_outgoing(list: [EmOutgoing]) -> Vec<EmOutgoing> {
+    let v: Vec<EmOutgoing> = []
+    for i in 0..list.len() { v.push(list[i]) }
+    v.sort_by { a, b =>
+        if a.target_x < b.target_x { Ordering.Less } else if a.target_x > b.target_x { Ordering.Greater } else { a.k.cmp(b.k) }
+    }
+    v
+}
+
+fn em_loop_legs(s: EmRect, side: u64) -> EmSpan {
+    if side == 0 {
+        let to = s.x + s.w - 10.0
+        return EmSpan { lo: to - 20.0, hi: to }
+    }
+    if side == 1 {
+        let to = s.x + 10.0
+        return EmSpan { lo: to + 20.0, hi: to }
+    }
+    let from = s.x + (s.w - 20.0) / 2.0
+    EmSpan { lo: from, hi: from + 20.0 }
+}
+
+fn em_loop_rect(s: EmRect, legs: EmSpan, pad: f64) -> EmRect {
+    let lo = std.f64.min(legs.lo, legs.hi) - pad
+    let hi = std.f64.max(legs.lo, legs.hi) + pad
+    EmRect { x: lo, y: s.y + s.h, w: hi - lo, h: 25.0 }
+}
+
+fn em_clears_downs(s: EmRect, legs: EmSpan, placed: [EmPlaced]) -> bool {
+    let b = em_loop_rect(s, legs, 0.0)
+    let bottom = s.y + s.h
+    for i in 0..placed.len() {
+        if em_segment_meets(EmPt { x: placed[i].from_x, y: bottom }, EmPt { x: placed[i].o.target_x, y: placed[i].o.target_y }, b) { return false }
+    }
+    true
+}
+
+fn em_clears_ups(s: EmRect, legs: EmSpan, ups: [EmPt]) -> bool {
+    let b = em_loop_rect(s, legs, 7.0 / 2.0)
+    let target = EmPt { x: s.x + em_target_share(s.w), y: s.y + s.h }
+    for i in 0..ups.len() {
+        if em_segment_meets(ups[i], target, b) { return false }
+    }
+    true
+}
+
+struct EmChoice {
+    legs: EmSpan
+    placed: Vec<EmPlaced>
+}
+
+fn em_choose_loop(s: EmRect, downs: [EmOutgoing], ups: [EmPt], has_under: bool) -> EmChoice {
+    let right = em_loop_legs(s, 0)
+    let right_placed: Vec<EmPlaced> = []
+    for i in 0..downs.len() { right_placed.push(EmPlaced { o: downs[i], from_x: s.x + em_departure_before_loop(s.w, i, downs.len()) }) }
+    if em_clears_downs(s, right, right_placed) { return EmChoice { legs: right, placed: right_placed } }
+    let placed: Vec<EmPlaced> = []
+    for i in 0..downs.len() { placed.push(EmPlaced { o: downs[i], from_x: s.x + em_departure(s.w, i, downs.len()) }) }
+    let left = em_loop_legs(s, 1)
+    if has_under || em_clears_ups(s, left, ups) { return EmChoice { legs: left, placed } }
+    let center = em_loop_legs(s, 2)
+    EmChoice { legs: if em_clears_ups(s, center, ups) { center } else { left }, placed }
+}
+
+struct EmDepartures {
+    departures: Vec<Option<f64>>
+    loops: Vec<Option<EmSpan>>
+}
+
+fn em_outgoing_lists(n: u64) -> Vec<Vec<EmOutgoing>> {
+    let out: Vec<Vec<EmOutgoing>> = []
+    for _ in 0..n {
+        let list: Vec<EmOutgoing> = []
+        out.push(move list)
+    }
+    out
+}
+
+fn em_plan_departures(rels: [EmRelation], boxes: [EmBox], lanes: [EmLane], under_boxes: [bool]) -> EmDepartures {
+    let tops = em_outgoing_lists(boxes.len())
+    let bottoms = em_outgoing_lists(boxes.len())
+    let looped: Vec<u64> = []
+    let is_looped: Vec<bool> = []
+    for _ in 0..boxes.len() { is_looped.push(false) }
+    for k in 0..rels.len() {
+        let s = rels[k].source
+        let t = rels[k].target
+        if s == t {
+            if !is_looped[s] {
+                is_looped[s] = true
+                looped.push(s)
+            }
+            continue
+        }
+        let .Some(up) = em_upward(s, t, boxes, lanes) else { continue }
+        let tr = boxes[t].rect
+        let o = EmOutgoing { k, target_x: tr.x + em_target_share(tr.w), target_y: if up { tr.y + tr.h } else { tr.y } }
+        if up { tops[s].push(o) } else { bottoms[s].push(o) }
+    }
+    let departures: Vec<Option<f64>> = []
+    for _ in 0..rels.len() {
+        let none: Option<f64> = .None
+        departures.push(none)
+    }
+    for b in 0..boxes.len() {
+        let r = boxes[b].rect
+        if tops[b].len() > 0 {
+            let ordered = em_sort_outgoing(tops[b])
+            for i in 0..ordered.len() { departures[ordered[i].k] = .Some(r.x + em_departure(r.w, i, ordered.len())) }
+        }
+        if bottoms[b].len() > 0 && !is_looped[b] {
+            let ordered = em_sort_outgoing(bottoms[b])
+            for i in 0..ordered.len() { departures[ordered[i].k] = .Some(r.x + em_departure(r.w, i, ordered.len())) }
+        }
+    }
+    let arrivals: Vec<Vec<EmPt>> = []
+    for _ in 0..boxes.len() {
+        let list: Vec<EmPt> = []
+        arrivals.push(move list)
+    }
+    for k in 0..rels.len() {
+        let s = rels[k].source
+        let t = rels[k].target
+        if !is_looped[t] { continue }
+        let .Some(up) = em_upward(s, t, boxes, lanes) else { continue }
+        if !up { continue }
+        let .Some(fx) = departures[k] else { continue }
+        arrivals[t].push(EmPt { x: fx, y: boxes[s].rect.y })
+    }
+    let loops: Vec<Option<EmSpan>> = []
+    for _ in 0..boxes.len() {
+        let none: Option<EmSpan> = .None
+        loops.push(none)
+    }
+    for i in 0..looped.len() {
+        let b = looped[i]
+        let downs = em_sort_outgoing(bottoms[b])
+        let choice = em_choose_loop(boxes[b].rect, downs, arrivals[b], under_boxes[b])
+        loops[b] = .Some(choice.legs)
+        for d in 0..choice.placed.len() { departures[choice.placed[d].o.k] = .Some(choice.placed[d].from_x) }
+    }
+    EmDepartures { departures, loops }
+}
+
+struct EmFirstRoute {
+    source: u64
+    target: u64
+    route: u8
+    points: Vec<EmPt>
+}
+
+@derive(Copy)
+struct EmRun {
+    gap: u64
+    level: i64
+    span: EmSpan
+}
+
+@derive(Copy)
+struct EmColumn {
+    x: f64
+    span: EmSpan
+}
+
+struct EmScene {
+    rows: Vec<Vec<u64>>
+    bands: Vec<EmSpan>
+    loops: Vec<Option<EmRect>>
+    runs: Vec<Vec<EmRun>>
+    columns: Map<i64, Vec<EmColumn>>
+    ends: Vec<Vec<f64>>
+}
+
+fn em_segment_enters(p: EmPt, q: EmPt, r: EmRect, inset: f64) -> bool {
+    match em_clip_segment(p, EmPt { x: q.x - p.x, y: q.y - p.y }, r.x + inset, r.y + inset, r.x + r.w - inset, r.y + r.h - inset) {
+        .Some(s) => s.hi - s.lo > 0.0,
+        .None => false,
+    }
+}
+
+fn em_end_key(boxes: [EmBox], k: u64, y: f64) -> Option<u64> {
+    let b = boxes[k].rect
+    if y == b.y { return .Some(2 * k) }
+    if y == b.y + b.h { return .Some(2 * k + 1) }
+    .None
+}
+
+fn em_first_in_row(scene: EmScene, boxes: [EmBox], lane: u64, lo: f64, pad: f64) -> u64 {
+    let a: u64 = 0
+    let b = scene.rows[lane].len()
+    while a < b {
+        let mid = (a + b) / 2
+        let r = boxes[scene.rows[lane][mid]].rect
+        if r.x + r.w + pad < lo { a = mid + 1 } else { b = mid }
+    }
+    a
+}
+
+fn em_xs_within(p: EmPt, q: EmPt, lo: f64, hi: f64) -> Option<EmSpan> {
+    let dy = q.y - p.y
+    if dy == 0.0 {
+        if p.y < lo || p.y > hi { return .None }
+        return .Some(EmSpan { lo: std.f64.min(p.x, q.x), hi: std.f64.max(p.x, q.x) })
+    }
+    let ta = std.f64.max(0.0, std.f64.min((lo - p.y) / dy, (hi - p.y) / dy))
+    let tb = std.f64.min(1.0, std.f64.max((lo - p.y) / dy, (hi - p.y) / dy))
+    if ta > tb { return .None }
+    let xa = p.x + (q.x - p.x) * ta
+    let xb = p.x + (q.x - p.x) * tb
+    .Some(EmSpan { lo: std.f64.min(xa, xb), hi: std.f64.max(xa, xb) })
+}
+
+fn em_meets_another(scene: EmScene, boxes: [EmBox], r: EmFirstRoute) -> bool {
+    let p = r.points[0]
+    let q = r.points[1]
+    let sl = boxes[r.source].lane
+    let tl = boxes[r.target].lane
+    let gap = 5.0
+    for lane in std.num.min<u64>(sl, tl)..=std.num.max<u64>(sl, tl) {
+        let band = scene.bands[lane]
+        let .Some(xs) = em_xs_within(p, q, band.lo - gap, band.hi + gap) else { continue }
+        let at = em_first_in_row(scene, boxes, lane, xs.lo, gap)
+        while at < scene.rows[lane].len() {
+            let k = scene.rows[lane][at]
+            if boxes[k].rect.x - gap > xs.hi { break }
+            if k != r.source && k != r.target && em_segment_enters(p, q, boxes[k].rect, -gap) { return true }
+            at += 1
+        }
+    }
+    false
+}
+
+struct EmCandidate {
+    shape: u64
+    x: f64
+    cost: f64
+    seq: u64
+}
+
+fn em_inner_span(b: EmRect) -> EmSpan { EmSpan { lo: b.x + 10.0, hi: b.x + b.w - 10.0 } }
+
+fn em_meet(a: Option<EmSpan>, b: EmSpan) -> Option<EmSpan> {
+    let .Some(s) = a else { return .None }
+    let lo = std.f64.max(s.lo, b.lo)
+    let hi = std.f64.min(s.hi, b.hi)
+    if lo <= hi { .Some(EmSpan { lo, hi }) } else { .None }
+}
+
+fn em_clamp_to(v: f64, s: EmSpan) -> f64 { std.f64.max(std.f64.min(v, s.hi), s.lo) }
+
+fn em_reach_of(s: EmRect, t: EmRect) -> Vec<EmSpan> {
+    let a = EmSpan { lo: s.x - 100.0, hi: s.x + s.w + 100.0 }
+    let b = EmSpan { lo: t.x - 100.0, hi: t.x + t.w + 100.0 }
+    if b.lo < a.lo {
+        let swap = a
+        a = b
+        b = swap
+    }
+    if a.hi >= b.lo { return [EmSpan { lo: a.lo, hi: std.f64.max(a.hi, b.hi) }] }
+    [a, b]
+}
+
+fn em_cell(x: f64) -> i64 { std.f64.floor(x / 80.0).to_i64() }
+
+fn em_columns_near(scene: EmScene, lo: f64, hi: f64) -> Vec<EmColumn> {
+    let out: Vec<EmColumn> = []
+    let c = em_cell(lo)
+    let last = em_cell(hi)
+    while c <= last {
+        if scene.columns.lookup(c) is .Some(v) {
+            for i in 0..v.len() { out.push(v[i]) }
+        }
+        c += 1
+    }
+    out
+}
+
+fn em_complement(mut blocked: Vec<EmSpan>, from: f64, to: f64, mut out: Vec<EmSpan>) {
+    blocked.sort_by { a, b =>
+        if a.lo < b.lo { Ordering.Less } else if a.lo > b.lo { Ordering.Greater } else { Ordering.Equal }
+    }
+    let x = from
+    for i in 0..blocked.len() {
+        let a = blocked[i].lo
+        let b = blocked[i].hi
+        if a > x { out.push(EmSpan { lo: x, hi: std.f64.min(a, to) }) }
+        x = std.f64.max(x, b)
+        if x > to { return }
+    }
+    out.push(EmSpan { lo: x, hi: to })
+}
+
+fn em_free_spans(scene: EmScene, boxes: [EmBox], lanes: [EmLane], s: u64, t: u64, reach: EmSpan, ys: EmSpan, mut out: Vec<EmSpan>) {
+    let blocked: Vec<EmSpan> = []
+    let c = 10.0
+    let sl = boxes[s].lane
+    let tl = boxes[t].lane
+    let lane = std.num.min<u64>(sl, tl) + 1
+    while lane < std.num.max<u64>(sl, tl) {
+        let at = em_first_in_row(scene, boxes, lane, reach.lo, c)
+        while at < scene.rows[lane].len() {
+            let r = boxes[scene.rows[lane][at]].rect
+            if r.x - c > reach.hi { break }
+            blocked.push(EmSpan { lo: r.x - c, hi: r.x + r.w + c })
+            at += 1
+        }
+        blocked.push(EmSpan { lo: 30.0 - c, hi: 30.0 + lanes[lane].label_w + c })
+        lane += 1
+    }
+    let step = 8.0
+    let near = em_columns_near(scene, reach.lo - step, reach.hi + step)
+    for i in 0..near.len() {
+        if near[i].span.lo < ys.hi && ys.lo < near[i].span.hi { blocked.push(EmSpan { lo: near[i].x - step, hi: near[i].x + step }) }
+    }
+    em_complement(mut blocked, reach.lo, reach.hi, mut out)
+}
+
+fn em_candidates(free: [EmSpan], source: EmSpan, target: EmSpan, from_x: f64, to_x: f64) -> Vec<EmCandidate> {
+    let mid = (from_x + to_x) / 2.0
+    let out: Vec<EmCandidate> = []
+    for f in 0..free.len() {
+        let span = free[f]
+        for i in 0..4 {
+            let within: Option<EmSpan> = if i == 0 {
+                em_meet(em_meet(.Some(span), source), target)
+            } else if i == 1 {
+                em_meet(.Some(span), source)
+            } else if i == 2 {
+                em_meet(.Some(span), target)
+            } else {
+                .Some(span)
+            }
+            let aim = if i == 0 || i == 3 { mid } else if i == 1 { to_x } else { from_x }
+            let .Some(w) = within else { continue }
+            let x = em_clamp_to(aim, w)
+            let seq = out.len()
+            out.push(EmCandidate { shape: i, x, cost: std.f64.abs(x - from_x) + std.f64.abs(x - to_x), seq })
+        }
+    }
+    out.sort_by { a, b =>
+        if a.shape != b.shape { a.shape.cmp(b.shape) } else if a.cost < b.cost { Ordering.Less } else if a.cost > b.cost { Ordering.Greater } else { a.seq.cmp(b.seq) }
+    }
+    out
+}
+
+fn em_in_loop(scene: EmScene, k: u64, y: f64, x: f64) -> bool {
+    let .Some(l) = scene.loops[k] else { return false }
+    if y != l.y { return false }
+    x > l.x - 8.0 && x < l.x + l.w + 8.0
+}
+
+fn em_end_fits(scene: EmScene, boxes: [EmBox], k: u64, was: EmPt, x: f64) -> bool {
+    if x == was.x { return true }
+    if em_in_loop(scene, k, was.y, x) { return false }
+    let own = false
+    if em_end_key(boxes, k, was.y) is .Some(key) {
+        for i in 0..scene.ends[key].len() {
+            let o = scene.ends[key][i]
+            if !own && o == was.x {
+                own = true
+                continue
+            }
+            if std.f64.abs(o - x) < 8.0 { return false }
+        }
+    }
+    true
+}
+
+fn em_toward(scene: EmScene, boxes: [EmBox], k: u64, at: EmPt, x: f64) -> f64 {
+    let near = em_clamp_to(x, em_inner_span(boxes[k].rect))
+    if em_end_fits(scene, boxes, k, at, near) { near } else { at.x }
+}
+
+fn em_run_index(gap: u64, level: i64) -> u64 { gap * 3 + (level + 1).to_u64() }
+
+fn em_first_run_after(list: [EmRun], x: f64) -> u64 {
+    let a: u64 = 0
+    let b = list.len()
+    while a < b {
+        let mid = (a + b) / 2
+        if list[mid].span.lo < x { a = mid + 1 } else { b = mid }
+    }
+    a
+}
+
+fn em_apart(o: EmSpan, span: EmSpan) -> bool { o.hi + 8.0 <= span.lo || span.hi + 8.0 <= o.lo }
+
+fn em_free_run(scene: EmScene, gap: u64, span: EmSpan, own: [EmRun]) -> Option<EmRun> {
+    let levels: [i64; 3] = [0, 1, -1]
+    for n in 0..3 {
+        let level = levels[n]
+        let clash = false
+        for i in 0..own.len() {
+            if own[i].gap == gap && own[i].level == level && !em_apart(own[i].span, span) { clash = true }
+        }
+        if clash { continue }
+        let list = em_run_index(gap, level)
+        let i = em_first_run_after(scene.runs[list], span.lo)
+        let before_ok = i == 0 || em_apart(scene.runs[list][i - 1].span, span)
+        let after_ok = i >= scene.runs[list].len() || em_apart(scene.runs[list][i].span, span)
+        if before_ok && after_ok { return .Some(EmRun { gap, level, span }) }
+    }
+    .None
+}
+
+fn em_verticals(points: [EmPt]) -> Vec<EmColumn> {
+    let out: Vec<EmColumn> = []
+    for k in 1..points.len() {
+        let p = points[k - 1]
+        let q = points[k]
+        if p.x == q.x && p.y != q.y { out.push(EmColumn { x: p.x, span: EmSpan { lo: std.f64.min(p.y, q.y), hi: std.f64.max(p.y, q.y) } }) }
+    }
+    out
+}
+
+fn em_verticals_free(scene: EmScene, points: [EmPt], kept_a: f64, kept_b: f64) -> bool {
+    let columns = em_verticals(points)
+    for i in 0..columns.len() {
+        let x = columns[i].x
+        let span = columns[i].span
+        let near = em_columns_near(scene, x - 8.0, x + 8.0)
+        for j in 0..near.len() {
+            let beside = if x == kept_a || x == kept_b { near[j].x != x } else { std.f64.abs(near[j].x - x) >= 8.0 }
+            if !(beside || near[j].span.hi <= span.lo || span.hi <= near[j].span.lo) { return false }
+        }
+    }
+    true
+}
+
+fn em_move_end(mut scene: EmScene, boxes: [EmBox], k: u64, was: EmPt, now: EmPt) {
+    if em_end_key(boxes, k, was.y) is .Some(key) {
+        for i in 0..scene.ends[key].len() {
+            if scene.ends[key][i] == was.x {
+                scene.ends[key][i] = now.x
+                break
+            }
+        }
+    }
+}
+
+fn em_place_detour(mut scene: EmScene, boxes: [EmBox], lanes: [EmLane], r: EmFirstRoute, shape: u64, x: f64) -> Option<Vec<EmPt>> {
+    let s = r.source
+    let t = r.target
+    let from = r.points[0]
+    let to = r.points[1]
+    let start = if shape == 0 || shape == 1 { x } else { em_toward(scene, boxes, s, from, x) }
+    let end = if shape == 0 || shape == 2 { x } else { em_toward(scene, boxes, t, to, x) }
+    if !em_end_fits(scene, boxes, s, from, start) || !em_end_fits(scene, boxes, t, to, end) { return .None }
+    let up = boxes[s].lane > boxes[t].lane
+    let g_source = if up { boxes[s].lane - 1 } else { boxes[s].lane }
+    let g_target = if up { boxes[t].lane } else { boxes[t].lane - 1 }
+    let away = if up { 1.0 } else { -1.0 }
+    let runs: Vec<EmRun> = []
+    let points: Vec<EmPt> = []
+    points.push(EmPt { x: start, y: from.y })
+    for leg in 0..2 {
+        let gap = if leg == 0 { g_source } else { g_target }
+        let a = if leg == 0 { start } else { x }
+        let b = if leg == 0 { x } else { end }
+        if a == b { continue }
+        let .Some(run) = em_free_run(scene, gap, EmSpan { lo: std.f64.min(a, b), hi: std.f64.max(a, b) }, runs) else { return .None }
+        runs.push(run)
+        let lane = lanes[gap].rect
+        let y = lane.y + lane.h + 10.0 / 2.0 + away * run.level.to_f64() * 3.0
+        points.push(EmPt { x: a, y })
+        points.push(EmPt { x: b, y })
+    }
+    points.push(EmPt { x: end, y: to.y })
+    if !em_verticals_free(scene, points, from.x, to.x) { return .None }
+    for i in 0..runs.len() {
+        let list = em_run_index(runs[i].gap, runs[i].level)
+        let at = em_first_run_after(scene.runs[list], runs[i].span.lo)
+        scene.runs[list].insert(at, runs[i]) catch { std.NotFound { .. } => {} }
+    }
+    let columns = em_verticals(points)
+    for i in 0..columns.len() {
+        let cell = em_cell(columns[i].x)
+        let list: Vec<EmColumn> = []
+        if scene.columns.lookup(cell) is .Some(v) {
+            for j in 0..v.len() { list.push(v[j]) }
+        }
+        list.push(columns[i])
+        scene.columns.insert(cell, move list)
+    }
+    em_move_end(mut scene, boxes, s, from, points[0])
+    em_move_end(mut scene, boxes, t, to, points[points.len() - 1])
+    .Some(move points)
+}
+
+fn em_detour(mut scene: EmScene, boxes: [EmBox], lanes: [EmLane], r: EmFirstRoute) -> Option<Vec<EmPt>> {
+    let s = boxes[r.source].rect
+    let t = boxes[r.target].rect
+    let from = r.points[0]
+    let to = r.points[1]
+    let ys = EmSpan { lo: std.f64.min(from.y, to.y), hi: std.f64.max(from.y, to.y) }
+    let free: Vec<EmSpan> = []
+    let reach = em_reach_of(s, t)
+    for i in 0..reach.len() { em_free_spans(scene, boxes, lanes, r.source, r.target, reach[i], ys, mut free) }
+    let tries = em_candidates(free, em_inner_span(s), em_inner_span(t), from.x, to.x)
+    for i in 0..tries.len() {
+        if em_place_detour(mut scene, boxes, lanes, r, tries[i].shape, tries[i].x) is .Some(p) { return .Some(p.clone()) }
+    }
+    .None
+}
+
+fn em_copy_points(points: [EmPt]) -> Vec<EmPt> {
+    let out: Vec<EmPt> = []
+    for i in 0..points.len() { out.push(points[i]) }
+    out
+}
+
+fn em_detour_routes(routes: [EmFirstRoute], boxes: [EmBox], lanes: [EmLane]) -> Vec<Vec<EmPt>> {
+    let rows: Vec<Vec<u64>> = []
+    let bands: Vec<EmSpan> = []
+    for _ in 0..lanes.len() {
+        let row: Vec<u64> = []
+        rows.push(move row)
+        bands.push(EmSpan { lo: std.f64.INFINITY, hi: -std.f64.INFINITY })
+    }
+    for k in 0..boxes.len() {
+        let lane = boxes[k].lane
+        rows[lane].push(k)
+        let band = bands[lane]
+        bands[lane] = EmSpan { lo: std.f64.min(band.lo, boxes[k].rect.y), hi: std.f64.max(band.hi, boxes[k].rect.y + boxes[k].rect.h) }
+    }
+    let loops: Vec<Option<EmRect>> = []
+    let ends: Vec<Vec<f64>> = []
+    for _ in 0..boxes.len() {
+        let none: Option<EmRect> = .None
+        loops.push(none)
+        for _ in 0..2 {
+            let list: Vec<f64> = []
+            ends.push(move list)
+        }
+    }
+    for i in 0..routes.len() {
+        if routes[i].route != EM_SELF { continue }
+        let x0 = std.f64.INFINITY
+        let y0 = std.f64.INFINITY
+        let x1 = -std.f64.INFINITY
+        let y1 = -std.f64.INFINITY
+        for p in 0..routes[i].points.len() {
+            let pt = routes[i].points[p]
+            x0 = std.f64.min(x0, pt.x)
+            y0 = std.f64.min(y0, pt.y)
+            x1 = std.f64.max(x1, pt.x)
+            y1 = std.f64.max(y1, pt.y)
+        }
+        loops[routes[i].source] = .Some(EmRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
+    }
+    let runs: Vec<Vec<EmRun>> = []
+    for _ in 0..(lanes.len() * 3 + 3) {
+        let list: Vec<EmRun> = []
+        runs.push(move list)
+    }
+    let scene = EmScene { rows, bands, loops, runs, columns: Map.new(), ends }
+    for i in 0..routes.len() {
+        for side in 0..2 {
+            let k = if side == 0 { routes[i].source } else { routes[i].target }
+            let p = if side == 0 { routes[i].points[0] } else { routes[i].points[routes[i].points.len() - 1] }
+            if em_end_key(boxes, k, p.y) is .Some(key) { scene.ends[key].push(p.x) }
+        }
+    }
+    let out: Vec<Vec<EmPt>> = []
+    for i in 0..routes.len() {
+        let route = routes[i].route
+        if (route != EM_UP && route != EM_DOWN) || !em_meets_another(scene, boxes, routes[i]) {
+            out.push(em_copy_points(routes[i].points))
+            continue
+        }
+        if em_detour(mut scene, boxes, lanes, routes[i]) is .Some(p) {
+            out.push(p.clone())
+        } else {
+            out.push(em_copy_points(routes[i].points))
+        }
+    }
+    out
+}
+
+struct EmSized {
+    lane: u64
+    x: f64
+    w: f64
+    h: f64
+}
+
+fn em_reach_bounds(mut b: EmRect, x: f64, y: f64, w: f64, h: f64) {
+    let x1 = std.f64.max(b.w, x + w)
+    let y1 = std.f64.max(b.h, y + h)
+    b.x = std.f64.min(b.x, x)
+    b.y = std.f64.min(b.y, y)
+    b.w = x1
+    b.h = y1
+}
+
+fn em_lay_out(st: EmStructure) -> EmLayout needs { Libm } {
+    let m = em_measure()
+    let lane_right: Vec<Option<f64>> = []
+    let tallest: Vec<f64> = []
+    for _ in 0..st.lanes.len() {
+        let none: Option<f64> = .None
+        lane_right.push(none)
+        tallest.push(0.0)
+    }
+    let sized: Vec<EmSized> = []
+    let texts: Vec<EmBoxText> = []
+    let prev_x = 0.0
+    let prev_w = 0.0
+    let has_prev = false
+    for i in 0..st.boxes.len() {
+        let lane = st.boxes[i].lane
+        let text = em_box_text(m, st.boxes[i].name, st.boxes[i].data.clone())
+        let width = std.f64.min(std.f64.max(text.width + 2.0 * 10.0, 80.0), 450.0)
+        let height = std.f64.min(std.f64.max(text.height + 2.0 * 10.0, 80.0), 750.0)
+        let w = width + 2.0 * 10.0
+        let h = height + 2.0 * 10.0
+        let x = 250.0
+        if has_prev {
+            let stagger = prev_x + prev_w + 2.0 * 10.0 - 90.0
+            x = if lane_right[lane] is .Some(r) { std.f64.max(stagger, r + 10.0) } else { stagger }
+        }
+        lane_right[lane] = .Some(x + w)
+        tallest[lane] = std.f64.max(tallest[lane], h)
+        has_prev = true
+        prev_x = x
+        prev_w = w
+        texts.push(move text)
+        sized.push(EmSized { lane, x, w, h })
+    }
+    let max_r = 0.0
+    for i in 0..sized.len() { max_r = std.f64.max(max_r, sized[i].x + sized[i].w + 10.0) }
+    let row_boxes: Vec<EmRowBox> = []
+    for i in 0..sized.len() { row_boxes.push(EmRowBox { lane: sized[i].lane, x: sized[i].x, width: sized[i].w, height: sized[i].h }) }
+    let under = em_plan_under(st.relations, row_boxes, st.lanes.len())
+    let lanes: Vec<EmLane> = []
+    let y = 0.0
+    for k in 0..st.lanes.len() {
+        let fit = std.f64.max(70.0, tallest[k]) + 2.0 * 15.0
+        let height = std.f64.max(fit, under.depth[k] + 15.0)
+        let count: u64 = 0
+        for c_char in st.lanes[k].label.chars() {
+            let _: u32 = c_char
+            count += 1
+        }
+        let label_w = em_width(m, st.lanes[k].label, EM_LANE_FONT, false) * 1.05 + EM_LANE_SPACING * count.to_f64()
+        lanes.push(EmLane { index: st.lanes[k].index, label: st.lanes[k].label.clone(), label_w, rect: EmRect { x: 0.0, y, w: max_r + 15.0, h: height } })
+        y += height + 10.0
+    }
+    let boxes: Vec<EmBox> = []
+    for k in 0..sized.len() {
+        let top_y = lanes[sized[k].lane].rect.y + 15.0
+        let rect = EmRect { x: sized[k].x, y: top_y, w: sized[k].w, h: sized[k].h }
+        let inset = 10.0 + 10.0
+        let top = rect.y + (rect.h - texts[k].height) / 2.0
+        let name_at = EmPt { x: rect.x + (rect.w - texts[k].name.width) / 2.0, y: top }
+        let data_at = EmPt { x: rect.x + inset, y: top + texts[k].name.height + texts[k].gap }
+        let data: Option<EmLabel> = .None
+        if texts[k].data is .Some(d) { data = .Some(d.clone()) }
+        boxes.push(EmBox { lane: sized[k].lane, rect, name: texts[k].name.clone(), name_at, data, data_at })
+    }
+    let under_boxes: Vec<bool> = []
+    for _ in 0..boxes.len() { under_boxes.push(false) }
+    for k in 0..st.relations.len() {
+        if under.routes[k].is_some() {
+            under_boxes[st.relations[k].source] = true
+            under_boxes[st.relations[k].target] = true
+        }
+    }
+    let plan = em_plan_departures(st.relations, boxes, lanes, under_boxes)
+    let first: Vec<EmFirstRoute> = []
+    for k in 0..st.relations.len() {
+        let si = st.relations[k].source
+        let ti = st.relations[k].target
+        let s = boxes[si].rect
+        let t = boxes[ti].rect
+        let lane_top = lanes[boxes[si].lane].rect.y
+        let route = EM_ALONG
+        let points: Vec<EmPt> = []
+        let channel = 0.0
+        let from_x = 0.0
+        let to_x = 0.0
+        let row = false
+        if si == ti {
+            route = EM_SELF
+            let legs = plan.loops[si] ?? EmSpan { lo: 0.0, hi: 0.0 }
+            row = true
+            from_x = legs.lo
+            to_x = legs.hi
+            channel = s.y + s.h + 25.0
+        } else if under.routes[k] is .Some(u) {
+            route = EM_UNDER
+            row = true
+            from_x = u.from
+            to_x = u.to
+            channel = lane_top + u.depth
+        }
+        if row {
+            points.push(EmPt { x: from_x, y: s.y + s.h })
+            points.push(EmPt { x: from_x, y: channel })
+            points.push(EmPt { x: to_x, y: channel })
+            points.push(EmPt { x: to_x, y: t.y + t.h })
+        } else if em_upward(si, ti, boxes, lanes) is .Some(up) {
+            route = if up { EM_UP } else { EM_DOWN }
+            points.push(EmPt { x: plan.departures[k] ?? (s.x + em_source_share(s.w)), y: if up { s.y } else { s.y + s.h } })
+            points.push(EmPt { x: t.x + em_target_share(t.w), y: if up { t.y + t.h } else { t.y } })
+        } else {
+            points.push(EmPt { x: s.x + s.w, y: s.y + s.h / 2.0 })
+            points.push(EmPt { x: t.x, y: t.y + t.h / 2.0 })
+        }
+        first.push(EmFirstRoute { source: si, target: ti, route, points })
+    }
+    let lines = em_detour_routes(first, boxes, lanes)
+    let relations: Vec<EmRel> = []
+    for k in 0..first.len() {
+        let points = em_copy_points(lines[k])
+        let head = em_head_of(points)
+        relations.push(EmRel { id: st.relations[k].id.clone(), route: first[k].route, points, head })
+    }
+    let b = EmRect { x: std.f64.INFINITY, y: std.f64.INFINITY, w: -std.f64.INFINITY, h: -std.f64.INFINITY }
+    for i in 0..lanes.len() {
+        let r = lanes[i].rect
+        em_reach_bounds(mut b, r.x, r.y, r.w, r.h)
+        em_reach_bounds(mut b, 30.0, r.y + 30.0 - EM_LANE_FONT * EM_ASCENT, lanes[i].label_w, EM_LANE_FONT * EM_LINE_H)
+    }
+    for i in 0..boxes.len() {
+        let r = boxes[i].rect
+        em_reach_bounds(mut b, r.x, r.y, r.w, r.h)
+    }
+    for i in 0..relations.len() {
+        for p in 0..relations[i].points.len() {
+            let pt = relations[i].points[p]
+            em_reach_bounds(mut b, pt.x, pt.y, 0.0, 0.0)
+        }
+        for p in 0..relations[i].head.len() {
+            let pt = relations[i].head[p]
+            em_reach_bounds(mut b, pt.x, pt.y, 0.0, 0.0)
+        }
+    }
+    let bounds = if std.f64.is_infinite(b.x) { EmRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } } else { EmRect { x: b.x, y: b.y, w: b.w - b.x, h: b.h - b.y } }
+    EmLayout { lanes, boxes, relations, bounds }
+}

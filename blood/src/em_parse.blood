@@ -1,0 +1,536 @@
+namespace eel
+
+const EM_EOF: u8 = 0
+const EM_HEADER: u8 = 1
+const EM_TF: u8 = 2
+const EM_TIMEFRAME: u8 = 3
+const EM_RF: u8 = 4
+const EM_RESETFRAME: u8 = 5
+const EM_ENTITY: u8 = 6
+const EM_DATA: u8 = 7
+const EM_NOTE: u8 = 8
+const EM_GWT: u8 = 9
+const EM_GIVEN: u8 = 10
+const EM_WHEN: u8 = 11
+const EM_THEN: u8 = 12
+const EM_UI: u8 = 13
+const EM_PCR: u8 = 14
+const EM_PROCESSOR: u8 = 15
+const EM_CMD: u8 = 16
+const EM_COMMAND: u8 = 17
+const EM_RMO: u8 = 18
+const EM_READMODEL: u8 = 19
+const EM_EVT: u8 = 20
+const EM_EVENT: u8 = 21
+const EM_JSON: u8 = 22
+const EM_JSOBJ: u8 = 23
+const EM_FIGMA: u8 = 24
+const EM_SALT: u8 = 25
+const EM_URI: u8 = 26
+const EM_MD: u8 = 27
+const EM_HTML: u8 = 28
+const EM_TEXT: u8 = 29
+const EM_ARROW: u8 = 30
+const EM_OPEN_REF: u8 = 31
+const EM_CLOSE_REF: u8 = 32
+const EM_BACKTICK: u8 = 33
+const EM_DOT: u8 = 34
+const EM_ID: u8 = 35
+const EM_FRAME_ID: u8 = 36
+const EM_DATA_INLINE: u8 = 37
+const EM_DATA_BLOCK: u8 = 38
+const EM_ACC_DESCR: u8 = 39
+const EM_ACC_TITLE: u8 = 40
+const EM_TITLE: u8 = 41
+const EM_SKIP: u8 = 255
+
+@derive(Copy)
+struct EmLastOnLine {
+    end: u64
+    from: u64
+    last: Option<u64>
+}
+
+struct EmLexer {
+    lx: KitLx
+    kind: u8
+    line_from: u64
+    line_at: u64
+    lines: Vec<EmLastOnLine>
+    block_from: u64
+    block_at: Option<u64>
+    block_searched: bool
+}
+
+fn em_m(mut l: EmLexer, kind: u8, end: u64) -> Option<u64> {
+    l.kind = kind
+    .Some(end)
+}
+
+fn em_keyword(w: str) -> u8 {
+    let words = ["tf", "timeframe", "rf", "resetframe", "entity", "data", "note", "gwt", "given", "when", "then", "ui", "pcr", "processor", "cmd", "command", "rmo", "readmodel", "evt", "event", "json", "jsobj", "figma", "salt", "uri", "md", "html", "text"]
+    for i in 0..28 {
+        if words[i] == w { return (i + 2).to_u8() }
+    }
+    EM_ID
+}
+
+fn em_line_end_of(mut l: EmLexer, q: u64) -> u64 {
+    if q >= l.line_from && q <= l.line_at { return l.line_at }
+    let t = l.lx.t.clone()
+    let at = rr_line_break_at(t, q) ?? l.lx.n
+    l.line_from = q
+    l.line_at = at
+    at
+}
+
+fn em_inline(mut l: EmLexer, p: u64, which: u64) -> Option<u64> {
+    let end = em_line_end_of(mut l, p + 1)
+    let closer: u8 = if which == 0 { '}' } else if which == 1 { '"' } else { '\'' }
+    if l.lines[which].end != end || p < l.lines[which].from {
+        let last: Option<u64> = .None
+        let j = end
+        while j > p + 1 {
+            j -= 1
+            if l.lx.t.byte(j) == closer {
+                last = .Some(j)
+                break
+            }
+        }
+        l.lines[which] = EmLastOnLine { end, from: p, last }
+    }
+    let .Some(found) = l.lines[which].last else { return .None }
+    if found > p { .Some(found + 1) } else { .None }
+}
+
+fn em_block_closer(mut l: EmLexer, q: u64) -> Option<u64> {
+    if l.block_searched && q >= l.block_from {
+        match l.block_at {
+            .None => return .None,
+            .Some(at) => {
+                if q <= at { return .Some(at) }
+            }
+        }
+    }
+    let found: Option<u64> = .None
+    let kk = q
+    while find_at(l.lx.t, "}", kk) is .Some(at) {
+        let before: u8 = if at >= 1 { l.lx.t.byte(at - 1) } else { 0 }
+        if (before == '\n' || before == '\r') && kit_closer(l.lx, at + 1).is_some() {
+            found = .Some(at)
+            break
+        }
+        kk = at + 1
+    }
+    l.block_searched = true
+    l.block_from = q
+    l.block_at = found
+    found
+}
+
+fn em_block(mut l: EmLexer, p: u64) -> Option<u64> {
+    let b = kit_blanks(l.lx, p + 1)
+    let nl = kit_newline(l.lx, b)
+    if nl == 0 { return .None }
+    let body = b + nl
+    if em_block_closer(mut l, body + 1) is .Some(q) { return kit_closer(l.lx, q + 1) }
+    if kit_at(l.lx, body) != '}' { return .None }
+    kit_closer(l.lx, body + 1)
+}
+
+fn em_word(mut l: EmLexer, p: u64) -> u64 {
+    let j = p + 1
+    while j < l.lx.n && is_word_b(l.lx.t.byte(j)) { j += 1 }
+    let w = slice(l.lx.t, p, j)
+    if w == "eventmodeling" {
+        let ok = kit_boundary(l.lx, j)
+        l.kind = if ok { EM_HEADER } else { EM_ID }
+        return j
+    }
+    l.kind = em_keyword(w)
+    j
+}
+
+fn em_scan(mut l: EmLexer, p: u64) -> Option<u64> {
+    let c = l.lx.t.byte(p)
+    if rr_id_start(c) { return .Some(em_word(mut l, p)) }
+    if c == '-' {
+        if l.lx.t.matches_at(p, "->>") { return em_m(mut l, EM_ARROW, p + 3) }
+        let .Some(e) = kit_yaml(mut l.lx, p) else { return .None }
+        return em_m(mut l, EM_SKIP, e)
+    }
+    if c == '[' || c == ']' {
+        if kit_at(l.lx, p + 1) != c { return .None }
+        return em_m(mut l, if c == '[' { EM_OPEN_REF } else { EM_CLOSE_REF }, p + 2)
+    }
+    if c == '`' { return em_m(mut l, EM_BACKTICK, p + 1) }
+    if c == '.' { return em_m(mut l, EM_DOT, p + 1) }
+    if c >= '0' && c <= '9' {
+        let j = p + 1
+        while j < p + 3 && kit_at(l.lx, j) >= '0' && kit_at(l.lx, j) <= '9' { j += 1 }
+        return em_m(mut l, EM_FRAME_ID, j)
+    }
+    if c == '{' || c == '"' || c == '\'' {
+        let which: u64 = if c == '{' { 0 } else if c == '"' { 1 } else { 2 }
+        if em_inline(mut l, p, which) is .Some(e) { return em_m(mut l, EM_DATA_INLINE, e) }
+        if c != '{' { return .None }
+        let .Some(e) = em_block(mut l, p) else { return .None }
+        return em_m(mut l, EM_DATA_BLOCK, e)
+    }
+    if kit_space_len(l.lx, p) > 0 {
+        if c == ' ' || c == '\t' {
+            if kit_accessibility(l.lx, p) is .Some(h) {
+                let kind = if h.kind == KIT_ACC_DESCR { EM_ACC_DESCR } else if h.kind == KIT_ACC_TITLE { EM_ACC_TITLE } else { EM_TITLE }
+                return em_m(mut l, kind, h.e)
+            }
+        }
+        let e = kit_spaces(l.lx, p)
+        return em_m(mut l, EM_SKIP, e)
+    }
+    let d = kit_at(l.lx, p + 1)
+    if c == '%' && d == '%' {
+        if kit_directive(mut l.lx, p) is .Some(e) { return em_m(mut l, EM_SKIP, e) }
+        let e = kit_line_end(l.lx, p + 2)
+        return em_m(mut l, EM_SKIP, e)
+    }
+    if c != '/' { return .None }
+    if d == '*' {
+        let .Some(x) = find_at(l.lx.t, "*/", p + 2) else { return .None }
+        return em_m(mut l, EM_SKIP, x + 2)
+    }
+    if d == '/' {
+        let e = kit_line_end(l.lx, p + 2)
+        return em_m(mut l, EM_SKIP, e)
+    }
+    .None
+}
+
+fn em_lex(text: str) -> Vec<KitTok> fails { Fail } {
+    let n = text.len()
+    let lx = KitLx { t: text.clone(), n, double_fails: 0, single_fails: 0, yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX }
+    let empty = EmLastOnLine { end: std.u64.MAX, from: std.u64.MAX, last: .None }
+    let l = EmLexer { lx, kind: EM_SKIP, line_from: std.u64.MAX, line_at: 0, lines: [empty, empty, empty], block_from: 0, block_at: .None, block_searched: false }
+    let toks: Vec<KitTok> = []
+    let p: u64 = 0
+    while p < n {
+        match em_scan(mut l, p) {
+            .None => {
+                let near = ""
+                let taken: u64 = 0
+                for c_char in tail(text, p).chars() {
+                    let c: u32 = c_char
+                    if taken >= 12 { break }
+                    near.push_scalar(c)
+                    taken += 1
+                }
+                let shown: str = trim_matching(near, false, true, false).clone()
+                fail failure("Unexpected text `$shown` at offset $p.")
+            }
+            .Some(end) => {
+                if l.kind != EM_SKIP { toks.push(KitTok { kind: l.kind, s: p, e: end }) }
+                p = end
+            }
+        }
+    }
+    toks.push(KitTok { kind: EM_EOF, s: n, e: n })
+    toks
+}
+
+fn em_display(text: str) -> str {
+    if !text.contains("#") { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(text, "#", i) is .Some(at) {
+        let j = word_end(text, at + 1)
+        if j > at + 1 && byte_at(text, j) == ';' {
+            let name = slice(text, at + 1, j)
+            let digits = true
+            for k in 0..name.len() {
+                if !(name.byte(k) >= '0' && name.byte(k) <= '9') { digits = false }
+            }
+            let rep: Option<str> = .None
+            if digits {
+                let code: u64 = 0
+                for k in 0..name.len() {
+                    if code <= 1114111 { code = code * 10 + (name.byte(k) - '0').to_u64() }
+                }
+                let good = code > 0 && code <= 1114111 && !(code >= 55296 && code <= 57343)
+                rep = .Some(text_of([if good { code.to_u32() } else { 65533 }]))
+            } else if rr_named_code(name) is .Some(c) {
+                rep = .Some(text_of([c]))
+            } else {
+                let n = name.len()
+                while n >= 2 {
+                    if rr_legacy_code(slice(name, 0, n)) is .Some(c) {
+                        let r = text_of([c])
+                        r.push(name[n..name.len()])
+                        r.push(";")
+                        rep = .Some(r)
+                        break
+                    }
+                    n -= 1
+                }
+            }
+            if rep is .Some(r) {
+                out.push(text[done..at])
+                out.push(r)
+                done = j + 1
+            }
+            i = j + 1
+        } else {
+            i = at + 1
+        }
+    }
+    out.push(text[done..text.len()])
+    out
+}
+
+fn em_expand_tabs(line: str) -> str {
+    if !line.contains("\t") { return line.clone() }
+    let out = ""
+    let col: u64 = 0
+    for c_char in line.chars() {
+        let c: u32 = c_char
+        if c == 9 {
+            let k = 4 - (col % 4)
+            for _ in 0..k { out.push(" ") }
+            col += k
+        } else {
+            out.push_scalar(c)
+            col += if c >= 65536 { 2 } else { 1 }
+        }
+    }
+    out
+}
+
+fn em_data_text(image: str) -> str {
+    let n = image.len()
+    let inner = ""
+    if image.starts_with("{") {
+        inner = slice(image, 1, std.num.max<u64>(rfind(image, "}") ?? 1, 1))
+    } else {
+        inner = slice(image, 1, std.num.max<u64>(if n > 0 { n - 1 } else { 0 }, 1))
+    }
+    let lines: Vec<str> = []
+    for part in inner.split("\n") { lines.push(em_expand_tabs(part)) }
+    let first: u64 = 0
+    let last = lines.len()
+    while first < last && js_trim(lines[first]).is_empty() { first += 1 }
+    while last > first && js_trim(lines[last - 1]).is_empty() { last -= 1 }
+    let indent = std.u64.MAX
+    for k in first..last {
+        let body: str = trim_matching(lines[k], true, false, true).clone()
+        if !body.is_empty() {
+            indent = std.num.min<u64>(indent, utf16_len(lines[k]) - utf16_len(body))
+        }
+    }
+    let out = ""
+    for k in first..last {
+        let skipped: u64 = 0
+        let at: u64 = 0
+        while skipped < indent && at < lines[k].len() {
+            at += step_at(lines[k], at)
+            skipped += 1
+        }
+        let kept: str = trim_matching(tail(lines[k], at), false, true, true).clone()
+        if k > first { out.push("\n") }
+        out.push(kept)
+    }
+    out
+}
+
+struct EmFrame {
+    id: str
+    reset: bool
+    kind: str
+    name: str
+    sources: Vec<str>
+    data_ref: Option<str>
+    data: Option<str>
+}
+
+struct EmDataBlock {
+    name: str
+    text: str
+}
+
+struct EmDoc {
+    frames: Vec<EmFrame>
+    blocks: Vec<EmDataBlock>
+    extras: bool
+    acc_title: str
+    acc_descr: str
+}
+
+struct EmParser {
+    text: str
+    toks: Vec<KitTok>
+    i: u64
+}
+
+fn em_k(p: EmParser) -> u8 { p.toks[std.num.min<u64>(p.i, p.toks.len() - 1)].kind }
+
+fn em_shown(p: EmParser, i: u64) -> str { em_display(slice(p.text, p.toks[i].s, p.toks[i].e)) }
+
+fn em_want(p: EmParser, want: str) -> Fail {
+    let t = p.toks[std.num.min<u64>(p.i, p.toks.len() - 1)]
+    let got = "the end of the text"
+    if t.kind != EM_EOF {
+        let raw: str = trim_matching(slice(p.text, t.s, t.e), true, true, false).clone()
+        got = "`${rr_first_24(raw)}`"
+    }
+    failure("Expected $want, got $got.")
+}
+
+fn em_expect(mut p: EmParser, kind: u8, want: str) -> u64 fails { Fail } {
+    if em_k(p) != kind { fail em_want(p, want) }
+    p.i += 1
+    p.i - 1
+}
+
+fn em_kind_short(k: u8) -> Option<str> {
+    if k == EM_UI { return .Some("ui") }
+    if k == EM_PCR || k == EM_PROCESSOR { return .Some("pcr") }
+    if k == EM_CMD || k == EM_COMMAND { return .Some("cmd") }
+    if k == EM_RMO || k == EM_READMODEL { return .Some("rmo") }
+    if k == EM_EVT || k == EM_EVENT { return .Some("evt") }
+    .None
+}
+
+fn em_kind_of(mut p: EmParser) -> str fails { Fail } {
+    let .Some(short) = em_kind_short(em_k(p)) else { fail em_want(p, "a kind (`ui`, `pcr`, `cmd`, `rmo` or `evt`)") }
+    p.i += 1
+    short.clone()
+}
+
+fn em_qualified_name(mut p: EmParser) -> str fails { Fail } {
+    let j = em_expect(mut p, EM_ID, "a name")?
+    let v = em_shown(p, j)
+    while em_k(p) == EM_DOT {
+        p.i += 1
+        let next = em_expect(mut p, EM_ID, "a name")?
+        v.push(".")
+        v.push(em_shown(p, next))
+    }
+    v
+}
+
+fn em_data(mut p: EmParser, kind: u8) -> str fails { Fail } {
+    if em_k(p) == EM_BACKTICK {
+        p.i += 1
+        let k = em_k(p)
+        if !(k >= EM_JSON && k <= EM_TEXT) { fail em_want(p, "a data type such as `json`") }
+        p.i += 1
+        let _ = em_expect(mut p, EM_BACKTICK, "`")?
+    }
+    let j = em_expect(mut p, kind, "data")?
+    em_data_text(em_shown(p, j))
+}
+
+fn em_frame(mut p: EmParser, mut doc: EmDoc, mut seen: Map<str, bool>) fails { Fail } {
+    let reset = em_k(p) == EM_RF || em_k(p) == EM_RESETFRAME
+    p.i += 1
+    let j = em_expect(mut p, EM_FRAME_ID, "a frame id such as `01`")?
+    let id = em_shown(p, j)
+    if seen.contains(id) { fail failure("Duplicate event modeling frame ID \"$id\"") }
+    let kind = em_kind_of(mut p)?
+    let name = em_qualified_name(mut p)?
+    let sources: Vec<str> = []
+    while em_k(p) == EM_ARROW {
+        p.i += 1
+        let s = em_expect(mut p, EM_FRAME_ID, "a frame id such as `01`")?
+        sources.push(em_shown(p, s))
+    }
+    let data_ref: Option<str> = .None
+    if em_k(p) == EM_OPEN_REF {
+        p.i += 1
+        let r = em_expect(mut p, EM_ID, "a name")?
+        data_ref = .Some(em_shown(p, r))
+        let _ = em_expect(mut p, EM_CLOSE_REF, "`]]`")?
+    }
+    let data: Option<str> = .None
+    if em_k(p) == EM_BACKTICK || em_k(p) == EM_DATA_INLINE {
+        let text = em_data(mut p, EM_DATA_INLINE)?
+        data = .Some(move text)
+    }
+    seen.insert(id.clone(), true)
+    doc.frames.push(EmFrame { id, reset, kind, name, sources, data_ref, data })
+}
+
+fn em_steps(mut p: EmParser) fails { Fail } {
+    loop {
+        let _ = em_kind_of(mut p)?
+        let _ = em_expect(mut p, EM_ID, "a name")?
+        if em_kind_short(em_k(p)).is_none() { return }
+    }
+}
+
+fn em_gwt(mut p: EmParser) fails { Fail } {
+    p.i += 1
+    let _ = em_expect(mut p, EM_FRAME_ID, "a frame id such as `01`")?
+    let _ = em_expect(mut p, EM_GIVEN, "`given`")?
+    em_steps(mut p)?
+    if em_k(p) == EM_WHEN {
+        p.i += 1
+        em_steps(mut p)?
+    } else if em_k(p) != EM_THEN {
+        fail em_want(p, "`then`")
+    }
+    if em_k(p) != EM_THEN { fail em_want(p, "`then`") }
+    p.i += 1
+    em_steps(mut p)?
+}
+
+fn em_parse(src: str) -> EmDoc fails { Fail } {
+    let front = front_matter(src)?
+    let text = tail(src, front.body_start)
+    if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
+    text = tag_quotes(text)
+    text = remove_directives(text)
+    text = drop_style_semicolons(text)
+    text.push("\n")
+    if !detect_start(text).starts_with("eventmodeling") { fail failure("No diagram type detected: an event model starts with `eventmodeling`.") }
+    let toks = em_lex(text)?
+    let p = EmParser { text: text.clone(), toks, i: 0 }
+    let doc = EmDoc { frames: [], blocks: [], extras: false, acc_title: "", acc_descr: "" }
+    let seen: Map<str, bool> = Map.new()
+    if em_k(p) != EM_HEADER { fail em_want(p, "`eventmodeling`") }
+    p.i += 1
+    loop {
+        let k = em_k(p)
+        if k == EM_EOF { break }
+        if k >= EM_TF && k <= EM_RESETFRAME {
+            em_frame(mut p, mut doc, mut seen)?
+        } else if k == EM_ENTITY {
+            p.i += 1
+            let _ = em_qualified_name(mut p)?
+            doc.extras = true
+        } else if k == EM_DATA {
+            p.i += 1
+            let j = em_expect(mut p, EM_ID, "a name")?
+            let name = em_shown(p, j)
+            let body = em_data(mut p, EM_DATA_BLOCK)?
+            doc.blocks.push(EmDataBlock { name, text: body })
+        } else if k == EM_NOTE {
+            p.i += 1
+            let _ = em_expect(mut p, EM_FRAME_ID, "a frame id such as `01`")?
+            let _ = em_data(mut p, EM_DATA_BLOCK)?
+            doc.extras = true
+        } else if k == EM_GWT {
+            em_gwt(mut p)?
+            doc.extras = true
+        } else if k == EM_TITLE {
+            p.i += 1
+        } else if k == EM_ACC_TITLE {
+            doc.acc_title = kit_acc_title_value(em_shown(p, p.i))
+            p.i += 1
+        } else if k == EM_ACC_DESCR {
+            doc.acc_descr = kit_acc_descr_value(em_shown(p, p.i))
+            p.i += 1
+        } else {
+            fail em_want(p, "a statement such as `tf 01 evt Name`")
+        }
+    }
+    doc
+}
