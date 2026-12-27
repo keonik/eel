@@ -126,7 +126,9 @@ fn bk_widest(tm: KitTm, lines: [str], bold: bool) -> f32 {
     if bold { w * 1.05 } else { w }
 }
 
-fn bk_wrap(tm: KitTm, bold: bool, text: str, max: f32) -> Vec<str> {
+fn bk_wrap(tm: KitTm, bold: bool, text: str, max: f32) -> Vec<str> { bk_wrap_with(tm, bold, text, max, false) }
+
+fn bk_wrap_with(tm: KitTm, bold: bool, text: str, max: f32, break_words: bool) -> Vec<str> {
     let k: f32 = if bold { 1.05 } else { 1.0 }
     let lines: Vec<str> = []
     let space = kit_width(tm, " ") * k
@@ -134,9 +136,37 @@ fn bk_wrap(tm: KitTm, bold: bool, text: str, max: f32) -> Vec<str> {
     for hard in text.split("\n") {
         let cur = ""
         let cur_w: f32 = 0.0
-        for word in hard.split(" ") {
-            if word.is_empty() { continue }
+        for piece in hard.split(" ") {
+            if piece.is_empty() { continue }
+            let word = piece.clone()
             let ww = kit_width(tm, word) * k
+            if break_words && ww > max && max > 0.0 {
+                if !cur.is_empty() {
+                    lines.push(cur.clone())
+                    cur = ""
+                    any = true
+                }
+                loop {
+                    let end: u64 = 0
+                    let acc: f32 = 0.0
+                    let i: u64 = 0
+                    while i < word.len() {
+                        let n = step_at(word, i)
+                        let cw = kit_width(tm, slice(word, i, i + n)) * k
+                        if acc + cw > max && end > 0 { break }
+                        acc += cw
+                        end = i + n
+                        i += n
+                    }
+                    if end >= word.len() {
+                        ww = acc
+                        break
+                    }
+                    lines.push(slice(word, 0, end))
+                    any = true
+                    word = tail(word, end)
+                }
+            }
             if cur.is_empty() {
                 cur.push(word)
                 cur_w = ww
@@ -242,4 +272,15 @@ fn bk_text_block(mut o: std.bytes.Bytes, lines: [str], cx: f32, cy: f32, size: f
         sk_esc(lines[i], mut o)
         o.push_str("</text>")
     }
+}
+
+fn bk_dot_end(s: str, from: u64) -> u64 {
+    let j = from
+    while j < s.len() {
+        let b = s.byte(j)
+        if b == '\n' || b == '\r' { return j }
+        if b == 226 && byte_at(s, j + 1) == 128 && (byte_at(s, j + 2) == 168 || byte_at(s, j + 2) == 169) { return j }
+        j += 1
+    }
+    j
 }

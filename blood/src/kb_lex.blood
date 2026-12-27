@@ -1,0 +1,262 @@
+namespace eel
+
+const KB_KANBAN: u8 = 0
+const KB_SPACE_LINE: u8 = 1
+const KB_SPACE_LIST: u8 = 2
+const KB_NODE_ID: u8 = 3
+const KB_NODE_START: u8 = 4
+const KB_NODE_DESCR: u8 = 5
+const KB_NODE_END: u8 = 6
+const KB_ICON_START: u8 = 7
+const KB_ICON: u8 = 8
+const KB_ICON_END: u8 = 9
+const KB_CLASS_START: u8 = 10
+const KB_CLASS: u8 = 11
+const KB_CLASS_END: u8 = 12
+const KB_STRING_START: u8 = 13
+const KB_STRING_END: u8 = 14
+const KB_MD_START: u8 = 15
+const KB_MD_END: u8 = 16
+const KB_NEWLINE: u8 = 17
+const KB_EOF: u8 = 18
+const KB_DATA_START: u8 = 19
+const KB_DATA: u8 = 20
+const KB_DATA_QUOTE: u8 = 21
+const KB_DATA_STR: u8 = 22
+const KB_DATA_END: u8 = 23
+const KB_ACC_TITLE: u8 = 24
+const KB_ACC_DESCR: u8 = 25
+const KB_NONE: u8 = 255
+
+fn kb_skipped(k: u8) -> bool {
+    k == KB_ICON_START || k == KB_ICON_END || k == KB_CLASS_START || k == KB_CLASS_END || (k >= KB_STRING_START && k <= KB_MD_END) || k == KB_DATA_END
+}
+
+fn kb_is_data(k: u8) -> bool { k >= KB_DATA_START && k <= KB_DATA_STR }
+
+struct KbTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct KbLx {
+    out: Vec<KbTok>
+    stack: Vec<u8>
+    state: u8
+    p: u64
+}
+
+const KB_IN_INITIAL: u8 = 0
+const KB_IN_NODE: u8 = 1
+const KB_IN_STR: u8 = 2
+const KB_IN_MD: u8 = 3
+const KB_IN_ICON: u8 = 4
+const KB_IN_CLASS: u8 = 5
+const KB_IN_DATA: u8 = 6
+const KB_IN_DATA_STR: u8 = 7
+
+fn kb_push(mut lx: KbLx, k: u8, to: u64) {
+    lx.out.push(KbTok { k, s: lx.p, e: to })
+    lx.p = to
+}
+
+fn kb_begin(mut lx: KbLx, k: u8, to: u64, state: u8) {
+    kb_push(mut lx, k, to)
+    lx.stack.push(lx.state)
+    lx.state = state
+}
+
+fn kb_pop(mut lx: KbLx, k: u8, to: u64) {
+    kb_push(mut lx, k, to)
+    let next: u8 = KB_IN_INITIAL
+    if !lx.stack.is_empty() {
+        next = lx.stack[lx.stack.len() - 1]
+        let _ = lx.stack.pop() catch { _ => 0 }
+    }
+    lx.state = next
+}
+
+fn kb_opener(c: u8, d: u8) -> u64 {
+    if c == '-' { return if d == ')' { 2 } else { 0 } }
+    if c == '(' { return if d == '-' || d == '(' { 2 } else { 1 } }
+    if c == ')' { return if d == ')' { 2 } else { 1 } }
+    if c == '{' { return if d == '{' { 2 } else { 0 } }
+    if c == '[' { return 1 }
+    0
+}
+
+fn kb_closer(c: u8, d: u8) -> u64 {
+    if c == ')' { return if d == ')' { 2 } else { 1 } }
+    if c == ']' { return 1 }
+    if c == '}' { return if d == '}' { 2 } else { 0 } }
+    if c == '(' { return if d == '-' || d == '(' { 2 } else { 1 } }
+    if c == '-' { return if d == ')' { 2 } else { 0 } }
+    0
+}
+
+fn kb_is_id_stop(c: u8) -> bool { c == '(' || c == '[' || c == '\n' || c == ')' || c == '{' || c == '}' || c == '@' }
+
+fn kb_initial(mut lx: KbLx, t: str) fails { Fail } {
+    let n = t.len()
+    let p = lx.p
+    let c = t.byte(p)
+    if c == '@' && byte_at(t, p + 1) == '{' {
+        kb_begin(mut lx, KB_DATA_START, p + 2, KB_IN_DATA)
+        return
+    }
+    let sp = bk_space_len(t, p) > 0
+    let bb = if sp { spaces(t, p) } else { p }
+    if byte_at(t, bb) == '%' && byte_at(t, bb + 1) == '%' {
+        kb_push(mut lx, KB_SPACE_LINE, bk_dot_end(t, bb + 2))
+        return
+    }
+    if (c == 'k' || c == 'K') && bk_lit_ci(t, p, "kanban") && !is_word_b(byte_at(t, p + 6)) {
+        kb_push(mut lx, KB_KANBAN, p + 6)
+        return
+    }
+    if c == ':' {
+        if byte_at(t, p + 1) == ':' && byte_at(t, p + 2) == ':' {
+            kb_begin(mut lx, KB_CLASS_START, p + 3, KB_IN_CLASS)
+            return
+        }
+        if bk_lit_ci(t, p, "::icon(") {
+            kb_begin(mut lx, KB_ICON_START, p + 7, KB_IN_ICON)
+            return
+        }
+    }
+    if sp {
+        let l = bb - 1
+        while l > p && t.byte(l) != '\n' { l -= 1 }
+        if l > p {
+            kb_push(mut lx, KB_SPACE_LINE, l + 1)
+        } else if c == '\n' {
+            let e = p + 1
+            while byte_at(t, e) == '\n' { e += 1 }
+            kb_push(mut lx, KB_NEWLINE, e)
+        } else {
+            kb_push(mut lx, KB_SPACE_LIST, bb)
+        }
+        return
+    }
+    let o = kb_opener(c, byte_at(t, p + 1))
+    if o > 0 {
+        kb_begin(mut lx, KB_NODE_START, p + o, KB_IN_NODE)
+        return
+    }
+    if c == 'a' || c == 'A' {
+        let title = bk_lit_ci(t, p, "acctitle")
+        if title || bk_lit_ci(t, p, "accdescr") {
+            let q = p
+            while q > 0 && (t.byte(q - 1) == ' ' || t.byte(q - 1) == '\t') { q -= 1 }
+            if q == 0 || t.byte(q - 1) == '\n' {
+                let r = tv_skip_blanks(t, p + 8)
+                let d = byte_at(t, r)
+                if d == ':' {
+                    kb_push(mut lx, if title { KB_ACC_TITLE } else { KB_ACC_DESCR }, bk_dot_end(t, r + 1))
+                    return
+                }
+                if !title && d == '{' {
+                    let e = n
+                    if find_at(t, "}", r + 1) is .Some(x) { e = x + 1 }
+                    kb_push(mut lx, KB_ACC_DESCR, e)
+                    return
+                }
+            }
+        }
+    }
+    let e = p
+    while e < n && !kb_is_id_stop(t.byte(e)) { e += 1 }
+    if e > p {
+        kb_push(mut lx, KB_NODE_ID, e)
+    } else {
+        fail failure("Lexical error: unexpected `${slice(t, p, p + step_at(t, p))}`.")
+    }
+}
+
+fn kb_lex(t: str) -> Vec<KbTok> fails { Fail } {
+    let n = t.len()
+    let lx = KbLx { out: [], stack: [], state: KB_IN_INITIAL, p: 0 }
+    while lx.p < n {
+        let p = lx.p
+        let c = t.byte(p)
+        let state = lx.state
+        if state == KB_IN_INITIAL {
+            kb_initial(mut lx, t)?
+        } else if state == KB_IN_NODE {
+            let d = byte_at(t, p + 1)
+            if c == '"' {
+                if d == '`' {
+                    kb_begin(mut lx, KB_MD_START, p + 2, KB_IN_MD)
+                } else {
+                    kb_begin(mut lx, KB_STRING_START, p + 1, KB_IN_STR)
+                }
+                continue
+            }
+            let cl = kb_closer(c, d)
+            if cl > 0 {
+                kb_pop(mut lx, KB_NODE_END, p + cl)
+                continue
+            }
+            if c != '}' {
+                let e = p + 1
+                while e < n && !(t.byte(e) == ')' || t.byte(e) == ']' || t.byte(e) == '(' || t.byte(e) == '}') { e += 1 }
+                kb_push(mut lx, KB_NODE_DESCR, e)
+            } else {
+                kb_push(mut lx, KB_NODE_DESCR, bk_dot_end(t, p))
+            }
+        } else if state == KB_IN_STR {
+            if c == '"' {
+                kb_pop(mut lx, KB_STRING_END, p + 1)
+            } else {
+                kb_push(mut lx, KB_NODE_DESCR, find_at(t, "\"", p) ?? n)
+            }
+        } else if state == KB_IN_MD {
+            if c != '`' && c != '"' {
+                let e = p + 1
+                while e < n && t.byte(e) != '`' && t.byte(e) != '"' { e += 1 }
+                kb_push(mut lx, KB_NODE_DESCR, e)
+            } else if c == '`' && byte_at(t, p + 1) == '"' {
+                kb_pop(mut lx, KB_MD_END, p + 2)
+            } else {
+                fail failure("Lexical error: a lone quote or backtick in a markdown string.")
+            }
+        } else if state == KB_IN_ICON {
+            if c == ')' {
+                kb_pop(mut lx, KB_ICON_END, p + 1)
+            } else {
+                kb_push(mut lx, KB_ICON, find_at(t, ")", p) ?? n)
+            }
+        } else if state == KB_IN_CLASS {
+            if bk_dot_end(t, p) != p {
+                kb_pop(mut lx, KB_CLASS, bk_dot_end(t, p))
+            } else if c == '\n' {
+                kb_pop(mut lx, KB_CLASS_END, p + 1)
+            } else {
+                fail failure("Lexical error: a line separator after `:::`.")
+            }
+        } else if state == KB_IN_DATA {
+            if c == '"' {
+                kb_begin(mut lx, KB_DATA_QUOTE, p + 1, KB_IN_DATA_STR)
+            } else if c == '}' {
+                kb_pop(mut lx, KB_DATA_END, p + 1)
+            } else if c == '^' {
+                fail failure("Lexical error: `^` in shape data.")
+            } else {
+                let e = p + 1
+                while e < n && !(t.byte(e) == '}' || t.byte(e) == '^' || t.byte(e) == '"') { e += 1 }
+                kb_push(mut lx, KB_DATA, e)
+            }
+        } else {
+            if c == '"' {
+                kb_pop(mut lx, KB_DATA_QUOTE, p + 1)
+            } else {
+                kb_push(mut lx, KB_DATA_STR, find_at(t, "\"", p) ?? n)
+            }
+        }
+    }
+    if lx.state == KB_IN_INITIAL { lx.out.push(KbTok { k: KB_EOF, s: n, e: n }) }
+    let out: Vec<KbTok> = []
+    for i in 0..lx.out.len() { out.push(KbTok { k: lx.out[i].k, s: lx.out[i].s, e: lx.out[i].e }) }
+    out
+}

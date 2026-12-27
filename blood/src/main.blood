@@ -76,6 +76,7 @@ fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs
     if name == "packet" { return pk_render(src, theme)? }
     if name == "timeline" { return tl_render(src, theme)? }
     if name == "journey" { return jn_render(src, theme)? }
+    if name == "kanban" { return kb_render(src, theme)? }
     fail failure("the Blood port does not draw $name yet")
 }
 
