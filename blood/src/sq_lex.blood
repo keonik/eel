@@ -1,0 +1,554 @@
+namespace eel
+
+const SQ_STOP: u8 = 0
+const SQ_ERROR: u8 = 1
+const SQ_NEWLINE: u8 = 2
+const SQ_SD: u8 = 3
+const SQ_NUM: u8 = 4
+const SQ_CONFIG_START: u8 = 5
+const SQ_CONFIG_CONTENT: u8 = 6
+const SQ_CONFIG_END: u8 = 7
+const SQ_ACTOR: u8 = 8
+const SQ_INVALID: u8 = 9
+const SQ_BOX: u8 = 10
+const SQ_PARTICIPANT: u8 = 11
+const SQ_PARTICIPANT_ACTOR: u8 = 12
+const SQ_CREATE: u8 = 13
+const SQ_DESTROY: u8 = 14
+const SQ_AS: u8 = 15
+const SQ_LOOP: u8 = 16
+const SQ_RECT: u8 = 17
+const SQ_OPT: u8 = 18
+const SQ_ALT: u8 = 19
+const SQ_ELSE: u8 = 20
+const SQ_PAR: u8 = 21
+const SQ_PAR_OVER: u8 = 22
+const SQ_AND: u8 = 23
+const SQ_CRITICAL: u8 = 24
+const SQ_OPTION: u8 = 25
+const SQ_BREAK: u8 = 26
+const SQ_REST: u8 = 27
+const SQ_END: u8 = 28
+const SQ_LEFT_OF: u8 = 29
+const SQ_RIGHT_OF: u8 = 30
+const SQ_LINKS: u8 = 31
+const SQ_LINK: u8 = 32
+const SQ_PROPERTIES: u8 = 33
+const SQ_DETAILS: u8 = 34
+const SQ_OVER: u8 = 35
+const SQ_NOTE: u8 = 36
+const SQ_ACTIVATE: u8 = 37
+const SQ_DEACTIVATE: u8 = 38
+const SQ_TITLE: u8 = 39
+const SQ_LEGACY_TITLE: u8 = 40
+const SQ_ACC_TITLE: u8 = 41
+const SQ_ACC_TITLE_VALUE: u8 = 42
+const SQ_ACC_DESCR: u8 = 43
+const SQ_ACC_DESCR_VALUE: u8 = 44
+const SQ_ACC_MULTI_VALUE: u8 = 45
+const SQ_AUTONUMBER: u8 = 46
+const SQ_OFF: u8 = 47
+const SQ_COMMA: u8 = 48
+const SQ_SEMI: u8 = 49
+const SQ_A_SOLID: u8 = 50
+const SQ_A_BI_SOLID: u8 = 51
+const SQ_A_DOTTED: u8 = 52
+const SQ_A_BI_DOTTED: u8 = 53
+const SQ_A_SOLID_OPEN: u8 = 54
+const SQ_A_DOTTED_OPEN: u8 = 55
+const SQ_A_SOLID_CROSS: u8 = 56
+const SQ_A_DOTTED_CROSS: u8 = 57
+const SQ_A_SOLID_POINT: u8 = 58
+const SQ_A_DOTTED_POINT: u8 = 59
+const SQ_A_FIRST_HALF: u8 = 60
+const SQ_A_LAST: u8 = 75
+const SQ_TXT: u8 = 76
+const SQ_PLUS: u8 = 77
+const SQ_MINUS: u8 = 78
+const SQ_PARENS: u8 = 79
+const SQ_ALIAS_END: u8 = 80
+const SQ_EOF: u8 = 81
+
+const SQ_INITIAL: u8 = 0
+const SQ_ID: u8 = 1
+const SQ_ALIAS: u8 = 2
+const SQ_LINE: u8 = 3
+const SQ_CONFIG: u8 = 4
+const SQ_IN_ACC_TITLE: u8 = 5
+const SQ_IN_ACC_DESCR: u8 = 6
+const SQ_ACC_MULTI: u8 = 7
+const SQ_ARROW_END: u8 = 8
+const SQ_KEEP: u8 = 255
+
+struct SqTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct SqLexer {
+    n: u64
+    p: u64
+    state: u8
+    stack: Vec<u8>
+    toks: Vec<SqTok>
+}
+
+fn sq_is_arrow(k: u8) -> bool { k >= SQ_A_SOLID && k <= SQ_A_LAST }
+
+fn sq_is_line_end(k: u8) -> bool { k == SQ_NEWLINE || k == SQ_SEMI || k == SQ_ALIAS_END || k == SQ_EOF }
+
+fn sq_at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+fn sq_is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+fn sq_actor_tail_stop(c: u8) -> bool {
+    c == '+' || c == '<' || c == '-' || c == '>' || c == ':' || c == '\n' || c == ',' || c == ';'
+}
+
+fn sq_actor_stop(c: u8) -> bool {
+    c == '/' || c == '\\' || c == '(' || c == ')' || sq_actor_tail_stop(c)
+}
+
+fn sq_id_stop(c: u8) -> bool {
+    c == '<' || c == '>' || c == ':' || c == '\n' || c == ',' || c == ';' || c == '@'
+}
+
+fn sq_is_space(s: str, i: u64) -> bool {
+    if i >= s.len() { return false }
+    let b = s.byte(i)
+    if b == ' ' || (b >= 9 && b <= 13) { return true }
+    if b < 128 { return false }
+    mm_space_width(s, i) > 0
+}
+
+fn sq_menu_stop(t: str, i: u64) -> bool {
+    if i >= t.len() { return true }
+    let c = t.byte(i)
+    sq_is_space(t, i) || c == '/' || c == '\\' || c == '+' || c == '(' || c == ')' || c == '<' || c == '>' || c == ':' || c == ',' || c == ';' || c == '-'
+}
+
+fn sq_emit_to(mut lx: SqLexer, k: u8, s: u64, e: u64, next: u64) -> bool {
+    let len = lx.n - 1
+    let a = std.num.min<u64>(s, len)
+    let b = std.num.max<u64>(std.num.min<u64>(e, len), a)
+    lx.toks.push(SqTok { k, s: a, e: b })
+    lx.p = next
+    true
+}
+
+fn sq_emit(mut lx: SqLexer, k: u8, s: u64, e: u64) -> bool { sq_emit_to(mut lx, k, s, e, e) }
+
+fn sq_trimmed(mut lx: SqLexer, text: str, k: u8, s: u64, e: u64) -> bool {
+    let a = s
+    let b = e
+    while a < b && sq_is_space(text, a) { a += step_at(text, a) }
+    while b > a {
+        let c = b - 1
+        while c > a && text.byte(c) >= 128 && text.byte(c) < 192 { c -= 1 }
+        if !sq_is_space(text, c) { break }
+        b = c
+    }
+    sq_emit_to(mut lx, k, a, b, e)
+}
+
+fn sq_push_state(mut lx: SqLexer, s: u8) {
+    lx.stack.push(lx.state)
+    lx.state = s
+}
+
+fn sq_pop_state(mut lx: SqLexer) {
+    lx.state = lx.stack.pop() catch { NotFound => SQ_INITIAL }
+}
+
+fn sq_line_end(s: str, q: u64) -> u64 {
+    let i = std.num.min<u64>(q, s.len())
+    while i < s.len() && s.byte(i) != '\n' { i += 1 }
+    i
+}
+
+fn sq_line_run(s: str, q: u64) -> u64 {
+    let j = q
+    while j < s.len() {
+        let c = s.byte(j)
+        if c == '#' || c == '\n' || c == ';' { break }
+        j += 1
+    }
+    j
+}
+
+fn sq_literal(s: str, word: str, q: u64) -> bool { ik_matches_nocase(s, q, word) }
+
+fn sq_as_at(s: str, q: u64) -> bool { sq_literal(s, "as", q) && sq_is_space(s, q + 2) }
+
+fn sq_line_blank(s: str, i: u64) -> bool { sq_at(s, i) != '\n' && sq_is_space(s, i) }
+
+fn sq_blanks(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() && sq_line_blank(s, q) { q += step_at(s, q) }
+    q
+}
+
+fn sq_spaces(s: str, from: u64) -> u64 { ik_spaces(s, from) }
+
+fn sq_keyword(mut lx: SqLexer, s: str, word: str, kind: u8, begin: u8, menu: bool) -> bool {
+    let p = lx.p
+    let c = sq_at(s, p)
+    let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    if word.byte(0) != low || !sq_literal(s, word, p) { return false }
+    let e = p + word.len()
+    if !menu {
+        if sq_is_word(sq_at(s, e)) { return false }
+    } else {
+        let j = e
+        while sq_at(s, j) == ' ' || sq_at(s, j) == '\t' { j += 1 }
+        if j == e || sq_menu_stop(s, j) { return false }
+    }
+    let _ = sq_emit(mut lx, kind, p, e)
+    if begin != SQ_KEEP { sq_push_state(mut lx, begin) }
+    true
+}
+
+fn sq_keywords(mut lx: SqLexer, s: str) -> bool {
+    sq_keyword(mut lx, s, "box", SQ_BOX, SQ_LINE, false) || sq_keyword(mut lx, s, "participant", SQ_PARTICIPANT, SQ_ID, false) || sq_keyword(mut lx, s, "actor", SQ_PARTICIPANT_ACTOR, SQ_ID, false) || sq_keyword(mut lx, s, "create", SQ_CREATE, SQ_KEEP, false) || sq_keyword(mut lx, s, "destroy", SQ_DESTROY, SQ_ID, false) || sq_keyword(mut lx, s, "loop", SQ_LOOP, SQ_LINE, false) || sq_keyword(mut lx, s, "rect", SQ_RECT, SQ_LINE, false) || sq_keyword(mut lx, s, "opt", SQ_OPT, SQ_LINE, false) || sq_keyword(mut lx, s, "alt", SQ_ALT, SQ_LINE, false) || sq_keyword(mut lx, s, "else", SQ_ELSE, SQ_LINE, false) || sq_keyword(mut lx, s, "par", SQ_PAR, SQ_LINE, false) || sq_keyword(mut lx, s, "par_over", SQ_PAR_OVER, SQ_LINE, false) || sq_keyword(mut lx, s, "and", SQ_AND, SQ_LINE, false) || sq_keyword(mut lx, s, "critical", SQ_CRITICAL, SQ_LINE, false) || sq_keyword(mut lx, s, "option", SQ_OPTION, SQ_LINE, false) || sq_keyword(mut lx, s, "break", SQ_BREAK, SQ_LINE, false) || sq_keyword(mut lx, s, "end", SQ_END, SQ_KEEP, false) || sq_keyword(mut lx, s, "left of", SQ_LEFT_OF, SQ_KEEP, false) || sq_keyword(mut lx, s, "right of", SQ_RIGHT_OF, SQ_KEEP, false) || sq_keyword(mut lx, s, "links", SQ_LINKS, SQ_KEEP, true) || sq_keyword(mut lx, s, "link", SQ_LINK, SQ_KEEP, true) || sq_keyword(mut lx, s, "properties", SQ_PROPERTIES, SQ_KEEP, true) || sq_keyword(mut lx, s, "details", SQ_DETAILS, SQ_KEEP, true) || sq_keyword(mut lx, s, "over", SQ_OVER, SQ_KEEP, false) || sq_keyword(mut lx, s, "note", SQ_NOTE, SQ_KEEP, false) || sq_keyword(mut lx, s, "activate", SQ_ACTIVATE, SQ_ID, false) || sq_keyword(mut lx, s, "deactivate", SQ_DEACTIVATE, SQ_ID, false)
+}
+
+fn sq_arrow_word(i: u64) -> str {
+    if i == 0 { return "->>" }
+    if i == 1 { return "<<->>" }
+    if i == 2 { return "-->>" }
+    if i == 3 { return "<<-->>" }
+    if i == 4 { return "->" }
+    if i == 5 { return "-->" }
+    if i == 6 { return "-x" }
+    if i == 7 { return "--x" }
+    if i == 8 { return "-)" }
+    if i == 9 { return "--)" }
+    if i == 10 { return "--|\\" }
+    if i == 11 { return "--|/" }
+    if i == 12 { return "--\\\\" }
+    if i == 13 { return "--//" }
+    if i == 14 { return "/|--" }
+    if i == 15 { return "\\|--" }
+    if i == 16 { return "//--" }
+    if i == 17 { return "\\\\--" }
+    if i == 18 { return "-|\\" }
+    if i == 19 { return "-|/" }
+    if i == 20 { return "-\\\\" }
+    if i == 21 { return "-//" }
+    if i == 22 { return "/|-" }
+    if i == 23 { return "\\|-" }
+    if i == 24 { return "//-" }
+    "\\\\-"
+}
+
+fn sq_num(mut lx: SqLexer, s: str, c: u8) -> bool {
+    let p = lx.p
+    let e = p
+    while sq_at(s, e) >= '0' && sq_at(s, e) <= '9' { e += 1 }
+    if e == p && c != '.' { return false }
+    if sq_at(s, e) == '.' && sq_at(s, e + 1) >= '0' && sq_at(s, e + 1) <= '9' {
+        e += 2
+        if sq_at(s, e) >= '0' && sq_at(s, e) <= '9' { e += 1 }
+    } else if e == p {
+        return false
+    }
+    let d = sq_at(s, e)
+    if d != ' ' && d != '\n' { return false }
+    sq_emit(mut lx, SQ_NUM, p, e)
+}
+
+fn sq_titles(mut lx: SqLexer, s: str, c: u8) -> bool {
+    if (c != 't' && c != 'T') || !sq_literal(s, "title", lx.p) { return false }
+    let q = lx.p + 5
+    let colon: u64 = if sq_at(s, q) == ':' { 1 } else { 0 }
+    if !sq_is_space(s, q + colon) { return false }
+    let after = q + colon + step_at(s, q + colon)
+    let e = sq_line_run(s, after)
+    if e == after { return false }
+    let p = lx.p
+    sq_emit(mut lx, if colon == 1 { SQ_LEGACY_TITLE } else { SQ_TITLE }, p, e)
+}
+
+fn sq_acc(mut lx: SqLexer, s: str, c: u8) -> bool {
+    let p = lx.p
+    if c != 'a' && c != 'A' { return false }
+    let title = sq_literal(s, "acctitle", p)
+    if !title && !sq_literal(s, "accdescr", p) { return false }
+    let j = sq_spaces(s, p + 8)
+    let d = sq_at(s, j)
+    if d == ':' {
+        let e = sq_spaces(s, j + 1)
+        let _ = sq_emit(mut lx, if title { SQ_ACC_TITLE } else { SQ_ACC_DESCR }, p, e)
+        sq_push_state(mut lx, if title { SQ_IN_ACC_TITLE } else { SQ_IN_ACC_DESCR })
+        return true
+    }
+    if title || d != '{' { return false }
+    lx.p = sq_spaces(s, j + 1)
+    sq_push_state(mut lx, SQ_ACC_MULTI)
+    true
+}
+
+fn sq_arrow_prefix(s: str, q: u64) -> bool {
+    let c = sq_at(s, q)
+    let d = sq_at(s, q + 1)
+    if c == '-' {
+        if d == 'x' || d == 'X' || d == ')' || d == '\\' || d == '/' || d == '-' { return true }
+        let e = sq_at(s, q + 2)
+        return d == '|' && (e == '\\' || e == '/')
+    }
+    if c == '/' || c == '\\' { return (d == '|' || d == c) && sq_at(s, q + 2) == '-' }
+    c == '(' && d == ')'
+}
+
+fn sq_actor(mut lx: SqLexer, s: str, c: u8) -> bool {
+    let p = lx.p
+    if sq_actor_stop(c) { return false }
+    let n = lx.n
+    let q = p + 1
+    while q < n && !sq_actor_stop(s.byte(q)) { q += 1 }
+    loop {
+        if sq_arrow_prefix(s, q) { break }
+        let j = q
+        while sq_at(s, j) == '-' { j += 1 }
+        if j >= n || sq_actor_tail_stop(s.byte(j)) { break }
+        while j < n && !sq_actor_tail_stop(s.byte(j)) { j += 1 }
+        q = j
+    }
+    sq_trimmed(mut lx, s, SQ_ACTOR, p, q)
+}
+
+fn sq_arrow(mut lx: SqLexer, s: str) -> bool {
+    let p = lx.p
+    for i in 0..26 {
+        let word = sq_arrow_word(i)
+        if !sq_literal(s, word, p) { continue }
+        let kind: u8 = SQ_A_SOLID + i.to_u8()
+        let _ = sq_emit(mut lx, kind, p, p + word.len())
+        sq_push_state(mut lx, SQ_ARROW_END)
+        return true
+    }
+    false
+}
+
+fn sq_initial(mut lx: SqLexer, s: str) -> bool {
+    let p = lx.p
+    let c = sq_at(s, p)
+    if c == '\n' {
+        let e = p + 1
+        while sq_at(s, e) == '\n' { e += 1 }
+        return sq_emit(mut lx, SQ_NEWLINE, p, e)
+    }
+    if sq_is_space(s, p) {
+        lx.p = sq_spaces(s, p)
+        return true
+    }
+    let clen = step_at(s, p)
+    if c == '#' || (c == '%' && sq_at(s, p + 1) != '{') || (c != '}' && sq_at(s, p + clen) == '%' && sq_at(s, p + clen + 1) == '%') {
+        lx.p = sq_line_end(s, p)
+        return true
+    }
+    if sq_num(mut lx, s, c) { return true }
+    if sq_keywords(mut lx, s) { return true }
+    if sq_titles(mut lx, s, c) { return true }
+    if sq_acc(mut lx, s, c) { return true }
+    if sq_keyword(mut lx, s, "sequencediagram", SQ_SD, SQ_KEEP, false) || sq_keyword(mut lx, s, "autonumber", SQ_AUTONUMBER, SQ_KEEP, false) || sq_keyword(mut lx, s, "off", SQ_OFF, SQ_KEEP, false) { return true }
+    if c == ',' { return sq_emit(mut lx, SQ_COMMA, p, p + 1) }
+    if c == ';' { return sq_emit(mut lx, SQ_SEMI, p, p + 1) }
+    if sq_actor(mut lx, s, c) { return true }
+    if (c == '-' || c == '<' || c == '/' || c == '\\') && sq_arrow(mut lx, s) { return true }
+    if c == ':' {
+        let e = sq_line_run(s, p + 1)
+        return sq_emit(mut lx, SQ_TXT, p, e)
+    }
+    if c == '+' { return sq_emit(mut lx, SQ_PLUS, p, p + 1) }
+    if c == '-' { return sq_emit(mut lx, SQ_MINUS, p, p + 1) }
+    if c == '(' && sq_at(s, p + 1) == ')' { return sq_emit(mut lx, SQ_PARENS, p, p + 2) }
+    sq_emit(mut lx, SQ_INVALID, p, p + clen)
+}
+
+fn sq_arrow_end(mut lx: SqLexer, s: str) -> bool {
+    let p = lx.p
+    if sq_line_blank(s, p) {
+        lx.p = sq_spaces(s, p)
+        return true
+    }
+    sq_pop_state(mut lx)
+    let c = sq_at(s, p)
+    if c == '-' { return sq_emit(mut lx, SQ_MINUS, p, p + 1) }
+    if c == '+' { return sq_emit(mut lx, SQ_PLUS, p, p + 1) }
+    true
+}
+
+fn sq_id_run(mut lx: SqLexer, s: str, c: u8, from: u64) -> bool {
+    let p = lx.p
+    let n = lx.n
+    let e = from
+    while e < n && !sq_id_stop(s.byte(e)) { e += 1 }
+    let d = sq_at(s, e)
+    if e > p {
+        let end: u64 = 0
+        let have = false
+        if d == '\n' || d == ';' || e >= n {
+            end = e
+            have = true
+        }
+        let h = e - 1
+        while !have && h > p {
+            if s.byte(h) == '#' {
+                end = h
+                have = true
+            }
+            h -= 1
+        }
+        if have {
+            let _ = sq_trimmed(mut lx, s, SQ_ACTOR, p, end)
+            sq_pop_state(mut lx)
+            return true
+        }
+    }
+    if d == '<' {
+        let le = sq_line_end(s, e)
+        let _ = sq_emit(mut lx, SQ_INVALID, p, le)
+        sq_pop_state(mut lx)
+        return true
+    }
+    if c == '\n' { return false }
+    let le = sq_line_end(s, p)
+    let _ = sq_trimmed(mut lx, s, SQ_INVALID, p, le)
+    sq_pop_state(mut lx)
+    true
+}
+
+fn sq_id(mut lx: SqLexer, s: str) -> bool {
+    let p = lx.p
+    let c = sq_at(s, p)
+    if sq_line_blank(s, p) {
+        lx.p = sq_blanks(s, p)
+        return true
+    }
+    if c == '#' {
+        lx.p = sq_line_end(s, p)
+        return true
+    }
+    if c == '@' && sq_at(s, p + 1) == '{' {
+        let _ = sq_emit(mut lx, SQ_CONFIG_START, p, p + 2)
+        sq_push_state(mut lx, SQ_CONFIG)
+        return true
+    }
+    let e = p
+    while e < lx.n && !sq_id_stop(s.byte(e)) && !sq_is_space(s, e) { e += step_at(s, e) }
+    if e > p {
+        let j = sq_spaces(s, e)
+        if sq_at(s, j) == '@' && sq_at(s, j + 1) == '{' { return sq_emit(mut lx, SQ_ACTOR, p, e) }
+        if j > e && sq_as_at(s, j) {
+            let _ = sq_emit(mut lx, SQ_ACTOR, p, e)
+            sq_push_state(mut lx, SQ_ALIAS)
+            return true
+        }
+    }
+    sq_id_run(mut lx, s, c, e)
+}
+
+fn sq_alias(mut lx: SqLexer, s: str) -> bool {
+    let p = lx.p
+    if sq_line_blank(s, p) {
+        lx.p = sq_blanks(s, p)
+        return true
+    }
+    if sq_at(s, p) == '#' {
+        lx.p = sq_line_end(s, p)
+        return true
+    }
+    sq_pop_state(mut lx)
+    sq_pop_state(mut lx)
+    if sq_literal(s, "as", p) && !sq_is_word(sq_at(s, p + 2)) {
+        let _ = sq_emit(mut lx, SQ_AS, p, p + 2)
+        sq_push_state(mut lx, SQ_LINE)
+        return true
+    }
+    sq_emit(mut lx, SQ_ALIAS_END, p, p)
+}
+
+fn sq_line(mut lx: SqLexer, s: str) -> bool {
+    let p = lx.p
+    if sq_line_blank(s, p) {
+        lx.p = sq_blanks(s, p)
+        return true
+    }
+    if sq_at(s, p) == '#' {
+        lx.p = sq_line_end(s, p)
+        return true
+    }
+    sq_pop_state(mut lx)
+    let e = sq_line_run(s, p)
+    sq_emit(mut lx, SQ_REST, p, e)
+}
+
+fn sq_config_state(mut lx: SqLexer, s: str) -> bool {
+    let p = lx.p
+    if sq_at(s, p) != '}' {
+        let e = find_at(s, "}", p) ?? lx.n
+        return sq_emit(mut lx, SQ_CONFIG_CONTENT, p, e)
+    }
+    let _ = sq_emit(mut lx, SQ_CONFIG_END, p, p + 1)
+    sq_pop_state(mut lx)
+    let j = sq_spaces(s, p + 1)
+    if j > p + 1 && sq_as_at(s, j) { sq_push_state(mut lx, SQ_ALIAS) } else { sq_pop_state(mut lx) }
+    true
+}
+
+fn sq_lex(text: str) -> Vec<SqTok> {
+    let lx = SqLexer { n: text.len(), p: 0, state: SQ_INITIAL, stack: [], toks: [] }
+    lx.p = sq_spaces(text, 0)
+    while lx.p < lx.n {
+        let ok = false
+        if lx.state == SQ_INITIAL {
+            ok = sq_initial(mut lx, text)
+        } else if lx.state == SQ_ID {
+            ok = sq_id(mut lx, text)
+        } else if lx.state == SQ_ALIAS {
+            ok = sq_alias(mut lx, text)
+        } else if lx.state == SQ_LINE {
+            ok = sq_line(mut lx, text)
+        } else if lx.state == SQ_CONFIG {
+            ok = sq_config_state(mut lx, text)
+        } else if lx.state == SQ_IN_ACC_TITLE || lx.state == SQ_IN_ACC_DESCR {
+            let kind = if lx.state == SQ_IN_ACC_TITLE { SQ_ACC_TITLE_VALUE } else { SQ_ACC_DESCR_VALUE }
+            sq_pop_state(mut lx)
+            let p = lx.p
+            ok = sq_emit(mut lx, kind, p, sq_line_end(text, p))
+        } else if lx.state == SQ_ARROW_END {
+            ok = sq_arrow_end(mut lx, text)
+        } else {
+            let p = lx.p
+            if sq_at(text, p) == '}' {
+                sq_pop_state(mut lx)
+                lx.p = p + 1
+                ok = true
+            } else {
+                let e = find_at(text, "}", p) ?? lx.n
+                ok = sq_emit(mut lx, SQ_ACC_MULTI_VALUE, p, e)
+            }
+        }
+        if !ok {
+            let p = lx.p
+            let e = if sq_at(text, p) == '\n' { p } else { p + step_at(text, p) }
+            let _ = sq_emit_to(mut lx, SQ_ERROR, p, e, p)
+            lx.stack.clear()
+            lx.state = SQ_INITIAL
+        }
+    }
+    let len = lx.n - 1
+    let kind = SQ_STOP
+    if lx.state == SQ_INITIAL { kind = SQ_EOF }
+    if lx.state == SQ_ALIAS { kind = SQ_ALIAS_END }
+    if lx.state == SQ_LINE { kind = SQ_REST }
+    if lx.state == SQ_IN_ACC_TITLE { kind = SQ_ACC_TITLE_VALUE }
+    if lx.state == SQ_IN_ACC_DESCR { kind = SQ_ACC_DESCR_VALUE }
+    if lx.state == SQ_ACC_MULTI { kind = SQ_ACC_MULTI_VALUE }
+    if kind != SQ_STOP { lx.toks.push(SqTok { k: kind, s: len, e: len }) }
+    lx.toks.clone()
+}

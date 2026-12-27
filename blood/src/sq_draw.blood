@@ -1,0 +1,904 @@
+namespace eel
+
+const SQ_MESSAGE_STROKE: f64 = 1.5
+const SQ_STICK_HEAD: f64 = 10.0
+const SQ_STICK_HEAD_R: f64 = 15.0
+const SQ_STICK_NECK: f64 = 25.0
+const SQ_STICK_HIP: f64 = 45.0
+const SQ_STICK_ARMS: f64 = 33.0
+const SQ_STICK_FEET: f64 = 60.0
+const SQ_STICK_SPAN: f64 = 18.0
+const SQ_STICK_RIGHT_FOOT: f64 = 16.0
+const SQ_FIGURE_STROKE: f64 = 2.0
+const SQ_FIGURE_RADIUS: f64 = 22.0
+const SQ_PI: f64 = 3.141592653589793
+
+fn sq_n(mut o: std.bytes.Bytes, v: f64) { ik_num(mut o, v) }
+
+fn sq_esc(s: str, mut out: std.bytes.Bytes) {
+    let n = s.len()
+    let done: u64 = 0
+    for i in 0..n {
+        let c = s.byte(i)
+        let hit = c == '&' || c == '<' || c == '>' || c == '"' || c <= 8 || (c >= 11 && c <= 31)
+        if !hit { continue }
+        out.push_str(s[done..i])
+        if c == '&' { out.push_str("&amp;") }
+        if c == '<' { out.push_str("&lt;") }
+        if c == '>' { out.push_str("&gt;") }
+        if c == '"' { out.push_str("&quot;") }
+        done = i + 1
+    }
+    out.push_str(s[done..n])
+}
+
+fn sq_attr(mut o: std.bytes.Bytes, name: str, v: f64) {
+    o.push_str(" ")
+    o.push_str(name)
+    o.push_str("=\"")
+    sq_n(mut o, v)
+    o.push_str("\"")
+}
+
+fn sq_sattr(mut o: std.bytes.Bytes, name: str, v: str) {
+    o.push_str(" ")
+    o.push_str(name)
+    o.push_str("=\"")
+    sq_esc(v, mut o)
+    o.push_str("\"")
+}
+
+fn sq_pair(mut o: std.bytes.Bytes, x: f64, y: f64) {
+    sq_n(mut o, x)
+    o.push_str(",")
+    sq_n(mut o, y)
+}
+
+const SQ_NO_ALIGN: u8 = 3
+
+fn sq_text_at(mut o: std.bytes.Bytes, l: SqLabel, x: f64, y: f64, class: str, fill: str, align: u8, root: f64) {
+    if l.lines.is_empty() { return }
+    let ax = x + l.width / 2.0
+    let anchor = "middle"
+    if align == SQ_LEFT && l.lines.len() > 1 {
+        ax = x
+        anchor = "start"
+    }
+    if align == SQ_RIGHT && l.lines.len() > 1 {
+        ax = x + l.width
+        anchor = "end"
+    }
+    o.push_str("<text")
+    if !class.is_empty() { sq_sattr(mut o, "class", class) }
+    sq_sattr(mut o, "fill", fill)
+    if std.f64.abs(l.size - root) > 0.001 { sq_attr(mut o, "font-size", l.size) }
+    if l.lines.len() == 1 {
+        sq_attr(mut o, "x", ax)
+        sq_attr(mut o, "y", y + l.baseline)
+        sq_sattr(mut o, "text-anchor", anchor)
+        o.push_str(">")
+        sq_esc(l.lines[0], mut o)
+    } else {
+        sq_sattr(mut o, "text-anchor", anchor)
+        o.push_str(" xml:space=\"preserve\">")
+        for i in 0..l.lines.len() {
+            o.push_str("<tspan")
+            sq_attr(mut o, "x", ax)
+            sq_attr(mut o, "y", y + l.baseline + i.to_f64() * l.line_height)
+            o.push_str(">")
+            sq_esc(l.lines[i], mut o)
+            o.push_str("</tspan>")
+        }
+    }
+    o.push_str("</text>")
+}
+
+fn sq_text(mut o: std.bytes.Bytes, p: SqPlaced, class: str, fill: str, align: u8, root: f64) {
+    sq_text_at(mut o, p.label, p.x, p.y, class, fill, align, root)
+}
+
+fn sq_truthy(v: Json) -> Option<bool> {
+    match v {
+        .Bool { v } => .Some(v),
+        .Str { v } => if v == "true" { .Some(true) } else if v == "false" { .Some(false) } else { .None },
+        _ => .None,
+    }
+}
+
+fn sq_json_number(v: Json) -> Option<f64> {
+    match v {
+        .Int { v } => .Some(v.to_f64()),
+        .Float { v } => .Some(v),
+        .Str { v } => match try std.num.parse_f64(js_trim(v)) {
+            .Ok(x) => .Some(x),
+            .Err(_) => .None,
+        },
+        _ => .None,
+    }
+}
+
+fn sq_font_px(v: Json) -> Option<f64> {
+    let x: Option<f64> = .None
+    match v {
+        .Int { v } => x = .Some(v.to_f64()),
+        .Float { v } => x = .Some(v),
+        .Str { v } => {
+            let s: str = js_trim(v).clone()
+            while s.ends_with("px") { s = slice(s, 0, s.len() - 2).clone() }
+            x = match try std.num.parse_f64(js_trim(s)) {
+                .Ok(n) => .Some(n),
+                .Err(_) => .None,
+            }
+        }
+        _ => {}
+    }
+    if x is .Some(n) && n > 0.0 && n <= 1000.0 { return .Some(n) }
+    .None
+}
+
+fn sq_align_of(v: Json) -> Option<u8> {
+    let .Some(s) = v.as_str() else { return .None }
+    if s == "left" { return .Some(SQ_LEFT) }
+    if s == "right" { return .Some(SQ_RIGHT) }
+    if s == "center" { return .Some(SQ_CENTER) }
+    .None
+}
+
+fn sq_len(s: Json, key: str, current: f64, min: f64) -> f64 {
+    let .Some(v) = s.get(key) else { return current }
+    if sq_json_number(v) is .Some(x) && x >= 0.0 && x <= 10000.0 { return std.f64.max(x, min) }
+    current
+}
+
+fn sq_given(s: Json, key: str) -> Option<f64> {
+    let .Some(v) = s.get(key) else { return .None }
+    if sq_json_number(v) is .Some(x) && x >= 0.0 && x <= 10000.0 { return .Some(x) }
+    .None
+}
+
+fn sq_flag(s: Json, key: str, current: bool) -> bool {
+    let .Some(v) = s.get(key) else { return current }
+    sq_truthy(v) ?? current
+}
+
+fn sq_config(src: str) -> SqCfg {
+    let c = sq_cfg_default()
+    if !src.contains("sequence") && !src.contains("wrap") { return c }
+    for v in configs(src) {
+        if v.get("config") is .Some(inner) && inner.is_object() { c.wrap = sq_flag(inner, "wrap", c.wrap) }
+        c.wrap = sq_flag(v, "wrap", c.wrap)
+        if v.get("fontSize") is .Some(f) && sq_font_px(f) is .Some(x) { c.top_size = .Some(x) }
+        c.markdown_always = sq_flag(v, "markdownAlwaysOn", c.markdown_always)
+        let .Some(s) = v.get("sequence") else { continue }
+        if !s.is_object() { continue }
+        if s.get("actorFontSize") is .Some(f) && sq_font_px(f) is .Some(x) { c.actor_size = .Some(x) }
+        if s.get("messageFontSize") is .Some(f) && sq_font_px(f) is .Some(x) { c.message_size = .Some(x) }
+        if s.get("noteFontSize") is .Some(f) && sq_font_px(f) is .Some(x) { c.note_size = .Some(x) }
+        c.actor_margin = sq_len(s, "actorMargin", c.actor_margin, 0.0)
+        c.width = sq_len(s, "width", c.width, 0.0)
+        c.height = sq_len(s, "height", c.height, 0.0)
+        c.activation_width = sq_len(s, "activationWidth", c.activation_width, 1.0)
+        c.wrap_padding = sq_len(s, "wrapPadding", c.wrap_padding, 0.0)
+        c.label_box_width = sq_len(s, "labelBoxWidth", c.label_box_width, 0.0)
+        c.label_box_height = sq_len(s, "labelBoxHeight", c.label_box_height, 0.0)
+        c.diagram_margin_x = sq_len(s, "diagramMarginX", c.diagram_margin_x, 0.0)
+        c.diagram_margin_y = sq_len(s, "diagramMarginY", c.diagram_margin_y, 0.0)
+        c.bottom_margin_adj = sq_len(s, "bottomMarginAdj", c.bottom_margin_adj, 0.0)
+        if sq_given(s, "boxMargin") is .Some(x) {
+            c.box_margin_x = x
+            c.box_margin_y = x
+        }
+        if sq_given(s, "boxTextMargin") is .Some(x) {
+            c.box_text_x = x
+            c.box_text_y = x
+        }
+        if sq_given(s, "noteMargin") is .Some(x) {
+            c.note_margin_x = x
+            c.note_margin_y = x
+        }
+        c.wrap = sq_flag(s, "wrap", c.wrap)
+        c.markdown_always = sq_flag(s, "markdownAlwaysOn", c.markdown_always)
+        c.mirror_actors = sq_flag(s, "mirrorActors", c.mirror_actors)
+        c.right_angles = sq_flag(s, "rightAngles", c.right_angles)
+        c.show_numbers = sq_flag(s, "showSequenceNumbers", c.show_numbers)
+        c.hide_unused = sq_flag(s, "hideUnusedParticipants", c.hide_unused)
+        if s.get("messageAlign") is .Some(a) && sq_align_of(a) is .Some(x) { c.message_align = x }
+        if s.get("noteAlign") is .Some(a) && sq_align_of(a) is .Some(x) { c.note_align = x }
+    }
+    c
+}
+
+fn sq_theme_name(theme: str, src: str) -> str {
+    let name = theme.clone()
+    if src.contains("theme") {
+        for c in configs(src) {
+            if c.get("config") is .Some(inner) && inner.get("theme") is .Some(t) && t.as_str() is .Some(s) && !js_trim(s).is_empty() { name = js_trim(s).clone() }
+            if c.get("theme") is .Some(t) && t.as_str() is .Some(s) && !js_trim(s).is_empty() { name = js_trim(s).clone() }
+        }
+    }
+    name
+}
+
+fn sq_is_classic(name: str) -> bool {
+    name == "base" || name == "forest" || name == "neutral" || name == "classic" || name == "classic-dark"
+}
+
+fn sq_preset_for(name: str) -> str {
+    if name == "classic" || name == "redux" || name == "redux-color" { return "default" }
+    if name == "classic-dark" || name == "redux-dark" || name == "redux-dark-color" { return "dark" }
+    name.clone()
+}
+
+struct SqTone {
+    fill: str
+    stroke: str
+}
+
+struct SqColors {
+    line: str
+    msg_text: str
+    lifeline: str
+    actor_text: str
+    actor_fill: Option<str>
+    actor_stroke: Option<str>
+    note_fill: str
+    note_stroke: str
+    note_text: str
+    tab_fill: str
+    tab_text: str
+    frame_stroke: str
+    loop_text: str
+    act_fill: Option<str>
+    act_stroke: Option<str>
+    number_text: str
+}
+
+fn sq_variables(source: Json, mut tv: Map<str, str>) {
+    let .Some(m) = source.get("themeVariables") else { return }
+    match m {
+        .Obj { keys, values } => {
+            for i in 0..keys.len() {
+                if values[i].as_str() is .Some(text) && parse_color(text) is .Some(colour) { tv.insert(keys[i].clone(), colour.clone()) }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn sq_colors(look: Look, src: str) -> SqColors {
+    let tv: Map<str, str> = Map.new()
+    if src.contains("themeVariables") {
+        for c in configs(src) {
+            if c.get("config") is .Some(inner) { sq_variables(inner, mut tv) }
+            sq_variables(c, mut tv)
+        }
+    }
+    let line = tv.lookup("signalColor") ?? look.line.clone()
+    let frame_stroke = tv.lookup("labelBoxBorderColor") ?? (if look.dark { look.line.clone() } else { readable(look.node_stroke, look.bg, 3.0) })
+    let tab_set = tv.lookup("labelBoxBkgColor")
+    let tab_fill = tv.lookup("labelBoxBkgColor") ?? look.node_fill.clone()
+    let tab_text = tv.lookup("labelTextColor") ?? (if tab_set.is_some() { look.on(tab_fill) } else { look.node_text.clone() })
+    let number_text = tv.lookup("sequenceNumberColor") ?? look.on(line)
+    let lifeline = tv.lookup("actorLineColor") ?? line.clone()
+    SqColors { msg_text: tv.lookup("signalTextColor") ?? look.text.clone(), lifeline, actor_text: tv.lookup("actorTextColor") ?? look.node_text.clone(), actor_fill: tv.lookup("actorBkg"), actor_stroke: tv.lookup("actorBorder"), note_fill: tv.lookup("noteBkgColor") ?? look.note_fill.clone(), note_stroke: tv.lookup("noteBorderColor") ?? look.note_stroke.clone(), note_text: tv.lookup("noteTextColor") ?? look.note_text.clone(), tab_text, tab_fill, frame_stroke, loop_text: tv.lookup("loopTextColor") ?? look.text.clone(), act_fill: tv.lookup("activationBkgColor"), act_stroke: tv.lookup("activationBorderColor"), number_text, line }
+}
+
+fn sq_tones(doc: SqDoc, look: Look, classic: bool, c: SqColors) -> Vec<SqTone> {
+    let out: Vec<SqTone> = []
+    for i in 0..doc.participants.len() {
+        if c.actor_fill.is_some() || c.actor_stroke.is_some() {
+            let fill: str = look.node_fill.clone()
+            let stroke: str = look.node_stroke.clone()
+            if c.actor_fill is .Some(v) { fill = v.clone() }
+            if c.actor_stroke is .Some(v) { stroke = v.clone() }
+            out.push(SqTone { fill, stroke })
+            continue
+        }
+        let plain = classic
+        if look.accents is .Plain { plain = true }
+        if plain {
+            out.push(SqTone { fill: look.node_fill.clone(), stroke: look.node_stroke.clone() })
+        } else {
+            let t = look.box_tone(look.accents, doc.participants[i].id, i, look.node_text)
+            out.push(SqTone { fill: t.fill.clone(), stroke: t.stroke.clone() })
+        }
+    }
+    out
+}
+
+fn sq_author_color(c: str, fallback: str) -> str {
+    let t: str = js_trim(c).clone()
+    if !t.is_empty() && sq_is_css_color(t) { return t }
+    fallback.clone()
+}
+
+struct SqPt {
+    x: f64
+    y: f64
+}
+
+fn sq_placed_point(px: f64, py: f64, rx: f64, ry: f64, scale: f64, ax: f64, ay: f64, angle: f64) -> SqPt needs { Libm } {
+    let cos = std.f64.cos(angle)
+    let sin = std.f64.sin(angle)
+    let dx = (px - rx) * scale
+    let dy = (py - ry) * scale
+    SqPt { x: ax + dx * cos - dy * sin, y: ay + dx * sin + dy * cos }
+}
+
+fn sq_points(mut o: std.bytes.Bytes, pts: [SqPt]) {
+    o.push_str(" points=\"")
+    for i in 0..pts.len() {
+        if i > 0 { o.push_str(" ") }
+        sq_pair(mut o, pts[i].x, pts[i].y)
+    }
+    o.push_str("\"")
+}
+
+struct SqHead {
+    path: str
+    rx: f64
+    ry: f64
+    scale: f64
+    stroked: bool
+    sw: Option<f64>
+}
+
+fn sq_head_shape(h: u8) -> SqHead {
+    if h == SQ_H_ARROW { return SqHead { path: "-1 0 10 5 0 10", rx: 7.9, ry: 5.0, scale: 1.0, stroked: false, sw: .Some(1.0) } }
+    if h == SQ_H_OPEN { return SqHead { path: "18 7 9 13 14 7 9 1", rx: 15.5, ry: 7.0, scale: SQ_MESSAGE_STROKE, stroked: false, sw: .None } }
+    if h == SQ_H_CROSS { return SqHead { path: "1 2 6 7|6 2 1 7", rx: 4.0, ry: 4.5, scale: SQ_MESSAGE_STROKE, stroked: true, sw: .Some(4.0 / 3.0 * SQ_MESSAGE_STROKE) } }
+    if h == SQ_H_SOLID_TOP { return SqHead { path: "0 0 10 8 0 8", rx: 7.9, ry: 7.25, scale: 1.0, stroked: false, sw: .None } }
+    if h == SQ_H_SOLID_BOTTOM { return SqHead { path: "0 0 10 0 0 8", rx: 7.9, ry: 0.75, scale: 1.0, stroked: false, sw: .None } }
+    if h == SQ_H_STICK_TOP { return SqHead { path: "0 0 7 7", rx: 7.5, ry: 7.0, scale: 1.0, stroked: true, sw: .Some(1.5) } }
+    SqHead { path: "0 7 7 0", rx: 7.5, ry: 0.0, scale: 1.0, stroked: true, sw: .Some(1.5) }
+}
+
+fn sq_head(mut o: std.bytes.Bytes, h: u8, ax: f64, ay: f64, angle: f64, color: str) needs { Libm } {
+    let shape = sq_head_shape(h)
+    for path in shape.path.split("|") {
+        let words = path.split(" ")
+        let pts: Vec<SqPt> = []
+        let i: u64 = 0
+        while i + 1 < words.len() {
+            let px = std.num.parse_f64(words[i]) catch { Malformed => 0.0 }
+            let py = std.num.parse_f64(words[i + 1]) catch { Malformed => 0.0 }
+            pts.push(sq_placed_point(px, py, shape.rx, shape.ry, shape.scale, ax, ay, angle))
+            i += 2
+        }
+        if shape.stroked {
+            o.push_str("<polyline class=\"arrowhead\"")
+            sq_points(mut o, pts)
+            o.push_str(" fill=\"none\"")
+            sq_sattr(mut o, "stroke", color)
+            sq_attr(mut o, "stroke-width", shape.sw ?? 1.0)
+        } else {
+            o.push_str("<polygon class=\"arrowhead\"")
+            sq_points(mut o, pts)
+            sq_sattr(mut o, "fill", color)
+            if shape.sw is .Some(w) {
+                sq_sattr(mut o, "stroke", color)
+                sq_attr(mut o, "stroke-width", w)
+            }
+        }
+        o.push_str("/>")
+    }
+}
+
+fn sq_line_el(mut o: std.bytes.Bytes, class: str, x1: f64, y1: f64, x2: f64, y2: f64, stroke: str, sw: f64, dash: str) {
+    o.push_str("<line")
+    if !class.is_empty() { sq_sattr(mut o, "class", class) }
+    sq_attr(mut o, "x1", x1)
+    sq_attr(mut o, "y1", y1)
+    sq_attr(mut o, "x2", x2)
+    sq_attr(mut o, "y2", y2)
+    sq_sattr(mut o, "stroke", stroke)
+    sq_attr(mut o, "stroke-width", sw)
+    if !dash.is_empty() { sq_sattr(mut o, "stroke-dasharray", dash) }
+    o.push_str("/>")
+}
+
+fn sq_rect_el(mut o: std.bytes.Bytes, class: str, x: f64, y: f64, w: f64, h: f64, fill: str, stroke: str, sw: f64, radius: f64) {
+    o.push_str("<rect")
+    if !class.is_empty() { sq_sattr(mut o, "class", class) }
+    sq_attr(mut o, "x", x)
+    sq_attr(mut o, "y", y)
+    sq_attr(mut o, "width", w)
+    sq_attr(mut o, "height", h)
+    if radius > 0.0 {
+        sq_attr(mut o, "rx", radius)
+        sq_attr(mut o, "ry", radius)
+    }
+    sq_sattr(mut o, "fill", fill)
+    if sw > 0.0 {
+        sq_sattr(mut o, "stroke", stroke)
+        sq_attr(mut o, "stroke-width", sw)
+    }
+    o.push_str("/>")
+}
+
+fn sq_circle(mut o: std.bytes.Bytes, cx: f64, cy: f64, r: f64) {
+    o.push_str("<circle")
+    sq_attr(mut o, "cx", cx)
+    sq_attr(mut o, "cy", cy)
+    sq_attr(mut o, "r", r)
+    o.push_str("/>")
+}
+
+fn sq_plain_line(mut o: std.bytes.Bytes, x1: f64, y1: f64, x2: f64, y2: f64) {
+    o.push_str("<line")
+    sq_attr(mut o, "x1", x1)
+    sq_attr(mut o, "y1", y1)
+    sq_attr(mut o, "x2", x2)
+    sq_attr(mut o, "y2", y2)
+    o.push_str("/>")
+}
+
+fn sq_figure_group(mut o: std.bytes.Bytes, tone: SqTone) {
+    o.push_str("<g")
+    sq_sattr(mut o, "fill", tone.fill)
+    sq_sattr(mut o, "stroke", tone.stroke)
+    sq_attr(mut o, "stroke-width", SQ_FIGURE_STROKE)
+    o.push_str(">")
+}
+
+fn sq_box_attrs(mut o: std.bytes.Bytes, tone: SqTone) {
+    o.push_str(" class=\"actor\"")
+    sq_sattr(mut o, "fill", tone.fill)
+    sq_sattr(mut o, "stroke", tone.stroke)
+    sq_attr(mut o, "stroke-width", 2.0)
+}
+
+fn sq_arc(mut o: std.bytes.Bytes, rx: f64, ry: f64, x: f64, y: f64) {
+    o.push_str("A")
+    sq_pair(mut o, rx, ry)
+    o.push_str(" 0 0,0 ")
+    sq_pair(mut o, x, y)
+}
+
+fn sq_symbol(mut o: std.bytes.Bytes, p: SqPLay, y: f64, bottom: bool, tone: SqTone, cfg: SqCfg, actor_text: str) needs { Libm } {
+    let kind: str = p.kind.clone()
+    let figure = kind == "actor" || kind == "control" || kind == "entity" || kind == "boundary"
+    let banded = p.band.is_some()
+    let band_height = 0.0
+    let glyph_bottom = 0.0
+    if p.band is .Some(b) {
+        band_height = b.height
+        glyph_bottom = y + (if bottom { b.bottom } else { b.top })
+    }
+    o.push_str("<g class=\"")
+    if figure { o.push_str("actor-man ") }
+    o.push_str(if bottom { "actor-bottom" } else { "actor-top" })
+    o.push_str("\">")
+    let cx = p.x + p.width / 2.0
+    if kind == "actor" {
+        let k = 1.0
+        let origin = y
+        if banded {
+            k = band_height / SQ_FIGURE_LABEL_HEIGHT
+            origin = glyph_bottom - SQ_STICK_FEET * k
+        }
+        let neck = if banded { glyph_bottom - (SQ_STICK_FEET - SQ_STICK_NECK) * k } else { origin + SQ_STICK_NECK }
+        let hip = if banded { glyph_bottom - (SQ_STICK_FEET - SQ_STICK_HIP) * k } else { origin + SQ_STICK_HIP }
+        let arms = if banded { glyph_bottom - (SQ_STICK_FEET - SQ_STICK_ARMS) * k } else { origin + SQ_STICK_ARMS }
+        let feet = if banded { glyph_bottom - (SQ_STICK_FEET - SQ_STICK_FEET) * k } else { origin + SQ_STICK_FEET }
+        let head = if banded { glyph_bottom - (SQ_STICK_FEET - SQ_STICK_HEAD) * k } else { origin + SQ_STICK_HEAD }
+        sq_figure_group(mut o, tone)
+        sq_plain_line(mut o, cx, neck, cx, hip)
+        sq_plain_line(mut o, cx + (0.0 - SQ_STICK_SPAN) * k, arms, cx + SQ_STICK_SPAN * k, arms)
+        sq_plain_line(mut o, cx + (0.0 - SQ_STICK_SPAN) * k, feet, cx, hip)
+        sq_plain_line(mut o, cx, hip, cx + SQ_STICK_RIGHT_FOOT * k, feet)
+        sq_circle(mut o, cx, head, SQ_STICK_HEAD_R * k)
+        o.push_str("</g>")
+    } else if kind == "control" || kind == "entity" || kind == "boundary" {
+        let classic = if kind == "control" { 32.0 } else if kind == "entity" { 31.0 } else { 33.0 }
+        let cy = y + classic
+        let r = SQ_FIGURE_RADIUS
+        let k = 1.0
+        if banded {
+            cy = glyph_bottom - band_height / 2.0
+            r = band_height / 2.0
+            k = band_height / 2.0 / SQ_FIGURE_RADIUS
+        }
+        sq_figure_group(mut o, tone)
+        if kind == "control" {
+            sq_circle(mut o, cx, cy, r)
+            let scale = SQ_FIGURE_STROKE * std.f64.min(k, 1.0)
+            let angle = 172.5 * (SQ_PI / 180.0)
+            let pts: Vec<SqPt> = []
+            pts.push(sq_placed_point(14.4, 5.6, 11.0, 5.8, scale, cx, cy - r, angle))
+            pts.push(sq_placed_point(7.2, 10.4, 11.0, 5.8, scale, cx, cy - r, angle))
+            pts.push(sq_placed_point(8.8, 5.6, 11.0, 5.8, scale, cx, cy - r, angle))
+            pts.push(sq_placed_point(7.2, 0.8, 11.0, 5.8, scale, cx, cy - r, angle))
+            o.push_str("<polygon")
+            sq_points(mut o, pts)
+            sq_attr(mut o, "stroke-width", 1.2 * SQ_FIGURE_STROKE)
+            o.push_str("/>")
+        } else if kind == "entity" {
+            sq_circle(mut o, cx, cy, r)
+            sq_plain_line(mut o, cx - r, cy + r, cx + r, cy + r)
+        } else {
+            let bar = cx - 2.5 * r
+            let tick = 10.0 * k
+            sq_plain_line(mut o, bar, cy, cx - 15.0 * k, cy)
+            sq_plain_line(mut o, bar, cy - tick, bar, cy + tick)
+            sq_circle(mut o, cx, cy, r)
+        }
+        o.push_str("</g>")
+    } else if kind == "database" {
+        let third = p.width / 3.0
+        let rx = third / 2.0
+        let h = if banded { band_height } else { third }
+        let ry = std.f64.min(rx / (2.5 + third / 50.0), h / 2.0)
+        let y0 = if banded { glyph_bottom - h - ry } else { y }
+        let x0 = p.x + third
+        let x1 = p.x + 2.0 * third
+        let top = y0 + 2.0 * ry
+        o.push_str("<path")
+        sq_box_attrs(mut o, tone)
+        o.push_str(" d=\"")
+        o.push_str("M")
+        sq_pair(mut o, x0, top)
+        sq_arc(mut o, rx, ry, x1, top)
+        sq_arc(mut o, rx, ry, x0, top)
+        o.push_str("L")
+        sq_pair(mut o, x0, y0 + h)
+        sq_arc(mut o, rx, ry, x1, y0 + h)
+        o.push_str("L")
+        sq_pair(mut o, x1, top)
+        o.push_str("\"/>")
+    } else if kind == "collections" {
+        let off = SQ_STACK_OFFSET
+        let h = p.height - p.stack_inset
+        o.push_str("<g>")
+        sq_rect_el(mut o, "actor", p.x, y, p.width, h, tone.fill, tone.stroke, 2.0, 0.0)
+        sq_rect_el(mut o, "actor", p.x - off, y + off, p.width, h, tone.fill, tone.stroke, 2.0, 0.0)
+        o.push_str("</g>")
+    } else if kind == "queue" {
+        let h = p.height
+        let ry = h / 2.0
+        let rx = ry / (2.5 + h / 50.0)
+        let left = p.x + rx
+        let right = p.x + p.width - rx
+        o.push_str("<g")
+        sq_box_attrs(mut o, tone)
+        o.push_str(">")
+        o.push_str("<path d=\"M")
+        sq_pair(mut o, left, y)
+        sq_arc(mut o, rx, ry, left, y + h)
+        o.push_str("L")
+        sq_pair(mut o, right, y + h)
+        sq_arc(mut o, rx, ry, right, y)
+        o.push_str("Z\"/><path d=\"M")
+        sq_pair(mut o, right, y)
+        sq_arc(mut o, rx, ry, right, y + h)
+        o.push_str("\"/></g>")
+    } else {
+        sq_rect_el(mut o, "actor", p.x, y, p.width, p.height, tone.fill, tone.stroke, 2.0, cfg.actor_radius)
+    }
+    let dx = if kind == "collections" { 0.0 - SQ_STACK_OFFSET } else { 0.0 }
+    let label_y = if bottom { p.bottom_label_y ?? p.label_y } else { p.label_y }
+    let ly = y + label_y - p.label.height / 2.0
+    sq_text_at(mut o, p.label, p.x + dx + p.width / 2.0 - p.label.width / 2.0, ly, if figure { "actor actor-man" } else { "actor actor-box" }, actor_text, SQ_NO_ALIGN, cfg.font_size)
+    o.push_str("</g>")
+}
+
+fn sq_fmt_number(v: f64) -> str {
+    if v == std.f64.trunc(v) && std.f64.abs(v) < 1000000000000000.0 {
+        let n = v.to_i64()
+        return "$n"
+    }
+    num(v)
+}
+
+fn sq_stroke_attrs(mut o: std.bytes.Bytes, class: str, color: str, dotted: bool) {
+    sq_sattr(mut o, "class", class)
+    o.push_str(" fill=\"none\"")
+    sq_sattr(mut o, "stroke", color)
+    sq_attr(mut o, "stroke-width", SQ_MESSAGE_STROKE)
+    if dotted { o.push_str(" stroke-dasharray=\"3, 3\"") }
+}
+
+fn sq_message_el(mut o: std.bytes.Bytes, m: SqMLay, lifeline_x: [f64], cfg: SqCfg, c: SqColors) needs { Libm } {
+    let color: str = c.line.clone()
+    o.push_str("<g class=\"message\">")
+    if m.label is .Some(l) { sq_text(mut o, l, "messageText", c.msg_text, cfg.message_align, cfg.font_size) }
+    let dotted = sq_dotted(m.arrow)
+    let start = sq_head_start(m.arrow)
+    let end = sq_head_end(m.arrow)
+    let bidi = start != SQ_H_NONE && end != SQ_H_NONE
+    let reverse = sq_reverse(m.arrow)
+    let class = if dotted { "messageLine1" } else { "messageLine0" }
+    let numbered = m.numbered
+    if m.looped {
+        let right = m.loop_right
+        let bottom = m.loop_bottom
+        let y = m.y
+        let x = m.start_x
+        let x0 = x + (if numbered && (start != SQ_H_NONE || bidi) { 10.0 } else { 0.0 })
+        let end_angle = SQ_PI
+        let start_angle = SQ_PI
+        o.push_str("<path")
+        sq_stroke_attrs(mut o, class, color, dotted)
+        o.push_str(" d=\"M")
+        sq_pair(mut o, x0, y)
+        if cfg.right_angles {
+            o.push_str("L")
+            sq_pair(mut o, right, y)
+            o.push_str("L")
+            sq_pair(mut o, right, bottom)
+            o.push_str("L")
+            sq_pair(mut o, x, bottom)
+        } else {
+            let drop = bottom - y
+            let c1x = x0 + (right - x)
+            let c1y = y - drop / 2.0
+            let c2x = right
+            let c2y = y + drop * 1.5
+            o.push_str("C")
+            sq_pair(mut o, c1x, c1y)
+            o.push_str(" ")
+            sq_pair(mut o, c2x, c2y)
+            o.push_str(" ")
+            sq_pair(mut o, x, bottom)
+            end_angle = std.f64.atan2(bottom - c2y, x - c2x)
+            start_angle = std.f64.atan2(c1y - y, c1x - x0) + SQ_PI
+        }
+        o.push_str("\"/>")
+        if end != SQ_H_NONE { sq_head(mut o, end, x, bottom, end_angle, color) }
+        if start != SQ_H_NONE { sq_head(mut o, start, x0, y, start_angle, color) }
+    } else {
+        let x1 = m.start_x
+        let x2 = m.stop_x
+        if numbered {
+            let from_circle = m.central == SQ_C_FROM || m.central == SQ_C_BOTH
+            let shift = 6.0
+            if bidi {
+                if x1 < x2 {
+                    x1 += 2.0 * shift
+                } else {
+                    x1 -= shift + (if m.central != SQ_NOTHING { 5.0 } else { 0.0 })
+                    if from_circle { x1 -= 7.5 }
+                }
+            } else if reverse {
+                if x2 > x1 {
+                    x2 -= 2.0 * shift
+                } else {
+                    x2 -= shift
+                    if from_circle { x1 -= 7.5 }
+                }
+                if m.central != SQ_NOTHING { x2 += 15.0 }
+            } else {
+                x1 += shift
+            }
+        }
+        o.push_str("<line")
+        sq_stroke_attrs(mut o, class, color, dotted)
+        sq_attr(mut o, "x1", x1)
+        sq_attr(mut o, "y1", m.y)
+        sq_attr(mut o, "x2", x2)
+        sq_attr(mut o, "y2", m.y)
+        o.push_str("/>")
+        let angle = if x2 >= x1 { 0.0 } else { SQ_PI }
+        if end != SQ_H_NONE { sq_head(mut o, end, x2, m.y, angle, color) }
+        if start != SQ_H_NONE { sq_head(mut o, start, x1, m.y, angle + SQ_PI, color) }
+    }
+    if m.central != SQ_NOTHING {
+        let central = m.central
+        let from_x = lifeline_x[m.from]
+        let to_x = lifeline_x[m.to]
+        let offset = if from_x <= to_x { 16.5 } else { 0.0 - 16.5 }
+        if numbered {
+            if central == SQ_C_TO && reverse { to_x -= offset }
+            if central == SQ_C_FROM && !reverse { from_x += offset }
+            if central == SQ_C_BOTH {
+                if reverse { to_x -= offset } else { from_x += offset }
+            }
+        }
+        for i in 0..2 {
+            let cond = if i == 0 { central == SQ_C_FROM || central == SQ_C_BOTH } else { central == SQ_C_TO || central == SQ_C_BOTH }
+            if !cond { continue }
+            o.push_str("<circle class=\"centralConnection\"")
+            sq_attr(mut o, "cx", if i == 0 { from_x } else { to_x })
+            sq_attr(mut o, "cy", m.y)
+            sq_attr(mut o, "r", 5.0)
+            sq_sattr(mut o, "fill", color)
+            o.push_str("/>")
+        }
+    }
+    if numbered {
+        let t = sq_fmt_number(m.number)
+        let size = if t.len() > 5 { 7.0 } else if t.len() > 3 { 9.0 } else { 12.0 }
+        o.push_str("<circle class=\"sequenceNumberCircle\"")
+        sq_attr(mut o, "cx", m.badge_x)
+        sq_attr(mut o, "cy", m.y)
+        sq_attr(mut o, "r", SQ_NUMBER_RADIUS)
+        sq_sattr(mut o, "fill", color)
+        o.push_str("/><text class=\"sequenceNumber\"")
+        sq_attr(mut o, "x", m.badge_x)
+        sq_attr(mut o, "y", m.y + 4.0)
+        sq_attr(mut o, "font-size", size)
+        o.push_str(" text-anchor=\"middle\"")
+        sq_sattr(mut o, "fill", c.number_text)
+        o.push_str(">")
+        o.push_str(t)
+        o.push_str("</text>")
+    }
+    o.push_str("</g>")
+}
+
+fn sq_write_svg(doc: SqDoc, lay: SqLayout, cfg: SqCfg, look: Look, src: str) -> str needs { Libm } {
+    let b = lay.bounds
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    sq_n(mut o, b.x)
+    o.push_str(" ")
+    sq_n(mut o, b.y)
+    o.push_str(" ")
+    sq_n(mut o, b.w)
+    o.push_str(" ")
+    sq_n(mut o, b.h)
+    o.push_str("\"")
+    sq_attr(mut o, "width", std.f64.round(b.w))
+    sq_attr(mut o, "height", std.f64.round(b.h))
+    sq_sattr(mut o, "font-family", look.font)
+    sq_attr(mut o, "font-size", cfg.font_size)
+    o.push_str(">")
+    if !doc.acc_title.is_empty() {
+        o.push_str("<title>")
+        sq_esc(doc.acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push_str("<desc>")
+        sq_esc(doc.acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    sq_rect_el(mut o, "", b.x, b.y, b.w, b.h, look.bg, "", 0.0, 0.0)
+    let c = sq_colors(look, src)
+    let tones = sq_tones(doc, look, cfg.glyph_band == 0.0, c)
+
+    for i in 0..lay.boxes.len() {
+        o.push_str("<g class=\"box\">")
+        let fill = "none"
+        if lay.boxes[i].color is .Some(v) && sq_is_css_color(v) { fill = v.clone() }
+        o.push_str("<rect class=\"rect\"")
+        sq_attr(mut o, "x", lay.boxes[i].rect.x)
+        sq_attr(mut o, "y", lay.boxes[i].rect.y)
+        sq_attr(mut o, "width", lay.boxes[i].rect.w)
+        sq_attr(mut o, "height", lay.boxes[i].rect.h)
+        sq_sattr(mut o, "fill", fill)
+        if look.dark && fill != "none" { o.push_str(" fill-opacity=\".35\"") }
+        sq_sattr(mut o, "stroke", look.cluster_stroke)
+        o.push_str("/>")
+        if lay.boxes[i].label is .Some(l) { sq_text(mut o, l, "text", look.text, SQ_NO_ALIGN, cfg.font_size) }
+        o.push_str("</g>")
+    }
+    for i in 0..lay.rects.len() {
+        let fill = sq_author_color(lay.rects[i].color, look.cluster_fill)
+        o.push_str("<rect class=\"rect\"")
+        sq_attr(mut o, "x", lay.rects[i].rect.x)
+        sq_attr(mut o, "y", lay.rects[i].rect.y)
+        sq_attr(mut o, "width", lay.rects[i].rect.w)
+        sq_attr(mut o, "height", lay.rects[i].rect.h)
+        sq_sattr(mut o, "fill", fill)
+        if look.dark && fill != look.cluster_fill { o.push_str(" fill-opacity=\".35\"") }
+        o.push_str("/>")
+    }
+    for i in 0..lay.parts.len() {
+        let index = lay.parts[i].index
+        o.push_str("<g class=\"participant participant-")
+        o.push_str(lay.parts[i].kind)
+        o.push_str("\">")
+        let x = lay.parts[i].line_x
+        let y1 = lay.parts[i].line_top
+        let y2 = lay.parts[i].line_bottom
+        if y2 > y1 { sq_line_el(mut o, "actor-line", x, y1, x, y2, c.lifeline, 2.0, "") }
+        sq_symbol(mut o, lay.parts[i], lay.parts[i].top, false, tones[index], cfg, c.actor_text)
+        if lay.parts[i].bottom is .Some(bot) { sq_symbol(mut o, lay.parts[i], bot, true, tones[index], cfg, c.actor_text) }
+        o.push_str("</g>")
+    }
+    for i in 0..lay.acts.len() {
+        let who = lay.acts[i].participant
+        let fill: str = tones[who].fill.clone()
+        let stroke: str = tones[who].stroke.clone()
+        if c.act_fill is .Some(v) { fill = v.clone() }
+        if c.act_stroke is .Some(v) { stroke = v.clone() }
+        let level = lay.acts[i].depth % 3
+        sq_rect_el(mut o, "activation$level", lay.acts[i].x, lay.acts[i].y, lay.acts[i].w, lay.acts[i].h, fill, stroke, 1.0, 0.0)
+    }
+    let frame_stroke: str = c.frame_stroke.clone()
+    for i in 0..lay.frags.len() {
+        o.push_str("<g class=\"fragment fragment-")
+        o.push_str(lay.frags[i].kind)
+        o.push_str("\">")
+        let r = lay.frags[i].rect
+        let x2 = r.x + r.w
+        let y2 = r.y + r.h
+        sq_line_el(mut o, "loopLine", r.x, r.y, x2, r.y, frame_stroke, 2.0, "2, 2")
+        sq_line_el(mut o, "loopLine", x2, r.y, x2, y2, frame_stroke, 2.0, "2, 2")
+        sq_line_el(mut o, "loopLine", r.x, y2, x2, y2, frame_stroke, 2.0, "2, 2")
+        sq_line_el(mut o, "loopLine", r.x, r.y, r.x, y2, frame_stroke, 2.0, "2, 2")
+        let t = lay.frags[i].tab
+        let cut = std.f64.min(std.f64.min(7.0, t.h), t.w / 1.2)
+        o.push_str("<polygon class=\"labelBox\"")
+        let pts: Vec<SqPt> = []
+        pts.push(SqPt { x: t.x, y: t.y })
+        pts.push(SqPt { x: t.x + t.w, y: t.y })
+        pts.push(SqPt { x: t.x + t.w, y: t.y + t.h - cut })
+        pts.push(SqPt { x: t.x + t.w - cut * 1.2, y: t.y + t.h })
+        pts.push(SqPt { x: t.x, y: t.y + t.h })
+        sq_points(mut o, pts)
+        sq_sattr(mut o, "fill", c.tab_fill)
+        sq_sattr(mut o, "stroke", frame_stroke)
+        o.push_str("/>")
+        sq_text(mut o, lay.frags[i].tab_label, "labelText", c.tab_text, SQ_NO_ALIGN, cfg.font_size)
+        if lay.frags[i].title is .Some(l) { sq_text(mut o, l, "loopText", c.loop_text, SQ_NO_ALIGN, cfg.font_size) }
+        for s in 0..lay.frags[i].sections.len() {
+            o.push_str("<g class=\"loopSection\">")
+            let sy = lay.frags[i].sections[s].y
+            sq_line_el(mut o, "loopLine", r.x, sy, r.x + r.w, sy, frame_stroke, 2.0, "3, 3")
+            if lay.frags[i].sections[s].label is .Some(l) { sq_text(mut o, l, "sectionTitle", c.loop_text, SQ_NO_ALIGN, cfg.font_size) }
+            o.push_str("</g>")
+        }
+        o.push_str("</g>")
+    }
+    for i in 0..lay.notes.len() {
+        o.push_str("<g class=\"note-")
+        let placement = lay.notes[i].placement
+        o.push_str(if placement == SQ_RIGHT_OF { "right" } else if placement == SQ_LEFT_OF { "left" } else { "over" })
+        o.push_str("\">")
+        let r = lay.notes[i].rect
+        sq_rect_el(mut o, "note", r.x, r.y, r.w, r.h, c.note_fill, c.note_stroke, 1.0, 0.0)
+        sq_text(mut o, lay.notes[i].label, "noteText", c.note_text, cfg.note_align, cfg.font_size)
+        o.push_str("</g>")
+    }
+    let lifeline_x: Vec<f64> = []
+    for _ in 0..doc.participants.len() { lifeline_x.push(0.0) }
+    for i in 0..lay.parts.len() { lifeline_x[lay.parts[i].index] = lay.parts[i].line_x }
+    for i in 0..lay.msgs.len() { sq_message_el(mut o, lay.msgs[i], lifeline_x, cfg, c) }
+    if lay.title is .Some(t) { sq_text(mut o, t, "sequenceTitle", look.text, SQ_NO_ALIGN, cfg.font_size) }
+    o.push_str("</svg>")
+    o.to_str() catch { Malformed => "" }
+}
+
+fn sq_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let name = sq_theme_name(theme, src)
+    let spec: str = theme.clone()
+    if !(preset_text(name).is_some() || name == theme) {
+        let wanted = sq_preset_for(name)
+        match try resolve_look(.Some(wanted.clone()), .Some(src.clone()), "paper") {
+            .Ok(_) => spec = wanted,
+            .Err(_) => {}
+        }
+    }
+    let look = resolve_look(.Some(spec), .Some(src.clone()), "paper")?
+    let prepared = prepare(src)?
+    if !sq_detected(prepared.text) { fail failure("No diagram type detected: a sequence diagram starts with `sequenceDiagram`.") }
+    let doc = sq_parse(prepared.text, prepared.title)?
+    let cfg = sq_config(src)
+    if sq_is_classic(name) {
+        cfg.glyph_band = 0.0
+        cfg.message_end_gap = 0.0
+        cfg.label_box_extra = 0.0
+        cfg.footer_padding = 0.0
+        cfg.actor_radius = 3.0
+        cfg.font_size = 16.0
+    }
+    let base = cfg.top_size ?? cfg.font_size
+    let markdown = cfg.markdown_always
+    let tm = SqTms { actor: sq_measure(cfg.actor_size ?? base, markdown), message: sq_measure(cfg.message_size ?? base, markdown), note: sq_measure(cfg.note_size ?? base, markdown), title: sq_measure(cfg.font_size, markdown) }
+    let notes: Vec<str> = []
+    for i in 0..doc.participants.len() {
+        if doc.participants[i].links || doc.participants[i].properties {
+            notes.push("participant links and properties are parsed but not drawn (a static SVG has no popup menu)")
+            break
+        }
+    }
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let lay = sq_layout(doc, cfg, tm)
+    let laid_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let svg = sq_write_svg(doc, lay, cfg, look, src)
+    let done_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    Rendered { svg, notes, built_ms, layout_ms: laid_ms - built_ms, draw_ms: done_ms - laid_ms }
+}

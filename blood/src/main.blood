@@ -86,6 +86,7 @@ fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs
     if name == "mindmap" { return mm_render(src, theme)? }
     if name == "cynefin" { return cy_render(src, theme)? }
     if name == "ishikawa" { return ik_render(src, theme)? }
+    if name == "sequence" { return sq_render(src, theme)? }
     if name == "requirement" { return req_render(src, theme, fast)? }
     fail failure("the Blood port does not draw $name yet")
 }

@@ -50,7 +50,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | dot | 96 | 96 | 96 | 96 | 100.0% |
 | er | 861 | 861 | 861 | 861 | 100.0% |
 | eventmodeling | 316 | 126 | 1 | 1 | 0.3% |
-| flags | 42 | 26 | 21 | 21 | 50.0% |
+| flags | 42 | 29 | 24 | 24 | 57.1% |
 | flowchart | 1209 | 1209 | 1209 | 1209 | 100.0% |
 | gantt | 505 | 125 | 0 | 0 | 0.0% |
 | gitgraph | 367 | 367 | 367 | 367 | 100.0% |
@@ -62,7 +62,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | kanban | 239 | 239 | 239 | 239 | 100.0% |
 | migrations | 6 | 6 | 6 | 6 | 100.0% |
 | mindmap | 256 | 256 | 256 | 256 | 100.0% |
-| outputs | 48 | 11 | 3 | 3 | 6.2% |
+| outputs | 48 | 10 | 6 | 6 | 12.5% |
 | packet | 219 | 219 | 219 | 219 | 100.0% |
 | pie | 234 | 234 | 234 | 234 | 100.0% |
 | quadrant | 228 | 228 | 228 | 228 | 100.0% |
@@ -70,10 +70,10 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | railroad | 438 | 205 | 5 | 5 | 1.1% |
 | requirement | 463 | 463 | 463 | 463 | 100.0% |
 | sankey | 283 | 283 | 283 | 283 | 100.0% |
-| sequence | 511 | 26 | 1 | 1 | 0.2% |
+| sequence | 511 | 511 | 511 | 511 | 100.0% |
 | sql | 3 | 3 | 3 | 3 | 100.0% |
 | state | 445 | 445 | 445 | 445 | 100.0% |
-| themes | 89 | 79 | 78 | 78 | 87.6% |
+| themes | 89 | 89 | 89 | 89 | 100.0% |
 | timeline | 197 | 197 | 197 | 197 | 100.0% |
 | treemap | 319 | 319 | 319 | 319 | 100.0% |
 | treeview | 413 | 413 | 413 | 413 | 100.0% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 13619 | 12373 | 12373 | 74.2% |
+| **total** | 16686 | 14116 | 12900 | 12900 | 77.3% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
