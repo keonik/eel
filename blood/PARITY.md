@@ -139,10 +139,10 @@ A box is ticked when every scoreboard case for it matches.
 - [ ] agentflow
 - [ ] sankey
 - [ ] zenuml
-- [ ] pie
+- [x] pie
 - [ ] quadrantChart
 - [ ] xychart
-- [ ] radar
+- [x] radar
 - [ ] mindmap
 - [ ] treemap
 - [ ] treeView

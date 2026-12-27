@@ -1,0 +1,403 @@
+namespace eel
+
+const PIE_HEADER: u8 = 16
+const PIE_SHOW_DATA: u8 = 17
+const PIE_COLON: u8 = 18
+const PIE_NUMBER: u8 = 19
+
+const PIE_PI: f32 = 3.1415927
+const PIE_TAU: f32 = 6.2831855
+const PIE_HEIGHT: f32 = 450.0
+const PIE_MARGIN: f32 = 40.0
+const PIE_RADIUS: f32 = 185.0
+const PIE_SWATCH: f32 = 18.0
+const PIE_ROW: f32 = 22.0
+const PIE_TEXT_X: f32 = 22.0
+const PIE_TEXT_Y: f32 = 14.0
+const PIE_TITLE_Y: f32 = 200.0
+const PIE_LEGEND_FONT: f32 = 17.0
+const PIE_TITLE_FONT: f32 = 25.0
+
+struct PieSection {
+    label: str
+    markdown: bool
+    value: f64
+}
+
+struct PieDoc {
+    show_data: bool
+    sections: Vec<PieSection>
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+fn pie_number(lx: KitLx, p: u64) -> Option<u64> {
+    let s = if kit_at(lx, p) == '-' { p + 1 } else { p }
+    if !(kit_at(lx, s) >= '0' && kit_at(lx, s) <= '9') { return .None }
+    let d = kit_digits(lx, s)
+    let after = kit_at(lx, d + 1)
+    if kit_at(lx, d) == '.' && after >= '0' && after <= '9' {
+        let f = kit_digits(lx, d + 1)
+        if kit_at(lx, f) != '.' { return .Some(f) }
+        if f - (d + 1) >= 2 { return .Some(f - 1) }
+    }
+    if kit_at(lx, s) == '0' { return if kit_at(lx, s + 1) == '.' { .None } else { .Some(s + 1) } }
+    if kit_at(lx, d) != '.' { return .Some(d) }
+    if d - s >= 2 { .Some(d - 1) } else { .None }
+}
+
+fn pie_scan(mut lx: KitLx, p: u64) -> Option<KitHit> {
+    let c = kit_at(lx, p)
+    if kit_keyword(lx, "showData", p) is .Some(e) { return kit_hit(PIE_SHOW_DATA, e) }
+    if kit_keyword(lx, "pie", p) is .Some(e) { return kit_hit(PIE_HEADER, e) }
+    if c == ':' { return kit_hit(PIE_COLON, p + 1) }
+    if c == '-' || (c >= '0' && c <= '9') {
+        if pie_number(lx, p) is .Some(e) { return kit_hit(PIE_NUMBER, e) }
+    }
+    if kit_accessibility(lx, p) is .Some(hit) { return .Some(hit) }
+    if c == '"' || c == '\'' {
+        if kit_string(mut lx, p, c) is .Some(e) { return kit_hit(KIT_STRING, e) }
+    }
+    kit_common(mut lx, p)
+}
+
+fn pie_lex(text: str) -> Vec<KitTok> {
+    let r = kit_start(text)
+    while r.p < r.lx.n {
+        let hit = pie_scan(mut r.lx, r.p)
+        kit_step(mut r, hit)
+    }
+    kit_finish(mut r)
+}
+
+struct KitP {
+    text: str
+    toks: Vec<KitTok>
+    i: u64
+}
+
+fn kit_kind(p: KitP) -> u8 { p.toks[p.i].kind }
+
+fn kit_raw(p: KitP, j: u64) -> str { kit_cook(slice(p.text, p.toks[j].s, p.toks[j].e)) }
+
+fn kit_unexpected(p: KitP, what: str) -> Fail {
+    let t = p.toks[p.i]
+    let line: u64 = 1
+    for i in 0..t.s {
+        if p.text.byte(i) == '\n' { line += 1 }
+    }
+    let found = "the end of the line"
+    if t.kind != KIT_EOF && t.kind != KIT_NEWLINE {
+        let cs = chars_of(kit_raw(p, p.i))
+        let shown = if cs.len() > 24 { 24 } else { cs.len() }
+        let head: Vec<u32> = []
+        for i in 0..shown { head.push(cs[i]) }
+        found = "`${text_of(head)}`"
+    }
+    failure("Line $line: expected $what, found $found")
+}
+
+fn kit_expect(mut p: KitP, kind: u8, what: str) -> u64 fails { Fail } {
+    if kit_kind(p) != kind { fail kit_unexpected(p, what) }
+    p.i += 1
+    p.i - 1
+}
+
+fn kit_eol(mut p: KitP, what: str) fails { Fail } {
+    let k = kit_kind(p)
+    if k == KIT_EOF { return }
+    if k != KIT_NEWLINE { fail kit_unexpected(p, what) }
+    p.i += 1
+}
+
+fn pie_parse(src: str, max_nodes: u64) -> PieDoc fails { Fail } {
+    kit_check_source(src)?
+    let prepared = prepare_with(src, false)?
+    let toks = pie_lex(prepared.text)
+    if !kit_detect_start(prepared.text).starts_with("pie") { fail failure("not a pie chart") }
+    let p = KitP { text: prepared.text.clone(), toks, i: 0 }
+    while kit_kind(p) == KIT_NEWLINE { p.i += 1 }
+    let _ = kit_expect(mut p, PIE_HEADER, "`pie`")?
+    let show_data = false
+    if kit_kind(p) == PIE_SHOW_DATA {
+        p.i += 1
+        show_data = true
+    }
+    let title = ""
+    let acc_title = ""
+    let acc_descr = ""
+    let sections: Vec<PieSection> = []
+    let seen: Map<str, bool> = Map.new()
+    let count: u64 = 0
+    loop {
+        let k = kit_kind(p)
+        if k == KIT_EOF { break }
+        if k == KIT_NEWLINE {
+            p.i += 1
+        } else if k == KIT_TITLE || k == KIT_ACC_TITLE || k == KIT_ACC_DESCR {
+            let image = kit_raw(p, p.i)
+            if k == KIT_TITLE {
+                title = kit_title_value(image)
+            } else if k == KIT_ACC_TITLE {
+                acc_title = kit_acc_title_value(image)
+            } else {
+                acc_descr = kit_acc_descr_value(image)
+            }
+            p.i += 1
+            kit_eol(mut p, "a line break")?
+        } else if k == KIT_STRING {
+            let s = p.i
+            p.i += 1
+            let _ = kit_expect(mut p, PIE_COLON, "`:` and a value")?
+            let v = kit_expect(mut p, PIE_NUMBER, "a value such as `42` or `3.5`")?
+            let raw = kit_raw(p, s)
+            let label = kit_string_value(raw)
+            let markdown = kit_is_markdown_string(raw)
+            let value = std.num.parse_f64(kit_raw(p, v)) catch { _ => std.f64.NAN }
+            count += 1
+            if count > max_nodes { fail failure("The chart has more than $max_nodes sections.") }
+            if value < 0.0 { fail failure("\"$label\" has invalid value: ${num(value)}. Negative values are not allowed in pie charts. All slice values must be >= 0.") }
+            if !std.f64.is_nan(value) && !std.f64.is_infinite(value) && !seen.contains(label) {
+                seen.insert(label.clone(), true)
+                sections.push(PieSection { label: label.clone(), markdown, value })
+            }
+            kit_eol(mut p, "a line break")?
+        } else if k == KIT_ERROR {
+            fail kit_unexpected(p, "a section such as `\"Dogs\" : 42`")
+        } else {
+            fail kit_unexpected(p, "a section, `title`, `accTitle:` or `accDescr`")
+        }
+    }
+    let chosen: Option<str> = .None
+    if !title.is_empty() {
+        chosen = .Some(title.clone())
+    } else if prepared.title is .Some(t) {
+        if !t.is_empty() { chosen = .Some(t.clone()) }
+    }
+    PieDoc { show_data, sections, title: chosen, acc_title: acc_title.clone(), acc_descr: acc_descr.clone() }
+}
+
+fn pie_value(v: f64) -> str {
+    if std.f64.abs(v) < 9000000000000000000.0 && std.f64.round(v) == v { return "${v.to_i64()}" }
+    num(v)
+}
+
+fn pie_xy(mut o: std.bytes.Bytes, x: f32, y: f32) {
+    kit_num(mut o, x)
+    o.push_str(",")
+    kit_num(mut o, y)
+}
+
+fn pie_point(r: f32, a: f32) -> Pt needs { Libm } {
+    let t = a - PIE_PI / 2.0
+    Pt { x: r * Libm.cosine(t), y: r * Libm.sine(t) }
+}
+
+fn pie_arc(mut o: std.bytes.Bytes, r: f32, large: bool, sweep: bool, x: f32, y: f32) {
+    o.push_str("A")
+    pie_xy(mut o, r, r)
+    let l: u64 = if large { 1 } else { 0 }
+    let s: u64 = if sweep { 1 } else { 0 }
+    o.push_str(" 0 $l,$s ")
+    pie_xy(mut o, x, y)
+}
+
+fn pie_slice_path(mut o: std.bytes.Bytes, a0: f32, a1: f32, inner: f32, outer: f32) needs { Libm } {
+    let da = abs32(a1 - a0)
+    if da > PIE_TAU - 0.000001 {
+        for side in 0..2 {
+            let r = if side == 0 { outer } else { inner }
+            let sweep = side == 0
+            if r <= 0.000001 { continue }
+            let at = pie_point(r, a0)
+            o.push_str("M")
+            pie_xy(mut o, at.x, at.y)
+            pie_arc(mut o, r, true, sweep, 0.0 - at.x, 0.0 - at.y)
+            pie_arc(mut o, r, true, sweep, at.x, at.y)
+        }
+        o.push_str("Z")
+        return
+    }
+    o.push_str("M")
+    let start = pie_point(outer, a0)
+    pie_xy(mut o, start.x, start.y)
+    let end = pie_point(outer, a1)
+    pie_arc(mut o, outer, da >= PIE_PI, true, end.x, end.y)
+    if inner > 0.000001 {
+        o.push_str("L")
+        let back = pie_point(inner, a1)
+        pie_xy(mut o, back.x, back.y)
+        let last = pie_point(inner, a0)
+        pie_arc(mut o, inner, da >= PIE_PI, false, last.x, last.y)
+    } else {
+        o.push_str("L0,0")
+    }
+    o.push_str("Z")
+}
+
+fn pie_draw(doc: PieDoc, look: Look, cfg: Json) -> str needs { Libm } fails { Fail } {
+    let legend_tm = kit_tm(PIE_LEGEND_FONT)
+    let title_tm = kit_tm(PIE_TITLE_FONT)
+    let text_position = (kit_cfg_num(cfg, "pie", "textPosition") ?? 0.75).to_f32()
+    let hole = kit_cfg_num(cfg, "pie", "donutHole") ?? 0.0
+    let donut: f32 = if hole > 0.0 && hole <= 0.9 { hole.to_f32() } else { 0.0 }
+    let position = flow_or(kit_cfg_str(cfg, "pie", "legendPosition"), "right")
+    if position != "top" && position != "bottom" && position != "left" && position != "right" && position != "center" { position = "right" }
+
+    let rows: Vec<str> = []
+    for s in doc.sections {
+        let shown = if s.markdown && s.label.len() >= 2 { slice(s.label, 1, s.label.len() - 1) } else { s.label.clone() }
+        let label = kit_one_line_label(shown)
+        rows.push(if doc.show_data { "$label [${pie_value(s.value)}]" } else { label.clone() })
+    }
+    let longest: f32 = 0.0
+    for r in rows { longest = max32(longest, kit_width(legend_tm, r)) }
+    let middle = PIE_HEIGHT / 2.0
+    let per_col: u64 = if position == "center" { std.u64.MAX } else { 20 }
+    let columns: u64 = if rows.len() == 0 { 1 } else if per_col == std.u64.MAX { 1 } else { (rows.len() + per_col - 1) / per_col }
+    let shown_rows = if rows.len() < per_col { rows.len() } else { per_col }
+    let total = shown_rows.to_f32() * PIE_ROW
+    let column_pitch = PIE_TEXT_X + longest + PIE_ROW
+    let spread = (columns - 1).to_f32() * column_pitch
+
+    let centred = (0.0 - (spread + longest)) / 2.0 - PIE_TEXT_X
+    let side = PIE_HEIGHT + PIE_MARGIN + PIE_TEXT_X + longest + spread
+    let row_x: f32 = 12.0 * PIE_SWATCH
+    let row_y = (0.0 - total) / 2.0
+    let shift_x: f32 = 0.0
+    let shift_y: f32 = 0.0
+    let chart_w = side
+    let chart_h = PIE_HEIGHT
+    if position == "center" {
+        row_x = centred
+        chart_w = PIE_HEIGHT + PIE_MARGIN
+    } else if position == "top" {
+        row_x = centred
+        row_y = 0.0 - PIE_RADIUS
+        shift_y = total + PIE_ROW
+        chart_w = PIE_HEIGHT + PIE_MARGIN
+        chart_h = PIE_HEIGHT + total
+    } else if position == "bottom" {
+        row_x = centred
+        row_y = PIE_RADIUS + PIE_ROW
+        chart_w = PIE_HEIGHT + PIE_MARGIN
+        chart_h = PIE_HEIGHT + total
+    } else if position == "left" {
+        row_x = (0.0 - PIE_RADIUS) - PIE_TEXT_X
+        shift_x = longest + PIE_TEXT_X + spread
+    }
+    let cx = middle + shift_x
+    let cy = middle + shift_y
+
+    let title: Option<str> = .None
+    if doc.title is .Some(t) { title = .Some(kit_one_line_label(t)) }
+    let title_w: f32 = if title is .Some(t) { kit_width(title_tm, t) } else { 0.0 }
+    let title_x = if columns > 1 { cx } else { middle }
+    let min_x: f32 = 0.0
+    let max_x = chart_w
+    let min_y: f32 = 0.0
+    let max_y = chart_h
+    min_x = min32(min_x, cx - PIE_RADIUS - 2.0)
+    max_x = max32(max_x, cx + PIE_RADIUS + 2.0)
+    min_y = min32(min_y, cy - PIE_RADIUS - 2.0)
+    max_y = max32(max_y, cy + PIE_RADIUS + 2.0)
+    if rows.len() > 0 {
+        min_x = min32(min_x, middle + row_x)
+        max_x = max32(max_x, middle + row_x + spread + PIE_TEXT_X + longest)
+        min_y = min32(min_y, middle + row_y)
+        max_y = max32(max_y, middle + row_y + total)
+    }
+    if title.is_some() {
+        min_x = min32(min_x, title_x - title_w / 2.0)
+        max_x = max32(max_x, title_x + title_w / 2.0)
+        min_y = min32(min_y, middle - PIE_TITLE_Y - PIE_TITLE_FONT)
+        max_y = max32(max_y, middle - PIE_TITLE_Y + PIE_TITLE_FONT * 0.35)
+    }
+
+    let o = std.bytes.Bytes.new()
+    kit_open(mut o, min_x, min_y, max_x - min_x, max_y - min_y, look.font, 17.0, look.bg, doc.acc_title, doc.acc_descr, "pie")
+    o.push_str("<g transform=\"translate(")
+    pie_xy(mut o, cx, cy)
+    o.push_str(")\"><circle cx=\"0\" cy=\"0\" r=\"")
+    kit_num(mut o, PIE_RADIUS + 1.0)
+    o.push_str("\" fill=\"none\" stroke=\"${look.line}\" stroke-width=\"2\"/>")
+
+    let sum: f64 = 0.0
+    for s in doc.sections { sum += s.value }
+    let unit: f64 = 1.0
+    if std.f64.is_nan(sum) || std.f64.is_infinite(sum) {
+        let m: f64 = 0.0
+        for s in doc.sections { m = std.f64.max(m, s.value) }
+        unit = m
+        sum = 0.0
+        for s in doc.sections { sum += s.value / m }
+    }
+    let shown: Vec<u64> = []
+    let shares: Vec<f64> = []
+    let shown_sum: f64 = 0.0
+    for i in 0..doc.sections.len() {
+        let v = doc.sections[i].value
+        let share = if sum > 0.0 { v / unit / sum * 100.0 } else { 0.0 }
+        shares.push(share)
+        if share >= 1.0 {
+            shown.push(i)
+            shown_sum += v / unit
+        }
+    }
+    let k = if shown_sum > 0.0 { PIE_TAU.to_f64() / shown_sum } else { 0.0 }
+    let a0: f64 = 0.0
+    let labels = std.bytes.Bytes.new()
+    let inner = donut * PIE_RADIUS
+    let text_r = PIE_RADIUS * text_position
+    for i in shown {
+        let a1 = a0 + doc.sections[i].value / unit * k
+        let fill = look.series(i)
+        o.push_str("<path d=\"")
+        pie_slice_path(mut o, a0.to_f32(), a1.to_f32(), inner, PIE_RADIUS)
+        o.push_str("\" fill=\"$fill\" stroke=\"${look.bg}\" stroke-width=\"2\"/>")
+        let mid = ((a0 + a1) / 2.0).to_f32()
+        let at = pie_point(text_r, mid)
+        let ink = look.on(fill)
+        let percent = std.f64.round(shares[i] + 0.000000001).to_i64()
+        kit_text(mut labels, at.x, at.y, ink, "middle", "", "$percent%")
+        a0 = a1
+    }
+    o.push_bytes(labels.view_of())
+    o.push_str("</g>")
+
+    if title is .Some(t) { kit_text(mut o, title_x, middle - PIE_TITLE_Y, look.text, "middle", "font-size=\"25\"", t) }
+    for i in 0..rows.len() {
+        let col = i / per_col
+        let at = i % per_col
+        let x = middle + row_x + col.to_f32() * column_pitch
+        let ry = middle + row_y + at.to_f32() * PIE_ROW
+        o.push_str("<rect")
+        kit_attr(mut o, "x", x)
+        kit_attr(mut o, "y", ry)
+        o.push_str(" width=\"18\" height=\"18\" fill=\"${look.series(i)}\"/>")
+        kit_text(mut o, x + PIE_TEXT_X, ry + PIE_TEXT_Y, look.text, "start", "", rows[i])
+    }
+    o.push_str("</svg>")
+    o.to_str() catch { _ => fail failure("the drawing is not UTF-8") }
+}
+
+fn pie_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = pie_parse(src, std.u64.MAX)?
+    let cfg = kit_merged_config(src)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let svg = pie_draw(doc, look, cfg)?
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let notes: Vec<str> = []
+    let broken = false
+    for s in doc.sections {
+        if s.label.contains("\n") { broken = true }
+    }
+    if doc.title is .Some(t) {
+        if t.contains("\n") { broken = true }
+    }
+    if broken { notes.push("line breaks in labels are drawn as spaces") }
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}

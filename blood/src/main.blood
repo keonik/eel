@@ -65,9 +65,11 @@ fn read_input(input: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails {
     std.bytes.Bytes.into_vec(move buffer)
 }
 
-fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs { std.sys.Clock, std.sys.Fs } fails { Fail } {
+fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
     if name == "info" { return render_info(src, theme)? }
     if name == "c4beta" { return cb_render(src, theme, fast)? }
+    if name == "pie" { return pie_render(src, theme)? }
+    if name == "radar" { return rd_render(src, theme)? }
     fail failure("the Blood port does not draw $name yet")
 }
 
