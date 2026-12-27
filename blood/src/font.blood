@@ -107,3 +107,79 @@ pub fn Metrics.width(m: Metrics, text: str, size: f32) -> f32 {
     }
     w * size / m.upem
 }
+
+fn font_signed16(at: u64) -> f32 {
+    let v = be16(at).to_f32()
+    if v >= 32768.0 { v - 65536.0 } else { v }
+}
+
+fn font_bold_delta(hvar: u64, glyph: u64) -> f32 {
+    let store = hvar + be32(hvar + 4).to_u64()
+    let mapping = be32(hvar + 8).to_u64()
+    let outer: u64 = 0
+    let inner = glyph
+    if mapping != 0 {
+        let at = hvar + mapping
+        let format = ARIMO[at]
+        let entry_format = ARIMO[at + 1].to_u64()
+        let count: u64 = if format == 0 { be16(at + 2).to_u64() } else { be32(at + 2).to_u64() }
+        let data = at + if format == 0 { 4 } else { 6 }
+        let size = ((entry_format >> 4) & 3) + 1
+        let entry_at = data + std.num.min<u64>(glyph, count - 1) * size
+        let entry: u64 = 0
+        for i in 0..size { entry = entry * 256 + ARIMO[entry_at + i].to_u64() }
+        let bits = (entry_format & 15) + 1
+        outer = entry >> bits
+        inner = entry & ((1 << bits) - 1)
+    }
+    let regions = store + be32(store + 2).to_u64()
+    let axes = be16(regions).to_u64()
+    let data = store + be32(store + 8 + outer * 4).to_u64()
+    let word_field = be16(data + 2).to_u64()
+    let long = word_field >= 32768
+    let words = word_field & 32767
+    let columns = be16(data + 4).to_u64()
+    let wide: u64 = if long { 4 } else { 2 }
+    let narrow: u64 = if long { 2 } else { 1 }
+    let row_size = words * wide + (columns - words) * narrow
+    let row = data + 6 + columns * 2 + inner * row_size
+    let total: f32 = 0.0
+    let cursor = row
+    for column in 0..columns {
+        let width = if column < words { wide } else { narrow }
+        let value: f32 = 0.0
+        if width == 1 {
+            value = ARIMO[cursor].to_u32().to_f32()
+            if value >= 128.0 { value -= 256.0 }
+        } else if width == 2 {
+            value = font_signed16(cursor)
+        } else {
+            value = font_signed16(cursor) * 65536.0 + be16(cursor + 2).to_f32()
+        }
+        cursor += width
+        let area = be16(data + 6 + column * 2).to_u64()
+        let record = regions + 4 + area * axes * 6
+        let peak = font_signed16(record + 2)
+        if peak == 16384.0 || peak == 0.0 { total += value }
+    }
+    total
+}
+
+pub fn Metrics.bold_width(m: Metrics, hvar: u64, text: str, size: f64) -> f64 {
+    let upem = m.upem.to_f64()
+    let t: f64 = 0.0
+    for c_char in text.chars() {
+        let c: u32 = c_char
+        let g = m.glyph(c).to_u64()
+        if g == 0 {
+            t += upem * 0.6
+        } else {
+            let advance = be16(m.hmtx + std.num.min<u64>(g, m.long_metrics - 1) * 4).to_f32()
+            if hvar != 0 { advance += font_bold_delta(hvar, g) + 0.5 }
+            t += advance.to_u32().to_f64()
+        }
+    }
+    t * size / upem
+}
+
+pub fn font_hvar() -> u64 { table_at("HVAR") }

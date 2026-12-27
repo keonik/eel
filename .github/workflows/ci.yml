@@ -98,7 +98,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BLOOD_VERSION: 0.0.25
-      MIN_MATCHING: 11719
+      MIN_MATCHING: 11889
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

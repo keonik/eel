@@ -83,6 +83,7 @@ fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs
     if name == "yaml" { return yd_render(src, theme)? }
     if name == "treemap" { return tr_render(src, theme)? }
     if name == "block" { return bl_render(src, theme)? }
+    if name == "ishikawa" { return ik_render(src, theme)? }
     if name == "requirement" { return req_render(src, theme, fast)? }
     fail failure("the Blood port does not draw $name yet")
 }

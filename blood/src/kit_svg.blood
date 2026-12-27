@@ -186,3 +186,52 @@ fn kit_text(mut o: std.bytes.Bytes, x: f32, y: f32, fill: str, anchor: str, extr
     kit_esc(s, mut o)
     o.push_str("</text>")
 }
+
+struct KitSettings {
+    theme: Option<str>
+    section: Json
+}
+
+fn kit_take_settings(mut theme: Option<str>, mut into: Json, value: Json, section: str) {
+    if value.get("theme") is .Some(t) && t.as_str() is .Some(s) { theme = .Some(s.clone()) }
+    if value.get(section) is .Some(found) && found is .Obj { keys, values } {
+        for i in 0..keys.len() { into.set(keys[i], values[i].clone()) }
+    }
+}
+
+fn kit_settings(src: str, section: str) -> KitSettings {
+    let theme: Option<str> = .None
+    let into = Json.object()
+    if !src.contains("theme") && !src.contains(section) { return KitSettings { theme, section: into } }
+    let body_start: u64 = 0
+    match try front_matter(src) {
+        .Ok(front) => {
+            if front.value is .Some(v) {
+                body_start = front.body_start
+                if v.get("config") is .Some(c) { kit_take_settings(mut theme, mut into, c, section) }
+            }
+        }
+        .Err(_) => {}
+    }
+    let from = std.num.min<u64>(body_start, src.len())
+    while find_at(src, "%%{", from) is .Some(p) {
+        from = p + 3
+        let .Some(end) = find_at(src, "}%%", from) else { break }
+        let body: str = trim(slice(src, from, end + 1)).clone()
+        if find_at(body, ":", 0) is .Some(c) {
+            let name: str = trim(slice(body, 0, c)).clone()
+            if name == "init" || name == "initialize" {
+                let text: str = trim(tail(body, c + 1)).clone()
+                match try Json.parse(text) {
+                    .Ok(v) => kit_take_settings(mut theme, mut into, v, section),
+                    .Err(_) => match try Json.parse(text.replace("'", "\"")) {
+                        .Ok(v) => kit_take_settings(mut theme, mut into, v, section),
+                        .Err(_) => {}
+                    }
+                }
+            }
+        }
+        from = end
+    }
+    KitSettings { theme, section: into }
+}

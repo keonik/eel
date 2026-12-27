@@ -1,0 +1,634 @@
+namespace eel
+
+const IK_COS: f64 = 0.13917310096006547
+const IK_SIN: f64 = 0.9902680687415704
+const IK_KIND_CAUSE: u8 = 0
+const IK_KIND_ALIGN: u8 = 1
+const IK_KIND_UP: u8 = 2
+const IK_KIND_DOWN: u8 = 3
+
+@derive(Copy)
+struct IkSeg {
+    x1: f64
+    y1: f64
+    x2: f64
+    y2: f64
+}
+
+@derive(Copy)
+struct IkRect {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+struct IkLabel {
+    r: IkRect
+    lines: Vec<str>
+    widths: Vec<f64>
+    line_height: f64
+    baseline: f64
+}
+
+struct IkSub {
+    id: str
+    seg: IkSeg
+    label: IkLabel
+    kind: u8
+}
+
+struct IkCause {
+    id: str
+    seg: IkSeg
+    label: IkLabel
+    bx: IkRect
+    subs: Vec<IkSub>
+}
+
+struct IkEntry {
+    node: u64
+    id: str
+    depth: u64
+    parent: Option<u64>
+}
+
+struct IkFlat {
+    entries: Vec<IkEntry>
+    slots: Vec<u64>
+    next: u64
+}
+
+@derive(Copy)
+struct IkParent {
+    seg: IkSeg
+    child_count: u64
+    placed: u64
+}
+
+struct IkFonts {
+    m: Metrics
+    hvar: u64
+}
+
+fn ik_grow(r: IkRect, d: f64) -> IkRect {
+    IkRect { x: r.x - d, y: r.y - d, w: r.w + 2.0 * d, h: r.h + 2.0 * d }
+}
+
+fn ik_text_width(f: IkFonts, s: str, size: f64, bold: bool) -> f64 {
+    if bold { return f.m.bold_width(f.hvar, s, size) }
+    f.m.width(s, size.to_f32()).to_f64()
+}
+
+fn ik_measure(f: IkFonts, text: str, size: f64, bold: bool, max_width: f64) -> IkLabel {
+    let markdown = text.len() >= 4 && text.starts_with("\"`") && text.ends_with("`\"")
+    let src = if markdown { slice(text, 1, text.len() - 1) } else { text.clone() }
+    let lines: Vec<str> = []
+    for line in ik_read_lines(src, markdown) {
+        if line.is_empty() {
+            lines.push("")
+            continue
+        }
+        if std.f64.is_infinite(max_width) || ik_text_width(f, line, size, bold) <= max_width {
+            lines.push(line.clone())
+            continue
+        }
+        let space = ik_text_width(f, " ", size, bold)
+        let start: u64 = 0
+        let cur_w: f64 = 0.0
+        let end: u64 = 0
+        let at: u64 = 0
+        for word in line.split(" ") {
+            let ww = ik_text_width(f, word, size, bold)
+            if at == start {
+                cur_w = ww
+            } else if cur_w + space + ww <= max_width {
+                cur_w += space + ww
+            } else {
+                lines.push(slice(line, start, end))
+                start = at
+                cur_w = ww
+            }
+            end = at + word.len()
+            at = end + 1
+        }
+        lines.push(slice(line, start, end))
+    }
+    if lines.is_empty() { lines.push("") }
+    let widths: Vec<f64> = []
+    let width: f64 = 0.0
+    for l in lines {
+        let w = ik_text_width(f, l, size, bold)
+        widths.push(w)
+        width = std.f64.max(width, w)
+    }
+    let lh = size * 1.15
+    let h = lines.len().to_f64() * lh
+    IkLabel { r: IkRect { x: 0.0, y: 0.0, w: width, h }, lines, widths, line_height: lh, baseline: size * 0.905 }
+}
+
+fn ik_place(move l: IkLabel, kind: u8, ax: f64, ay: f64) -> IkLabel {
+    let w = l.r.w
+    let h = l.r.h
+    let extra = std.f64.max(h - l.line_height, 0.0) / 2.0
+    let x = ax - w
+    let y = ay - h / 2.0
+    if kind == IK_KIND_CAUSE { x = ax - w / 2.0 }
+    if kind == IK_KIND_UP { y = ay - extra - l.baseline }
+    if kind == IK_KIND_DOWN { y = ay - extra }
+    l.r = IkRect { x, y, w, h }
+    l
+}
+
+fn ik_count(doc: IkDoc, node: u64) -> u64 {
+    let n: u64 = 0
+    let stack: Vec<u64> = [node]
+    while stack.len() > 0 {
+        let at = stack.pop() catch { NotFound => 0 }
+        for k in doc.nodes[at].kids {
+            n += 1
+            stack.push(k)
+        }
+    }
+    n
+}
+
+fn ik_flatten(doc: IkDoc, mut flat: IkFlat, node: u64, id: str, owner: Option<u64>, depth: u64, upper: bool) {
+    let n = doc.nodes[node].kids.len()
+    for step in 0..n {
+        let i = if upper { n - 1 - step } else { step }
+        let child = doc.nodes[node].kids[i]
+        let child_id = "$id.${i + 1}"
+        let index = flat.entries.len()
+        flat.entries.push(IkEntry { node: child, id: child_id.clone(), depth, parent: owner })
+        flat.slots.push(0)
+        let level = depth % 2 == 0
+        if level {
+            flat.slots[index] = flat.next
+            flat.next += 1
+        }
+        if doc.nodes[child].kids.len() > 0 {
+            ik_flatten(doc, mut flat, child, child_id, .Some(index), depth + 1, upper)
+        } else if !level {
+            flat.slots[index] = flat.next
+            flat.next += 1
+        }
+    }
+    if depth % 2 == 0 && owner is .Some(o) {
+        flat.slots[o] = flat.next
+        flat.next += 1
+    }
+}
+
+fn ik_lerp(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+
+struct IkHead {
+    top_y: f64
+    bottom_y: f64
+    cx: f64
+    label: IkLabel
+}
+
+struct IkLayout {
+    spine_y: f64
+    spine: Option<IkSeg>
+    head: Option<IkHead>
+    causes: Vec<IkCause>
+    bounds: IkRect
+}
+
+struct IkBounds {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+    any: bool
+}
+
+fn ik_point(mut b: IkBounds, x: f64, y: f64) {
+    if !b.any {
+        b.x0 = x
+        b.y0 = y
+        b.x1 = x
+        b.y1 = y
+        b.any = true
+        return
+    }
+    b.x0 = std.f64.min(b.x0, x)
+    b.y0 = std.f64.min(b.y0, y)
+    b.x1 = std.f64.max(b.x1, x)
+    b.y1 = std.f64.max(b.y1, y)
+}
+
+fn ik_cover(mut b: IkBounds, r: IkRect) {
+    ik_point(mut b, r.x, r.y)
+    ik_point(mut b, r.x + r.w, r.y + r.h)
+}
+
+fn ik_arrow(s: IkSeg, stroke: f64) -> Vec<f64> {
+    let len = std.f64.hypot(s.x2 - s.x1, s.y2 - s.y1)
+    if len == 0.0 { return [] }
+    let size = 6.0 * stroke
+    let ux = (s.x2 - s.x1) / len
+    let uy = (s.y2 - s.y1) / len
+    let bx = s.x1 + ux * size
+    let by = s.y1 + uy * size
+    let px = (0.0 - uy) * size / 2.0
+    let py = ux * size / 2.0
+    [s.x1, s.y1, bx + px, by + py, bx - px, by - py]
+}
+
+fn ik_bone_box(mut b: IkBounds, s: IkSeg, stroke: f64) {
+    let r = IkRect { x: std.f64.min(s.x1, s.x2), y: std.f64.min(s.y1, s.y2), w: std.f64.abs(s.x2 - s.x1), h: std.f64.abs(s.y2 - s.y1) }
+    ik_cover(mut b, ik_grow(r, stroke / 2.0))
+    let a = ik_arrow(s, stroke)
+    if a.len() == 6 {
+        ik_point(mut b, a[0], a[1])
+        ik_point(mut b, a[2], a[3])
+        ik_point(mut b, a[4], a[5])
+    }
+}
+
+fn ik_layout(doc: IkDoc, padding: f64, fs: f64, f: IkFonts) -> IkLayout {
+    let none: Vec<IkCause> = []
+    let .Some(effect) = doc.effect else {
+        return IkLayout { spine_y: 250.0, spine: .None, head: .None, causes: none, bounds: ik_grow(IkRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, padding) }
+    }
+    let totals: Vec<u64> = [0, 0]
+    let biggest: Vec<u64> = [0, 0]
+    for i in 0..doc.tops.len() {
+        let n = ik_count(doc, doc.tops[i])
+        totals[i % 2] += n
+        biggest[i % 2] = std.num.max<u64>(biggest[i % 2], n)
+    }
+    let total = totals[0] + totals[1]
+    let slot = 2.0 * fs
+    let sides: Vec<f64> = []
+    for i in 0..2 {
+        let share: f64 = if total > 0 { std.f64.max(75.0, 500.0 * (totals[i].to_f64() / total.to_f64())) } else { 250.0 }
+        sides.push(std.f64.max(share, biggest[i].to_f64() * slot))
+    }
+    let spine_y = std.f64.max(sides[0], 250.0)
+
+    let text = ik_measure(f, effect, 14.0, true, 110.0 * 14.0 / 16.0)
+    let hw = std.f64.max(60.0, text.r.w + 6.0)
+    let hh = std.f64.max(40.0, text.r.h * 2.0 + 40.0)
+    let tw = text.r.w
+    let th = text.r.h
+    text.r = IkRect { x: (hw - tw) / 2.0 + 3.0, y: spine_y - th / 2.0, w: tw, h: th }
+    let head = IkHead { top_y: spine_y - hh / 2.0, bottom_y: spine_y + hh / 2.0, cx: hw * 2.4, label: move text }
+
+    let sub_wrap = 144.0 * fs / 16.0
+    let causes: Vec<IkCause> = []
+    let spine_x: f64 = if doc.tops.is_empty() { 0.0 } else { -20.0 }
+    let p: u64 = 0
+    while p * 2 < doc.tops.len() {
+        let segs: Vec<IkSeg> = []
+        let drops: Vec<f64> = []
+        let boxes: Vec<IkRect> = []
+        let labels: Vec<IkLabel> = []
+        for side in 0..2 {
+            let index = p * 2 + side
+            if index >= doc.tops.len() { continue }
+            let node = doc.tops[index]
+            let dir: f64 = if side == 0 { -1.0 } else { 1.0 }
+            let measured = ik_measure(f, doc.nodes[node].text, fs, false, std.f64.INFINITY)
+            let length = sides[side] * if doc.nodes[node].kids.is_empty() { 0.2 } else { 1.0 }
+            let clear = (measured.r.h / 2.0 + 2.0 - 11.0) / IK_SIN
+            let line_len = std.f64.max(length, clear)
+            let dy = IK_SIN * line_len * dir
+            let seg = IkSeg { x1: spine_x, y1: spine_y, x2: spine_x - IK_COS * line_len, y2: spine_y + dy }
+            let label = ik_place(move measured, IK_KIND_CAUSE, seg.x2, seg.y2 + 11.0 * dir)
+            boxes.push(IkRect { x: label.r.x - 20.0, y: label.r.y - 2.0, w: label.r.w + 40.0, h: label.r.h + 4.0 })
+            segs.push(seg)
+            drops.push(dy)
+            labels.push(move label)
+        }
+        let over: f64 = 0.0
+        for k in 0..boxes.len() {
+            if boxes[k].y < head.bottom_y && boxes[k].y + boxes[k].h > head.top_y { over = std.f64.max(over, boxes[k].x + boxes[k].w) }
+        }
+        let left = std.f64.INFINITY
+        for k in 0..boxes.len() {
+            let index = p * 2 + k
+            let node = doc.tops[index]
+            let upper = k == 0
+            let seg = segs[k]
+            let bx = boxes[k]
+            let label = IkLabel { r: labels[k].r, lines: labels[k].lines.clone(), widths: labels[k].widths.clone(), line_height: labels[k].line_height, baseline: labels[k].baseline }
+            if over != 0.0 {
+                seg.x1 -= over
+                seg.x2 -= over
+                label.r.x -= over
+                bx.x -= over
+            }
+            let dir: f64 = if upper { -1.0 } else { 1.0 }
+            let id = "${index + 1}"
+            let flat = IkFlat { entries: [], slots: [], next: 0 }
+            ik_flatten(doc, mut flat, node, id, .None, 2, upper)
+            let nslots = flat.entries.len()
+            let parents: Vec<IkParent> = []
+            parents.push(IkParent { seg, child_count: doc.nodes[node].kids.len(), placed: 0 })
+            for e in 0..nslots { parents.push(IkParent { seg, child_count: doc.nodes[flat.entries[e].node].kids.len(), placed: 0 }) }
+            let subs: Vec<IkSub> = []
+            for i in 0..nslots {
+                let y = seg.y1 + drops[k] * ((flat.slots[i] + 1).to_f64() / (nslots + 1).to_f64())
+                let owner: u64 = match flat.entries[i].parent {
+                    .Some(pi) => pi + 1,
+                    .None => 0,
+                }
+                let from = parents[owner].seg
+                let child_count = parents[i + 1].child_count
+                let sub = seg
+                let kind = IK_KIND_ALIGN
+                if flat.entries[i].depth % 2 == 0 {
+                    let reach = from.y2 - from.y1
+                    let t: f64 = if reach != 0.0 { (y - from.y1) / reach } else { 0.5 }
+                    let x0 = ik_lerp(from.x1, from.x2, t)
+                    let len: f64 = if child_count > 0 { 60.0 + child_count.to_f64() * 5.0 } else { 30.0 }
+                    sub = IkSeg { x1: x0, y1: y, x2: x0 - len, y2: y }
+                } else {
+                    let nth = parents[owner].placed
+                    let count = parents[owner].child_count
+                    parents[owner] = IkParent { seg: from, child_count: count, placed: nth + 1 }
+                    let x0 = ik_lerp(from.x1, from.x2, (count - nth).to_f64() / (count + 1).to_f64())
+                    sub = IkSeg { x1: x0, y1: from.y1, x2: x0 - IK_COS * ((y - from.y1) / (IK_SIN * dir)), y2: y }
+                    kind = if upper { IK_KIND_UP } else { IK_KIND_DOWN }
+                }
+                parents[i + 1] = IkParent { seg: sub, child_count, placed: 0 }
+                let measured = ik_measure(f, doc.nodes[flat.entries[i].node].text, fs, false, sub_wrap)
+                let placed = ik_place(move measured, kind, sub.x2, y)
+                left = std.f64.min(left, placed.r.x)
+                subs.push(IkSub { id: "cause:${flat.entries[i].id}", seg: sub, label: move placed, kind })
+            }
+            left = std.f64.min(left, label.r.x)
+            causes.push(IkCause { id: "cause:$id", seg, label: move label, bx, subs: move subs })
+        }
+        spine_x = left
+        p += 1
+    }
+    let spine = IkSeg { x1: spine_x, y1: spine_y, x2: 0.0, y2: spine_y }
+    let b = IkBounds { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, any: false }
+    ik_cover(mut b, ik_grow(IkRect { x: std.f64.min(spine.x1, spine.x2), y: spine_y, w: std.f64.abs(spine.x2 - spine.x1), h: 0.0 }, 1.0))
+    ik_cover(mut b, ik_grow(IkRect { x: 0.0, y: head.top_y, w: head.cx / 2.0, h: head.bottom_y - head.top_y }, 1.0))
+    ik_cover(mut b, head.label.r)
+    for i in 0..causes.len() {
+        ik_bone_box(mut b, causes[i].seg, 2.0)
+        ik_cover(mut b, ik_grow(causes[i].bx, 1.0))
+        ik_cover(mut b, causes[i].label.r)
+        for j in 0..causes[i].subs.len() {
+            ik_bone_box(mut b, causes[i].subs[j].seg, 1.0)
+            ik_cover(mut b, causes[i].subs[j].label.r)
+        }
+    }
+    let bounds = ik_grow(IkRect { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }, padding)
+    IkLayout { spine_y, spine: .Some(spine), head: .Some(move head), causes: move causes, bounds }
+}
+
+fn ik_num(mut o: std.bytes.Bytes, v: f64) {
+    if std.f64.is_nan(v) || std.f64.is_infinite(v) {
+        o.push_str("0")
+        return
+    }
+    let r = std.f64.round(v * 100.0) / 100.0
+    if r == 0.0 {
+        o.push_str("0")
+        return
+    }
+    let text = fixed(r, 2)
+    let end = text.len()
+    if text.contains(".") {
+        while end > 0 && text.byte(end - 1) == '0' { end -= 1 }
+        if end > 0 && text.byte(end - 1) == '.' { end -= 1 }
+    }
+    o.push_str(slice(text, 0, end))
+}
+
+fn ik_esc(s: str, mut out: std.bytes.Bytes) {
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b = s.byte(i)
+        if b == '&' {
+            out.push_str("&amp;")
+        } else if b == '<' {
+            out.push_str("&lt;")
+        } else if b == '>' {
+            out.push_str("&gt;")
+        } else if b == '"' {
+            out.push_str("&quot;")
+        } else if b < 32 && b != '\t' && b != '\n' && b != '\r' {
+            i += 1
+            continue
+        } else if b == 239 && i + 2 < n && s.byte(i + 1) == 191 && (s.byte(i + 2) == 190 || s.byte(i + 2) == 191) {
+            i += 3
+            continue
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+}
+
+fn ik_attr(mut o: std.bytes.Bytes, name: str, v: f64) {
+    o.push_str(" $name=\"")
+    ik_num(mut o, v)
+    o.push_str("\"")
+}
+
+fn ik_line_el(mut o: std.bytes.Bytes, class: str, id: str, s: IkSeg, stroke: str, color: str) {
+    o.push_str("<line class=\"$class\" data-id=\"")
+    ik_esc(id, mut o)
+    o.push_str("\"")
+    ik_attr(mut o, "x1", s.x1)
+    ik_attr(mut o, "y1", s.y1)
+    ik_attr(mut o, "x2", s.x2)
+    ik_attr(mut o, "y2", s.y2)
+    o.push_str(" fill=\"none\" stroke=\"$color\" stroke-width=\"$stroke\"/>")
+}
+
+fn ik_bone_el(mut o: std.bytes.Bytes, class: str, id: str, s: IkSeg, stroke: f64, color: str) {
+    ik_line_el(mut o, class, id, s, if stroke == 2.0 { "2" } else { "1" }, color)
+    let a = ik_arrow(s, stroke)
+    if a.len() != 6 { return }
+    o.push_str("<path class=\"ishikawa-arrow\" data-id=\"")
+    ik_esc(id, mut o)
+    o.push_str("\" d=\"M")
+    for i in 0..3 {
+        if i > 0 { o.push_str("L") }
+        ik_num(mut o, a[i * 2])
+        o.push_str(",")
+        ik_num(mut o, a[i * 2 + 1])
+    }
+    o.push_str("Z\" fill=\"$color\"/>")
+}
+
+fn ik_text_el(mut o: std.bytes.Bytes, l: IkLabel, class: str, id: str, fill: str, size: f64, weight: str, end: bool) {
+    let blank = true
+    for line in l.lines {
+        if !line.is_empty() { blank = false }
+    }
+    if blank { return }
+    o.push_str("<text class=\"$class\" data-id=\"")
+    ik_esc(id, mut o)
+    o.push_str("\" fill=\"$fill\" font-size=\"${num(size)}\"")
+    if !weight.is_empty() { o.push_str(" font-weight=\"$weight\"") }
+    o.push_str(if end { " text-anchor=\"start\">" } else { " text-anchor=\"middle\">" })
+    let cx = l.r.x + l.r.w / 2.0
+    for i in 0..l.lines.len() {
+        if l.lines[i].is_empty() { continue }
+        let y = l.r.y + l.baseline + i.to_f64() * l.line_height
+        let x: f64 = if end { l.r.x + l.r.w - l.widths[i] } else { cx }
+        o.push_str("<tspan")
+        ik_attr(mut o, "x", x)
+        ik_attr(mut o, "y", y)
+        o.push_str(">")
+        ik_esc(l.lines[i], mut o)
+        o.push_str("</tspan>")
+    }
+    o.push_str("</text>")
+}
+
+fn ik_write(lay: IkLayout, look: Look, fs: f64, title: str) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    let x = lay.bounds.x
+    let y = lay.bounds.y
+    let w = std.f64.ceil(lay.bounds.w)
+    let h = std.f64.ceil(lay.bounds.h)
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    ik_num(mut o, x)
+    o.push_str(" ")
+    ik_num(mut o, y)
+    o.push_str(" ")
+    ik_num(mut o, w)
+    o.push_str(" ")
+    ik_num(mut o, h)
+    o.push_str("\" width=\"")
+    ik_num(mut o, w)
+    o.push_str("\" height=\"")
+    ik_num(mut o, h)
+    o.push_str("\" font-family=\"${look.font}\" role=\"img\" aria-roledescription=\"ishikawa\">")
+    if !title.is_empty() {
+        o.push_str("<title>")
+        ik_esc(title, mut o)
+        o.push_str("</title>")
+    }
+    o.push_str("<rect")
+    ik_attr(mut o, "x", x)
+    ik_attr(mut o, "y", y)
+    ik_attr(mut o, "width", w)
+    ik_attr(mut o, "height", h)
+    o.push_str(" fill=\"${look.bg}\"/>")
+    let .Some(head) = lay.head else {
+        o.push_str("</svg>")
+        return o
+    }
+    let spine = lay.spine ?? IkSeg { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 }
+    o.push_str("<g class=\"ishikawa\">")
+    ik_line_el(mut o, "ishikawa-spine", "effect", spine, "2", look.line)
+    o.push_str("<g class=\"ishikawa-head-group\" data-ast=\"effect\"><path class=\"ishikawa-head\" d=\"M0,")
+    ik_num(mut o, head.top_y)
+    o.push_str("L0,")
+    ik_num(mut o, head.bottom_y)
+    o.push_str("Q")
+    ik_num(mut o, head.cx)
+    o.push_str(",")
+    ik_num(mut o, lay.spine_y)
+    o.push_str(" 0,")
+    ik_num(mut o, head.top_y)
+    o.push_str("Z\" fill=\"${look.node_fill}\" stroke=\"${look.line}\" stroke-width=\"2\"/>")
+    ik_text_el(mut o, head.label, "ishikawa-head-label", "effect", look.node_text, 14.0, "600", false)
+    o.push_str("</g>")
+    for i in 0..lay.causes.len() {
+        if i % 2 == 0 { o.push_str("<g class=\"ishikawa-pair\">") }
+        let c_id: str = lay.causes[i].id.clone()
+        ik_bone_el(mut o, "ishikawa-branch", c_id, lay.causes[i].seg, 2.0, look.line)
+        o.push_str("<g class=\"ishikawa-label-group\" data-ast=\"$c_id\"><rect class=\"ishikawa-label-box\"")
+        ik_attr(mut o, "x", lay.causes[i].bx.x)
+        ik_attr(mut o, "y", lay.causes[i].bx.y)
+        ik_attr(mut o, "width", lay.causes[i].bx.w)
+        ik_attr(mut o, "height", lay.causes[i].bx.h)
+        o.push_str(" fill=\"${look.node_fill}\" stroke=\"${look.line}\" stroke-width=\"2\"/>")
+        ik_text_el(mut o, lay.causes[i].label, "ishikawa-label cause", c_id, look.node_text, fs, "", false)
+        o.push_str("</g>")
+        for j in 0..lay.causes[i].subs.len() {
+            let s_id: str = lay.causes[i].subs[j].id.clone()
+            let kind = lay.causes[i].subs[j].kind
+            o.push_str("<g class=\"ishikawa-sub-group\" data-ast=\"$s_id\">")
+            ik_bone_el(mut o, "ishikawa-sub-branch", s_id, lay.causes[i].subs[j].seg, 1.0, look.line)
+            let class = if kind == IK_KIND_ALIGN { "ishikawa-label align" } else if kind == IK_KIND_UP { "ishikawa-label up" } else { "ishikawa-label down" }
+            ik_text_el(mut o, lay.causes[i].subs[j].label, class, s_id, look.text, fs, "", true)
+            o.push_str("</g>")
+        }
+        if i % 2 == 1 || i + 1 == lay.causes.len() { o.push_str("</g>") }
+    }
+    o.push_str("</g></svg>")
+    o
+}
+
+fn ik_words(text: str) -> str {
+    let out = ""
+    let pending = false
+    let i: u64 = 0
+    while i < text.len() {
+        let step = step_at(text, i)
+        let space = false
+        for c_char in slice(text, i, i + step).chars() {
+            let c: u32 = c_char
+            space = c == 133 || (c != 65279 && is_js_space(c))
+        }
+        if space {
+            pending = !out.is_empty()
+        } else {
+            if pending { out.push(" ") }
+            pending = false
+            out.push(text[i..i + step])
+        }
+        i += step
+    }
+    out
+}
+
+fn ik_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let prepared = prepare(src)?
+    if !ik_detects(src) { fail failure("No diagram type detected: an ishikawa diagram starts with `ishikawa-beta`") }
+    let doc = ik_parse(prepared.text)?
+    let settings = kit_settings(src, "ishikawa")
+    let name: str = settings.theme ?? theme.clone()
+    let padding: f64 = 20.0
+    if settings.section.get("diagramPadding") is .Some(value) {
+        let pad: f64 = match value {
+            .Int { v } => v.to_f64(),
+            .Float { v } => v,
+            _ => -1.0,
+        }
+        if value.as_str() is .Some(t) { pad = std.num.parse_f64(trim(t)) catch { Malformed => -1.0 } }
+        if pad >= 0.0 && !std.f64.is_infinite(pad) { padding = pad }
+    }
+    let classic = name == "classic" || name == "classic-dark" || name == "forest" || name == "neutral" || name == "base"
+    let fs: f64 = if classic { 16.0 } else { 14.0 }
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let fonts = IkFonts { m: Metrics.new(), hvar: font_hvar() }
+    let lay = ik_layout(doc, padding, fs, fonts)
+    let layout_at = timer.elapsed_ns().to_f64() / 1000000.0
+    let title = match prepared.title {
+        .Some(t) => ik_words(t),
+        .None => "",
+    }
+    if title.is_empty() && lay.head is .Some(h) {
+        let joined = ""
+        for i in 0..h.label.lines.len() {
+            if i > 0 { joined.push(" ") }
+            joined.push(h.label.lines[i])
+        }
+        title = ik_words(joined)
+    }
+    let out = ik_write(lay, look, fs, title)
+    let svg = out.to_str() catch { Malformed => "" }
+    let notes: Vec<str> = []
+    if doc.effect.is_none() { notes.push("no effect: nothing is drawn") }
+    let draw_at = timer.elapsed_ns().to_f64() / 1000000.0
+    Rendered { svg, notes, built_ms, layout_ms: layout_at - built_ms, draw_ms: draw_at - layout_at }
+}
