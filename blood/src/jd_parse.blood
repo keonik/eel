@@ -1,0 +1,1031 @@
+namespace eel
+
+const JD_STRING: u8 = 0
+const JD_NUMBER: u8 = 1
+const JD_BOOLEAN: u8 = 2
+const JD_NULL: u8 = 3
+const JD_OBJECT: u8 = 4
+const JD_ARRAY: u8 = 5
+const JD_ALIAS: u8 = 6
+const JD_MAX_DEPTH: u64 = 256
+
+struct JdNode {
+    kind: u8
+    text: str
+    multiline: bool
+    path: str
+    ast: str
+    keys: Vec<str>
+    items: Vec<u64>
+}
+
+struct JdStyled {
+    ast: str
+    classes: Vec<str>
+    styles: Vec<str>
+}
+
+struct JdDoc {
+    nodes: Vec<JdNode>
+    root: Option<u64>
+    title: Option<str>
+    direction: str
+    class_names: Vec<str>
+    class_styles: Vec<Vec<str>>
+    styled: Vec<JdStyled>
+    folded: Vec<str>
+    expanded: Vec<str>
+    acc_title: str
+    acc_descr: str
+}
+
+@derive(Copy)
+enum JdK {
+    Header
+    LBrace
+    RBrace
+    LBracket
+    RBracket
+    Colon
+    Comma
+    Text
+    Number
+    True
+    False
+    Null
+    Direction
+    DirectionValue
+    ClassDef
+    Class
+    Style
+    ClassNames
+    Paths
+    Path
+    ClassName
+    Styles
+    FoldPath
+    FoldData
+    AccTitle
+    AccDescr
+    Newline
+    Error
+    Eof
+}
+
+@derive(Copy)
+struct JdTok {
+    k: JdK
+    s: u64
+    e: u64
+}
+
+@derive(Copy)
+enum JdMode {
+    Normal
+    ClassDef
+    Class
+    Style
+    Styles
+    ClassName
+    Fold
+    FoldEnd
+}
+
+struct JdLex {
+    out: Vec<JdTok>
+    depth: u64
+    mode: JdMode
+}
+
+fn jd_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+fn jd_gap(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+fn jd_alpha(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+fn jd_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn jd_number_char(c: u8) -> bool { jd_digit(c) || c == '-' || c == '+' || c == '.' || c == 'E' || c == 'e' }
+
+fn jd_word_char(c: u8) -> bool { is_word_b(c) || c == '-' }
+
+fn jd_path_char(c: u8) -> bool { is_word_b(c) || c == '$' || c == '.' || c == '[' || c == ']' }
+
+fn jd_line_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+    i
+}
+
+fn jd_newline_at(s: str, i: u64) -> u64 {
+    let c = byte_at(s, i)
+    if c == '\n' { return 1 }
+    if c == '\r' { return if byte_at(s, i + 1) == '\n' { 2 } else { 1 } }
+    0
+}
+
+fn jd_quoted_string_end(s: str, i: u64) -> u64 {
+    let j = i + 1
+    while j < s.len() {
+        let c = s.byte(j)
+        if c == '\n' || c == '\r' { return j }
+        if c == '"' { return j + 1 }
+        if c == '\\' {
+            if byte_at(s, j + 1) == '\n' || byte_at(s, j + 1) == '\r' { return j + 1 }
+            j += 2
+        } else {
+            j += 1
+        }
+    }
+    s.len()
+}
+
+fn jd_fold_path_end(s: str, i: u64) -> Option<u64> {
+    let j = i
+    while j < s.len() {
+        if s.byte(j) == '"' {
+            j = jd_quoted_string_end(s, j)
+        } else if jd_path_char(s.byte(j)) {
+            j += 1
+        } else {
+            break
+        }
+    }
+    if j > i && byte_at(s, j) == '@' && byte_at(s, j + 1) == '{' { .Some(j) } else { .None }
+}
+
+fn jd_comment_or_line_end(s: str, i: u64) -> u64 {
+    let stop = jd_line_end(s, i)
+    let j = i
+    while j < stop && !(s.byte(j) == '%' && byte_at(s, j + 1) == '%') { j += 1 }
+    std.num.min<u64>(j, stop)
+}
+
+fn jd_styles_end(s: str, i: u64) -> u64 {
+    let end = jd_comment_or_line_end(s, i)
+    while end > i && jd_blank(s.byte(end - 1)) { end -= 1 }
+    end
+}
+
+fn jd_token_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && !jd_gap(s.byte(i)) { i += 1 }
+    i
+}
+
+fn jd_path_end(s: str, i: u64) -> u64 {
+    let j = i
+    while j < s.len() {
+        if jd_gap(s.byte(j)) { break }
+        j = if s.byte(j) == '"' { jd_quoted_string_end(s, j) } else { j + 1 }
+    }
+    j
+}
+
+fn jd_accessibility_end(s: str, i: u64, descr: bool) -> Option<u64> {
+    let j = i
+    while j < s.len() && jd_blank(s.byte(j)) { j += 1 }
+    if byte_at(s, j) == ':' { return .Some(jd_comment_or_line_end(s, j + 1)) }
+    if descr && byte_at(s, j) == '{' {
+        return match find_at(s, "}", j) {
+            .Some(p) => .Some(p + 1),
+            .None => .Some(s.len()),
+        }
+    }
+    .None
+}
+
+fn jd_push(mut l: JdLex, k: JdK, s: u64, e: u64) -> u64 {
+    l.out.push(JdTok { k, s, e })
+    e
+}
+
+fn jd_statement_token(mut l: JdLex, src: str, i: u64, c: u8) -> u64 {
+    let nl = jd_newline_at(src, i)
+    if nl > 0 {
+        l.mode = .Normal
+        return jd_push(mut l, .Newline, i, i + nl)
+    }
+    if jd_blank(c) {
+        let j = i
+        while j < src.len() && jd_blank(src.byte(j)) { j += 1 }
+        return j
+    }
+    if c == '%' && byte_at(src, i + 1) == '%' { return jd_line_end(src, i) }
+    let mode = l.mode
+    if mode is .FoldEnd { return jd_push(mut l, .Error, i, jd_token_end(src, i)) }
+    if mode is .Fold {
+        l.mode = .FoldEnd
+        let stop = jd_line_end(src, i)
+        let e = stop
+        if find_at(src, "}", i) is .Some(p) {
+            if p < stop { e = p + 1 }
+        }
+        return jd_push(mut l, .FoldData, i, e)
+    }
+    if mode is .Styles { return jd_push(mut l, .Styles, i, jd_styles_end(src, i)) }
+    if mode is .ClassDef {
+        l.mode = .Styles
+        return jd_push(mut l, .ClassNames, i, jd_token_end(src, i))
+    }
+    if mode is .Class {
+        l.mode = .ClassName
+        return jd_push(mut l, .Paths, i, jd_path_end(src, i))
+    }
+    if mode is .Style {
+        l.mode = .Styles
+        return jd_push(mut l, .Path, i, jd_path_end(src, i))
+    }
+    l.mode = .Normal
+    jd_push(mut l, .ClassName, i, jd_token_end(src, i))
+}
+
+fn jd_word_token(mut l: JdLex, src: str, i: u64) -> u64 {
+    let end = i
+    while end < src.len() && jd_word_char(src.byte(end)) { end += 1 }
+    let word = slice(src, i, end)
+    let k: JdK = if word == "json" || word == "json-beta" {
+        .Header
+    } else if word == "true" {
+        .True
+    } else if word == "false" {
+        .False
+    } else if word == "null" {
+        .Null
+    } else if word == "direction" {
+        .Direction
+    } else if word == "TB" || word == "TD" || word == "BT" || word == "LR" || word == "RL" {
+        .DirectionValue
+    } else if word == "classDef" {
+        .ClassDef
+    } else if word == "class" {
+        .Class
+    } else if word == "style" {
+        .Style
+    } else if word == "accTitle" {
+        .AccTitle
+    } else if word == "accDescr" {
+        .AccDescr
+    } else {
+        .Error
+    }
+    if k is .Error { return jd_push(mut l, .Error, i, end) }
+    if l.depth > 0 && !(k is .True || k is .False || k is .Null) { return jd_push(mut l, .Error, i, end) }
+    if k is .AccTitle || k is .AccDescr {
+        return match jd_accessibility_end(src, end, k is .AccDescr) {
+            .Some(e) => jd_push(mut l, k, i, e),
+            .None => jd_push(mut l, .Error, i, end),
+        }
+    }
+    let _ = jd_push(mut l, k, i, end)
+    if k is .ClassDef {
+        l.mode = .ClassDef
+    } else if k is .Class {
+        l.mode = .Class
+    } else if k is .Style {
+        l.mode = .Style
+    } else {
+        l.mode = .Normal
+    }
+    end
+}
+
+fn jd_value_token(mut l: JdLex, src: str, i: u64, c: u8) -> u64 {
+    if c == '"' { return jd_push(mut l, .Text, i, jd_quoted_string_end(src, i)) }
+    if c == '{' || c == '[' || c == '}' || c == ']' || c == ':' || c == ',' {
+        let k: JdK = if c == '{' { .LBrace } else if c == '}' { .RBrace } else if c == '[' { .LBracket } else if c == ']' { .RBracket } else if c == ':' { .Colon } else { .Comma }
+        if k is .LBrace || k is .LBracket {
+            l.depth += 1
+        } else if (k is .RBrace || k is .RBracket) && l.depth > 0 {
+            l.depth -= 1
+        }
+        return jd_push(mut l, k, i, i + 1)
+    }
+    if jd_digit(c) || c == '-' {
+        let j = i
+        while j < src.len() && jd_number_char(src.byte(j)) { j += 1 }
+        return jd_push(mut l, .Number, i, j)
+    }
+    if jd_alpha(c) { return jd_word_token(mut l, src, i) }
+    jd_push(mut l, .Error, i, i + step_at(src, i))
+}
+
+fn jd_scan(mut l: JdLex, src: str, directives: Map<u64, u64>, i: u64) -> u64 {
+    let c = src.byte(i)
+    if !(l.mode is .Normal) { return jd_statement_token(mut l, src, i, c) }
+    let inside = l.depth > 0
+    let space = if inside { jd_gap(c) } else { jd_blank(c) }
+    if space {
+        let j = i
+        while j < src.len() {
+            let d = src.byte(j)
+            if !(if inside { jd_gap(d) } else { jd_blank(d) }) { break }
+            j += 1
+        }
+        return j
+    }
+    if inside { return jd_value_token(mut l, src, i, c) }
+    let nl = jd_newline_at(src, i)
+    if nl > 0 { return jd_push(mut l, .Newline, i, i + nl) }
+    if c == '%' && byte_at(src, i + 1) == '%' {
+        return directives.lookup(i) ?? jd_line_end(src, i)
+    }
+    if jd_fold_path_end(src, i) is .Some(e) {
+        l.mode = .Fold
+        return jd_push(mut l, .FoldPath, i, e)
+    }
+    jd_value_token(mut l, src, i, c)
+}
+
+fn jd_lex(src: str, from: u64, directives: Map<u64, u64>) -> Vec<JdTok> {
+    let out: Vec<JdTok> = []
+    let l = JdLex { out, depth: 0, mode: .Normal }
+    let i = from
+    while i < src.len() {
+        let e = jd_scan(mut l, src, directives, i)
+        i = std.num.max<u64>(e, i + 1)
+    }
+    let toks: Vec<JdTok> = []
+    for t in 0..l.out.len() { toks.push(l.out[t]) }
+    toks.push(JdTok { k: .Eof, s: src.len(), e: src.len() })
+    toks
+}
+
+fn jd_hex_unit(s: str, from: u64) -> Option<u32> {
+    if from + 4 > s.len() { return .None }
+    let v: u32 = 0
+    for k in 0..4 {
+        let b = s.byte(from + k)
+        if !gg_is_hex(b) { return .None }
+        v = v * 16 + hex_digit(b)
+    }
+    .Some(v)
+}
+
+fn jd_flush(mut units: Vec<u32>, mut out: str) {
+    if units.len() == 0 { return }
+    let points: Vec<u32> = []
+    let i: u64 = 0
+    while i < units.len() {
+        let u = units[i]
+        if u >= 55296 && u <= 56319 && i + 1 < units.len() && units[i + 1] >= 56320 && units[i + 1] <= 57343 {
+            points.push(65536 + (u - 55296) * 1024 + (units[i + 1] - 56320))
+            i += 2
+            continue
+        }
+        points.push(if u >= 55296 && u <= 57343 { 65533 } else { u })
+        i += 1
+    }
+    out.push(text_of(points))
+    units.clear()
+}
+
+fn jd_read_string(image: str) -> Option<str> {
+    let out = ""
+    let units: Vec<u32> = []
+    let j: u64 = 1
+    let copied: u64 = 1
+    while j < image.len() {
+        let c = image.byte(j)
+        if c == '"' && j + 1 == image.len() {
+            if j > copied {
+                jd_flush(mut units, mut out)
+                out.push(slice(image, copied, j))
+            }
+            jd_flush(mut units, mut out)
+            return .Some(out)
+        }
+        if c < 32 { return .None }
+        if c != '\\' {
+            j += 1
+            continue
+        }
+        if j > copied {
+            jd_flush(mut units, mut out)
+            out.push(slice(image, copied, j))
+        }
+        if j + 1 >= image.len() { return .None }
+        let e = image.byte(j + 1)
+        if e == 'u' {
+            let .Some(unit) = jd_hex_unit(image, j + 2) else { return .None }
+            units.push(unit)
+            j += 6
+            copied = j
+            continue
+        }
+        let value: u32 = if e == '"' { 34 } else if e == '\\' { 92 } else if e == '/' { 47 } else if e == 'b' { 8 } else if e == 'f' { 12 } else if e == 'n' { 10 } else if e == 'r' { 13 } else if e == 't' { 9 } else { 0 }
+        if value == 0 { return .None }
+        units.push(value)
+        j += 2
+        copied = j
+    }
+    .None
+}
+
+fn jd_number_ok(t: str) -> bool {
+    let i: u64 = 0
+    if byte_at(t, i) == '-' { i += 1 }
+    if byte_at(t, i) == '0' {
+        i += 1
+    } else if byte_at(t, i) >= '1' && byte_at(t, i) <= '9' {
+        while jd_digit(byte_at(t, i)) { i += 1 }
+    } else {
+        return false
+    }
+    if byte_at(t, i) == '.' {
+        i += 1
+        let s = i
+        while jd_digit(byte_at(t, i)) { i += 1 }
+        if i == s { return false }
+    }
+    if byte_at(t, i) == 'e' || byte_at(t, i) == 'E' {
+        i += 1
+        if byte_at(t, i) == '+' || byte_at(t, i) == '-' { i += 1 }
+        let s = i
+        while jd_digit(byte_at(t, i)) { i += 1 }
+        if i == s { return false }
+    }
+    i == t.len()
+}
+
+fn jd_is_ident(s: str) -> bool {
+    if s.is_empty() { return false }
+    let first = s.byte(0)
+    if !(jd_alpha(first) || first == '_' || first == '$') { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(is_word_b(c) || c == '$') { return false }
+    }
+    true
+}
+
+fn jd_json_string(s: str) -> str {
+    let o = std.bytes.Bytes.new()
+    o.push_str("\"")
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' {
+            o.push_str("\\\"")
+        } else if c == '\\' {
+            o.push_str("\\\\")
+        } else if c == 8 {
+            o.push_str("\\b")
+        } else if c == 12 {
+            o.push_str("\\f")
+        } else if c == '\n' {
+            o.push_str("\\n")
+        } else if c == '\r' {
+            o.push_str("\\r")
+        } else if c == '\t' {
+            o.push_str("\\t")
+        } else if c < 32 {
+            jd_unicode_escape(mut o, c)
+        } else {
+            o.push_byte(c)
+        }
+    }
+    o.push_str("\"")
+    o.to_str() catch { _ => s.clone() }
+}
+
+fn jd_unicode_escape(mut o: std.bytes.Bytes, c: u8) {
+    let digits = "0123456789abcdef"
+    o.push_str("\\u00")
+    o.push_byte(digits.byte((c / 16).to_u64()))
+    o.push_byte(digits.byte((c % 16).to_u64()))
+}
+
+fn jd_key_path(parent: str, key: str) -> str {
+    let base = if parent == "$" { "" } else { parent.clone() }
+    if !jd_is_ident(key) || (base.is_empty() && key == "$") { return "$base[${jd_json_string(key)}]" }
+    if base.is_empty() { return key.clone() }
+    "$base.$key"
+}
+
+fn jd_index_path(parent: str, index: u64) -> str { "$parent[$index]" }
+
+fn jd_js_index(digits: str) -> str {
+    let n: u64 = std.num.parse_u64(digits) catch { _ => std.u64.MAX }
+    if n < 9007199254740992 { return "$n" }
+    let f: f64 = std.num.parse_f64(digits) catch { _ => std.f64.INFINITY }
+    if f >= 1000000000000000000000.0 {
+        let e = num(f)
+        if e.contains("e") && !e.contains("e+") { return e.replace("e", "e+") }
+        return e
+    }
+    fixed(f, 0)
+}
+
+struct JdStep {
+    path: str
+    end: u64
+}
+
+fn jd_bare_end(t: str, at: u64) -> Option<u64> {
+    let c = byte_at(t, at)
+    if at >= t.len() || !(jd_alpha(c) || c == '_' || c == '$') { return .None }
+    let j = at + 1
+    while j < t.len() && (is_word_b(t.byte(j)) || t.byte(j) == '$') { j += 1 }
+    .Some(j)
+}
+
+fn jd_quoted_end(t: str, at: u64) -> Option<u64> {
+    let j = at + 1
+    while j < t.len() {
+        let c = t.byte(j)
+        if c == '"' { return .Some(j + 1) }
+        j += if c == '\\' { 2 } else { 1 }
+    }
+    .None
+}
+
+fn jd_segment(t: str, i: u64, path: str) -> Option<JdStep> {
+    if byte_at(t, i) == '.' {
+        let .Some(end) = jd_bare_end(t, i + 1) else { return .None }
+        return .Some(JdStep { path: jd_key_path(path, slice(t, i + 1, end)), end })
+    }
+    if byte_at(t, i) != '[' { return .None }
+    if byte_at(t, i + 1) == '"' {
+        let .Some(end) = jd_quoted_end(t, i + 1) else { return .None }
+        if byte_at(t, end) != ']' { return .None }
+        let .Some(key) = jd_read_string(slice(t, i + 1, end)) else { return .None }
+        return .Some(JdStep { path: jd_key_path(path, key), end: end + 1 })
+    }
+    let j = i + 1
+    if byte_at(t, j) == '0' {
+        j += 1
+    } else if byte_at(t, j) >= '1' && byte_at(t, j) <= '9' {
+        while jd_digit(byte_at(t, j)) { j += 1 }
+    } else {
+        return .None
+    }
+    if byte_at(t, j) != ']' { return .None }
+    .Some(JdStep { path: "$path[${jd_js_index(slice(t, i + 1, j))}]", end: j + 1 })
+}
+
+fn jd_read_path(text: str) -> Option<str> {
+    let path = "$$"
+    let at: u64 = 0
+    if text.starts_with("$$") && (text.len() == 1 || text.byte(1) == '.' || text.byte(1) == '[') {
+        at = 1
+    } else if !text.starts_with("[") {
+        let .Some(end) = jd_bare_end(text, 0) else { return .None }
+        path = jd_key_path("$$", slice(text, 0, end))
+        at = end
+    }
+    while at < text.len() {
+        let .Some(step) = jd_segment(text, at, path) else { return .None }
+        path = step.path.clone()
+        at = step.end
+    }
+    .Some(path)
+}
+
+fn jd_class_name_ok(s: str) -> bool {
+    if s.is_empty() { return false }
+    let first = s.byte(0)
+    if !(jd_alpha(first) || first == '_') { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(is_word_b(c) || c == '-') { return false }
+    }
+    true
+}
+
+fn jd_list_end(token: str, from: u64) -> u64 {
+    let quoted = false
+    let j = from
+    while j < token.len() {
+        let c = token.byte(j)
+        if c == '\\' && quoted {
+            j += 1
+        } else if c == '"' {
+            quoted = !quoted
+        } else if c == ',' && !quoted {
+            return j
+        }
+        j += 1
+    }
+    token.len()
+}
+
+fn jd_fold_view(data: str) -> Option<bool> {
+    if !data.starts_with("@{") || !data.ends_with("}") { return .None }
+    let v = yaml_parse(tail(data, 1), "") catch { _ => return .None }
+    if v is .Obj { keys, values } {
+        if keys.len() != 1 || keys[0] != "view" { return .None }
+        if values[0].as_str() is .Some(name) {
+            if name == "collapsed" { return .Some(true) }
+            if name == "expanded" { return .Some(false) }
+        }
+    }
+    .None
+}
+
+struct JdParser {
+    src: str
+    toks: Vec<JdTok>
+    i: u64
+    nodes: Vec<JdNode>
+    def_names: Vec<str>
+    def_styles: Vec<Vec<str>>
+    named_paths: Vec<str>
+    named_classes: Vec<Option<str>>
+    named_styles: Vec<Vec<str>>
+    fold_paths: Vec<str>
+    fold_views: Vec<bool>
+    direction: str
+    acc_title: str
+    acc_descr: str
+}
+
+fn jd_fail(m: str) -> Fail { failure("Invalid JSON: $m.") }
+
+fn jd_k(p: JdParser) -> JdK { p.toks[p.i].k }
+
+fn jd_text(p: JdParser) -> str { slice(p.src, p.toks[p.i].s, p.toks[p.i].e) }
+
+fn jd_expected(p: JdParser, what: str) -> Fail {
+    let k = jd_k(p)
+    let text = jd_text(p)
+    let found = "this text"
+    if k is .Error {
+        let end: u64 = 0
+        let taken: u64 = 0
+        while end < text.len() && taken < 24 {
+            end += step_at(text, end)
+            taken += 1
+        }
+        found = "`${slice(text, 0, end)}`"
+    } else if k is .Newline {
+        found = "a line break"
+    } else if k is .Eof {
+        found = "the end of the text"
+    }
+    jd_fail("expected $what, got $found")
+}
+
+fn jd_node(mut p: JdParser, kind: u8, text: str, path: str, ast: str) -> u64 {
+    let keys: Vec<str> = []
+    let items: Vec<u64> = []
+    p.nodes.push(JdNode { kind, text: text.clone(), multiline: false, path: path.clone(), ast: ast.clone(), keys, items })
+    p.nodes.len() - 1
+}
+
+fn jd_string(mut p: JdParser) -> str fails { Fail } {
+    let .Some(s) = jd_read_string(jd_text(p)) else { fail jd_fail("this string is not valid JSON") }
+    p.i += 1
+    s
+}
+
+fn jd_value(mut p: JdParser, path: str, ast: str, depth: u64) -> u64 fails { Fail } {
+    let k = jd_k(p)
+    if k is .LBrace { return jd_object(mut p, path, ast, depth)? }
+    if k is .LBracket { return jd_array(mut p, path, ast, depth)? }
+    if k is .Text {
+        let value = jd_string(mut p)?
+        return jd_node(mut p, JD_STRING, value, path, ast)
+    }
+    if k is .Number {
+        let text = jd_text(p)
+        if !jd_number_ok(text) { fail jd_fail("this is not a JSON number") }
+        p.i += 1
+        return jd_node(mut p, JD_NUMBER, text, path, ast)
+    }
+    if k is .True || k is .False {
+        p.i += 1
+        return jd_node(mut p, JD_BOOLEAN, if k is .True { "true" } else { "false" }, path, ast)
+    }
+    if k is .Null {
+        p.i += 1
+        return jd_node(mut p, JD_NULL, "null", path, ast)
+    }
+    fail jd_expected(p, "a value: a string, a number, an object, an array, `true`, `false` or `null`")
+}
+
+fn jd_open(mut p: JdParser, depth: u64) fails { Fail } {
+    if depth >= JD_MAX_DEPTH { fail jd_fail("the value is nested deeper than $JD_MAX_DEPTH levels") }
+    p.i += 1
+}
+
+fn jd_object(mut p: JdParser, path: str, ast: str, depth: u64) -> u64 fails { Fail } {
+    jd_open(mut p, depth)?
+    let keys: Vec<str> = []
+    let items: Vec<u64> = []
+    let seen: Map<str, u64> = Map.new()
+    if !(jd_k(p) is .RBrace) {
+        loop {
+            if !(jd_k(p) is .Text) { fail jd_expected(p, if keys.len() == 0 { "a key in double quotes or `}`" } else { "a key in double quotes" }) }
+            let key = jd_string(mut p)?
+            if !(jd_k(p) is .Colon) { fail jd_expected(p, "`:` after the key") }
+            p.i += 1
+            let n = (seen.lookup(key) ?? 0) + 1
+            if seen.lookup(key) is .Some(_) { let _ = seen.remove(key.clone()) }
+            seen.insert(key.clone(), n)
+            let child_path = jd_key_path(path, key)
+            let id = jd_key_path(ast, key)
+            let child_ast = if n == 1 { id.clone() } else { "$id@$n" }
+            let value = jd_value(mut p, child_path, child_ast, depth + 1)?
+            keys.push(key.clone())
+            items.push(value)
+            if !(jd_k(p) is .Comma) { break }
+            p.i += 1
+        }
+        if !(jd_k(p) is .RBrace) { fail jd_expected(p, "`,` or `}`") }
+    }
+    p.i += 1
+    p.nodes.push(JdNode { kind: JD_OBJECT, text: "", multiline: false, path: path.clone(), ast: ast.clone(), keys, items })
+    p.nodes.len() - 1
+}
+
+fn jd_array(mut p: JdParser, path: str, ast: str, depth: u64) -> u64 fails { Fail } {
+    jd_open(mut p, depth)?
+    let keys: Vec<str> = []
+    let items: Vec<u64> = []
+    if !(jd_k(p) is .RBracket) {
+        loop {
+            if jd_k(p) is .RBracket { fail jd_expected(p, "a value") }
+            let child_path = jd_index_path(path, items.len())
+            let child_ast = jd_index_path(ast, items.len())
+            let value = jd_value(mut p, child_path, child_ast, depth + 1)?
+            items.push(value)
+            if !(jd_k(p) is .Comma) { break }
+            p.i += 1
+        }
+        if !(jd_k(p) is .RBracket) { fail jd_expected(p, "`,` or `]`") }
+    }
+    p.i += 1
+    p.nodes.push(JdNode { kind: JD_ARRAY, text: "", multiline: false, path: path.clone(), ast: ast.clone(), keys, items })
+    p.nodes.len() - 1
+}
+
+fn jd_class_names(mut p: JdParser, kind: JdK, single: bool) -> Vec<str> fails { Fail } {
+    let k = jd_k(p)
+    let right = if single { k is .ClassName } else { k is .ClassNames }
+    if !right { fail jd_expected(p, "a class name") }
+    let t = jd_text(p)
+    let names: Vec<str> = []
+    if single {
+        names.push(t.clone())
+    } else {
+        for n in t.split(",") { names.push(n.clone()) }
+    }
+    for i in 0..names.len() {
+        if !jd_class_name_ok(names[i]) { fail jd_fail("`${names[i]}` is not a class name; a class name is letters, digits, `_` and `-`, starting with a letter or `_`") }
+    }
+    p.i += 1
+    names
+}
+
+fn jd_paths(mut p: JdParser, single: bool) -> Vec<str> fails { Fail } {
+    let k = jd_k(p)
+    let right = if single { k is .Path } else { k is .Paths }
+    if !right { fail jd_expected(p, "a path") }
+    let token = jd_text(p)
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while from <= token.len() {
+        let end = if single { token.len() } else { jd_list_end(token, from) }
+        if single && jd_list_end(token, from) < token.len() { fail jd_fail("`style` names one path; use `class` and a `classDef` for several") }
+        let .Some(path) = jd_read_path(slice(token, from, end)) else { fail jd_fail("this is not a path") }
+        out.push(path.clone())
+        from = end + 1
+    }
+    p.i += 1
+    out
+}
+
+fn jd_style_list(mut p: JdParser) -> Vec<str> fails { Fail } {
+    if !(jd_k(p) is .Styles) { fail jd_expected(p, "the styles, such as `fill:#f96,stroke:#333`") }
+    let styles: Vec<str> = []
+    for s in jd_text(p).split(",") { styles.push(js_trim(s)) }
+    p.i += 1
+    styles
+}
+
+fn jd_copy_strings(v: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..v.len() { out.push(v[i].clone()) }
+    out
+}
+
+fn jd_style_statement(mut p: JdParser) fails { Fail } {
+    let kind = jd_k(p)
+    p.i += 1
+    if kind is .ClassDef {
+        let names = jd_class_names(mut p, .ClassNames, false)?
+        let styles = jd_style_list(mut p)?
+        for i in 0..names.len() {
+            let found: Option<u64> = .None
+            for d in 0..p.def_names.len() {
+                if p.def_names[d] == names[i] { found = .Some(d) }
+            }
+            if found is .Some(d) {
+                for s in 0..styles.len() { p.def_styles[d].push(styles[s].clone()) }
+            } else {
+                p.def_names.push(names[i].clone())
+                p.def_styles.push(jd_copy_strings(styles))
+            }
+        }
+        return
+    }
+    let single = kind is .Style
+    let paths = jd_paths(mut p, single)?
+    if !single {
+        let classes = jd_class_names(mut p, .ClassName, true)?
+        for i in 0..paths.len() {
+            let none: Vec<str> = []
+            p.named_paths.push(paths[i].clone())
+            p.named_classes.push(.Some(classes[0].clone()))
+            p.named_styles.push(none)
+        }
+    } else {
+        let styles = jd_style_list(mut p)?
+        for i in 0..paths.len() {
+            p.named_paths.push(paths[i].clone())
+            p.named_classes.push(.None)
+            p.named_styles.push(jd_copy_strings(styles))
+        }
+    }
+}
+
+fn jd_statement(mut p: JdParser) -> bool fails { Fail } {
+    let k = jd_k(p)
+    if k is .Direction {
+        p.i += 1
+        if !(jd_k(p) is .DirectionValue) { fail jd_expected(p, "`TB`, `TD`, `BT`, `LR` or `RL` after `direction`") }
+        let t = jd_text(p)
+        p.direction = if t == "TD" || t == "TB" { "TB" } else if t == "BT" { "BT" } else if t == "RL" { "RL" } else { "LR" }
+        p.i += 1
+    } else if k is .ClassDef || k is .Class || k is .Style {
+        jd_style_statement(mut p)?
+    } else if k is .FoldPath {
+        let .Some(path) = jd_read_path(jd_text(p)) else { fail jd_fail("this is not a path") }
+        p.i += 1
+        let .Some(view) = jd_fold_view(jd_text(p)) else { fail jd_fail("`@{ ... }` in a JSON diagram takes only `view: collapsed` or `view: expanded`, which fold or open a subtree") }
+        p.i += 1
+        p.fold_paths.push(path.clone())
+        p.fold_views.push(view)
+    } else if k is .AccTitle || k is .AccDescr {
+        let title = k is .AccTitle
+        let image = jd_text(p)
+        if !title && !image.ends_with("}") {
+            let rest = tail(image, blanks(image, 8))
+            if rest.starts_with("{") { fail jd_fail("the `accDescr {` has no closing `}`") }
+        }
+        p.i += 1
+        if title {
+            let at = find(image, "accTitle") ?? 0
+            let colon = find_at(image, ":", at)
+            let from: u64 = 1
+            if colon is .Some(c) { from = c + 1 }
+            p.acc_title = one_line(tail(image, from))
+        } else {
+            p.acc_descr = acc_descr_value(image)
+        }
+    } else {
+        return false
+    }
+    true
+}
+
+fn jd_document_value(mut p: JdParser) -> u64 fails { Fail } {
+    let read: Option<u64> = .None
+    loop {
+        while jd_k(p) is .Newline { p.i += 1 }
+        if jd_k(p) is .Eof {
+            if read is .Some(v) { return v }
+            fail jd_expected(p, "a JSON value")
+        }
+        let statement = jd_statement(mut p)?
+        if !statement {
+            if read.is_some() { fail jd_fail("unexpected text after the JSON value") }
+            read = .Some(jd_value(mut p, "$$", "$$", 0)?)
+        }
+        if !(jd_k(p) is .Newline || jd_k(p) is .Eof) {
+            if !statement { fail jd_fail("unexpected text after the JSON value") }
+            fail jd_expected(p, "the end of the line after the statement")
+        }
+    }
+}
+
+fn jd_visit(nodes: Vec<JdNode>, at: u64, mut out: Map<str, u64>) {
+    if !out.contains(nodes[at].path) { out.insert(nodes[at].path.clone(), at) }
+    if nodes[at].kind == JD_OBJECT {
+        let seen: Set<str> = Set.new()
+        for i in 0..nodes[at].items.len() {
+            if seen.insert(nodes[at].keys[i].clone()) { jd_visit(nodes, nodes[at].items[i], mut out) }
+        }
+    } else if nodes[at].kind == JD_ARRAY {
+        for i in 0..nodes[at].items.len() { jd_visit(nodes, nodes[at].items[i], mut out) }
+    }
+}
+
+fn jd_nested(node: JdNode) -> bool { (node.kind == JD_OBJECT || node.kind == JD_ARRAY) && node.items.len() > 0 }
+
+fn jd_model(move p: JdParser, root: u64, move title: Option<str>) -> JdDoc {
+    let by_path: Map<str, u64> = Map.new()
+    jd_visit(p.nodes, root, mut by_path)
+    let styled: Vec<JdStyled> = []
+    let styled_at: Map<str, u64> = Map.new()
+    for i in 0..p.named_paths.len() {
+        let .Some(v) = by_path.lookup(p.named_paths[i]) else { continue }
+        let ast = p.nodes[v].ast.clone()
+        if !styled_at.contains(ast) {
+            let classes: Vec<str> = []
+            let styles: Vec<str> = []
+            styled_at.insert(ast.clone(), styled.len())
+            styled.push(JdStyled { ast: ast.clone(), classes, styles })
+        }
+        let at = styled_at.lookup(ast) ?? 0
+        if p.named_classes[i] is .Some(c) { styled[at].classes.push(c.clone()) }
+        for s in 0..p.named_styles[i].len() { styled[at].styles.push(p.named_styles[i][s].clone()) }
+    }
+    let views: Vec<str> = []
+    let collapsed: Vec<bool> = []
+    let view_at: Map<str, u64> = Map.new()
+    for i in 0..p.fold_paths.len() {
+        if p.fold_views[i] && p.fold_paths[i] == "$$" { continue }
+        let .Some(v) = by_path.lookup(p.fold_paths[i]) else { continue }
+        if !jd_nested(p.nodes[v]) { continue }
+        let ast = p.nodes[v].ast.clone()
+        if view_at.lookup(ast) is .Some(at) {
+            collapsed[at] = p.fold_views[i]
+        } else {
+            view_at.insert(ast.clone(), views.len())
+            views.push(ast.clone())
+            collapsed.push(p.fold_views[i])
+        }
+    }
+    let folded: Vec<str> = []
+    let expanded: Vec<str> = []
+    for i in 0..views.len() {
+        if collapsed[i] { folded.push(views[i].clone()) } else { expanded.push(views[i].clone()) }
+    }
+    let nodes: Vec<JdNode> = []
+    for i in 0..p.nodes.len() {
+        let keys = jd_copy_strings(p.nodes[i].keys)
+        let items: Vec<u64> = []
+        for c in 0..p.nodes[i].items.len() { items.push(p.nodes[i].items[c]) }
+        nodes.push(JdNode { kind: p.nodes[i].kind, text: p.nodes[i].text.clone(), multiline: p.nodes[i].multiline, path: p.nodes[i].path.clone(), ast: p.nodes[i].ast.clone(), keys, items })
+    }
+    let class_styles: Vec<Vec<str>> = []
+    for i in 0..p.def_styles.len() { class_styles.push(jd_copy_strings(p.def_styles[i])) }
+    JdDoc { nodes, root: .Some(root), title, direction: p.direction.clone(), class_names: jd_copy_strings(p.def_names), class_styles, styled, folded, expanded, acc_title: p.acc_title.clone(), acc_descr: p.acc_descr.clone() }
+}
+
+fn jd_skip_trivia(src: str, directives: Map<u64, u64>, from: u64) -> u64 {
+    let i = from
+    loop {
+        i = spaces(src, i)
+        if !src.matches_at(i, "%%") || (src.matches_at(i, "%%{") && directives.contains(i)) { return i }
+        match find_at(src, "\n", i) {
+            .Some(p) => i = p,
+            .None => return src.len(),
+        }
+    }
+}
+
+fn jd_detect(src: str, body_start: u64, directives: Map<u64, u64>, starts: [u64]) -> bool {
+    let i = jd_skip_trivia(src, directives, body_start)
+    for k in 0..starts.len() {
+        let e = directives.lookup(starts[k]) ?? 0
+        if e <= i { continue }
+        if starts[k] > i { break }
+        i = jd_skip_trivia(src, directives, e)
+    }
+    let at = std.num.min<u64>(i, src.len())
+    if !src.matches_at(at, "json") { return false }
+    let after = at + 4
+    if src.matches_at(after, "-beta") { after += 5 }
+    let plain = byte_at(src, at + 4)
+    (src.matches_at(at, "json-beta") && !jd_word_char(byte_at(src, after))) || !jd_word_char(plain)
+}
+
+fn jd_document(src: str) -> JdDoc fails { Fail } {
+    let front = front_matter(src)?
+    let directives: Map<u64, u64> = Map.new()
+    let starts: Vec<u64> = []
+    let at = front.body_start
+    while find_at(src, "%%{", at) is .Some(open) {
+        match directive_end(src, open) {
+            .Some(end) => {
+                directives.insert(open, end)
+                starts.push(open)
+                at = end
+            }
+            .None => at = open + 3,
+        }
+    }
+    if !jd_detect(src, front.body_start, directives, starts) { fail failure("No diagram type detected: a json diagram starts with `json` or `json-beta`.") }
+    let toks = jd_lex(src, front.body_start, directives)
+    let p = JdParser { src: src.clone(), toks, i: 0, nodes: [], def_names: [], def_styles: [], named_paths: [], named_classes: [], named_styles: [], fold_paths: [], fold_views: [], direction: "LR", acc_title: "", acc_descr: "" }
+    while jd_k(p) is .Newline { p.i += 1 }
+    if !(jd_k(p) is .Header) { fail jd_expected(p, "`json` or `json-beta`") }
+    p.i += 1
+    if !(jd_k(p) is .Newline || jd_k(p) is .Eof) { fail jd_fail("the header stands alone on its line") }
+    let root = jd_document_value(mut p)?
+    let title: Option<str> = .None
+    if front.title is .Some(t) { title = .Some(t.clone()) }
+    jd_model(move p, root, move title)
+}

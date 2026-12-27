@@ -79,6 +79,7 @@ fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs
     if name == "kanban" { return kb_render(src, theme)? }
     if name == "sankey" { return sn_render(src, theme)? }
     if name == "gitgraph" { return gg_render(src, theme)? }
+    if name == "json" { return jd_render(src, theme)? }
     if name == "treemap" { return tr_render(src, theme)? }
     if name == "block" { return bl_render(src, theme)? }
     if name == "requirement" { return req_render(src, theme, fast)? }
