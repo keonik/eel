@@ -109,6 +109,30 @@ fn skippable_line(s: str, start: u64) -> Option<u64> {
     .Some(next_line(s, end))
 }
 
+pub fn front_matter_error_at(src: str) -> u64 {
+    let line_start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
+    while skippable_line(src, line_start) is .Some(next) { line_start = next }
+    let dash = hspace(src, line_start)
+    let open_end = line_end(src, dash)
+    let indent = slice(src, line_start, dash)
+    let yaml_start = next_line(src, open_end)
+    let closer: Option<u64> = .None
+    let at = yaml_start
+    while at < src.len() {
+        let end = line_end(src, at)
+        if is_fence(src, at, end, indent) {
+            closer = .Some(at)
+            if at != yaml_start { break }
+        }
+        at = next_line(src, end)
+    }
+    let .Some(found) = closer else { return src.len() }
+    let end = found
+    if end > yaml_start && src.byte(end - 1) == '\n' { end -= 1 }
+    if end > yaml_start && src.byte(end - 1) == '\r' { end -= 1 }
+    yaml_start + yaml_error_offset(slice(src, yaml_start, std.num.max<u64>(end, yaml_start)), indent)
+}
+
 pub fn front_matter(src: str) -> Front fails { Fail } {
     if !src.contains("---") { return Front { body_start: 0, title: .None, value: .None, fence_start: 0 } }
     let line_start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }

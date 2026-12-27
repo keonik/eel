@@ -957,3 +957,23 @@ pub fn yaml_parse(text: str, indent: str) -> Json fails { Fail } {
     if has32(r.src, 0) { fail failure("null byte is not allowed in input") }
     r.read()?
 }
+
+pub fn yaml_error_offset(text: str, indent: str) -> u64 {
+    let r = yaml_new(text, indent)
+    if has32(r.src, 0) { return 0 }
+    let failed = false
+    let _value = r.read() catch { _ => {
+        failed = true
+        Json.object()
+    } }
+    if !failed || r.raw.len() == 0 { return 0 }
+    let line = std.num.min(r.i, r.raw.len() - 1)
+    let chars = r.raw[line]
+    let bytes: u64 = 0
+    let seen: u64 = 0
+    while seen < chars && bytes < text.len() {
+        bytes += utf8_width(char_at(text, bytes) ?? 0)
+        seen += 1
+    }
+    bytes
+}

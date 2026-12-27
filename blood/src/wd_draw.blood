@@ -1,0 +1,783 @@
+namespace eel
+
+const WD_LINE: f32 = 1.15
+const WD_ASCENT: f32 = 0.905
+const WD_BOLD: f32 = 1.05
+const WD_PI: f64 = 3.14159265358979323846
+
+@derive(Copy)
+struct WdCfg {
+    width: f64
+    height: f64
+    padding: f64
+    node_radius: f64
+    node_label_offset: f64
+    axis_font: f64
+    label_font: f64
+    show_grid: bool
+}
+
+fn wd_cfg_number(section: Json, key: str, min: f64, min_text: str, current: f64, mut notes: Vec<str>) -> f64 {
+    let .Some(found) = section.get(key) else { return current }
+    let value = std.f64.NAN
+    match found {
+        .Int { v } => value = v.to_f64(),
+        .Float { v } => value = v,
+        .Str { v: s } => {
+            let t = trim(s)
+            value = std.num.parse_f64(t) catch { _ => std.f64.NAN }
+        }
+        _ => {}
+    }
+    if std.f64.is_finite(value) && value >= min { return value }
+    notes.push("wardley-beta.$key is not a number of $min_text or more; using ${wd_js_num(current)}")
+    current
+}
+
+fn wd_config(src: str, size: Option<WdSize>, mut notes: Vec<str>) -> WdCfg {
+    let c = WdCfg { width: 900.0, height: 600.0, padding: 48.0, node_radius: 6.0, node_label_offset: 8.0, axis_font: 12.0, label_font: 10.0, show_grid: false }
+    if src.contains("wardley-beta") && (src.contains("---") || src.contains("%%{")) {
+        for v in configs(src) {
+            let .Some(section) = v.get("wardley-beta") else { continue }
+            if !section.is_object() { continue }
+            c.width = wd_cfg_number(section, "width", 1.0, "1", c.width, mut notes)
+            c.height = wd_cfg_number(section, "height", 1.0, "1", c.height, mut notes)
+            c.padding = wd_cfg_number(section, "padding", 0.0, "0", c.padding, mut notes)
+            let tiny: f64 = 2.2250738585072014e-308
+            c.node_radius = wd_cfg_number(section, "nodeRadius", tiny, "0.${"0".repeat(307)}22250738585072014", c.node_radius, mut notes)
+            c.node_label_offset = wd_cfg_number(section, "nodeLabelOffset", 0.0, "0", c.node_label_offset, mut notes)
+            c.axis_font = wd_cfg_number(section, "axisFontSize", 0.0, "0", c.axis_font, mut notes)
+            c.label_font = wd_cfg_number(section, "labelFontSize", 0.0, "0", c.label_font, mut notes)
+            if section.get("showGrid") is .Some(b) { c.show_grid = js_truthy(b) }
+        }
+    }
+    if size is .Some(s) {
+        if s.width >= 1.0 { c.width = s.width }
+        if s.height >= 1.0 { c.height = s.height }
+    }
+    let least = std.f64.min(c.width, c.height)
+    if c.padding * 2.0 >= least {
+        let d = if 96.0 < least { 48.0 } else { 0.0 }
+        notes.push("the padding ${wd_js_num(c.padding)} leaves no chart on a ${wd_js_num(c.width)} x ${wd_js_num(c.height)} canvas; using ${wd_js_num(d)}")
+        c.padding = d
+    }
+    c
+}
+
+fn wd_n(mut o: str, v: f64) {
+    if std.f64.trunc(v) == v && std.f64.abs(v) < 1000000000000.0 {
+        let shown = fixed(v, 0)
+        o.push(if shown == "-0" { "0" } else { shown })
+        return
+    }
+    let s = fixed(v, 2)
+    if s.contains(".") {
+        while s.ends_with("0") { s = slice(s, 0, s.len() - 1) }
+        if s.ends_with(".") { s = slice(s, 0, s.len() - 1) }
+    }
+    o.push(if s == "-0" { "0" } else { s })
+}
+
+fn wd_esc(s: str, mut out: str) {
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' || c == '<' || c == '>' || c == '"' || (c < 32 && c != '\n') {
+            out.push(s[done..i])
+            if c == '&' { out.push("&amp;") }
+            else if c == '<' { out.push("&lt;") }
+            else if c == '>' { out.push("&gt;") }
+            else if c == '"' { out.push("&quot;") }
+            done = i + 1
+        }
+    }
+    out.push(s[done..s.len()])
+}
+
+struct WdPen {
+    m: Metrics
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+    o: str
+}
+
+fn wd_pt(mut pen: WdPen, p: WdPoint) {
+    if std.f64.is_finite(p.x) && std.f64.is_finite(p.y) {
+        pen.x0 = std.f64.min(pen.x0, p.x)
+        pen.y0 = std.f64.min(pen.y0, p.y)
+        pen.x1 = std.f64.max(pen.x1, p.x)
+        pen.y1 = std.f64.max(pen.y1, p.y)
+    }
+}
+
+fn wd_disc(mut pen: WdPen, c: WdPoint, r: f64) {
+    wd_pt(mut pen, WdPoint { x: c.x - r, y: c.y - r })
+    wd_pt(mut pen, WdPoint { x: c.x + r, y: c.y + r })
+}
+
+fn wd_span(mut pen: WdPen, a: WdPoint, b: WdPoint, w: f64) {
+    wd_disc(mut pen, a, w / 2.0)
+    wd_disc(mut pen, b, w / 2.0)
+}
+
+fn wd_framed(mut pen: WdPen, x: f64, y: f64, w: f64, h: f64, stroke: f64) {
+    wd_pt(mut pen, WdPoint { x: x - stroke / 2.0, y: y - stroke / 2.0 })
+    wd_pt(mut pen, WdPoint { x: x + w + stroke / 2.0, y: y + h + stroke / 2.0 })
+}
+
+struct WdText {
+    text: str
+    size: f64
+    bold: bool
+    at: WdPoint
+    middle: bool
+    base: u8
+    rotate: f64
+    class: str
+    fill: str
+}
+
+fn wd_text_width(m: Metrics, line: str, size: f64) -> f64 {
+    m.width(line, size.to_f32()).to_f64()
+}
+
+fn wd_text(mut pen: WdPen, t: WdText) needs { Libm } {
+    let lines = t.text.split("\n")
+    let widest = 0.0
+    for l in lines { widest = std.f64.max(widest, wd_text_width(pen.m, l, t.size)) }
+    let width = widest * (if t.bold { WD_BOLD.to_f64() } else { 1.0 })
+    let lh = t.size * WD_LINE.to_f64()
+    let height = lh * lines.len().to_f64()
+    let x = t.at.x - (if t.middle { width / 2.0 } else { 0.0 })
+    let y = if t.base == 0 { t.at.y - t.size * WD_ASCENT.to_f64() } else { t.at.y - lh / 2.0 }
+    let angle = t.rotate * (WD_PI / 180.0)
+    let sin = Libm.sine_wide(angle)
+    let cos = Libm.cosine_wide(angle)
+    for k in 0..4 {
+        let cx = if k == 1 || k == 2 { x + width } else { x }
+        let cy = if k >= 2 { y + height } else { y }
+        let dx = cx - t.at.x
+        let dy = cy - t.at.y
+        wd_pt(mut pen, WdPoint { x: t.at.x + dx * cos - dy * sin, y: t.at.y + dx * sin + dy * cos })
+    }
+    pen.o.push("<text")
+    if !t.class.is_empty() {
+        pen.o.push(" class=\"")
+        pen.o.push(t.class)
+        pen.o.push("\"")
+    }
+    pen.o.push(" x=\"")
+    wd_n(mut pen.o, t.at.x)
+    pen.o.push("\" y=\"")
+    wd_n(mut pen.o, t.at.y)
+    pen.o.push("\" font-size=\"${wd_js_num(t.size)}\"")
+    if t.bold { pen.o.push(" font-weight=\"bold\"") }
+    pen.o.push(if t.middle { " text-anchor=\"middle\"" } else { " text-anchor=\"start\"" })
+    if t.base == 1 { pen.o.push(" dominant-baseline=\"middle\"") }
+    if t.base == 2 { pen.o.push(" dominant-baseline=\"central\"") }
+    pen.o.push(" fill=\"${t.fill}\"")
+    if t.rotate != 0.0 {
+        pen.o.push(" transform=\"rotate(")
+        wd_n(mut pen.o, t.rotate)
+        pen.o.push(" ")
+        wd_n(mut pen.o, t.at.x)
+        pen.o.push(" ")
+        wd_n(mut pen.o, t.at.y)
+        pen.o.push(")\"")
+    }
+    pen.o.push(">")
+    for i in 0..lines.len() {
+        if i == 0 {
+            wd_esc(lines[i], mut pen.o)
+        } else {
+            pen.o.push("<tspan x=\"")
+            wd_n(mut pen.o, t.at.x)
+            pen.o.push("\" dy=\"")
+            wd_n(mut pen.o, lh)
+            pen.o.push("\">")
+            wd_esc(lines[i], mut pen.o)
+            pen.o.push("</tspan>")
+        }
+    }
+    pen.o.push("</text>")
+}
+
+fn wd_line(mut pen: WdPen, a: WdPoint, b: WdPoint, attrs: str) {
+    pen.o.push("<line x1=\"")
+    wd_n(mut pen.o, a.x)
+    pen.o.push("\" y1=\"")
+    wd_n(mut pen.o, a.y)
+    pen.o.push("\" x2=\"")
+    wd_n(mut pen.o, b.x)
+    pen.o.push("\" y2=\"")
+    wd_n(mut pen.o, b.y)
+    pen.o.push("\"")
+    pen.o.push(attrs)
+    pen.o.push("/>")
+}
+
+fn wd_circle(mut pen: WdPen, c: WdPoint, r: f64, attrs: str) {
+    pen.o.push("<circle")
+    pen.o.push(attrs)
+    pen.o.push(" cx=\"")
+    wd_n(mut pen.o, c.x)
+    pen.o.push("\" cy=\"")
+    wd_n(mut pen.o, c.y)
+    pen.o.push("\" r=\"")
+    wd_n(mut pen.o, r)
+    pen.o.push("\"/>")
+}
+
+fn wd_rect(mut pen: WdPen, x: f64, y: f64, w: f64, h: f64, attrs: str) {
+    pen.o.push("<rect")
+    pen.o.push(attrs)
+    pen.o.push(" x=\"")
+    wd_n(mut pen.o, x)
+    pen.o.push("\" y=\"")
+    wd_n(mut pen.o, y)
+    pen.o.push("\" width=\"")
+    wd_n(mut pen.o, w)
+    pen.o.push("\" height=\"")
+    wd_n(mut pen.o, h)
+    pen.o.push("\"/>")
+}
+
+fn wd_polygon(mut pen: WdPen, pts: [WdPoint], attrs: str) {
+    pen.o.push("<path d=\"")
+    for i in 0..pts.len() {
+        pen.o.push(if i == 0 { "M" } else { "L" })
+        wd_n(mut pen.o, pts[i].x)
+        pen.o.push(" ")
+        wd_n(mut pen.o, pts[i].y)
+    }
+    pen.o.push("Z\"")
+    pen.o.push(attrs)
+    pen.o.push("/>")
+    for i in 0..pts.len() { wd_pt(mut pen, pts[i]) }
+}
+
+fn wd_head(mut pen: WdPen, at: WdPoint, dir: WdPoint, size: f64, class: str, fill: str) {
+    let tip = WdPoint { x: at.x + dir.x * 0.1 * size, y: at.y + dir.y * 0.1 * size }
+    let base = WdPoint { x: at.x - dir.x * 0.9 * size, y: at.y - dir.y * 0.9 * size }
+    let h = size / 2.0
+    let nrm = WdPoint { x: (0.0 - dir.y) * h, y: dir.x * h }
+    let pts: Vec<WdPoint> = []
+    pts.push(WdPoint { x: base.x + nrm.x, y: base.y + nrm.y })
+    pts.push(tip)
+    pts.push(WdPoint { x: base.x - nrm.x, y: base.y - nrm.y })
+    wd_polygon(mut pen, pts, " class=\"$class\" fill=\"$fill\" stroke=\"none\"")
+}
+
+struct WdPos {
+    by_id: Map<str, u64>
+    at: Vec<WdPoint>
+}
+
+@derive(Copy)
+struct WdBox {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+@derive(Copy)
+struct WdJoin {
+    a: WdPoint
+    b: WdPoint
+}
+
+@derive(Copy)
+struct WdDrawnLink {
+    link: u64
+    from: WdPoint
+    to: WdPoint
+    u: WdPoint
+    mid: WdPoint
+    dy: f64
+    dx: f64
+}
+
+fn wd_plain_text(text: str, size: f64, at: WdPoint, class: str, fill: str) -> WdText {
+    WdText { text: text.clone(), size, bold: false, at, middle: true, base: 0, rotate: 0.0, class: class.clone(), fill: fill.clone() }
+}
+
+fn wd_marks(mut pen: WdPen, list: [WdMark], class: str, left: bool, cfg: WdCfg, pad: f64, cw: f64, ch: f64, on_white: str, ink: str) needs { Libm } {
+    if list.len() == 0 { return }
+    pen.o.push("<g class=\"$class\">")
+    for i in 0..list.len() {
+        let x = pad + list[i].x / 100.0 * cw
+        let y = cfg.height - pad - list[i].y / 100.0 * ch
+        let top = y - 15.0
+        let bottom = y + 15.0
+        let shaft = if left { x + 20.0 } else { x + 60.0 - 20.0 }
+        let back = if left { x + 60.0 } else { x }
+        let tip = if left { x } else { x + 60.0 }
+        let pts: Vec<WdPoint> = []
+        pts.push(WdPoint { x: back, y: top })
+        pts.push(WdPoint { x: shaft, y: top })
+        pts.push(WdPoint { x: shaft, y: top - 8.0 })
+        pts.push(WdPoint { x: tip, y })
+        pts.push(WdPoint { x: shaft, y: bottom + 8.0 })
+        pts.push(WdPoint { x: shaft, y: bottom })
+        pts.push(WdPoint { x: back, y: bottom })
+        wd_polygon(mut pen, pts, " fill=\"#fff\" stroke=\"$on_white\" stroke-width=\"1\"")
+        let t = wd_plain_text(list[i].text, 10.0, WdPoint { x: x + 30.0, y: bottom + 15.0 }, "", ink)
+        t.bold = true
+        wd_text(mut pen, t)
+    }
+    pen.o.push("</g>")
+}
+
+fn wd_svg(src: str, doc: WdDoc, look: Look, mut notes: Vec<str>) -> str needs { Libm, std.sys.Fs } fails { Fail } {
+    let bg = look.bg.clone()
+    let axis_colour = look.line.clone()
+    let ink = look.text.clone()
+    let grid = mix(look.line, look.bg, 0.35)
+    let comp_fill = if look.dark { look.node_fill.clone() } else { look.bg.clone() }
+    let comp_stroke = look.line.clone()
+    let evolution_colour = if look.dark { "#ff6b6b" } else { "#dc3545" }
+    let ann_fill = comp_fill.clone()
+    let on_white = if look.dark { look.bg.clone() } else { look.line.clone() }
+    let cfg = wd_config(src, doc.size, mut notes)
+    let w = cfg.width
+    let h = cfg.height
+    let pad = cfg.padding
+    let cw = w - pad * 2.0
+    let ch = h - pad * 2.0
+    let markdown = false
+    for i in 0..doc.nodes.len() {
+        if doc.nodes[i].markdown { markdown = true }
+    }
+    for i in 0..doc.notes.len() {
+        if doc.notes[i].markdown { markdown = true }
+    }
+    if markdown { notes.push("markdown strings are drawn as plain text") }
+    let pen = WdPen { m: Metrics.new(), x0: 0.0, y0: 0.0, x1: w, y1: h, o: "" }
+
+    pen.o.push("<g class=\"wardley-map\">")
+    if doc.title.is_some() {
+        let t = wd_plain_text(doc.drawn_title, cfg.axis_font * 1.05, WdPoint { x: w / 2.0, y: pad / 2.0 }, "wardley-title", ink)
+        t.bold = true
+        t.base = 1
+        wd_text(mut pen, t)
+    }
+    pen.o.push("<g class=\"wardley-axes\">")
+    let axis = " stroke=\"$axis_colour\" stroke-width=\"1\""
+    let ax0 = WdPoint { x: pad, y: h - pad }
+    let ax1 = WdPoint { x: w - pad, y: h - pad }
+    wd_line(mut pen, ax0, ax1, axis)
+    wd_span(mut pen, ax0, ax1, 1.0)
+    let ay0 = WdPoint { x: pad, y: pad }
+    let ay1 = WdPoint { x: pad, y: h - pad }
+    wd_line(mut pen, ay0, ay1, axis)
+    wd_span(mut pen, ay0, ay1, 1.0)
+    let xl = wd_plain_text("Evolution", cfg.axis_font, WdPoint { x: pad + cw / 2.0, y: h - pad / 4.0 }, "wardley-axis-label wardley-axis-label-x", ink)
+    xl.bold = true
+    wd_text(mut pen, xl)
+    let yl = wd_plain_text("Visibility", cfg.axis_font, WdPoint { x: pad / 3.0, y: pad + ch / 2.0 }, "wardley-axis-label wardley-axis-label-y", ink)
+    yl.bold = true
+    yl.rotate = -90.0
+    wd_text(mut pen, yl)
+    pen.o.push("</g>")
+
+    let drawn: Vec<str> = []
+    let bounds: Vec<f64> = []
+    if doc.evolution is .Some(e) {
+        for i in 0..e.drawn.len() { drawn.push(e.drawn[i].clone()) }
+        for i in 0..e.boundaries.len() { bounds.push(e.boundaries[i]) }
+    }
+    let count: u64 = drawn.len()
+    let has_evolution = doc.evolution.is_some()
+    if count == 0 {
+        drawn.push("Genesis")
+        drawn.push("Custom Built")
+        drawn.push("Product")
+        drawn.push("Commodity")
+        count = 4
+    }
+    let starts: Vec<f64> = []
+    let ends: Vec<f64> = []
+    if has_evolution && bounds.len() == count {
+        let prev = 0.0
+        let clamped = false
+        for i in 0..bounds.len() {
+            let b = bounds[i]
+            let v = if b < 0.0 { 0.0 } else if b > 1.0 { 1.0 } else { b }
+            if v != b { clamped = true }
+            starts.push(prev)
+            ends.push(v)
+            prev = v
+        }
+        if clamped { notes.push("evolution boundaries outside 0 to 1 are drawn clamped") }
+    } else {
+        let share = 1.0 / count.to_f64()
+        for i in 0..count {
+            starts.push(i.to_f64() * share)
+            ends.push((i + 1).to_f64() * share)
+        }
+    }
+    pen.o.push("<g class=\"wardley-stages\">")
+    let label_y = h - pad / 1.5
+    let dash = " stroke=\"$axis_colour\" stroke-width=\"1\" stroke-dasharray=\"5 5\" opacity=\"0.8\""
+    for i in 0..count {
+        let start = pad + starts[i] * cw
+        let end = pad + ends[i] * cw
+        if i > 0 {
+            let a = WdPoint { x: start, y: pad }
+            let b = WdPoint { x: start, y: h - pad }
+            wd_line(mut pen, a, b, dash)
+            wd_span(mut pen, a, b, 1.0)
+        }
+        let t = wd_plain_text(drawn[std.num.min(i, drawn.len() - 1)], cfg.axis_font - 2.0, WdPoint { x: (start + end) / 2.0, y: label_y }, "wardley-stage-label", ink)
+        wd_text(mut pen, t)
+    }
+    pen.o.push("</g>")
+
+    if cfg.show_grid {
+        pen.o.push("<g class=\"wardley-grid\">")
+        let attrs = " stroke=\"$grid\" stroke-width=\"1\" stroke-dasharray=\"2 6\""
+        for i in 1..4 {
+            let ratio = i.to_f64() / 4.0
+            let x = pad + cw * ratio
+            let y = h - pad - ch * ratio
+            let a = WdPoint { x, y: pad }
+            let b = WdPoint { x, y: h - pad }
+            wd_line(mut pen, a, b, attrs)
+            wd_span(mut pen, a, b, 1.0)
+            let c = WdPoint { x: pad, y }
+            let d = WdPoint { x: w - pad, y }
+            wd_line(mut pen, c, d, attrs)
+            wd_span(mut pen, c, d, 1.0)
+        }
+        pen.o.push("</g>")
+    }
+
+    let r = cfg.node_radius
+    let square = r * 1.6
+    let pos = WdPos { by_id: Map.new(), at: [] }
+    for i in 0..doc.nodes.len() {
+        if !pos.by_id.contains(doc.nodes[i].id.clone()) { pos.by_id.insert(doc.nodes[i].id.clone(), i) }
+        pos.at.push(WdPoint { x: pad + doc.nodes[i].x / 100.0 * cw, y: h - pad - doc.nodes[i].y / 100.0 * ch })
+    }
+    let boxes: Vec<WdBox> = []
+    let joins: Vec<WdJoin> = []
+    for pi in 0..doc.pipelines.len() {
+        let kids: Vec<u64> = []
+        for k in 0..doc.pipelines[pi].components.len() {
+            if pos.by_id.lookup(doc.pipelines[pi].components[k].clone()) is .Some(at) { kids.push(at) }
+        }
+        if kids.len() == 0 { continue }
+        let keys: Vec<f64> = []
+        for k in 0..kids.len() { keys.push(doc.nodes[kids[k]].x) }
+        let order = vn_rising(keys)
+        for k in 1..order.len() {
+            joins.push(WdJoin { a: pos.at[kids[order[k - 1]]], b: pos.at[kids[order[k]]] })
+        }
+        let min_x = std.f64.INFINITY
+        let max_x = 0.0 - std.f64.INFINITY
+        for k in 0..kids.len() {
+            min_x = std.f64.min(min_x, pos.at[kids[k]].x)
+            max_x = std.f64.max(max_x, pos.at[kids[k]].x)
+        }
+        let box_h = r * 4.0
+        let top = pos.at[kids[kids.len() - 1]].y - box_h / 2.0
+        if pos.by_id.lookup(doc.pipelines[pi].node.clone()) is .Some(parent) {
+            pos.at[parent] = WdPoint { x: (min_x + max_x) / 2.0, y: top - square / 6.0 }
+        }
+        boxes.push(WdBox { x: min_x - 15.0, y: top, w: max_x - min_x + 30.0, h: box_h })
+    }
+    if boxes.len() > 0 {
+        pen.o.push("<g class=\"wardley-pipelines\">")
+        for i in 0..boxes.len() {
+            let b = boxes[i]
+            wd_rect(mut pen, b.x, b.y, b.w, b.h, " class=\"wardley-pipeline-box\" fill=\"none\" stroke=\"$axis_colour\" stroke-width=\"1.5\" rx=\"4\" ry=\"4\"")
+            wd_framed(mut pen, b.x, b.y, b.w, b.h, 1.5)
+        }
+        pen.o.push("</g>")
+        if joins.len() > 0 {
+            pen.o.push("<g class=\"wardley-pipeline-links\">")
+            for i in 0..joins.len() {
+                wd_line(mut pen, joins[i].a, joins[i].b, " class=\"wardley-pipeline-evolution-link\" stroke=\"$axis_colour\" stroke-width=\"1\" stroke-dasharray=\"4 4\"")
+                wd_span(mut pen, joins[i].a, joins[i].b, 1.0)
+            }
+            pen.o.push("</g>")
+        }
+    }
+
+    let child_of: Map<str, u64> = Map.new()
+    for i in 0..doc.pipelines.len() { child_of.insert(doc.pipelines[i].node.clone(), i) }
+    let drawn_links: Vec<WdDrawnLink> = []
+    for li in 0..doc.links.len() {
+        let source = doc.links[li].source.clone()
+        let target = doc.links[li].target.clone()
+        let .Some(si) = pos.by_id.lookup(source.clone()) else { continue }
+        let .Some(ti) = pos.by_id.lookup(target.clone()) else { continue }
+        if source == target { continue }
+        if child_of.lookup(target) is .Some(pl) {
+            let inside = false
+            for k in 0..doc.pipelines[pl].components.len() {
+                if doc.pipelines[pl].components[k] == source { inside = true }
+            }
+            if inside { continue }
+        }
+        let s = pos.at[si]
+        let t = pos.at[ti]
+        let dx = t.x - s.x
+        let dy = t.y - s.y
+        let len = Libm.hypotenuse(dx, dy)
+        if len == 0.0 { continue }
+        let u = WdPoint { x: dx / len, y: dy / len }
+        let root2: f64 = 1.4142135623730951
+        let rs = if doc.nodes[si].is_parent { square / root2 } else { r }
+        let rt = if doc.nodes[ti].is_parent { square / root2 } else { r }
+        let from = WdPoint { x: s.x + u.x * rs, y: s.y + u.y * rs }
+        let to = WdPoint { x: t.x - u.x * rt, y: t.y - u.y * rt }
+        drawn_links.push(WdDrawnLink { link: li, from, to, u, mid: WdPoint { x: (s.x + t.x) / 2.0, y: (s.y + t.y) / 2.0 }, dx, dy })
+    }
+    if drawn_links.len() > 0 {
+        pen.o.push("<g class=\"wardley-links\">")
+        for i in 0..drawn_links.len() {
+            let d = drawn_links[i]
+            let dashed = doc.links[d.link].dashed
+            let class = if dashed { "wardley-link wardley-link--dashed" } else { "wardley-link" }
+            let attrs = " class=\"$class\" stroke=\"$axis_colour\" stroke-width=\"1\""
+            if dashed { attrs.push(" stroke-dasharray=\"6 6\"") }
+            wd_line(mut pen, d.from, d.to, attrs)
+            wd_span(mut pen, d.from, d.to, 1.0)
+            let flow = doc.links[d.link].flow.clone()
+            if flow == "backward" || flow == "bidirectional" { wd_head(mut pen, d.from, WdPoint { x: 0.0 - d.u.x, y: 0.0 - d.u.y }, 5.0, "wardley-link-head", axis_colour) }
+            if flow == "forward" || flow == "bidirectional" { wd_head(mut pen, d.to, d.u, 5.0, "wardley-link-head", axis_colour) }
+        }
+        for i in 0..drawn_links.len() {
+            let d = drawn_links[i]
+            let label = flow_or(doc.links[d.link].drawn, "")
+            if label.is_empty() { continue }
+            let at = WdPoint { x: d.mid.x + d.u.y * 8.0, y: d.mid.y - d.u.x * 8.0 }
+            let rot = Libm.arc_tangent(d.dy, d.dx) * (180.0 / WD_PI)
+            if rot > 90.0 || rot < -90.0 { rot += 180.0 }
+            let t = wd_plain_text(label, cfg.label_font, at, "wardley-link-label", ink)
+            t.base = 1
+            t.rotate = rot
+            wd_text(mut pen, t)
+        }
+        pen.o.push("</g>")
+    }
+
+    if doc.trends.len() > 0 {
+        pen.o.push("<g class=\"wardley-trends\">")
+        let shorten = r + 2.0
+        for i in 0..doc.trends.len() {
+            let .Some(ni) = pos.by_id.lookup(doc.trends[i].node.clone()) else { continue }
+            let from = pos.at[ni]
+            let target = WdPoint { x: pad + doc.trends[i].x / 100.0 * cw, y: h - pad - doc.trends[i].y / 100.0 * ch }
+            let dx = target.x - from.x
+            let dy = target.y - from.y
+            let len = Libm.hypotenuse(dx, dy)
+            let u = if len > 0.0 { WdPoint { x: dx / len, y: dy / len } } else { WdPoint { x: 1.0, y: 0.0 } }
+            let to = if len > shorten { WdPoint { x: target.x - u.x * shorten, y: target.y - u.y * shorten } } else { target }
+            wd_line(mut pen, from, to, " class=\"wardley-trend\" stroke=\"$evolution_colour\" stroke-width=\"1\" stroke-dasharray=\"4 4\"")
+            wd_span(mut pen, from, to, 1.0)
+            wd_head(mut pen, to, u, 6.0, "wardley-trend-head", evolution_colour)
+        }
+        pen.o.push("</g>")
+    }
+
+    if doc.nodes.len() > 0 {
+        pen.o.push("<g class=\"wardley-nodes\">")
+        let stroke = " stroke=\"$comp_stroke\" stroke-width=\"1\""
+        for i in 0..doc.nodes.len() {
+            let p = pos.at[i]
+            let strategy = flow_or(doc.nodes[i].strategy, "")
+            let has_strategy = doc.nodes[i].strategy.is_some()
+            let anchor = doc.nodes[i].class_name == "anchor"
+            let parent = doc.nodes[i].is_parent
+            pen.o.push("<g class=\"wardley-node wardley-node--${doc.nodes[i].class_name}\">")
+            if has_strategy {
+                let cls = "wardley-market-overlay"
+                let fill = "#fff"
+                let st = comp_stroke.clone()
+                if strategy == "outsource" {
+                    cls = "wardley-outsource-overlay"
+                    fill = "#666"
+                } else if strategy == "buy" {
+                    cls = "wardley-buy-overlay"
+                    fill = "#ccc"
+                } else if strategy == "build" {
+                    cls = "wardley-build-overlay"
+                    fill = "#eee"
+                    st = "#000"
+                }
+                wd_circle(mut pen, p, r * 2.0, " class=\"$cls\" fill=\"$fill\" stroke=\"$st\" stroke-width=\"1\"")
+                wd_disc(mut pen, p, r * 2.0 + 0.5)
+            }
+            let glyph = if parent { square / 2.0 } else if strategy == "market" || anchor { 0.0 } else { r }
+            if !parent && glyph > 0.0 {
+                wd_circle(mut pen, p, r, " fill=\"$comp_fill\"$stroke")
+                wd_disc(mut pen, p, r + 0.5)
+            }
+            if strategy == "market" {
+                let spread = r * 1.2
+                let sixth = WD_PI / 6.0
+                let dx = spread * Libm.cosine_wide(sixth)
+                let dy = spread * Libm.sine_wide(sixth)
+                let dots: Vec<WdPoint> = []
+                dots.push(WdPoint { x: p.x, y: p.y - spread })
+                dots.push(WdPoint { x: p.x - dx, y: p.y + dy })
+                dots.push(WdPoint { x: p.x + dx, y: p.y + dy })
+                for k in 0..3 {
+                    wd_line(mut pen, dots[k], dots[(k + 1) % 3], " class=\"wardley-market-line\" stroke=\"$on_white\" stroke-width=\"1\"")
+                }
+                for k in 0..3 {
+                    wd_circle(mut pen, dots[k], r * 0.7, " class=\"wardley-market-dot\" fill=\"#fff\" stroke=\"$on_white\" stroke-width=\"2\"")
+                    wd_disc(mut pen, dots[k], r * 0.7 + 1.0)
+                }
+            }
+            if parent {
+                wd_rect(mut pen, p.x - glyph, p.y - glyph, glyph * 2.0, glyph * 2.0, " fill=\"$comp_fill\"$stroke")
+                wd_disc(mut pen, p, glyph + 0.5)
+            }
+            if doc.nodes[i].inertia {
+                let half = if parent { square / 2.0 } else { r }
+                let off = half + 15.0
+                if has_strategy { off += r + 10.0 }
+                let a = WdPoint { x: p.x + off, y: p.y - half }
+                let b = WdPoint { x: p.x + off, y: p.y + half }
+                wd_line(mut pen, a, b, " class=\"wardley-inertia\" stroke=\"$comp_stroke\" stroke-width=\"6\"")
+                wd_span(mut pen, a, b, 6.0)
+            }
+            if anchor {
+                let at = WdPoint { x: p.x + (doc.nodes[i].offset_x ?? 0.0), y: p.y + (doc.nodes[i].offset_y ?? -3.0) }
+                let t = wd_plain_text(doc.nodes[i].text, cfg.label_font, at, "wardley-node-label", ink)
+                t.bold = true
+                t.base = 1
+                wd_text(mut pen, t)
+            } else {
+                let shift = if has_strategy { 10.0 } else { 0.0 }
+                let at = WdPoint { x: p.x + (doc.nodes[i].offset_x ?? (cfg.node_label_offset + shift)), y: p.y + (doc.nodes[i].offset_y ?? (0.0 - (cfg.node_label_offset + shift))) }
+                let t = wd_plain_text(doc.nodes[i].text, cfg.label_font, at, "wardley-node-label", ink)
+                t.middle = false
+                wd_text(mut pen, t)
+            }
+            pen.o.push("</g>")
+        }
+        pen.o.push("</g>")
+    }
+
+    let keys: Vec<f64> = []
+    let texts: Vec<u64> = []
+    for i in 0..doc.annotations.len() {
+        if !doc.annotations[i].plain.is_empty() {
+            texts.push(i)
+            keys.push(doc.annotations[i].number)
+        }
+    }
+    let has_box = doc.annotations_box.is_some() && doc.annotations.len() > 0 && texts.len() > 0
+    if doc.annotations.len() > 0 {
+        pen.o.push("<g class=\"wardley-annotations\">")
+        for i in 0..doc.annotations.len() {
+            let p = WdPoint { x: pad + doc.annotations[i].x / 100.0 * cw, y: h - pad - doc.annotations[i].y / 100.0 * ch }
+            pen.o.push("<g class=\"wardley-annotation\">")
+            wd_circle(mut pen, p, 10.0, " fill=\"$ann_fill\" stroke=\"$axis_colour\" stroke-width=\"1.5\"")
+            wd_disc(mut pen, p, 10.75)
+            let t = wd_plain_text(wd_js_num(doc.annotations[i].number), 10.0, p, "", ink)
+            t.bold = true
+            t.base = 2
+            wd_text(mut pen, t)
+            pen.o.push("</g>")
+        }
+        if has_box {
+            let at = doc.annotations_box ?? WdPoint { x: 0.0, y: 0.0 }
+            let order = vn_rising(keys)
+            let lines: Vec<str> = []
+            for k in 0..order.len() {
+                let i = texts[order[k]]
+                lines.push("${wd_js_num(doc.annotations[i].number)}. ${doc.annotations[i].text}")
+            }
+            let widest = 0.0
+            for l in lines { widest = std.f64.max(widest, wd_text_width(pen.m, l, 11.0)) }
+            let width = widest + 20.0 + 105.0
+            let tallest = 11.0 * WD_LINE.to_f64()
+            let height = lines.len().to_f64() * 16.0 + 20.0 + tallest / 2.0
+            let x = std.f64.max(pad, std.f64.min(pad + at.x / 100.0 * cw, w - pad - width))
+            let y = std.f64.max(pad, std.f64.min(h - pad - at.y / 100.0 * ch, h - pad - height))
+            pen.o.push("<g class=\"wardley-annotations-box\">")
+            wd_rect(mut pen, x, y, width, height, " fill=\"$ann_fill\" stroke=\"$axis_colour\" stroke-width=\"1.5\" rx=\"4\" ry=\"4\"")
+            wd_framed(mut pen, x, y, width, height, 1.5)
+            for i in 0..lines.len() {
+                let t = wd_plain_text(lines[i], 11.0, WdPoint { x: x + 10.0, y: y + 10.0 + (i + 1).to_f64() * 16.0 }, "", ink)
+                t.middle = false
+                t.base = 1
+                wd_text(mut pen, t)
+            }
+            pen.o.push("</g>")
+        }
+        pen.o.push("</g>")
+    }
+
+    if doc.notes.len() > 0 {
+        pen.o.push("<g class=\"wardley-notes\">")
+        for i in 0..doc.notes.len() {
+            let t = wd_plain_text(doc.notes[i].text, 11.0, WdPoint { x: pad + doc.notes[i].x / 100.0 * cw, y: h - pad - doc.notes[i].y / 100.0 * ch }, "", ink)
+            t.bold = true
+            t.middle = false
+            wd_text(mut pen, t)
+        }
+        pen.o.push("</g>")
+    }
+
+    wd_marks(mut pen, doc.accelerators, "wardley-accelerators", false, cfg, pad, cw, ch, on_white, ink)
+    wd_marks(mut pen, doc.deaccelerators, "wardley-deaccelerators", true, cfg, pad, cw, ch, on_white, ink)
+    pen.o.push("</g>")
+
+    let bw = pen.x1 - pen.x0
+    let bh = pen.y1 - pen.y0
+    let out = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\""
+    wd_n(mut out, pen.x0)
+    out.push(" ")
+    wd_n(mut out, pen.y0)
+    out.push(" ")
+    wd_n(mut out, bw)
+    out.push(" ")
+    wd_n(mut out, bh)
+    out.push("\" width=\"")
+    wd_n(mut out, std.f64.ceil(bw))
+    out.push("\" height=\"")
+    wd_n(mut out, std.f64.ceil(bh))
+    out.push("\" font-family=\"${look.font}\">")
+    if !doc.acc_title.is_empty() {
+        out.push("<title>")
+        wd_esc(doc.acc_title, mut out)
+        out.push("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        out.push("<desc>")
+        wd_esc(doc.acc_descr, mut out)
+        out.push("</desc>")
+    }
+    out.push("<rect class=\"wardley-background\" x=\"")
+    wd_n(mut out, pen.x0)
+    out.push("\" y=\"")
+    wd_n(mut out, pen.y0)
+    out.push("\" width=\"")
+    wd_n(mut out, bw)
+    out.push("\" height=\"")
+    wd_n(mut out, bh)
+    out.push("\" fill=\"$bg\"/>")
+    out.push(pen.o)
+    out.push("</svg>")
+    out
+}
+
+fn wd_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = parse_wardley(src)?
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let notes: Vec<str> = []
+    let svg = wd_svg(src, doc, look, mut notes)?
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    Rendered { svg: move svg, notes: move notes, built_ms, layout_ms: 0.0, draw_ms }
+}
