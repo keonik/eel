@@ -133,6 +133,7 @@ fn parse_model(from: str, src: str) -> Model fails { Fail } {
     if from == "json" { return parse_graph(src)? }
     if from == "graphql" { return parse_graphql(src)? }
     if from == "dbml" { return parse_dbml(src)? }
+    if from == "sql" { return parse_sql(src)? }
     if from == "mermaid" { return parse_er(src)? }
     fail failure("the Blood port does not read $from input yet")
 }
@@ -140,9 +141,27 @@ fn parse_model(from: str, src: str) -> Model fails { Fail } {
 fn run(job: Job) -> u8 needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let input = job.input ?? ""
     let output = job.output ?? ""
+    if is_dir(input) {
+        if job.from is .Some(f) {
+            if f != "sql" {
+                std.sys.Stdio.eprintln("$input is a folder; only SQL migrations are read from one")
+                return 2
+            }
+        }
+        let model = parse_sql_dir(input)?
+        if output.ends_with(".md") { fail failure(SQL_AS_MARKDOWN) }
+        run_model(job, move model, .None, output)?
+        return 0
+    }
     let chosen = input_format(job, input)
     let bytes = read_input(input) catch { e => fail failure("$input: ${e.message}") }
-    let src = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail failure("$input: stream did not contain valid UTF-8") }
+    let lossy = chosen.clone() ?? ""
+    let src = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => {
+            if lossy != "sql" { fail failure("$input: stream did not contain valid UTF-8") }
+            std.text.from_utf8_lossy(bytes)
+        }
+    }
     let from = chosen ?? (if input.ends_with(".json") || (input == "-" && trim_start(src).starts_with("{")) { "json" } else { "mermaid" })
     if output.ends_with(".md") {
         if markdown_refusal(from) is .Some(message) { fail failure(message) }
