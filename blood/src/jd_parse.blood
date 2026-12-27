@@ -89,6 +89,7 @@ enum JdMode {
     ClassName
     Fold
     FoldEnd
+    Direction
 }
 
 struct JdLex {
@@ -213,6 +214,12 @@ fn jd_statement_token(mut l: JdLex, src: str, i: u64, c: u8) -> u64 {
     }
     if c == '%' && byte_at(src, i + 1) == '%' { return jd_line_end(src, i) }
     let mode = l.mode
+    if mode is .Direction {
+        let e = jd_token_end(src, i)
+        let word = slice(src, i, e)
+        let k: JdK = if word == "TB" || word == "TD" || word == "BT" || word == "LR" || word == "RL" { .DirectionValue } else { .Error }
+        return jd_push(mut l, k, i, e)
+    }
     if mode is .FoldEnd { return jd_push(mut l, .Error, i, jd_token_end(src, i)) }
     if mode is .Fold {
         l.mode = .FoldEnd
