@@ -1,0 +1,133 @@
+namespace eel
+
+struct TvNode {
+    name: str
+    directory: bool
+    markdown: bool
+    level: u64
+    icon: Option<str>
+    css_class: Option<str>
+    description: Option<str>
+}
+
+struct TvDoc {
+    nodes: Vec<TvNode>
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+fn tv_excerpt(s: str) -> str {
+    let t = js_trim(s)
+    let cs = chars_of(t)
+    if cs.len() <= 40 { return t }
+    let head: Vec<u32> = []
+    for i in 0..40 { head.push(cs[i]) }
+    let out = text_of(head)
+    out.push("…")
+    out
+}
+
+fn tv_markdown_name(name: str) -> bool {
+    let n = name.len()
+    if n < 2 || name.byte(0) != '`' || name.byte(n - 1) != '`' { return false }
+    !slice(name, 1, n - 1).contains("`")
+}
+
+fn tv_parse(src: str) -> TvDoc fails { Fail } {
+    let prepared = ph_prepare(src)?
+    let text = prepared.text.clone()
+    if text.contains("ﬂ") || text.contains("¶ß") {
+        text = text.replace("ﬂ°°", "#").replace("ﬂ°", "#").replace("¶ß", ";")
+    }
+    let body = slice(text, 0, text.len() - 1)
+    if tv_box_drawing(body)? is .Some(t) {
+        let boxed = t.clone()
+        boxed.push("\n")
+        text = boxed
+    }
+    let toks = tv_lex(text)
+    let sig: Vec<u64> = []
+    for i in 0..toks.len() {
+        if toks[i].kind != TV_NEWLINE && toks[i].kind != TV_COMMENT { sig.push(i) }
+    }
+    if sig.is_empty() { fail failure("empty") }
+    if toks[sig[0]].kind != TV_HEADER {
+        fail failure("Expected `treeView-beta`, got `${tv_excerpt(slice(text, toks[sig[0]].start, toks[sig[0]].end))}`.")
+    }
+    let title = ""
+    let acc_title = ""
+    let acc_descr = ""
+    let started = false
+    let nodes: Vec<TvNode> = []
+    let i: u64 = 1
+    while i < sig.len() {
+        let kind = toks[sig[i]].kind
+        let start = toks[sig[i]].start
+        let end = toks[sig[i]].end
+        i += 1
+        if kind == TV_EOF { break }
+        if kind == TV_TITLE || kind == TV_ACC_TITLE || kind == TV_ACC_DESCR {
+            if started { fail failure("`title`, `accTitle` and `accDescr` go before the first node (found `${tv_excerpt(slice(text, start, end))}`).") }
+            let image = kit_cook(slice(text, start, end))
+            if kind == TV_TITLE {
+                title = kit_title_value(image)
+            } else if kind == TV_ACC_TITLE {
+                acc_title = kit_acc_title_value(image)
+            } else {
+                acc_descr = kit_acc_descr_value(image)
+            }
+            continue
+        }
+        if kind != TV_INDENT && kind != TV_QUOTED && kind != TV_BARE { fail failure("Unexpected `${tv_excerpt(slice(text, start, end))}`.") }
+        started = true
+        let level: u64 = 0
+        let head = i - 1
+        if kind == TV_INDENT {
+            if i >= sig.len() { fail failure("Unexpected blank at the end.") }
+            head = i
+            level = end - start
+            i += 1
+        }
+        let head_kind = toks[sig[head]].kind
+        let head_text = slice(text, toks[sig[head]].start, toks[sig[head]].end)
+        if head_kind != TV_QUOTED && head_kind != TV_BARE { fail failure("Expected a name, got `${tv_excerpt(head_text)}`.") }
+        let quoted = head_kind == TV_QUOTED
+        let image = kit_cook(head_text)
+        let converted = if quoted { slice(image, 1, image.len() - 1) } else {
+            let e = image.len()
+            while e > 0 && (image.byte(e - 1) == ' ' || image.byte(e - 1) == '\t') { e -= 1 }
+            slice(image, 0, e)
+        }
+        let directory = converted.ends_with("/")
+        let name = if directory { slice(converted, 0, converted.len() - 1) } else { converted.clone() }
+        let markdown = quoted && tv_markdown_name(name)
+        let icon: Option<str> = .None
+        let css_class: Option<str> = .None
+        let description: Option<str> = .None
+        while i < sig.len() {
+            let a = toks[sig[i]].kind
+            if a != TV_CLASS && a != TV_ICON && a != TV_DESC { break }
+            let value = js_trim(kit_cook(slice(text, toks[sig[i]].start, toks[sig[i]].end)))
+            if a == TV_CLASS {
+                let v = js_trim(tail(value, 3))
+                css_class = if v.is_empty() { .None } else { .Some(v) }
+            } else if a == TV_ICON {
+                let v = slice(value, 5, value.len() - 1)
+                icon = .Some(if v.is_empty() { "none" } else { v })
+            } else {
+                let v = js_trim(tail(value, 2))
+                description = if v.is_empty() { .None } else { .Some(v) }
+            }
+            i += 1
+        }
+        nodes.push(TvNode { name, directory, markdown, level, icon: move icon, css_class: move css_class, description: move description })
+    }
+    let final_title: Option<str> = .None
+    if !title.is_empty() {
+        final_title = .Some(title)
+    } else if prepared.title is .Some(t) {
+        if !t.is_empty() { final_title = .Some(t.clone()) }
+    }
+    TvDoc { nodes, title: final_title, acc_title, acc_descr }
+}

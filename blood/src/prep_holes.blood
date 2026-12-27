@@ -1,0 +1,197 @@
+namespace eel
+
+struct PhHole {
+    start: u64
+    end: u64
+}
+
+struct PhEnds {
+    ucode: bool
+    next: Vec<i64>
+}
+
+struct PhOutside {
+    d: u64
+}
+
+struct PhSpan {
+    start: u64
+    end: u64
+}
+
+fn ph_directives(text: str) -> Vec<PhSpan> {
+    let out: Vec<PhSpan> = []
+    let i: u64 = 0
+    while find_at(text, "%%{", i) is .Some(at) {
+        match directive_end(text, at) {
+            .Some(end) => {
+                out.push(PhSpan { start: at, end })
+                i = std.num.max<u64>(end, at + 3)
+            }
+            .None => i = at + 3,
+        }
+    }
+    out
+}
+
+fn ph_ends(ucode: bool) -> PhEnds {
+    let next: Vec<i64> = []
+    let count: u64 = if ucode { 4 } else { 2 }
+    for _k in 0..count { next.push(-2) }
+    PhEnds { ucode, next }
+}
+
+fn ph_needle(k: u64) -> str {
+    if k == 0 { return "\n" }
+    if k == 1 { return "\r" }
+    if k == 2 { return "\u{2028}" }
+    "\u{2029}"
+}
+
+fn ph_find(mut le: PhEnds, text: str, q: u64) -> u64 {
+    let min = text.len()
+    for k in 0..le.next.len() {
+        let at = le.next[k]
+        if at != -1 && at < q.to_i64() {
+            let from = std.num.min<u64>(q, text.len())
+            at = -1
+            if find_at(text, ph_needle(k), from) is .Some(p) { at = p.to_i64() }
+            le.next[k] = at
+        }
+        if at != -1 && at.to_u64() < min { min = at.to_u64() }
+    }
+    min
+}
+
+fn ph_outside(mut o: PhOutside, text: str, mut le: PhEnds, dirs: [PhSpan], from: u64) -> u64 {
+    if dirs.len() == 0 { return ph_find(mut le, text, from) }
+    let q = from
+    loop {
+        let e = ph_find(mut le, text, q)
+        while o.d < dirs.len() && dirs[o.d].end <= e { o.d += 1 }
+        if o.d < dirs.len() && dirs[o.d].start <= e {
+            q = dirs[o.d].end
+        } else {
+            return e
+        }
+    }
+}
+
+struct PhScan {
+    d: u64
+}
+
+fn ph_past(mut h: PhScan, dirs: [PhSpan], from: u64) -> u64 {
+    let i = from
+    loop {
+        while h.d < dirs.len() && dirs[h.d].end <= i { h.d += 1 }
+        if h.d < dirs.len() && dirs[h.d].start == i {
+            i = dirs[h.d].end
+        } else {
+            return i
+        }
+    }
+}
+
+fn ph_comment_at(mut h: PhScan, text: str, dirs: [PhSpan], line: u64) -> Option<u64> {
+    let q = ph_past(mut h, dirs, line)
+    while char_at(text, q) is .Some(c) {
+        if !is_js_space(c) { break }
+        q = ph_past(mut h, dirs, q + utf8_width(c))
+    }
+    if byte_at(text, q) != '%' { return .None }
+    let second = ph_past(mut h, dirs, q + 1)
+    if byte_at(text, second) != '%' { return .None }
+    let third = ph_past(mut h, dirs, second + 1)
+    let .Some(c) = char_at(text, third) else { return .None }
+    if c == 123 || c == 10 || c == 13 { return .None }
+    .Some(third)
+}
+
+fn ph_skip_cr_lf(text: str, e: u64, min: u64) -> u64 {
+    let n = e
+    if byte_at(text, n) == '\r' { n += 1 }
+    if byte_at(text, n) == '\n' { n += 1 }
+    if n != e { return n }
+    if min == 0 { return e }
+    match char_at(text, e) {
+        .Some(c) => e + utf8_width(c),
+        .None => e + 1,
+    }
+}
+
+fn ph_holes(text: str) -> Vec<PhHole> {
+    let dirs = ph_directives(text)
+    let out: Vec<PhHole> = []
+    if dirs.is_empty() && !text.contains("%%") { return out }
+    let h = PhScan { d: 0 }
+    let le = ph_ends(false)
+    let nl = ph_ends(true)
+    let od_le = PhOutside { d: 0 }
+    let od_nl = PhOutside { d: 0 }
+    let ls: u64 = 0
+    while ls < text.len() {
+        if ph_comment_at(mut h, text, dirs, ls) is .Some(third) {
+            let stop = ph_outside(mut od_le, text, mut le, dirs, third)
+            let e = ph_skip_cr_lf(text, stop, 0)
+            out.push(PhHole { start: ls, end: e })
+            ls = e
+            continue
+        }
+        let e = ph_outside(mut od_nl, text, mut nl, dirs, ls)
+        if e >= text.len() { break }
+        ls = ph_skip_cr_lf(text, e, 1)
+    }
+    if dirs.is_empty() { return out }
+    let all: Vec<PhHole> = []
+    let k: u64 = 0
+    for dir in 0..dirs.len() {
+        let rs = dirs[dir].start
+        let re = dirs[dir].end
+        while k < out.len() && out[k].end <= rs {
+            all.push(PhHole { start: out[k].start, end: out[k].end })
+            k += 1
+        }
+        if k < out.len() {
+            if out[k].start <= rs && re <= out[k].end { continue }
+            if out[k].start <= rs {
+                all.push(PhHole { start: out[k].start, end: out[k].end })
+                k += 1
+            }
+        }
+        all.push(PhHole { start: rs, end: re })
+    }
+    while k < out.len() {
+        all.push(PhHole { start: out[k].start, end: out[k].end })
+        k += 1
+    }
+    all
+}
+
+fn ph_cut(text: str) -> str {
+    let removed = ph_holes(text)
+    if removed.is_empty() { return text.clone() }
+    let out = ""
+    let at: u64 = 0
+    for i in 0..removed.len() {
+        let start = removed[i].start
+        let end = removed[i].end
+        if start > at { out.push(text[at..start]) }
+        if end > at { at = end }
+    }
+    out.push(tail(text, std.num.min<u64>(at, text.len())))
+    out
+}
+
+fn ph_prepare(src: str) -> Prepared fails { Fail } {
+    let front = front_matter(src)?
+    let text = tail(src, front.body_start)
+    if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
+    text = tag_quotes(text)
+    text = ph_cut(text)
+    text = drop_style_semicolons(text)
+    text = entities_to_placeholders(text)
+    let s = tail(text, spaces(text, 0))
+    s.push("\n")
+    Prepared { text: s, title: front.title.clone(), front: front.value.clone(), body_start: front.body_start, fence_start: front.fence_start }
+}
