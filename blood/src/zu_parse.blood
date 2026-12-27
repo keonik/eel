@@ -1,0 +1,1325 @@
+namespace eel
+
+const ZUK_EOF: u8 = 0
+const ZUK_NEWLINE: u8 = 1
+const ZUK_ERROR: u8 = 2
+const ZUK_HEADER: u8 = 3
+const ZUK_TITLE: u8 = 4
+const ZUK_TITLE_TEXT: u8 = 5
+const ZUK_ACC_TITLE: u8 = 6
+const ZUK_ACC_DESCR: u8 = 7
+const ZUK_COMMENT: u8 = 8
+const ZUK_DIVIDER: u8 = 9
+const ZUK_STEREOTYPE: u8 = 10
+const ZUK_WRAPPER: u8 = 11
+const ZUK_ANNOTATOR: u8 = 12
+const ZUK_COLOR: u8 = 13
+const ZUK_AS: u8 = 14
+const ZUK_GROUP: u8 = 15
+const ZUK_NEW: u8 = 16
+const ZUK_RETURN: u8 = 17
+const ZUK_IF: u8 = 18
+const ZUK_ELSE: u8 = 19
+const ZUK_WHILE: u8 = 20
+const ZUK_FOR: u8 = 21
+const ZUK_FOREACH: u8 = 22
+const ZUK_LOOP: u8 = 23
+const ZUK_OPT: u8 = 24
+const ZUK_PAR: u8 = 25
+const ZUK_TRY: u8 = 26
+const ZUK_CATCH: u8 = 27
+const ZUK_FINALLY: u8 = 28
+const ZUK_CRITICAL: u8 = 29
+const ZUK_SECTION: u8 = 30
+const ZUK_REF: u8 = 31
+const ZUK_MODIFIER: u8 = 32
+const ZUK_LITERAL: u8 = 33
+const ZUK_RETURN_ARROW: u8 = 34
+const ZUK_ARROW: u8 = 35
+const ZUK_OP: u8 = 36
+const ZUK_EQUALS: u8 = 37
+const ZUK_LBRACE: u8 = 38
+const ZUK_RBRACE: u8 = 39
+const ZUK_LPAREN: u8 = 40
+const ZUK_RPAREN: u8 = 41
+const ZUK_DOT: u8 = 42
+const ZUK_COMMA: u8 = 43
+const ZUK_COLON: u8 = 44
+const ZUK_SEMI: u8 = 45
+const ZUK_ASYNC_TEXT: u8 = 46
+const ZUK_STRING: u8 = 47
+const ZUK_NUMBER: u8 = 48
+const ZUK_IDENT: u8 = 49
+
+const ZU_MODE_NONE: u8 = 0
+const ZU_MODE_TITLE: u8 = 1
+const ZU_MODE_ASYNC: u8 = 2
+
+const ZU_MAX_EDGES: u64 = 5000
+const ZU_MAX_NODES: u64 = 10000
+const ZU_MAX_DEPTH: u64 = 100
+const ZU_IMPLICIT: str = "_STARTER_"
+
+@derive(Copy)
+struct ZuTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct ZuLexer {
+    out: Vec<ZuTok>
+    paren: u64
+    brace: u64
+    mode: u8
+    line_start: bool
+    directives: Map<u64, u64>
+}
+
+fn zu_object_property(w: str) -> bool {
+    w == "constructor" || w == "__defineGetter__" || w == "__defineSetter__" || w == "hasOwnProperty" || w == "__lookupGetter__" || w == "__lookupSetter__" || w == "isPrototypeOf" || w == "propertyIsEnumerable" || w == "toString" || w == "valueOf" || w == "__proto__" || w == "toLocaleString"
+}
+
+fn zu_keyword(w: str) -> u8 {
+    if w == "zenuml" { return ZUK_HEADER }
+    if w == "as" { return ZUK_AS }
+    if w == "group" { return ZUK_GROUP }
+    if w == "new" { return ZUK_NEW }
+    if w == "return" { return ZUK_RETURN }
+    if w == "if" { return ZUK_IF }
+    if w == "else" { return ZUK_ELSE }
+    if w == "while" { return ZUK_WHILE }
+    if w == "for" { return ZUK_FOR }
+    if w == "forEach" || w == "foreach" { return ZUK_FOREACH }
+    if w == "loop" { return ZUK_LOOP }
+    if w == "opt" { return ZUK_OPT }
+    if w == "par" { return ZUK_PAR }
+    if w == "try" { return ZUK_TRY }
+    if w == "catch" { return ZUK_CATCH }
+    if w == "finally" { return ZUK_FINALLY }
+    if w == "critical" { return ZUK_CRITICAL }
+    if w == "section" || w == "frame" { return ZUK_SECTION }
+    if w == "ref" { return ZUK_REF }
+    if w == "const" || w == "readonly" || w == "static" || w == "await" { return ZUK_MODIFIER }
+    if w == "true" || w == "false" || w == "null" || w == "nil" { return ZUK_LITERAL }
+    ZUK_IDENT
+}
+
+fn zu_ident_start(c: u32) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 || (c >= 170 && c <= 65500 && fc_unicode_letter(c))
+}
+
+fn zu_ident_part(c: u32) -> bool { zu_ident_start(c) || (c >= 48 && c <= 57) }
+
+fn zu_starts_at(t: str, i: u64) -> bool {
+    match char_at(t, i) {
+        .Some(c) => zu_ident_start(c),
+        .None => false,
+    }
+}
+
+fn zu_part_at(t: str, i: u64) -> bool {
+    match char_at(t, i) {
+        .Some(c) => zu_ident_part(c),
+        .None => false,
+    }
+}
+
+fn zu_push(mut l: ZuLexer, k: u8, s: u64, e: u64) -> u64 {
+    l.out.push(ZuTok { k, s, e })
+    e
+}
+
+fn zu_ident_end(t: str, i: u64) -> u64 {
+    let j = i
+    while j < t.len() {
+        let .Some(c) = char_at(t, j) else { break }
+        if zu_ident_part(c) {
+            j += utf8_width(c)
+        } else if c == 45 && zu_part_at(t, j + 1) {
+            j += 1
+        } else {
+            break
+        }
+    }
+    j
+}
+
+fn zu_string_end(t: str, open: u64) -> u64 {
+    let pos = open + 1
+    while pos < t.len() {
+        let c = t.byte(pos)
+        if c == '\n' || c == '\r' { return pos }
+        if c == '\\' {
+            let n = byte_at(t, pos + 1)
+            if pos + 1 < t.len() && (n == '\n' || n == '\r') { return pos + 1 }
+            pos += 1
+        } else if c == '"' {
+            if pos > open + 1 && byte_at(t, pos + 1) == '"' { pos += 1 } else { return pos + 1 }
+        }
+        pos += 1
+    }
+    t.len()
+}
+
+fn zu_comment_or_line_end(t: str, i: u64) -> u64 {
+    let stop = wd_line_end(t, i)
+    match find(slice(t, std.num.min(i, stop), stop), "%%") {
+        .Some(p) => i + p,
+        .None => stop,
+    }
+}
+
+fn zu_accessibility_end(t: str, i: u64, descr: bool) -> Option<u64> {
+    let j = uc_blanks(t, i)
+    let c = byte_at(t, j)
+    if c == ':' { return .Some(zu_comment_or_line_end(t, j + 1)) }
+    if c == '{' && descr {
+        return .Some(match find_at(t, "}", j + 1) {
+            .Some(p) => p + 1,
+            .None => t.len(),
+        })
+    }
+    .None
+}
+
+fn zu_stereotype_end(t: str, i: u64) -> Option<u64> {
+    let stop = wd_line_end(t, i)
+    let j = i + 2
+    while j < stop {
+        if byte_at(t, j) == '>' && byte_at(t, j + 1) == '>' {
+            return if j > i + 2 { .Some(j + 2) } else { .None }
+        }
+        j += 1
+    }
+    .None
+}
+
+fn zu_color_end(t: str, i: u64) -> Option<u64> {
+    let hex = i + 1
+    while uc_hex(byte_at(t, hex)) { hex += 1 }
+    let n = hex - (i + 1)
+    if n >= 3 && n <= 8 && !zu_part_at(t, hex) { return .Some(hex) }
+    let name = i + 1
+    while uc_letter(byte_at(t, name)) { name += 1 }
+    if name > i + 1 && !zu_part_at(t, name) { .Some(name) } else { .None }
+}
+
+fn zu_is_title_line(t: str, end: u64) -> bool {
+    if !uc_blank(byte_at(t, end)) { return false }
+    let next = uc_blanks(t, end)
+    if next >= t.len() { return false }
+    let c = byte_at(t, next)
+    if c == '\n' || c == '\r' || c == '=' || c == '.' || c == '(' || c == ':' { return false }
+    if c != '-' { return true }
+    let after = byte_at(t, next + 1)
+    after != '>' && after != '-'
+}
+
+fn zu_async_end(t: str, i: u64, brace: u64) -> u64 {
+    let stop = wd_line_end(t, i)
+    if brace == 0 { return stop }
+    let j = i
+    let inner: u64 = 0
+    while j < stop {
+        let c = byte_at(t, j)
+        if c == '{' {
+            inner += 1
+        } else if c == '}' {
+            if inner == 0 { break }
+            inner -= 1
+        }
+        j += 1
+    }
+    while j > i && uc_blank(byte_at(t, j - 1)) { j -= 1 }
+    j
+}
+
+fn zu_paren_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+fn zu_step(mut l: ZuLexer, t: str, pos: u64) -> u64 {
+    let ch = t.byte(pos)
+    if l.mode != ZU_MODE_NONE { return zu_step_line(mut l, t, pos, ch) }
+    if l.paren > 0 {
+        if zu_paren_space(ch) {
+            let j = pos
+            while j < t.len() && zu_paren_space(t.byte(j)) { j += 1 }
+            return j
+        }
+    } else if uc_blank(ch) {
+        return uc_blanks(t, pos)
+    } else {
+        let nl = wd_newline(t, pos)
+        if nl > 0 {
+            l.line_start = true
+            return zu_push(mut l, ZUK_NEWLINE, pos, pos + nl)
+        }
+    }
+    let at_start = l.line_start
+    l.line_start = false
+    zu_step_code(mut l, t, pos, ch, at_start)
+}
+
+fn zu_step_line(mut l: ZuLexer, t: str, pos: u64, ch: u8) -> u64 {
+    let mode = l.mode
+    let nl = wd_newline(t, pos)
+    if nl > 0 {
+        l.mode = ZU_MODE_NONE
+        l.line_start = true
+        return zu_push(mut l, ZUK_NEWLINE, pos, pos + nl)
+    }
+    if uc_blank(ch) { return uc_blanks(t, pos) }
+    if mode == ZU_MODE_ASYNC && ch == '}' && l.brace > 0 {
+        l.mode = ZU_MODE_NONE
+        l.brace -= 1
+        return zu_push(mut l, ZUK_RBRACE, pos, pos + 1)
+    }
+    l.mode = ZU_MODE_NONE
+    if mode == ZU_MODE_TITLE {
+        let e = wd_line_end(t, pos)
+        zu_push(mut l, ZUK_TITLE_TEXT, pos, e)
+    } else {
+        let e = zu_async_end(t, pos, l.brace)
+        zu_push(mut l, ZUK_ASYNC_TEXT, pos, e)
+    }
+}
+
+fn zu_step_code(mut l: ZuLexer, t: str, pos: u64, ch: u8, line_start: bool) -> u64 {
+    let next = byte_at(t, pos + 1)
+    if ch == '%' && next == '%' {
+        return match l.directives.lookup(pos) {
+            .Some(e) => e,
+            .None => wd_line_end(t, pos),
+        }
+    }
+    if ch == '/' {
+        if next == '/' {
+            let e = wd_line_end(t, pos)
+            return zu_push(mut l, ZUK_COMMENT, pos, e)
+        }
+        if next == '*' {
+            return match find_at(t, "*/", pos + 2) {
+                .Some(p) => p + 2,
+                .None => t.len(),
+            }
+        }
+    }
+    if ch == '=' {
+        if line_start && l.paren == 0 && next == '=' {
+            let e = wd_line_end(t, pos)
+            return zu_push(mut l, ZUK_DIVIDER, pos, e)
+        }
+    } else if ch == '<' && next == '<' {
+        if zu_stereotype_end(t, pos) is .Some(e) { return zu_push(mut l, ZUK_STEREOTYPE, pos, e) }
+    } else if ch == '@' && (uc_letter(next) || next == '_') {
+        let e = pos + 1
+        while e < t.len() && (uc_letter(t.byte(e)) || uc_digit(t.byte(e)) || t.byte(e) == '_' || t.byte(e) == '-') { e += 1 }
+        let word = std.text.ascii_lower_str(slice(t, pos, e))
+        let k = if word == "@startuml" || word == "@enduml" || word == "@startzenuml" || word == "@endzenuml" { ZUK_WRAPPER } else { ZUK_ANNOTATOR }
+        return zu_push(mut l, k, pos, e)
+    } else if ch == '#' {
+        if zu_color_end(t, pos) is .Some(e) { return zu_push(mut l, ZUK_COLOR, pos, e) }
+    }
+    if ch == '-' && next == '-' && byte_at(t, pos + 2) == '>' { return zu_push(mut l, ZUK_RETURN_ARROW, pos, pos + 3) }
+    if ch == '-' && next == '>' { return zu_push(mut l, ZUK_ARROW, pos, pos + 2) }
+    if (ch == '=' && next == '=') || (ch == '!' && next == '=') || (ch == '<' && next == '=') || (ch == '>' && next == '=') || (ch == '&' && next == '&') || (ch == '|' && next == '|') {
+        return zu_push(mut l, ZUK_OP, pos, pos + 2)
+    }
+    if ch == '.' { return zu_push(mut l, ZUK_DOT, pos, pos + 1) }
+    if ch == ',' { return zu_push(mut l, ZUK_COMMA, pos, pos + 1) }
+    if ch == ';' { return zu_push(mut l, ZUK_SEMI, pos, pos + 1) }
+    if ch == '=' { return zu_push(mut l, ZUK_EQUALS, pos, pos + 1) }
+    if ch == '<' || ch == '>' || ch == '!' || ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' { return zu_push(mut l, ZUK_OP, pos, pos + 1) }
+    if ch == '{' {
+        l.brace += 1
+        return zu_push(mut l, ZUK_LBRACE, pos, pos + 1)
+    }
+    if ch == '}' {
+        if l.brace > 0 { l.brace -= 1 }
+        return zu_push(mut l, ZUK_RBRACE, pos, pos + 1)
+    }
+    if ch == '(' {
+        l.paren += 1
+        return zu_push(mut l, ZUK_LPAREN, pos, pos + 1)
+    }
+    if ch == ')' {
+        if l.paren > 0 { l.paren -= 1 }
+        return zu_push(mut l, ZUK_RPAREN, pos, pos + 1)
+    }
+    if ch == ':' {
+        if l.paren == 0 { l.mode = ZU_MODE_ASYNC }
+        return zu_push(mut l, ZUK_COLON, pos, pos + 1)
+    }
+    if ch == '"' {
+        let e = zu_string_end(t, pos)
+        return zu_push(mut l, ZUK_STRING, pos, e)
+    }
+    if uc_digit(ch) {
+        let d = wd_digits(t, pos)
+        if zu_starts_at(t, d) {
+            let e = zu_ident_end(t, d)
+            return zu_push(mut l, ZUK_IDENT, pos, e)
+        }
+        if byte_at(t, d) == '.' && uc_digit(byte_at(t, d + 1)) {
+            let e = wd_digits(t, d + 1)
+            return zu_push(mut l, ZUK_NUMBER, pos, e)
+        }
+        return zu_push(mut l, ZUK_NUMBER, pos, d)
+    }
+    let c = char_at(t, pos) ?? 0
+    if zu_ident_start(c) { return zu_word(mut l, t, pos, line_start) }
+    zu_push(mut l, ZUK_ERROR, pos, pos + std.num.max<u64>(utf8_width(c), 1))
+}
+
+fn zu_word(mut l: ZuLexer, t: str, pos: u64, line_start: bool) -> u64 {
+    let end = zu_ident_end(t, pos)
+    let word = slice(t, pos, end)
+    if l.paren == 0 {
+        if word == "accTitle" || word == "accDescr" {
+            if zu_accessibility_end(t, end, word == "accDescr") is .Some(stop) {
+                return zu_push(mut l, if word == "accTitle" { ZUK_ACC_TITLE } else { ZUK_ACC_DESCR }, pos, stop)
+            }
+        }
+        if line_start && word == "title" && zu_is_title_line(t, end) {
+            l.mode = ZU_MODE_TITLE
+            return zu_push(mut l, ZUK_TITLE, pos, end)
+        }
+    }
+    let k = if zu_object_property(word) { ZUK_EOF } else { zu_keyword(word) }
+    zu_push(mut l, k, pos, end)
+}
+
+fn zu_lex(t: str, from: u64, mut directives: Map<u64, u64>) -> Vec<ZuTok> {
+    let l = ZuLexer { out: [], paren: 0, brace: 0, mode: ZU_MODE_NONE, line_start: true, directives: std.mem.replace(mut directives, Map.new()) }
+    let i = from
+    while i < t.len() {
+        let e = zu_step(mut l, t, i)
+        i = std.num.max(e, i + 1)
+    }
+    l.out.push(ZuTok { k: ZUK_EOF, s: t.len(), e: t.len() })
+    std.mem.replace(mut l.out, [])
+}
+
+struct ZuPart {
+    id: str
+    label: str
+    kind: str
+    annotator: Option<str>
+    stereotype: Option<str>
+    color: Option<str>
+    width: f64
+    has_width: bool
+    group_id: Option<str>
+    created_by: Option<str>
+}
+
+struct ZuGroup {
+    label: Option<str>
+    color: Option<str>
+    participants: Vec<str>
+}
+
+const ZUS_SYNC: u8 = 0
+const ZUS_ASYNC: u8 = 1
+const ZUS_CREATE: u8 = 2
+const ZUS_RETURN: u8 = 3
+const ZUS_FRAGMENT: u8 = 4
+const ZUS_REF: u8 = 5
+const ZUS_DIVIDER: u8 = 6
+
+struct ZuSection {
+    kind: str
+    label: Option<str>
+    statements: Vec<ZuStmt>
+}
+
+struct ZuStmt {
+    kind: u8
+    ast: str
+    from: str
+    to: str
+    method: str
+    args: Option<str>
+    assignee: Option<str>
+    assignee_type: Option<str>
+    comment: Option<str>
+    label: Option<str>
+    statements: Vec<ZuStmt>
+    sections: Vec<ZuSection>
+    participants: Vec<str>
+    fragment: str
+}
+
+fn zu_stmt(kind: u8) -> ZuStmt {
+    ZuStmt { kind, ast: "", from: "", to: "", method: "", args: .None, assignee: .None, assignee_type: .None, comment: .None, label: .None, statements: [], sections: [], participants: [], fragment: "" }
+}
+
+struct ZuDoc {
+    title: Option<str>
+    has_implicit_starter: bool
+    participants: Vec<ZuPart>
+    groups: Vec<ZuGroup>
+    statements: Vec<ZuStmt>
+    acc_title: Option<str>
+    acc_descr: Option<str>
+}
+
+struct ZuDecl {
+    id: str
+    label: Option<str>
+    kind: str
+    annotator: Option<str>
+    stereotype: Option<str>
+    color: Option<str>
+    width: Option<f64>
+    group_id: Option<str>
+    is_starter: bool
+}
+
+struct ZuParser {
+    src: str
+    toks: Vec<ZuTok>
+    pos: u64
+    pending: Vec<str>
+    title: Option<str>
+    acc_title: Option<str>
+    acc_descr: Option<str>
+    starter: Option<str>
+    has_implicit_starter: bool
+    participants: Vec<ZuPart>
+    by_id: Map<str, u64>
+    groups: Vec<ZuGroup>
+    edge_counts: Map<str, u64>
+    total_edges: u64
+}
+
+struct ZuCtx {
+    caller: Option<str>
+    parent: Option<str>
+    depth: u64
+}
+
+struct ZuAssign {
+    assignee: Option<str>
+    assignee_type: Option<str>
+}
+
+fn zu_no_assign() -> ZuAssign { ZuAssign { assignee: .None, assignee_type: .None } }
+
+fn zu_opt(v: Option<str>) -> Option<str> {
+    match v {
+        .Some(s) => .Some(s.clone()),
+        .None => .None,
+    }
+}
+
+fn zu_k(p: ZuParser) -> u8 { p.toks[p.pos].k }
+fn zu_at(p: ZuParser, k: u8) -> bool { zu_k(p) == k }
+fn zu_text(p: ZuParser) -> str { slice(p.src, p.toks[p.pos].s, p.toks[p.pos].e) }
+fn zu_next(mut p: ZuParser) { p.pos = std.num.min(p.pos + 1, p.toks.len() - 1) }
+
+fn zu_eat(mut p: ZuParser, k: u8) -> bool {
+    if !zu_at(p, k) { return false }
+    zu_next(mut p)
+    true
+}
+
+fn zu_peek(p: ZuParser, offset: u64) -> u8 { p.toks[std.num.min(p.pos + offset, p.toks.len() - 1)].k }
+
+fn zu_found(p: ZuParser) -> str {
+    let k = zu_k(p)
+    if k == ZUK_EOF { return "the end of the text" }
+    if k == ZUK_NEWLINE { return "a line break" }
+    let t = js_trim(zu_text(p))
+    let line = slice(t, 0, find(t, "\n") ?? t.len())
+    "`${wd_prefix_chars(line, 24)}`"
+}
+
+fn zu_stmt_end(k: u8) -> bool { k == ZUK_NEWLINE || k == ZUK_SEMI || k == ZUK_RBRACE || k == ZUK_EOF || k == ZUK_COMMENT }
+
+fn zu_method_name_allowed(k: u8) -> bool {
+    k == ZUK_IDENT || k == ZUK_STRING || k == ZUK_AS || k == ZUK_GROUP || k == ZUK_NEW || k == ZUK_RETURN || k == ZUK_IF || k == ZUK_ELSE || k == ZUK_WHILE || k == ZUK_FOR || k == ZUK_FOREACH || k == ZUK_LOOP || k == ZUK_OPT || k == ZUK_PAR || k == ZUK_TRY || k == ZUK_CATCH || k == ZUK_FINALLY || k == ZUK_CRITICAL || k == ZUK_SECTION || k == ZUK_REF || k == ZUK_MODIFIER || k == ZUK_LITERAL || k == ZUK_HEADER
+}
+
+fn zu_decode_string(raw: str) -> Option<str> {
+    let slashes: u64 = 0
+    let i = raw.len()
+    while i >= 3 && raw.byte(i - 2) == '\\' {
+        slashes += 1
+        i -= 1
+    }
+    if raw.len() < 2 || !raw.ends_with("\"") || slashes % 2 == 1 { return .None }
+    let body = slice(raw, 1, raw.len() - 1)
+    if !body.contains("\\") && !body.contains("\"") { return .Some(body) }
+    let cs = chars_of(body)
+    let out: Vec<u32> = []
+    let j: u64 = 0
+    while j < cs.len() {
+        let c = cs[j]
+        let has_next = j + 1 < cs.len()
+        if c == 92 && has_next {
+            let n = cs[j + 1]
+            out.push(if n == 110 { 10 } else if n == 116 { 9 } else if n == 114 { 13 } else { n })
+            j += 2
+        } else if c == 34 && has_next && cs[j + 1] == 34 {
+            out.push(34)
+            j += 2
+        } else {
+            out.push(c)
+            j += 1
+        }
+    }
+    .Some(text_of(out))
+}
+
+const ZU_UNCLOSED: str = "Unclosed string literal; add a closing `\"` before the end of the line."
+
+fn zu_read_string(mut p: ZuParser) -> str fails { Fail } {
+    let .Some(value) = zu_decode_string(zu_text(p)) else { fail failure(ZU_UNCLOSED) }
+    zu_next(mut p)
+    value.clone()
+}
+
+fn zu_read_name(mut p: ZuParser, what: str) -> str fails { Fail } {
+    if zu_at(p, ZUK_IDENT) {
+        let name = zu_text(p)
+        zu_next(mut p)
+        return name
+    }
+    if zu_at(p, ZUK_STRING) { return zu_read_string(mut p)? }
+    fail failure("Expected $what, got ${zu_found(p)}.")
+}
+
+fn zu_read_method_name(mut p: ZuParser) -> str fails { Fail } {
+    if !zu_method_name_allowed(zu_k(p)) { fail failure("Expected a method name after `.`, got ${zu_found(p)}.") }
+    if zu_at(p, ZUK_STRING) { return zu_read_string(mut p)? }
+    let name = zu_text(p)
+    zu_next(mut p)
+    name
+}
+
+fn zu_read_paren(mut p: ZuParser, what: str) -> str fails { Fail } {
+    if !zu_at(p, ZUK_LPAREN) { fail failure("Expected `(` for $what, got ${zu_found(p)}.") }
+    let open_end = p.toks[p.pos].e
+    zu_next(mut p)
+    let depth: u64 = 1
+    while !zu_at(p, ZUK_EOF) && depth > 0 {
+        if zu_at(p, ZUK_LPAREN) {
+            depth += 1
+        } else if zu_at(p, ZUK_RPAREN) {
+            depth -= 1
+            if depth == 0 {
+                let close_start = p.toks[p.pos].s
+                zu_next(mut p)
+                return js_trim(slice(p.src, open_end, close_start))
+            }
+        } else if zu_at(p, ZUK_STRING) && zu_decode_string(zu_text(p)).is_none() {
+            fail failure(ZU_UNCLOSED)
+        }
+        zu_next(mut p)
+    }
+    fail failure("Unclosed `(` in $what; expected `)`.")
+}
+
+fn zu_async_label(mut p: ZuParser) -> str {
+    if !zu_at(p, ZUK_COLON) { return "" }
+    zu_next(mut p)
+    if zu_at(p, ZUK_ASYNC_TEXT) {
+        let label = js_trim(zu_text(p))
+        zu_next(mut p)
+        return label
+    }
+    ""
+}
+
+fn zu_take_comment(mut p: ZuParser) -> Option<str> {
+    if p.pending.len() == 0 { return .None }
+    let joined = std.text.join(p.pending, "\n")
+    p.pending.clear()
+    .Some(move joined)
+}
+
+fn zu_skip_separators(mut p: ZuParser, collect: bool) {
+    loop {
+        let k = zu_k(p)
+        if k == ZUK_NEWLINE || k == ZUK_SEMI || k == ZUK_WRAPPER {
+            zu_next(mut p)
+        } else if k == ZUK_COMMENT {
+            if collect {
+                let raw = zu_text(p)
+                let body = if raw.starts_with("//") { tail(raw, 2) } else { raw.clone() }
+                p.pending.push(if body.starts_with(" ") { tail(body, 1) } else { body.clone() })
+            }
+            zu_next(mut p)
+        } else {
+            break
+        }
+    }
+}
+
+fn zu_skip_newlines(mut p: ZuParser) {
+    while zu_at(p, ZUK_NEWLINE) || zu_at(p, ZUK_WRAPPER) { zu_next(mut p) }
+}
+
+fn zu_esc_id(name: str) -> str {
+    if !name.contains("%") && !name.contains(">") && !name.contains("@") && !name.contains("#") { return name.clone() }
+    name.replace("%", "%25").replace(">", "%3E").replace("@", "%40").replace("#", "%23")
+}
+
+fn zu_top_caller(mut p: ZuParser) -> str {
+    if p.starter is .Some(s) { return s.clone() }
+    p.has_implicit_starter = true
+    ZU_IMPLICIT.clone()
+}
+
+fn zu_message_id(mut p: ZuParser, from: str, to: str) -> str fails { Fail } {
+    p.total_edges += 1
+    if p.total_edges > ZU_MAX_EDGES && p.total_edges - 1 <= ZU_MAX_EDGES { fail failure("The diagram has more than $ZU_MAX_EDGES messages, the limit.") }
+    let key = "m:${zu_esc_id(from)}>${zu_esc_id(to)}"
+    let n = (p.edge_counts.lookup(key.clone()) ?? 0) + 1
+    p.edge_counts.insert(key.clone(), n)
+    if n == 1 { key } else { "$key#$n" }
+}
+
+fn zu_add_part(mut p: ZuParser, move part: ZuPart) -> u64 fails { Fail } {
+    p.by_id.insert(part.id.clone(), p.participants.len())
+    p.participants.push(move part)
+    if p.participants.len() > ZU_MAX_NODES && p.participants.len() - 1 <= ZU_MAX_NODES { fail failure("The diagram has more than $ZU_MAX_NODES participants, the limit.") }
+    p.participants.len() - 1
+}
+
+fn zu_new_part(id: str, label: str, kind: str) -> ZuPart {
+    ZuPart { id: id.clone(), label: label.clone(), kind: kind.clone(), annotator: .None, stereotype: .None, color: .None, width: 0.0, has_width: false, group_id: .None, created_by: .None }
+}
+
+fn zu_ref_participant(mut p: ZuParser, id: str) fails { Fail } {
+    if !p.by_id.contains(id.clone()) { let _at = zu_add_part(mut p, zu_new_part(id, id, "participant"))? }
+}
+
+fn zu_declare(mut p: ZuParser, d: ZuDecl) fails { Fail } {
+    let at: u64 = 0
+    match p.by_id.lookup(d.id.clone()) {
+        .None => at = zu_add_part(mut p, zu_new_part(d.id, flow_or(d.label, d.id), d.kind))?,
+        .Some(i) => {
+            if d.label is .Some(l) { p.participants[i].label = l.clone() }
+            if d.kind != "participant" { p.participants[i].kind = d.kind.clone() }
+            at = i
+        },
+    }
+    if d.annotator is .Some(a) { p.participants[at].annotator = .Some(a.clone()) }
+    if d.stereotype is .Some(a) { p.participants[at].stereotype = .Some(a.clone()) }
+    if d.color is .Some(a) { p.participants[at].color = .Some(a.clone()) }
+    if d.width is .Some(w) {
+        p.participants[at].width = w
+        p.participants[at].has_width = true
+    }
+    if d.group_id is .Some(a) { p.participants[at].group_id = .Some(a.clone()) }
+    if d.is_starter { p.starter = .Some(p.participants[at].id.clone()) }
+}
+
+fn zu_annotator_kind(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "actor" || lower == "boundary" || lower == "control" || lower == "entity" || lower == "database" || lower == "collections" || lower == "queue" || lower == "starter" || lower == "cloud" { return lower }
+    if lower == "__proto__" { return "!empty" }
+    if zu_object_property(lower) { return "!missing" }
+    "participant"
+}
+
+fn zu_read_alias(mut p: ZuParser) -> str fails { Fail } {
+    if zu_at(p, ZUK_STRING) { return zu_read_string(mut p)? }
+    if !zu_at(p, ZUK_IDENT) { fail failure("Expected a participant alias after `as`, got ${zu_found(p)}.") }
+    let start = p.toks[p.pos].s
+    let end = p.toks[p.pos].e
+    zu_next(mut p)
+    while zu_at(p, ZUK_IDENT) {
+        end = p.toks[p.pos].e
+        zu_next(mut p)
+    }
+    js_trim(slice(p.src, start, end))
+}
+
+fn zu_participant_decl(mut p: ZuParser, group_id: Option<str>) -> str fails { Fail } {
+    p.pending.clear()
+    let kind = "participant"
+    let annotator: Option<str> = .None
+    let stereotype: Option<str> = .None
+    let is_starter = false
+    while zu_at(p, ZUK_ANNOTATOR) || zu_at(p, ZUK_STEREOTYPE) {
+        let t = zu_text(p)
+        if zu_at(p, ZUK_STEREOTYPE) {
+            stereotype = .Some(js_trim(slice(t, 2, t.len() - 2)))
+        } else {
+            let raw = tail(t, 1)
+            let mapped = zu_annotator_kind(raw)
+            if mapped == "starter" {
+                is_starter = true
+                if kind == "participant" { kind = "starter" }
+            } else {
+                kind = move mapped
+                annotator = .Some(move raw)
+            }
+        }
+        zu_next(mut p)
+    }
+    let name = zu_read_name(mut p, "a participant name")?
+    let alias: Option<str> = .None
+    if zu_eat(mut p, ZUK_AS) { alias = .Some(zu_read_alias(mut p)?) }
+    let color: Option<str> = .None
+    let width: Option<f64> = .None
+    while zu_at(p, ZUK_COLOR) || zu_at(p, ZUK_NUMBER) {
+        if zu_at(p, ZUK_COLOR) {
+            color = .Some(zu_text(p))
+        } else {
+            let raw = std.num.parse_f64(zu_text(p)) catch { _ => std.f64.NAN }
+            if std.f64.is_finite(raw) && raw > 0.0 && raw <= 2000.0 { width = .Some(raw) }
+        }
+        zu_next(mut p)
+    }
+    if !zu_stmt_end(zu_k(p)) { fail failure("Unexpected ${zu_found(p)} after participant declaration.") }
+    zu_declare(mut p, ZuDecl { id: name.clone(), label: move alias, kind: move kind, annotator: move annotator, stereotype: move stereotype, color: move color, width, group_id: zu_opt(group_id), is_starter })?
+    name
+}
+
+fn zu_parse_group(mut p: ZuParser, depth: u64) fails { Fail } {
+    p.pending.clear()
+    zu_next(mut p)
+    let label: Option<str> = .None
+    let color: Option<str> = .None
+    while zu_at(p, ZUK_IDENT) || zu_at(p, ZUK_STRING) || zu_at(p, ZUK_COLOR) {
+        if zu_at(p, ZUK_COLOR) {
+            color = .Some(zu_text(p))
+            zu_next(mut p)
+        } else {
+            let read = zu_read_name(mut p, "a group name")?
+            let joined = read.clone()
+            if label is .Some(l) { joined = "$l $read" }
+            label = .Some(move joined)
+        }
+    }
+    zu_skip_newlines(mut p)
+    if !zu_at(p, ZUK_LBRACE) { fail failure("Expected `{` to open `group`, got ${zu_found(p)}.") }
+    zu_next(mut p)
+    let id = "g:${p.groups.len() + 1}"
+    if depth + 1 > ZU_MAX_DEPTH { fail failure("The diagram is nested ${depth + 1} deep here, over the limit of $ZU_MAX_DEPTH.") }
+    let participants: Vec<str> = []
+    loop {
+        zu_skip_separators(mut p, false)
+        if zu_at(p, ZUK_EOF) || zu_at(p, ZUK_RBRACE) { break }
+        participants.push(zu_participant_decl(mut p, .Some(id.clone()))?)
+    }
+    if !zu_at(p, ZUK_RBRACE) { fail failure("Unclosed `group` block; expected `}`.") }
+    zu_next(mut p)
+    p.groups.push(ZuGroup { label: move label, color: move color, participants: move participants })
+}
+
+fn zu_statements(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>, stop_at_rbrace: bool) fails { Fail } {
+    loop {
+        zu_skip_separators(mut p, true)
+        if zu_at(p, ZUK_EOF) { break }
+        if zu_at(p, ZUK_RBRACE) {
+            if stop_at_rbrace { break }
+            fail failure("Unexpected `}` with no matching `{`.")
+        }
+        zu_dispatch(mut p, ctx, mut out)?
+    }
+    p.pending.clear()
+}
+
+fn zu_dispatch(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>) fails { Fail } {
+    let k = zu_k(p)
+    if k == ZUK_TITLE {
+        p.pending.clear()
+        zu_next(mut p)
+        let text = ""
+        if zu_at(p, ZUK_TITLE_TEXT) {
+            text = js_trim(zu_text(p))
+            zu_next(mut p)
+        }
+        p.title = .Some(move text)
+    } else if k == ZUK_ACC_TITLE {
+        p.pending.clear()
+        let image = zu_text(p)
+        let from = find(image, "accTitle") ?? 0
+        let colon: u64 = 1
+        if find_at(image, ":", from) is .Some(i) { colon = i + 1 }
+        p.acc_title = .Some(one_line(tail(image, colon)))
+        zu_next(mut p)
+    } else if k == ZUK_ACC_DESCR {
+        p.pending.clear()
+        let raw = zu_text(p)
+        zu_next(mut p)
+        if raw.starts_with("accDescr") {
+            let after = uc_blanks(raw, 8)
+            if byte_at(raw, after) == '{' && !trim_matching(raw, false, true, false).ends_with("}") { fail failure("Unclosed `accDescr {` block: expected a closing `}`.") }
+        }
+        p.acc_descr = .Some(acc_descr_value(raw))
+    } else if k == ZUK_DIVIDER {
+        let comment = zu_take_comment(mut p)
+        let t = js_trim(zu_text(p))
+        if t.starts_with("==") { t = tail(t, 2) }
+        if t.ends_with("==") { t = slice(t, 0, t.len() - 2) }
+        zu_next(mut p)
+        let s = zu_stmt(ZUS_DIVIDER)
+        s.label = .Some(js_trim(t))
+        s.comment = move comment
+        out.push(move s)
+    } else if k == ZUK_GROUP {
+        zu_parse_group(mut p, ctx.depth)?
+    } else if k == ZUK_IF {
+        zu_parse_if(mut p, ctx, mut out)?
+    } else if k == ZUK_WHILE || k == ZUK_FOR || k == ZUK_FOREACH || k == ZUK_LOOP {
+        zu_parse_single(mut p, ctx, mut out, true)?
+    } else if k == ZUK_OPT || k == ZUK_PAR || k == ZUK_CRITICAL || k == ZUK_SECTION {
+        zu_parse_single(mut p, ctx, mut out, false)?
+    } else if k == ZUK_TRY {
+        zu_parse_try(mut p, ctx, mut out)?
+    } else if k == ZUK_REF {
+        zu_parse_ref(mut p, mut out)?
+    } else if k == ZUK_RETURN {
+        zu_parse_return(mut p, ctx, mut out)?
+    } else if k == ZUK_NEW {
+        zu_parse_create(mut p, ctx, zu_no_assign(), mut out)?
+    } else if k == ZUK_ANNOTATOR {
+        zu_annotator_statement(mut p, mut out)?
+    } else if k == ZUK_STEREOTYPE {
+        let _name = zu_participant_decl(mut p, .None)?
+    } else if k == ZUK_MODIFIER {
+        zu_modifier_statement(mut p, ctx, mut out)?
+    } else if k == ZUK_IDENT || k == ZUK_STRING {
+        zu_ident_statement(mut p, ctx, mut out)?
+    } else {
+        fail failure("Unexpected ${zu_found(p)}.")
+    }
+}
+
+fn zu_block(mut p: ZuParser, ctx: ZuCtx) -> Vec<ZuStmt> fails { Fail } {
+    if !zu_at(p, ZUK_LBRACE) { fail failure("Expected `{` to open a block, got ${zu_found(p)}.") }
+    zu_next(mut p)
+    if ctx.depth + 1 > ZU_MAX_DEPTH { fail failure("The diagram is nested ${ctx.depth + 1} deep here, over the limit of $ZU_MAX_DEPTH.") }
+    let stmts: Vec<ZuStmt> = []
+    let inner = ZuCtx { caller: zu_opt(ctx.caller), parent: zu_opt(ctx.parent), depth: ctx.depth + 1 }
+    zu_statements(mut p, inner, mut stmts, true)?
+    if zu_at(p, ZUK_RBRACE) {
+        zu_next(mut p)
+        return stmts
+    }
+    fail failure("Unclosed `{` block; expected `}`.")
+}
+
+fn zu_skip_await(mut p: ZuParser) {
+    if zu_at(p, ZUK_MODIFIER) && zu_text(p) == "await" { zu_next(mut p) }
+}
+
+fn zu_annotator_statement(mut p: ZuParser, mut out: Vec<ZuStmt>) fails { Fail } {
+    let lower = std.text.ascii_lower_str(zu_text(p))
+    if lower == "@return" || lower == "@reply" {
+        zu_annotated_return(mut p, mut out)?
+    } else if lower == "@starter" && zu_peek(p, 1) == ZUK_LPAREN {
+        p.pending.clear()
+        zu_next(mut p)
+        zu_next(mut p)
+        let target = zu_read_name(mut p, "a starter participant name")?
+        if !zu_at(p, ZUK_RPAREN) { fail failure("Expected `)` after starter participant, got ${zu_found(p)}.") }
+        zu_next(mut p)
+        zu_declare(mut p, ZuDecl { id: move target, label: .None, kind: "starter", annotator: .None, stereotype: .None, color: .None, width: .None, group_id: .None, is_starter: true })?
+    } else {
+        let _name = zu_participant_decl(mut p, .None)?
+    }
+}
+
+fn zu_modifier_statement(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>) fails { Fail } {
+    let word = zu_text(p)
+    zu_next(mut p)
+    if word == "await" {
+        zu_call_rhs(mut p, ctx, zu_no_assign(), mut out)?
+        return
+    }
+    let first = zu_read_name(mut p, "a variable name")?
+    let assignee = first.clone()
+    let assignee_type: Option<str> = .None
+    if zu_at(p, ZUK_IDENT) && zu_peek(p, 1) == ZUK_EQUALS {
+        assignee_type = .Some(move first)
+        assignee = zu_text(p)
+        zu_next(mut p)
+    }
+    if !zu_eat(mut p, ZUK_EQUALS) { fail failure("Expected `=` in variable assignment, got ${zu_found(p)}.") }
+    zu_skip_await(mut p)
+    zu_call_rhs(mut p, ctx, ZuAssign { assignee: .Some(move assignee), assignee_type: move assignee_type }, mut out)?
+}
+
+fn zu_ident_statement(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>) fails { Fail } {
+    let k1 = zu_peek(p, 1)
+    if k1 == ZUK_ARROW {
+        zu_arrow_statement(mut p, ctx, mut out)?
+    } else if k1 == ZUK_RETURN_ARROW {
+        zu_return_arrow(mut p, mut out)?
+    } else if k1 == ZUK_DOT {
+        zu_sync_call(mut p, ctx, zu_no_assign(), mut out)?
+    } else if k1 == ZUK_LPAREN {
+        zu_self_call(mut p, ctx, zu_no_assign(), mut out)?
+    } else if k1 == ZUK_EQUALS {
+        let assignee = zu_read_name(mut p, "a variable name")?
+        zu_next(mut p)
+        zu_skip_await(mut p)
+        zu_call_rhs(mut p, ctx, ZuAssign { assignee: .Some(move assignee), assignee_type: .None }, mut out)?
+    } else if zu_at(p, ZUK_IDENT) && k1 == ZUK_IDENT && zu_peek(p, 2) == ZUK_EQUALS {
+        let assignee_type = zu_text(p)
+        zu_next(mut p)
+        let assignee = zu_text(p)
+        zu_next(mut p)
+        zu_next(mut p)
+        zu_skip_await(mut p)
+        zu_call_rhs(mut p, ctx, ZuAssign { assignee: .Some(move assignee), assignee_type: .Some(move assignee_type) }, mut out)?
+    } else {
+        let _name = zu_participant_decl(mut p, .None)?
+    }
+}
+
+fn zu_call_rhs(mut p: ZuParser, ctx: ZuCtx, move assign: ZuAssign, mut out: Vec<ZuStmt>) fails { Fail } {
+    if zu_at(p, ZUK_NEW) {
+        zu_parse_create(mut p, ctx, move assign, mut out)?
+        return
+    }
+    if zu_at(p, ZUK_IDENT) || zu_at(p, ZUK_STRING) {
+        let k = zu_peek(p, 1)
+        if k == ZUK_ARROW {
+            let sender = zu_read_name(mut p, "a sender participant")?
+            zu_ref_participant(mut p, sender)?
+            zu_next(mut p)
+            let inner = ZuCtx { caller: .Some(move sender), parent: zu_opt(ctx.parent), depth: ctx.depth }
+            if zu_at(p, ZUK_NEW) {
+                zu_parse_create(mut p, inner, move assign, mut out)?
+                return
+            }
+            zu_sync_call(mut p, inner, move assign, mut out)?
+            return
+        }
+        if k == ZUK_DOT {
+            zu_sync_call(mut p, ctx, move assign, mut out)?
+            return
+        }
+        if k == ZUK_LPAREN {
+            zu_self_call(mut p, ctx, move assign, mut out)?
+            return
+        }
+    }
+    fail failure("Expected a method call or `new` expression, got ${zu_found(p)}.")
+}
+
+fn zu_arrow_target(mut p: ZuParser, sender: str, what: str) -> ZuStmt fails { Fail } {
+    let target = zu_read_name(mut p, what)?
+    zu_ref_participant(mut p, target)?
+    let label = zu_async_label(mut p)
+    let ast = zu_message_id(mut p, sender, target)?
+    let s = zu_stmt(ZUS_ASYNC)
+    s.to = move target
+    s.label = .Some(move label)
+    s.ast = move ast
+    s.from = sender.clone()
+    s
+}
+
+fn zu_arrow_statement(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>) fails { Fail } {
+    let sender = zu_read_name(mut p, "a sender participant")?
+    zu_ref_participant(mut p, sender)?
+    zu_next(mut p)
+    let inner = ZuCtx { caller: .Some(sender.clone()), parent: zu_opt(ctx.parent), depth: ctx.depth }
+    if zu_at(p, ZUK_NEW) {
+        zu_parse_create(mut p, inner, zu_no_assign(), mut out)?
+        return
+    }
+    if (zu_at(p, ZUK_IDENT) || zu_at(p, ZUK_STRING)) && zu_peek(p, 1) == ZUK_DOT {
+        zu_sync_call(mut p, inner, zu_no_assign(), mut out)?
+        return
+    }
+    let comment = zu_take_comment(mut p)
+    let s = zu_arrow_target(mut p, sender, "a target participant after `->`")?
+    s.comment = move comment
+    out.push(move s)
+}
+
+fn zu_return_arrow(mut p: ZuParser, mut out: Vec<ZuStmt>) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    let sender = zu_read_name(mut p, "a sender participant")?
+    zu_ref_participant(mut p, sender)?
+    zu_next(mut p)
+    let s = zu_arrow_target(mut p, sender, "a target participant after `-->`")?
+    s.kind = ZUS_RETURN
+    s.comment = move comment
+    out.push(move s)
+}
+
+fn zu_annotated_return(mut p: ZuParser, mut out: Vec<ZuStmt>) fails { Fail } {
+    zu_next(mut p)
+    zu_skip_separators(mut p, true)
+    let comment = zu_take_comment(mut p)
+    let sender = zu_read_name(mut p, "a sender participant after `@return`")?
+    zu_ref_participant(mut p, sender)?
+    if !zu_eat(mut p, ZUK_ARROW) && !zu_eat(mut p, ZUK_RETURN_ARROW) { fail failure("Expected `->` or `-->` in `@return` message, got ${zu_found(p)}.") }
+    let s = zu_arrow_target(mut p, sender, "a target participant")?
+    s.kind = ZUS_RETURN
+    s.comment = move comment
+    out.push(move s)
+}
+
+fn zu_parse_return(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    zu_next(mut p)
+    let start = p.toks[p.pos].s
+    let end = start
+    while !zu_stmt_end(zu_k(p)) {
+        if zu_at(p, ZUK_STRING) && zu_decode_string(zu_text(p)).is_none() { fail failure(ZU_UNCLOSED) }
+        end = p.toks[p.pos].e
+        zu_next(mut p)
+    }
+    let label = if end > start { js_trim(slice(p.src, start, end)) } else { "" }
+    let from = ""
+    match ctx.caller {
+        .Some(c) => from = c.clone(),
+        .None => from = zu_top_caller(mut p),
+    }
+    let to = flow_or(ctx.parent, from)
+    let ast = zu_message_id(mut p, from, to)?
+    let s = zu_stmt(ZUS_RETURN)
+    s.ast = move ast
+    s.from = move from
+    s.to = move to
+    s.label = .Some(move label)
+    s.comment = move comment
+    out.push(move s)
+}
+
+fn zu_finish_call(mut p: ZuParser, create: bool, move from: str, move to: str, move method: str, move args: Option<str>, assign: ZuAssign, move comment: Option<str>, depth: u64, mut out: Vec<ZuStmt>) fails { Fail } {
+    let ast = zu_message_id(mut p, from, to)?
+    if create {
+        if p.by_id.lookup(to.clone()) is .Some(i) {
+            if p.participants[i].created_by.is_none() { p.participants[i].created_by = .Some(ast.clone()) }
+        }
+    }
+    let statements: Vec<ZuStmt> = []
+    if zu_at(p, ZUK_LBRACE) {
+        let inner = ZuCtx { caller: .Some(to.clone()), parent: .Some(from.clone()), depth }
+        statements = zu_block(mut p, inner)?
+    }
+    let s = zu_stmt(if create { ZUS_CREATE } else { ZUS_SYNC })
+    s.ast = move ast
+    s.from = move from
+    s.to = move to
+    s.method = move method
+    s.args = move args
+    s.assignee = zu_opt(assign.assignee)
+    s.assignee_type = zu_opt(assign.assignee_type)
+    s.comment = move comment
+    s.statements = move statements
+    out.push(move s)
+}
+
+fn zu_caller(mut p: ZuParser, ctx: ZuCtx) -> str {
+    if ctx.caller is .Some(c) { return c.clone() }
+    zu_top_caller(mut p)
+}
+
+fn zu_sync_call(mut p: ZuParser, ctx: ZuCtx, move assign: ZuAssign, mut out: Vec<ZuStmt>) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    let target = zu_read_name(mut p, "a target participant")?
+    zu_ref_participant(mut p, target)?
+    if !zu_eat(mut p, ZUK_DOT) { fail failure("Expected `.` before method name, got ${zu_found(p)}.") }
+    let method = zu_read_method_name(mut p)?
+    let args: Option<str> = .None
+    if zu_at(p, ZUK_LPAREN) { args = .Some(zu_read_paren(mut p, "method arguments")?) }
+    let from = zu_caller(mut p, ctx)
+    zu_finish_call(mut p, false, move from, move target, move method, move args, assign, move comment, ctx.depth, mut out)?
+}
+
+fn zu_self_call(mut p: ZuParser, ctx: ZuCtx, move assign: ZuAssign, mut out: Vec<ZuStmt>) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    let method = zu_read_method_name(mut p)?
+    let args = zu_read_paren(mut p, "method arguments")?
+    let active = zu_caller(mut p, ctx)
+    zu_finish_call(mut p, false, active.clone(), active.clone(), move method, .Some(move args), assign, move comment, ctx.depth, mut out)?
+}
+
+fn zu_parse_create(mut p: ZuParser, ctx: ZuCtx, move assign: ZuAssign, mut out: Vec<ZuStmt>) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    zu_next(mut p)
+    let target = zu_read_name(mut p, "a participant name after `new`")?
+    zu_ref_participant(mut p, target)?
+    let args: Option<str> = .None
+    if zu_at(p, ZUK_LPAREN) { args = .Some(zu_read_paren(mut p, "constructor arguments")?) }
+    let from = zu_caller(mut p, ctx)
+    zu_finish_call(mut p, true, move from, move target, "", move args, assign, move comment, ctx.depth, mut out)?
+}
+
+fn zu_fragment(fragment: str, label: Option<str>, move comment: Option<str>, move sections: Vec<ZuSection>) -> ZuStmt {
+    let s = zu_stmt(ZUS_FRAGMENT)
+    s.fragment = fragment.clone()
+    s.label = zu_opt(label)
+    s.comment = move comment
+    s.sections = move sections
+    s
+}
+
+fn zu_parse_if(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    zu_next(mut p)
+    let cond: Option<str> = .None
+    if zu_at(p, ZUK_LPAREN) { cond = .Some(zu_read_paren(mut p, "`if` condition")?) }
+    zu_skip_newlines(mut p)
+    let first = zu_block(mut p, ctx)?
+    let sections: Vec<ZuSection> = []
+    sections.push(ZuSection { kind: "if", label: zu_opt(cond), statements: move first })
+    loop {
+        zu_skip_newlines(mut p)
+        if !zu_at(p, ZUK_ELSE) { break }
+        zu_next(mut p)
+        let else_if = zu_eat(mut p, ZUK_IF)
+        let label: Option<str> = .None
+        if else_if && zu_at(p, ZUK_LPAREN) { label = .Some(zu_read_paren(mut p, "`else if` condition")?) }
+        zu_skip_newlines(mut p)
+        let block = zu_block(mut p, ctx)?
+        sections.push(ZuSection { kind: if else_if { "else if" } else { "else" }, label: move label, statements: move block })
+        if !else_if { break }
+    }
+    out.push(zu_fragment("alt", cond, move comment, move sections))
+}
+
+fn zu_parse_single(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>, is_loop: bool) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    let k = zu_k(p)
+    let kind = if is_loop { "loop" } else if k == ZUK_OPT { "opt" } else if k == ZUK_PAR { "par" } else if k == ZUK_CRITICAL { "critical" } else { "section" }
+    let kw = zu_text(p)
+    zu_next(mut p)
+    let label: Option<str> = .None
+    if zu_at(p, ZUK_LPAREN) {
+        label = .Some(zu_read_paren(mut p, "`$kw` label")?)
+    } else if zu_at(p, ZUK_STRING) {
+        label = .Some(zu_read_string(mut p)?)
+    } else if zu_at(p, ZUK_IDENT) {
+        let start = p.toks[p.pos].s
+        let end = p.toks[p.pos].e
+        zu_next(mut p)
+        while zu_at(p, ZUK_IDENT) || zu_at(p, ZUK_NUMBER) {
+            end = p.toks[p.pos].e
+            zu_next(mut p)
+        }
+        label = .Some(js_trim(slice(p.src, start, end)))
+    }
+    zu_skip_newlines(mut p)
+    let block = zu_block(mut p, ctx)?
+    let sections: Vec<ZuSection> = []
+    sections.push(ZuSection { kind: move kw, label: zu_opt(label), statements: move block })
+    out.push(zu_fragment(kind, label, move comment, move sections))
+}
+
+fn zu_parse_try(mut p: ZuParser, ctx: ZuCtx, mut out: Vec<ZuStmt>) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    zu_next(mut p)
+    zu_skip_newlines(mut p)
+    let block = zu_block(mut p, ctx)?
+    let sections: Vec<ZuSection> = []
+    sections.push(ZuSection { kind: "try", label: .None, statements: move block })
+    loop {
+        zu_skip_newlines(mut p)
+        if !zu_at(p, ZUK_CATCH) { break }
+        zu_next(mut p)
+        let label: Option<str> = .None
+        if zu_at(p, ZUK_LPAREN) { label = .Some(zu_read_paren(mut p, "`catch` parameter")?) }
+        zu_skip_newlines(mut p)
+        let caught = zu_block(mut p, ctx)?
+        sections.push(ZuSection { kind: "catch", label: move label, statements: move caught })
+    }
+    zu_skip_newlines(mut p)
+    if zu_at(p, ZUK_FINALLY) {
+        zu_next(mut p)
+        zu_skip_newlines(mut p)
+        let last = zu_block(mut p, ctx)?
+        sections.push(ZuSection { kind: "finally", label: .None, statements: move last })
+    }
+    out.push(zu_fragment("try", .None, move comment, move sections))
+}
+
+fn zu_parse_ref(mut p: ZuParser, mut out: Vec<ZuStmt>) fails { Fail } {
+    let comment = zu_take_comment(mut p)
+    zu_next(mut p)
+    let participants: Vec<str> = []
+    if zu_eat(mut p, ZUK_LPAREN) {
+        while !zu_at(p, ZUK_RPAREN) && !zu_at(p, ZUK_EOF) {
+            let read = zu_read_name(mut p, "a participant name in `ref(...)`")?
+            zu_ref_participant(mut p, read)?
+            participants.push(move read)
+            if !zu_eat(mut p, ZUK_COMMA) { break }
+        }
+        if !zu_at(p, ZUK_RPAREN) { fail failure("Expected `)` after `ref` participants, got ${zu_found(p)}.") }
+        zu_next(mut p)
+    }
+    let label = ""
+    if zu_at(p, ZUK_STRING) {
+        label = zu_read_string(mut p)?
+    } else if !zu_stmt_end(zu_k(p)) {
+        let start = p.toks[p.pos].s
+        let end = start
+        while !zu_stmt_end(zu_k(p)) {
+            end = p.toks[p.pos].e
+            zu_next(mut p)
+        }
+        label = js_trim(slice(p.src, start, end))
+    }
+    let s = zu_stmt(ZUS_REF)
+    s.participants = move participants
+    s.label = .Some(move label)
+    s.comment = move comment
+    out.push(move s)
+}
+
+fn zu_skip_trivia(src: str, at: u64, directives: Map<u64, u64>) -> u64 {
+    let i = at
+    loop {
+        i = spaces(src, i)
+        if !src.matches_at(i, "%%") || (src.matches_at(i, "%%{") && directives.contains(i)) { return i }
+        match find_at(src, "\n", i) {
+            .Some(p) => i = p,
+            .None => return src.len(),
+        }
+    }
+}
+
+fn parse_zenuml(src: str) -> ZuDoc fails { Fail } {
+    let front = front_matter(src)?
+    let directives: Map<u64, u64> = Map.new()
+    let starts: Vec<u64> = []
+    let at = front.body_start
+    while find_at(src, "%%{", at) is .Some(open) {
+        match directive_end(src, open) {
+            .Some(end) => {
+                directives.insert(open, end)
+                starts.push(open)
+                at = end
+            },
+            .None => at = open + 3,
+        }
+    }
+    let i = zu_skip_trivia(src, front.body_start, directives)
+    for n in 0..starts.len() {
+        let s = starts[n]
+        let e = directives.lookup(s) ?? 0
+        if e <= i { continue }
+        if s > i { break }
+        i = zu_skip_trivia(src, e, directives)
+    }
+    let after = byte_at(src, i + 6)
+    if !src.matches_at(i, "zenuml") || uc_letter(after) || uc_digit(after) || after == '_' || after == '-' {
+        fail failure("No diagram type detected: a zenuml diagram starts with `zenuml`.")
+    }
+    let toks = zu_lex(src, front.body_start, mut directives)
+    let p = ZuParser { src: src.clone(), toks: move toks, pos: 0, pending: [], title: .None, acc_title: .None, acc_descr: .None, starter: .None, has_implicit_starter: false, participants: [], by_id: Map.new(), groups: [], edge_counts: Map.new(), total_edges: 0 }
+    while zu_at(p, ZUK_NEWLINE) || zu_at(p, ZUK_COMMENT) || zu_at(p, ZUK_WRAPPER) { zu_next(mut p) }
+    if !zu_at(p, ZUK_HEADER) { fail failure("Expected `zenuml` to start the diagram, got ${zu_found(p)}.") }
+    zu_next(mut p)
+    let k = zu_k(p)
+    if k != ZUK_NEWLINE && k != ZUK_SEMI && k != ZUK_EOF && k != ZUK_COMMENT { fail failure("Expected a line break after `zenuml`, got ${zu_found(p)}.") }
+    let stmts: Vec<ZuStmt> = []
+    zu_statements(mut p, ZuCtx { caller: .None, parent: .None, depth: 0 }, mut stmts, false)?
+    let title = zu_opt(p.title)
+    if title.is_none() { title = zu_opt(front.title) }
+    ZuDoc { title: move title, has_implicit_starter: p.has_implicit_starter, participants: std.mem.replace(mut p.participants, []), groups: std.mem.replace(mut p.groups, []), statements: move stmts, acc_title: zu_opt(p.acc_title), acc_descr: zu_opt(p.acc_descr) }
+}

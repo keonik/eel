@@ -71,6 +71,7 @@ fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs
     if name == "usecase" { return uc_render(src, theme, fast)? }
     if name == "wardley" { return wd_render(src, theme)? }
     if name == "architecture" { return ar_render(src, theme)? }
+    if name == "zenuml" { return zu_render(src, theme)? }
     if name == "info" { return render_info(src, theme)? }
     if name == "gantt" { return gt_render(src, theme)? }
     if name == "c4" { return cg_render(src, theme)? }

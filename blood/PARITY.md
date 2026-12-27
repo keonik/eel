@@ -82,8 +82,8 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | wardley | 292 | 292 | 292 | 292 | 100.0% |
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
-| zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 16578 | 16555 | 16555 | 99.2% |
+| zenuml | 97 | 97 | 97 | 97 | 100.0% |
+| **total** | 16686 | 16635 | 16626 | 16626 | 99.6% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -138,7 +138,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] eventmodeling
 - [x] agentflow
 - [x] sankey
-- [ ] zenuml
+- [x] zenuml
 - [x] pie
 - [x] quadrantChart
 - [x] xychart

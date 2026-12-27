@@ -1,0 +1,1330 @@
+namespace eel
+
+const ZU_ACTOR_MARGIN: f32 = 50.0
+const ZU_PART_MIN_W: f32 = 110.0
+const ZU_PART_MIN_H: f32 = 44.0
+const ZU_PART_PAD_X: f32 = 18.0
+const ZU_PART_PAD_Y: f32 = 10.0
+const ZU_PART_LINE_GAP: f32 = 4.0
+const ZU_STARTER_W: f32 = 40.0
+const ZU_STARTER_R: f32 = 10.0
+const ZU_GLYPH_BAND: f32 = 44.0
+const ZU_GLYPH_LABEL_GAP: f32 = 6.0
+const ZU_GROUP_PAD_X: f32 = 16.0
+const ZU_GROUP_PAD_TOP: f32 = 12.0
+const ZU_GROUP_PAD_BOTTOM: f32 = 16.0
+const ZU_GROUP_LABEL_GAP: f32 = 8.0
+const ZU_FIRST_ROW_GAP: f32 = 30.0
+const ZU_ROW_GAP: f32 = 26.0
+const ZU_LABEL_GAP: f32 = 8.0
+const ZU_LABEL_PAD_X: f32 = 20.0
+const ZU_SELF_REACH: f32 = 44.0
+const ZU_SELF_DROP: f32 = 24.0
+const ZU_SELF_AFTER: f32 = 14.0
+const ZU_ACT_W: f32 = 12.0
+const ZU_ACT_STEP: f32 = 5.0
+const ZU_ACT_MIN_H: f32 = 24.0
+const ZU_ACT_PAD_BOTTOM: f32 = 12.0
+const ZU_COMMENT_PAD_X: f32 = 12.0
+const ZU_COMMENT_PAD_Y: f32 = 8.0
+const ZU_COMMENT_GAP_Y: f32 = 14.0
+const ZU_COMMENT_MAX_W: f32 = 260.0
+const ZU_FRAG_PAD_X: f32 = 18.0
+const ZU_FRAG_PAD_TOP: f32 = 10.0
+const ZU_FRAG_PAD_BOTTOM: f32 = 14.0
+const ZU_FRAG_NEST_X: f32 = 12.0
+const ZU_TAB_PAD_X: f32 = 10.0
+const ZU_TAB_H: f32 = 22.0
+const ZU_GUARD_GAP_X: f32 = 10.0
+const ZU_SECTION_GAP_Y: f32 = 12.0
+const ZU_SECTION_HEADER_H: f32 = 22.0
+const ZU_FRAG_AFTER: f32 = 14.0
+const ZU_REF_H: f32 = 54.0
+const ZU_REF_PAD_X: f32 = 16.0
+const ZU_REF_GAP_Y: f32 = 16.0
+const ZU_DIV_PAD_X: f32 = 14.0
+const ZU_DIV_PAD_Y: f32 = 6.0
+const ZU_DIV_GAP_Y: f32 = 18.0
+const ZU_TITLE_GAP_Y: f32 = 18.0
+const ZU_MARGIN_X: f32 = 36.0
+const ZU_MARGIN_Y: f32 = 24.0
+const ZU_FOOTER_GAP: f32 = 28.0
+const ZU_NUMBER_R: f32 = 9.0
+const ZU_NUMBER_X: f32 = 14.0
+const ZU_ARROW_GAP: f32 = 2.0
+const ZU_EMPTY_W: f32 = 200.0
+const ZU_EMPTY_H: f32 = 80.0
+const ZU_FONT: f32 = 14.0
+const ZU_SMALL: f32 = 12.0
+const ZU_TITLE: f32 = 18.0
+const ZU_BOLD: f32 = 1.05
+const ZU_LH: f32 = 1.15
+const ZU_PI: f32 = 3.14159265
+
+const ZUF_MAIN: u8 = 0
+const ZUF_SMALL: u8 = 1
+const ZUF_BOLD: u8 = 2
+const ZUF_TITLE: u8 = 3
+
+fn zu_size(font: u8) -> f32 { if font == ZUF_SMALL { ZU_SMALL } else if font == ZUF_TITLE { ZU_TITLE } else { ZU_FONT } }
+
+struct ZuTm {
+    asc: Vec<f32>
+    m: Metrics
+}
+
+fn zu_tm() -> ZuTm needs { std.sys.Fs } {
+    let m = Metrics.new()
+    let asc: Vec<f32> = []
+    for i in 0..128 {
+        let w: f32 = 0.0
+        if i >= 32 { w = m.width(text_of([i.to_u32()]), 1.0) }
+        asc.push(w)
+    }
+    ZuTm { asc: move asc, m: move m }
+}
+
+fn zu_w(tm: ZuTm, s: str, font: u8) -> f32 {
+    let t: f32 = 0.0
+    for c in chars_of(s) {
+        if c < 128 {
+            t += tm.asc[c.to_u64()]
+        } else {
+            t += tm.m.width(text_of([c]), 1.0)
+        }
+    }
+    let bold: f32 = if font == ZUF_BOLD || font == ZUF_TITLE { ZU_BOLD } else { 1.0 }
+    t * zu_size(font) * bold
+}
+
+struct ZuLabel {
+    lines: Vec<str>
+    w: f32
+    h: f32
+    lh: f32
+}
+
+fn zu_copy(l: ZuLabel) -> ZuLabel {
+    let lines: Vec<str> = []
+    for i in 0..l.lines.len() { lines.push(l.lines[i].clone()) }
+    ZuLabel { lines: move lines, w: l.w, h: l.h, lh: l.lh }
+}
+
+fn zu_label(tm: ZuTm, text: str, font: u8, max: f32) -> ZuLabel {
+    let plain = flow_plain_label(text, FL_TEXT)
+    let lines: Vec<str> = []
+    for part in plain.split("\n") {
+        if zu_w(tm, part, font) <= max {
+            lines.push(part.clone())
+            continue
+        }
+        let line = ""
+        for word in part.split(" ") {
+            let cand = if line.is_empty() { word.clone() } else { "$line $word" }
+            if !line.is_empty() && zu_w(tm, cand, font) > max {
+                lines.push(line.clone())
+                line = word.clone()
+            } else {
+                line = move cand
+            }
+        }
+        lines.push(move line)
+    }
+    let lh = zu_size(font) * ZU_LH
+    let w: f32 = 0.0
+    for i in 0..lines.len() { w = max32(w, zu_w(tm, lines[i], font)) }
+    let h = lh * lines.len().to_f64().to_f32()
+    ZuLabel { h, lines: move lines, w, lh }
+}
+
+struct ZuCol {
+    id: str
+    kind: str
+    implicit: bool
+    color: Option<str>
+    group_id: Option<str>
+    created_by: Option<str>
+    label: ZuLabel
+    stereo: Option<ZuLabel>
+    badge: Option<ZuLabel>
+    width: f32
+    height: f32
+    x: f32
+    cx: f32
+}
+
+fn zu_glyph(kind: str) -> bool {
+    kind == "actor" || kind == "boundary" || kind == "control" || kind == "entity" || kind == "database" || kind == "starter"
+}
+
+fn zu_stack_height(c: ZuCol) -> f32 {
+    let total: f32 = 0.0
+    let n: f32 = 1.0
+    if c.badge is .Some(b) {
+        total += b.h
+        n += 1.0
+    }
+    if c.stereo is .Some(b) {
+        total += b.h
+        n += 1.0
+    }
+    total += c.label.h
+    total + (n - 1.0) * ZU_PART_LINE_GAP
+}
+
+fn zu_measure(p: ZuPart, tm: ZuTm) -> ZuCol {
+    let kind = if p.kind.starts_with("!") { "participant" } else { p.kind.clone() }
+    let label = zu_label(tm, p.label, ZUF_BOLD, std.f32.INFINITY)
+    let stereo: Option<ZuLabel> = .None
+    if p.stereotype is .Some(s) {
+        if !s.is_empty() { stereo = .Some(zu_label(tm, "«$s»", ZUF_SMALL, std.f32.INFINITY)) }
+    }
+    let badge: Option<ZuLabel> = .None
+    if kind == "cloud" {
+        badge = .Some(zu_label(tm, "@${flow_or(p.annotator, "Cloud")}", ZUF_SMALL, std.f32.INFINITY))
+    } else if kind == "participant" {
+        if p.annotator is .Some(a) { badge = .Some(zu_label(tm, "@$a", ZUF_SMALL, std.f32.INFINITY)) }
+    }
+    let max_w: f32 = max32(0.0, label.w)
+    let sum: f32 = label.h
+    let n: f32 = 1.0
+    if stereo is .Some(b) {
+        max_w = max32(max_w, b.w)
+        sum += b.h
+        n += 1.0
+    }
+    if badge is .Some(b) {
+        max_w = max32(max_w, b.w)
+        sum += b.h
+        n += 1.0
+    }
+    let stack_h = sum + (n - 1.0) * ZU_PART_LINE_GAP
+    let explicit: f32 = 0.0
+    if p.has_width { explicit = p.width.to_f32() }
+    let width = max32(max32(ZU_PART_MIN_W, max_w + 2.0 * ZU_PART_PAD_X), explicit)
+    let height = if zu_glyph(kind) { max32(ZU_PART_MIN_H, ZU_GLYPH_BAND + ZU_GLYPH_LABEL_GAP + stack_h + ZU_PART_PAD_Y) } else { max32(ZU_PART_MIN_H, stack_h + 2.0 * ZU_PART_PAD_Y) }
+    ZuCol { id: p.id.clone(), kind: move kind, implicit: false, color: zu_opt(p.color), group_id: zu_opt(p.group_id), created_by: zu_opt(p.created_by), label: move label, stereo, badge, width, height, x: 0.0, cx: 0.0 }
+}
+
+struct ZuGroupM {
+    label: Option<ZuLabel>
+    color: Option<str>
+    participants: Vec<str>
+}
+
+@derive(Copy)
+struct ZuDemand {
+    from: u64
+    to: u64
+    w: f32
+}
+
+fn zu_call_label(method: str, args: Option<str>) -> str { "$method(${flow_or(args, "")})" }
+
+fn zu_assignee_label(assignee: str, ty: Option<str>) -> str {
+    if ty is .Some(t) {
+        if !t.is_empty() { return "$t $assignee" }
+    }
+    assignee.clone()
+}
+
+fn zu_has_return(stmts: [ZuStmt]) -> bool {
+    for i in 0..stmts.len() {
+        if stmts[i].kind == ZUS_RETURN { return true }
+    }
+    false
+}
+
+fn zu_push_demand(mut out: Vec<ZuDemand>, index: Map<str, u64>, from: str, to: str, w: f32) {
+    let .Some(f) = index.lookup(from.clone()) else { return }
+    let .Some(t) = index.lookup(to.clone()) else { return }
+    out.push(ZuDemand { from: f, to: t, w })
+}
+
+fn zu_demands(stmts: [ZuStmt], tm: ZuTm, index: Map<str, u64>, mut out: Vec<ZuDemand>) {
+    for i in 0..stmts.len() {
+        let kind = stmts[i].kind
+        if kind == ZUS_SYNC || kind == ZUS_CREATE {
+            let text = if kind == ZUS_SYNC { zu_call_label(stmts[i].method, stmts[i].args) } else { "new ${stmts[i].to}(${flow_or(stmts[i].args, "")})" }
+            zu_push_demand(mut out, index, stmts[i].from, stmts[i].to, zu_w(tm, text, ZUF_MAIN))
+            zu_demands(stmts[i].statements, tm, index, mut out)
+            if stmts[i].assignee is .Some(a) {
+                if !zu_has_return(stmts[i].statements) { zu_push_demand(mut out, index, stmts[i].to, stmts[i].from, zu_w(tm, zu_assignee_label(a, stmts[i].assignee_type), ZUF_MAIN)) }
+            }
+        } else if kind == ZUS_ASYNC || kind == ZUS_RETURN {
+            zu_push_demand(mut out, index, stmts[i].from, stmts[i].to, zu_w(tm, flow_or(stmts[i].label, ""), ZUF_MAIN))
+        } else if kind == ZUS_FRAGMENT {
+            for k in 0..stmts[i].sections.len() { zu_demands(stmts[i].sections[k].statements, tm, index, mut out) }
+        }
+    }
+}
+
+struct ZuColumns {
+    cols: Vec<ZuCol>
+    by_id: Map<str, u64>
+    groups: Vec<ZuGroupM>
+    header_h: f32
+    group_header_h: f32
+}
+
+fn zu_count(n: u64) -> f32 { n.to_f64().to_f32() }
+
+fn zu_columns(doc: ZuDoc, tm: ZuTm, show_numbers: bool, actor_margin: f32) -> ZuColumns {
+    let cols: Vec<ZuCol> = []
+    if doc.has_implicit_starter {
+        cols.push(ZuCol { id: ZU_IMPLICIT.clone(), kind: "starter", implicit: true, color: .None, group_id: .None, created_by: .None, label: zu_label(tm, "", ZUF_MAIN, std.f32.INFINITY), stereo: .None, badge: .None, width: ZU_STARTER_W, height: max32(ZU_PART_MIN_H, ZU_STARTER_R * 2.0 + ZU_PART_PAD_Y * 2.0), x: 0.0, cx: 0.0 })
+    }
+    for i in 0..doc.participants.len() { cols.push(zu_measure(doc.participants[i], tm)) }
+    let by_id: Map<str, u64> = Map.new()
+    for i in 0..cols.len() { by_id.insert(cols[i].id.clone(), i) }
+    let groups: Vec<ZuGroupM> = []
+    for i in 0..doc.groups.len() {
+        let label: Option<ZuLabel> = .None
+        if doc.groups[i].label is .Some(l) { label = .Some(zu_label(tm, l, ZUF_BOLD, std.f32.INFINITY)) }
+        let members: Vec<str> = []
+        for k in 0..doc.groups[i].participants.len() { members.push(doc.groups[i].participants[k].clone()) }
+        groups.push(ZuGroupM { label, color: zu_opt(doc.groups[i].color), participants: move members })
+    }
+    let gaps: Vec<f32> = []
+    let pairs = if cols.len() > 0 { cols.len() - 1 } else { 0 }
+    for i in 0..pairs {
+        let gap = actor_margin
+        let lg = cols[i].group_id.is_some()
+        let rg = cols[i + 1].group_id.is_some()
+        let same = lg == rg && flow_or(cols[i].group_id, "") == flow_or(cols[i + 1].group_id, "")
+        if !same {
+            let extra: f32 = 0.0
+            if lg { extra += ZU_GROUP_PAD_X }
+            if rg { extra += ZU_GROUP_PAD_X }
+            gap += extra
+        }
+        gaps.push(gap)
+    }
+    let demands: Vec<ZuDemand> = []
+    zu_demands(doc.statements, tm, by_id, mut demands)
+    let num_extra: f32 = if show_numbers { ZU_NUMBER_R * 2.0 + ZU_NUMBER_X } else { 0.0 }
+    for i in 0..demands.len() {
+        let d = demands[i]
+        if d.from == d.to {
+            if d.from >= gaps.len() { continue }
+            let need = max32(ZU_SELF_REACH, d.w) + ZU_LABEL_PAD_X
+            let current = cols[d.from].width / 2.0 + gaps[d.from] + cols[d.from + 1].width / 2.0
+            if current < need { gaps[d.from] += need - current }
+            continue
+        }
+        let lo = std.num.min(d.from, d.to)
+        let hi = std.num.max(d.from, d.to)
+        let needed = d.w + ZU_LABEL_PAD_X + num_extra
+        let span = cols[lo].width / 2.0 + cols[hi].width / 2.0
+        let gap_sum: f32 = 0.0
+        for k in lo..hi { gap_sum += gaps[k] }
+        span += gap_sum
+        let width_sum: f32 = 0.0
+        for k in lo + 1..hi { width_sum += cols[k].width }
+        span += width_sum
+        if span < needed {
+            let share = (needed - span) / zu_count(hi - lo)
+            for k in lo..hi { gaps[k] += share }
+        }
+    }
+    for i in 0..groups.len() {
+        let label_w: f32 = 0.0
+        if groups[i].label is .Some(l) { label_w = l.w } else { continue }
+        let lo: u64 = std.u64.MAX
+        let hi: u64 = 0
+        let any = false
+        for k in 0..groups[i].participants.len() {
+            if by_id.lookup(groups[i].participants[k].clone()) is .Some(at) {
+                any = true
+                lo = std.num.min(lo, at)
+                hi = std.num.max(hi, at)
+            }
+        }
+        if !any { continue }
+        let span = cols[lo].width
+        for k in lo..hi { span += gaps[k] + cols[k + 1].width }
+        let needed = label_w + 2.0 * ZU_GROUP_PAD_X
+        if span >= needed { continue }
+        let deficit = needed - span
+        if lo == hi {
+            cols[lo].width += deficit
+        } else {
+            let share = deficit / zu_count(hi - lo)
+            for k in lo..hi { gaps[k] += share }
+        }
+    }
+    let cursor: f32 = 0.0
+    for i in 0..cols.len() {
+        cols[i].x = cursor
+        cols[i].cx = cursor + cols[i].width / 2.0
+        let gap: f32 = 0.0
+        if i < gaps.len() { gap = gaps[i] }
+        cursor += cols[i].width + gap
+    }
+    let top: Vec<u64> = []
+    for i in 0..cols.len() {
+        if cols[i].created_by.is_none() { top.push(i) }
+    }
+    let header_h: f32 = 0.0
+    if top.len() == 0 {
+        for i in 0..cols.len() { header_h = max32(header_h, cols[i].height) }
+    } else {
+        for i in 0..top.len() { header_h = max32(header_h, cols[top[i]].height) }
+    }
+    for i in 0..top.len() { cols[top[i]].height = header_h }
+    let max_label_h: f32 = 0.0
+    for i in 0..groups.len() {
+        let h: f32 = 0.0
+        if groups[i].label is .Some(l) { h = l.h }
+        max_label_h = max32(max_label_h, h)
+    }
+    let group_header_h: f32 = 0.0
+    if groups.len() > 0 {
+        let extra: f32 = 0.0
+        if max_label_h > 0.0 { extra = max_label_h + ZU_GROUP_LABEL_GAP }
+        group_header_h = ZU_GROUP_PAD_TOP + extra
+    }
+    ZuColumns { cols: move cols, by_id: move by_id, groups: move groups, header_h, group_header_h }
+}
+
+@derive(Copy)
+struct ZuR {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+@derive(Copy)
+struct ZuLoop {
+    right: f32
+    bottom: f32
+}
+
+struct ZuMsg {
+    kind: str
+    from_x: f32
+    to_x: f32
+    y: f32
+    self_loop: Option<ZuLoop>
+    label: ZuLabel
+    label_x: f32
+    label_y: f32
+    dashed: bool
+    filled: bool
+    seq: Option<u64>
+}
+
+struct ZuNote {
+    rect: ZuR
+    label: ZuLabel
+}
+
+struct ZuSec {
+    y: f32
+    label: Option<ZuLabel>
+    label_x: f32
+    label_y: f32
+}
+
+struct ZuGuard {
+    label: ZuLabel
+    x: f32
+    y: f32
+}
+
+struct ZuFrag {
+    rect: ZuR
+    tab: ZuR
+    tab_label: ZuLabel
+    tab_name: str
+    guard: Option<ZuGuard>
+    sections: Vec<ZuSec>
+}
+
+struct ZuRefL {
+    rect: ZuR
+    tab: ZuR
+    tab_label: ZuLabel
+    label: ZuLabel
+}
+
+struct ZuDivL {
+    y: f32
+    x1: f32
+    x2: f32
+    rect: ZuR
+    label: ZuLabel
+}
+
+@derive(Copy)
+struct ZuOpen {
+    x: f32
+    start_y: f32
+}
+
+@derive(Copy)
+struct ZuFrame {
+    min_x: f32
+    max_x: f32
+    has: bool
+}
+
+struct ZuWalker {
+    show_numbers: bool
+    msgs: Vec<ZuMsg>
+    acts: Vec<ZuR>
+    notes: Vec<ZuNote>
+    frags: Vec<ZuFrag>
+    refs: Vec<ZuRefL>
+    divs: Vec<ZuDivL>
+    created_y: Map<u64, f32>
+    y: f32
+    seq: u64
+    stacks: Vec<Vec<ZuOpen>>
+    frames: Vec<ZuFrame>
+}
+
+fn zu_guard_label(kind: str, label: Option<str>, first: bool) -> Option<str> {
+    let text = flow_or(label, "")
+    if first { return if text.is_empty() { .None } else { .Some("[$text]") } }
+    .Some(if text.is_empty() { "[$kind]" } else { "[$kind $text]" })
+}
+
+fn zu_expand(mut w: ZuWalker, x1: f32, x2: f32) {
+    let lo = min32(x1, x2)
+    let hi = max32(x1, x2)
+    for i in 0..w.frames.len() {
+        w.frames[i].min_x = min32(w.frames[i].min_x, lo)
+        w.frames[i].max_x = max32(w.frames[i].max_x, hi)
+        w.frames[i].has = true
+    }
+}
+
+const ZU_LEFT: u8 = 1
+const ZU_RIGHT: u8 = 2
+
+fn zu_anchor(w: ZuWalker, c: ZuColumns, p: u64, side: u8) -> f32 {
+    let n = w.stacks[p].len()
+    if n == 0 { return c.cols[p].cx }
+    let top = w.stacks[p][n - 1]
+    if side == ZU_LEFT { top.x } else if side == ZU_RIGHT { top.x + ZU_ACT_W } else { top.x + ZU_ACT_W / 2.0 }
+}
+
+fn zu_push_act(mut w: ZuWalker, c: ZuColumns, p: u64, start_y: f32) {
+    let depth = w.stacks[p].len()
+    let x = c.cols[p].cx - ZU_ACT_W / 2.0 + zu_count(depth) * ZU_ACT_STEP
+    w.stacks[p].push(ZuOpen { x, start_y })
+    zu_expand(mut w, x, x + ZU_ACT_W)
+}
+
+fn zu_pop_act(mut w: ZuWalker, bar: Option<u64>, end_y: f32) {
+    let .Some(p) = bar else { return }
+    let n = w.stacks[p].len()
+    if n == 0 { return }
+    let open = w.stacks[p][n - 1]
+    let rest: Vec<ZuOpen> = []
+    for i in 0..n - 1 { rest.push(w.stacks[p][i]) }
+    w.stacks[p] = move rest
+    let h = max32(ZU_ACT_MIN_H, end_y - open.start_y)
+    let rect = ZuR { x: open.x, y: open.start_y, w: ZU_ACT_W, h }
+    w.acts.push(rect)
+    zu_expand(mut w, rect.x, rect.x + rect.w)
+}
+
+fn zu_first_col(c: ZuColumns) -> Option<u64> { if c.cols.len() == 0 { .None } else { .Some(0) } }
+
+fn zu_place_comment(mut w: ZuWalker, c: ZuColumns, tm: ZuTm, kind: u8, participants: [str], from: str, to: str, text: str) {
+    let l = zu_label(tm, text, ZUF_SMALL, ZU_COMMENT_MAX_W)
+    let width = l.w + 2.0 * ZU_COMMENT_PAD_X
+    let h = l.h + 2.0 * ZU_COMMENT_PAD_Y
+    let anchor: Option<u64> = .None
+    if kind == ZUS_REF {
+        if participants.len() > 0 { anchor = c.by_id.lookup(participants[0].clone()) }
+        if anchor.is_none() { anchor = zu_first_col(c) }
+    } else if kind == ZUS_FRAGMENT || kind == ZUS_DIVIDER {
+        anchor = zu_first_col(c)
+    } else {
+        anchor = c.by_id.lookup(to.clone())
+        if anchor.is_none() { anchor = c.by_id.lookup(from.clone()) }
+    }
+    let cx = width / 2.0
+    if anchor is .Some(i) { cx = c.cols[i].cx }
+    let x = max32(cx - width / 2.0, 0.0)
+    let rect = ZuR { x, y: w.y, w: width, h }
+    zu_expand(mut w, rect.x, rect.x + rect.w)
+    w.y += h + ZU_COMMENT_GAP_Y
+    w.notes.push(ZuNote { rect, label: move l })
+}
+
+@derive(Copy)
+struct ZuSpec {
+    from: u64
+    to: u64
+    dashed: bool
+    filled: bool
+    to_box_edge: bool
+    implicit_return: bool
+}
+
+fn zu_emit(mut w: ZuWalker, c: ZuColumns, tm: ZuTm, kind: str, label: str, s: ZuSpec) -> u64 {
+    let l = zu_label(tm, label, ZUF_MAIN, std.f32.INFINITY)
+    let seq: Option<u64> = .None
+    if w.show_numbers && !s.implicit_return {
+        w.seq += 1
+        seq = .Some(w.seq)
+    }
+    if s.from == s.to {
+        let start_x = zu_anchor(w, c, s.from, ZU_RIGHT)
+        let msg_y = w.y + l.h + ZU_LABEL_GAP
+        let right = start_x + ZU_SELF_REACH
+        let bottom = msg_y + ZU_SELF_DROP
+        let label_x = start_x + max32(ZU_SELF_REACH / 2.0, l.w / 2.0)
+        let label_y = msg_y - ZU_LABEL_GAP - l.h / 2.0
+        zu_expand(mut w, start_x, max32(right, label_x + l.w / 2.0))
+        w.y = bottom + ZU_SELF_AFTER
+        w.msgs.push(ZuMsg { kind: kind.clone(), from_x: start_x, to_x: start_x, y: msg_y, self_loop: .Some(ZuLoop { right, bottom }), label: move l, label_x, label_y, dashed: s.dashed, filled: s.filled, seq })
+        return w.msgs.len() - 1
+    }
+    let ltr = c.cols[s.from].cx <= c.cols[s.to].cx
+    let from_x = zu_anchor(w, c, s.from, if ltr { ZU_RIGHT } else { ZU_LEFT })
+    let to_x: f32 = 0.0
+    if s.to_box_edge {
+        to_x = if ltr { c.cols[s.to].x } else { c.cols[s.to].x + c.cols[s.to].width }
+    } else {
+        to_x = zu_anchor(w, c, s.to, if ltr { ZU_LEFT } else { ZU_RIGHT })
+    }
+    let msg_y = w.y + l.h + ZU_LABEL_GAP
+    let label_x = (from_x + to_x) / 2.0
+    let label_y = msg_y - ZU_LABEL_GAP - l.h / 2.0
+    let half = l.w / 2.0
+    zu_expand(mut w, min32(min32(from_x, to_x), label_x - half), max32(max32(from_x, to_x), label_x + half))
+    w.y = msg_y + ZU_ROW_GAP
+    w.msgs.push(ZuMsg { kind: kind.clone(), from_x, to_x, y: msg_y, self_loop: .None, label: move l, label_x, label_y, dashed: s.dashed, filled: s.filled, seq })
+    w.msgs.len() - 1
+}
+
+fn zu_msg_end(w: ZuWalker, m: u64) -> f32 {
+    if w.msgs[m].self_loop is .Some(l) { return l.bottom }
+    w.msgs[m].y
+}
+
+fn zu_run_body(mut w: ZuWalker, c: ZuColumns, tm: ZuTm, from: u64, to: u64, assignee: Option<str>, assignee_type: Option<str>, statements: [ZuStmt], bar_start: f32, always: bool) needs { Libm } {
+    let nested = statements.len() > 0
+    let needs_bar = always || nested || assignee.is_some()
+    let bar: Option<u64> = .None
+    if needs_bar {
+        zu_push_act(mut w, c, to, bar_start)
+        bar = .Some(to)
+    }
+    if nested {
+        zu_walk(mut w, c, tm, statements)
+    } else if always || bar.is_some() {
+        w.y = max32(w.y, bar_start + ZU_ACT_MIN_H)
+    }
+    if assignee is .Some(a) {
+        if !zu_has_return(statements) {
+            let m = zu_emit(mut w, c, tm, "return", zu_assignee_label(a, assignee_type), ZuSpec { from: to, to: from, dashed: true, filled: false, to_box_edge: false, implicit_return: true })
+            zu_pop_act(mut w, bar, zu_msg_end(w, m))
+            return
+        }
+    }
+    if bar.is_none() && !always { return }
+    let end = max32(bar_start + ZU_ACT_MIN_H, w.y - ZU_ROW_GAP / 2.0)
+    zu_pop_act(mut w, bar, end)
+    w.y = max32(w.y, end + ZU_ACT_PAD_BOTTOM)
+}
+
+struct ZuTab {
+    label: ZuLabel
+    w: f32
+    h: f32
+}
+
+fn zu_tab(tm: ZuTm, text: str) -> ZuTab {
+    let l = zu_label(tm, text, ZUF_BOLD, std.f32.INFINITY)
+    let w = l.w + 2.0 * ZU_TAB_PAD_X
+    let h = max32(ZU_TAB_H, l.h + 6.0)
+    ZuTab { label: move l, w, h }
+}
+
+fn zu_walk(mut w: ZuWalker, c: ZuColumns, tm: ZuTm, stmts: [ZuStmt]) needs { Libm } {
+    for i in 0..stmts.len() {
+        let kind = stmts[i].kind
+        if stmts[i].comment is .Some(text) {
+            if !text.is_empty() { zu_place_comment(mut w, c, tm, kind, stmts[i].participants, stmts[i].from, stmts[i].to, text) }
+        }
+        if kind == ZUS_SYNC {
+            let .Some(f) = c.by_id.lookup(stmts[i].from.clone()) else { continue }
+            let .Some(t) = c.by_id.lookup(stmts[i].to.clone()) else { continue }
+            let m = zu_emit(mut w, c, tm, "sync", zu_call_label(stmts[i].method, stmts[i].args), ZuSpec { from: f, to: t, dashed: false, filled: true, to_box_edge: false, implicit_return: false })
+            let bar_start = zu_msg_end(w, m)
+            zu_run_body(mut w, c, tm, f, t, stmts[i].assignee, stmts[i].assignee_type, stmts[i].statements, bar_start, true)
+        } else if kind == ZUS_CREATE {
+            let .Some(f) = c.by_id.lookup(stmts[i].from.clone()) else { continue }
+            let .Some(t) = c.by_id.lookup(stmts[i].to.clone()) else { continue }
+            let text = "new ${stmts[i].to}(${flow_or(stmts[i].args, "")})"
+            let bar_start: f32 = 0.0
+            let creates = c.cols[t].created_by.is_some() && flow_or(c.cols[t].created_by, "") == stmts[i].ast
+            if creates && f != t && !w.created_y.contains(t) {
+                let l = zu_label(tm, text, ZUF_MAIN, std.f32.INFINITY)
+                let box_top = w.y
+                w.created_y.insert(t, box_top)
+                let mid = box_top + c.cols[t].height / 2.0
+                w.y = max32(w.y, mid - l.h - ZU_LABEL_GAP)
+                let m = zu_emit(mut w, c, tm, "create", text, ZuSpec { from: f, to: t, dashed: false, filled: true, to_box_edge: true, implicit_return: false })
+                let aligned = w.msgs[m].y - c.cols[t].height / 2.0
+                let final_top = max32(box_top, aligned)
+                w.created_y.insert(t, final_top)
+                zu_expand(mut w, c.cols[t].x, c.cols[t].x + c.cols[t].width)
+                bar_start = final_top + c.cols[t].height
+                w.y = max32(w.y, bar_start + ZU_ROW_GAP / 2.0)
+            } else {
+                let m = zu_emit(mut w, c, tm, "create", text, ZuSpec { from: f, to: t, dashed: false, filled: true, to_box_edge: false, implicit_return: false })
+                bar_start = zu_msg_end(w, m)
+            }
+            zu_run_body(mut w, c, tm, f, t, stmts[i].assignee, stmts[i].assignee_type, stmts[i].statements, bar_start, false)
+        } else if kind == ZUS_ASYNC || kind == ZUS_RETURN {
+            let .Some(f) = c.by_id.lookup(stmts[i].from.clone()) else { continue }
+            let .Some(t) = c.by_id.lookup(stmts[i].to.clone()) else { continue }
+            let dashed = kind == ZUS_RETURN
+            let _m = zu_emit(mut w, c, tm, if dashed { "return" } else { "async" }, flow_or(stmts[i].label, ""), ZuSpec { from: f, to: t, dashed, filled: false, to_box_edge: false, implicit_return: false })
+        } else if kind == ZUS_FRAGMENT {
+            zu_place_fragment(mut w, c, tm, stmts[i])
+        } else if kind == ZUS_REF {
+            zu_place_ref(mut w, c, tm, stmts[i].participants, flow_or(stmts[i].label, ""))
+        } else {
+            zu_place_divider(mut w, c, tm, flow_or(stmts[i].label, ""))
+        }
+    }
+}
+
+fn zu_place_fragment(mut w: ZuWalker, c: ZuColumns, tm: ZuTm, s: ZuStmt) needs { Libm } {
+    let depth = w.frames.len()
+    let top = w.y
+    let tab_m = zu_tab(tm, s.fragment)
+    let tab_w = tab_m.w
+    let tab_h = tab_m.h
+    let first_kind = s.fragment.clone()
+    let first_label: Option<str> = .None
+    if s.sections.len() > 0 {
+        first_kind = s.sections[0].kind.clone()
+        first_label = zu_opt(s.sections[0].label)
+    }
+    if first_label.is_none() { first_label = zu_opt(s.label) }
+    let guard: Option<ZuLabel> = .None
+    if zu_guard_label(first_kind, first_label, true) is .Some(g) { guard = .Some(zu_label(tm, g, ZUF_SMALL, std.f32.INFINITY)) }
+    let guard_h: f32 = 0.0
+    let guard_w: f32 = 0.0
+    if guard is .Some(g) {
+        guard_h = g.h + 6.0
+        guard_w = g.w
+    }
+    w.frames.push(ZuFrame { min_x: std.f32.INFINITY, max_x: 0.0 - std.f32.INFINITY, has: false })
+    let header_h = max32(tab_h, guard_h)
+    w.y = top + header_h + ZU_FRAG_PAD_TOP
+    let secs: Vec<ZuSec> = []
+    for i in 0..s.sections.len() {
+        if i > 0 {
+            let div_y = w.y
+            let label: Option<ZuLabel> = .None
+            if zu_guard_label(s.sections[i].kind, s.sections[i].label, false) is .Some(t) { label = .Some(zu_label(tm, t, ZUF_SMALL, std.f32.INFINITY)) }
+            let lh: f32 = 0.0
+            if label is .Some(l) { lh = l.h }
+            w.y = div_y + max32(ZU_SECTION_HEADER_H, lh + ZU_SECTION_GAP_Y)
+            secs.push(ZuSec { y: div_y, label, label_x: 0.0, label_y: 0.0 })
+        }
+        zu_walk(mut w, c, tm, s.sections[i].statements)
+    }
+    let frame = w.frames[w.frames.len() - 1]
+    let rest: Vec<ZuFrame> = []
+    for i in 0..w.frames.len() - 1 { rest.push(w.frames[i]) }
+    w.frames = move rest
+    let pad_x = ZU_FRAG_PAD_X + zu_count(depth) * ZU_FRAG_NEST_X
+    let x1: f32 = 0.0
+    let x2: f32 = 0.0
+    if frame.has {
+        x1 = frame.min_x - pad_x
+        x2 = frame.max_x + pad_x
+    } else {
+        if c.cols.len() > 0 {
+            x1 = c.cols[0].x
+            x2 = c.cols[c.cols.len() - 1].x + c.cols[c.cols.len() - 1].width
+        } else {
+            x2 = max32(ZU_PART_MIN_W, ZU_EMPTY_W)
+        }
+    }
+    let guard_part: f32 = 0.0
+    if guard_w > 0.0 { guard_part = ZU_GUARD_GAP_X + guard_w + ZU_TAB_PAD_X }
+    let header_min = tab_w + guard_part + ZU_TAB_PAD_X
+    let section_min: f32 = 0.0
+    for i in 0..secs.len() {
+        let lw: f32 = 0.0
+        if secs[i].label is .Some(l) { lw = l.w }
+        section_min = max32(section_min, lw + 2.0 * ZU_TAB_PAD_X)
+    }
+    let min_w = max32(header_min, section_min)
+    if x2 - x1 < min_w { x2 = x1 + min_w }
+    let min_bottom = top + header_h + ZU_FRAG_PAD_TOP + ZU_FRAG_PAD_BOTTOM
+    let bottom = max32(w.y + ZU_FRAG_PAD_BOTTOM, min_bottom)
+    let rect = ZuR { x: x1, y: top, w: x2 - x1, h: bottom - top }
+    let tab = ZuR { x: x1, y: top, w: tab_w, h: tab_h }
+    for i in 0..secs.len() {
+        let lw: f32 = 0.0
+        if secs[i].label is .Some(l) { lw = l.w } else { continue }
+        secs[i].label_x = x1 + ZU_TAB_PAD_X + lw / 2.0
+        secs[i].label_y = secs[i].y + ZU_SECTION_HEADER_H / 2.0
+    }
+    let placed: Option<ZuGuard> = .None
+    if guard is .Some(g) {
+        let gx = tab.x + tab.w + ZU_GUARD_GAP_X + g.w / 2.0
+        placed = .Some(ZuGuard { label: zu_copy(g), x: gx, y: top + tab.h / 2.0 })
+    }
+    w.frags.push(ZuFrag { rect, tab, tab_label: zu_copy(tab_m.label), tab_name: s.fragment.clone(), guard: placed, sections: move secs })
+    zu_expand(mut w, rect.x, rect.x + rect.w)
+    w.y = bottom + ZU_FRAG_AFTER
+}
+
+fn zu_place_ref(mut w: ZuWalker, c: ZuColumns, tm: ZuTm, participants: [str], text: str) {
+    let span: Vec<u64> = []
+    for i in 0..participants.len() {
+        if c.by_id.lookup(participants[i].clone()) is .Some(at) { span.push(at) }
+    }
+    if span.len() == 0 {
+        for i in 0..c.cols.len() { span.push(i) }
+    }
+    let x1: f32 = 0.0
+    let x2: f32 = max32(ZU_PART_MIN_W, ZU_EMPTY_W)
+    if span.len() > 0 {
+        x1 = std.f32.INFINITY
+        x2 = 0.0 - std.f32.INFINITY
+        for i in 0..span.len() {
+            x1 = min32(x1, c.cols[span[i]].x)
+            x2 = max32(x2, c.cols[span[i]].x + c.cols[span[i]].width)
+        }
+    }
+    let tab_m = zu_tab(tm, "ref")
+    let l = zu_label(tm, text, ZUF_MAIN, std.f32.INFINITY)
+    let min_w = max32(tab_m.w + ZU_REF_PAD_X, l.w + 2.0 * ZU_REF_PAD_X)
+    if x2 - x1 < min_w {
+        let extra = (min_w - (x2 - x1)) / 2.0
+        x1 -= extra
+        x2 += extra
+    }
+    let height = max32(ZU_REF_H, tab_m.h + l.h + ZU_REF_GAP_Y)
+    let top = w.y
+    let rect = ZuR { x: x1, y: top, w: x2 - x1, h: height }
+    let tab = ZuR { x: x1, y: top, w: tab_m.w, h: tab_m.h }
+    zu_expand(mut w, rect.x, rect.x + rect.w)
+    w.y = top + height + ZU_REF_GAP_Y
+    w.refs.push(ZuRefL { rect, tab, tab_label: zu_copy(tab_m.label), label: move l })
+}
+
+fn zu_place_divider(mut w: ZuWalker, c: ZuColumns, tm: ZuTm, text: str) {
+    let l = zu_label(tm, text, ZUF_BOLD, std.f32.INFINITY)
+    let box_w = l.w + 2.0 * ZU_DIV_PAD_X
+    let box_h = l.h + 2.0 * ZU_DIV_PAD_Y
+    let base1: f32 = 0.0
+    let base2: f32 = max32(box_w, max32(ZU_PART_MIN_W, ZU_EMPTY_W))
+    if c.cols.len() > 0 {
+        base1 = c.cols[0].x
+        base2 = c.cols[c.cols.len() - 1].x + c.cols[c.cols.len() - 1].width
+    }
+    let cx = (base1 + base2) / 2.0
+    let x1 = min32(base1, cx - box_w / 2.0 - ZU_DIV_PAD_X)
+    let x2 = max32(base2, cx + box_w / 2.0 + ZU_DIV_PAD_X)
+    let top = w.y
+    let rect = ZuR { x: cx - box_w / 2.0, y: top, w: box_w, h: box_h }
+    zu_expand(mut w, x1, x2)
+    w.y = top + box_h + ZU_DIV_GAP_Y
+    w.divs.push(ZuDivL { y: top + box_h / 2.0, x1, x2, rect, label: move l })
+}
+
+fn zu_esc(s: str, mut o: str) {
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' || c == '<' || c == '>' || c == '"' || (c < 32 && c != '\t' && c != '\n' && c != '\r') {
+            o.push(s[done..i])
+            if c == '&' { o.push("&amp;") }
+            else if c == '<' { o.push("&lt;") }
+            else if c == '>' { o.push("&gt;") }
+            else if c == '"' { o.push("&quot;") }
+            done = i + 1
+        }
+    }
+    o.push(s[done..s.len()])
+}
+
+fn zu_text_block(mut o: str, l: ZuLabel, cx: f32, cy: f32, size: f32, fill: str, extra: str) {
+    let n = zu_count(l.lines.len())
+    for i in 0..l.lines.len() {
+        if l.lines[i].is_empty() { continue }
+        let y = cy - n * l.lh / 2.0 + l.lh * zu_count(i) + l.lh / 2.0 + size * 0.33
+        let preserve = l.lines[i].starts_with(" ") || l.lines[i].ends_with(" ") || l.lines[i].contains("  ")
+        o.push("<text x=\"${f2(cx)}\" y=\"${f2(y)}\" text-anchor=\"middle\" fill=\"$fill\" font-size=\"${fixed(size.to_f64(), 0)}\"$extra")
+        if preserve { o.push(" xml:space=\"preserve\"") }
+        o.push(">")
+        zu_esc(l.lines[i], mut o)
+        o.push("</text>")
+    }
+}
+
+fn zu_arrowhead(mut o: str, filled: bool, tx: f32, ty: f32, angle: f32, color: str) needs { Libm } {
+    let cos = Libm.cosine(angle)
+    let sin = Libm.sine(angle)
+    let len: f32 = 9.0
+    let hw: f32 = 4.5
+    let bx1 = tx - len * cos - hw * sin
+    let by1 = ty - len * sin + hw * cos
+    let bx2 = tx - len * cos + hw * sin
+    let by2 = ty - len * sin - hw * cos
+    if filled {
+        o.push("<polygon points=\"${f2(tx)},${f2(ty)} ${f2(bx1)},${f2(by1)} ${f2(bx2)},${f2(by2)}\" fill=\"$color\" stroke=\"$color\" stroke-width=\"1\"/>")
+    } else {
+        o.push("<polyline points=\"${f2(bx1)},${f2(by1)} ${f2(tx)},${f2(ty)} ${f2(bx2)},${f2(by2)}\" fill=\"none\" stroke=\"$color\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>")
+    }
+}
+
+fn zu_author_color(raw: Option<str>, fallback: str) -> str {
+    if raw is .Some(r) {
+        let c = trim(r)
+        if !c.is_empty() {
+            if parse_color(c) is .Some(v) { return v.clone() }
+        }
+    }
+    fallback.clone()
+}
+
+fn zu_config(src: str, key: str) -> Option<Json> {
+    let out: Option<Json> = .None
+    for c in configs(src) {
+        if c.get("zenuml") is .Some(z) {
+            if z.get(key) is .Some(v) { out = .Some(v.clone()) }
+        }
+    }
+    out
+}
+
+fn zu_flag(src: str, key: str) -> bool {
+    if zu_config(src, key) is .Some(v) {
+        match v {
+            .Bool { v: on } => return on,
+            _ => {}
+        }
+    }
+    false
+}
+
+struct ZuPaint {
+    actor_fill: str
+    actor_stroke: str
+    actor_text: str
+    lifeline: str
+    msg: str
+    act_fill: str
+    act_stroke: str
+    frag_fill: str
+    frag_border: str
+    div_fill: str
+    div_border: str
+}
+
+fn zu_paint(l: Look) -> ZuPaint {
+    ZuPaint {
+        actor_fill: l.node_fill.clone(),
+        actor_stroke: l.node_stroke.clone(),
+        actor_text: readable(l.node_text, l.node_fill, 4.5),
+        lifeline: readable(l.node_stroke, l.bg, 2.0),
+        msg: readable(l.line, l.bg, 4.5),
+        act_fill: mix(l.node_stroke, l.node_fill, 0.25),
+        act_stroke: l.node_stroke.clone(),
+        frag_fill: l.node_fill.clone(),
+        frag_border: readable(l.cluster_stroke, l.bg, 2.0),
+        div_fill: l.cluster_fill.clone(),
+        div_border: l.cluster_stroke.clone(),
+    }
+}
+
+fn zu_rect_attrs(mut o: str, r: ZuR) {
+    o.push("<rect x=\"${f2(r.x)}\" y=\"${f2(r.y)}\" width=\"${f2(r.w)}\" height=\"${f2(r.h)}\"")
+}
+
+fn zu_draw_tab(mut o: str, p: ZuPaint, r: ZuR, l: ZuLabel) {
+    let cut = min32(min32(7.0, r.h), r.w / 2.0)
+    o.push("<polygon points=\"${f2(r.x)},${f2(r.y)} ${f2(r.x + r.w)},${f2(r.y)} ${f2(r.x + r.w)},${f2(r.y + r.h - cut)} ${f2(r.x + r.w - cut)},${f2(r.y + r.h)} ${f2(r.x)},${f2(r.y + r.h)}\" fill=\"${p.frag_fill}\" stroke=\"${p.frag_border}\" stroke-width=\"1\"/>")
+    zu_text_block(mut o, l, r.x + r.w / 2.0, r.y + r.h / 2.0, ZU_FONT, p.actor_text, " font-weight=\"bold\"")
+}
+
+fn zu_draw_participant(mut o: str, p: ZuPaint, look: Look, c: ZuCol, y: f32) {
+    let fill = zu_author_color(c.color, p.actor_fill)
+    let x = c.x
+    let cxm = c.cx
+    let wd = c.width
+    let ht = c.height
+    let stroke = p.actor_stroke.clone()
+    let box_attrs = "fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"1.5\""
+    let fig = "fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"1.75\""
+    let label_start = y + (ht - zu_stack_height(c)) / 2.0
+    let band = ZU_GLYPH_BAND
+    let below = y + ZU_GLYPH_BAND + ZU_GLYPH_LABEL_GAP
+    if c.kind == "participant" || c.kind == "cloud" {
+        o.push("<rect x=\"${f2(x)}\" y=\"${f2(y)}\" width=\"${f2(wd)}\" height=\"${f2(ht)}\" rx=\"6\" ry=\"6\" $box_attrs/>")
+    } else if c.kind == "collections" {
+        let h = max32(12.0, ht - 5.0)
+        o.push("<rect x=\"${f2(x + 5.0)}\" y=\"${f2(y)}\" width=\"${f2(wd - 5.0)}\" height=\"${f2(h)}\" rx=\"6\" ry=\"6\" $box_attrs/><rect x=\"${f2(x)}\" y=\"${f2(y + 5.0)}\" width=\"${f2(wd - 5.0)}\" height=\"${f2(h)}\" rx=\"6\" ry=\"6\" $box_attrs/>")
+        label_start = y + 5.0 + (h - zu_stack_height(c)) / 2.0
+    } else if c.kind == "queue" {
+        let rx = min32(wd / 6.0, 10.0)
+        let l = f2(x + rx)
+        let r = f2(x + wd - rx)
+        let t = f2(y)
+        let b = f2(y + ht)
+        let ry = f2(ht / 2.0)
+        let rxs = f2(rx)
+        o.push("<path d=\"M$l,${t}A$rxs,$ry 0 0,0 $l,${b}L$r,${b}A$rxs,$ry 0 0,0 $r,${t}Z\" $box_attrs/><path d=\"M$r,${t}A$rxs,$ry 0 0,0 $r,$b\" fill=\"none\" stroke=\"$stroke\" stroke-width=\"1.5\"/>")
+    } else if c.kind == "database" {
+        let cyl_w = min32(44.0, wd * 0.5)
+        let rx = cyl_w / 2.0
+        let ry = min32(7.0, band / 5.0)
+        let h = max32(ry * 3.0, band - 4.0)
+        let xl = f2(cxm - rx)
+        let xr = f2(cxm + rx)
+        let top = f2(y + 2.0 + ry)
+        let bot = f2(y + 2.0 + h - ry)
+        let rxs = f2(rx)
+        let rys = f2(ry)
+        o.push("<path d=\"M$xl,${top}A$rxs,$rys 0 0,0 $xr,${top}A$rxs,$rys 0 0,0 $xl,${top}L$xl,${bot}A$rxs,$rys 0 0,0 $xr,${bot}L$xr,$top\" $box_attrs/>")
+        label_start = below
+    } else if c.kind == "actor" {
+        let head_r = min32(8.0, band * 0.2)
+        let head_cy = y + head_r + 2.0
+        let neck = head_cy + head_r
+        let arm = neck + band * 0.16
+        let hip = neck + band * 0.4
+        let foot = y + band - 2.0
+        let arm_span = head_r * 1.8
+        let leg_span = head_r * 1.4
+        let m = f2(cxm)
+        o.push("<g $fig><circle cx=\"$m\" cy=\"${f2(head_cy)}\" r=\"${f2(head_r)}\"/><line x1=\"$m\" y1=\"${f2(neck)}\" x2=\"$m\" y2=\"${f2(hip)}\"/><line x1=\"${f2(cxm - arm_span)}\" y1=\"${f2(arm)}\" x2=\"${f2(cxm + arm_span)}\" y2=\"${f2(arm)}\"/><line x1=\"$m\" y1=\"${f2(hip)}\" x2=\"${f2(cxm - leg_span)}\" y2=\"${f2(foot)}\"/><line x1=\"$m\" y1=\"${f2(hip)}\" x2=\"${f2(cxm + leg_span)}\" y2=\"${f2(foot)}\"/></g>")
+        label_start = below
+    } else if c.kind == "boundary" {
+        let r = min32(16.0, (band - 6.0) / 2.0)
+        let cx2 = cxm + r * 0.35
+        let cy = y + band / 2.0
+        let bar = cx2 - r * 2.1
+        let bs = f2(bar)
+        let cys = f2(cy)
+        o.push("<g $fig><line x1=\"$bs\" y1=\"${f2(cy - r * 0.75)}\" x2=\"$bs\" y2=\"${f2(cy + r * 0.75)}\"/><line x1=\"$bs\" y1=\"$cys\" x2=\"${f2(cx2 - r)}\" y2=\"$cys\"/><circle cx=\"${f2(cx2)}\" cy=\"$cys\" r=\"${f2(r)}\"/></g>")
+        label_start = below
+    } else if c.kind == "control" {
+        let r = min32(16.0, (band - 8.0) / 2.0)
+        let cy = y + band / 2.0 + 2.0
+        let tip = cy - r
+        o.push("<g $fig><circle cx=\"${f2(cxm)}\" cy=\"${f2(cy)}\" r=\"${f2(r)}\"/><polyline points=\"${f2(cxm + 5.0)},${f2(tip - 5.0)} ${f2(cxm - 2.0)},${f2(tip)} ${f2(cxm + 5.0)},${f2(tip + 5.0)}\" fill=\"none\"/></g>")
+        label_start = below
+    } else if c.kind == "entity" {
+        let r = min32(16.0, (band - 6.0) / 2.0)
+        let cy = y + band / 2.0
+        o.push("<g $fig><circle cx=\"${f2(cxm)}\" cy=\"${f2(cy)}\" r=\"${f2(r)}\"/><line x1=\"${f2(cxm - r)}\" y1=\"${f2(cy + r)}\" x2=\"${f2(cxm + r)}\" y2=\"${f2(cy + r)}\"/></g>")
+        label_start = below
+    } else {
+        let cy = if c.implicit { y + ht / 2.0 } else { y + ZU_GLYPH_BAND / 2.0 }
+        o.push("<circle cx=\"${f2(cxm)}\" cy=\"${f2(cy)}\" r=\"10\" fill=\"${look.line}\" stroke=\"${look.line}\"/>")
+        label_start = below
+    }
+    if c.implicit { return }
+    let lx = if c.kind == "collections" { x + (wd - 5.0) / 2.0 } else { cxm }
+    let cy = label_start
+    if c.badge is .Some(l) {
+        zu_text_block(mut o, l, lx, cy + l.h / 2.0, ZU_SMALL, p.actor_text, "")
+        cy += l.h + ZU_PART_LINE_GAP
+    }
+    if c.stereo is .Some(l) {
+        zu_text_block(mut o, l, lx, cy + l.h / 2.0, ZU_SMALL, p.actor_text, "")
+        cy += l.h + ZU_PART_LINE_GAP
+    }
+    zu_text_block(mut o, c.label, lx, cy + c.label.h / 2.0, ZU_FONT, p.actor_text, " font-weight=\"bold\"")
+}
+
+struct ZuBounds {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+}
+
+fn zu_add(mut b: ZuBounds, x: f32, y: f32, w: f32, h: f32) {
+    b.x0 = min32(b.x0, x)
+    b.y0 = min32(b.y0, y)
+    b.x1 = max32(b.x1, x + w)
+    b.y1 = max32(b.y1, y + h)
+}
+
+@derive(Copy)
+struct ZuSpan {
+    top: f32
+    life_top: f32
+    bottom: f32
+}
+
+@derive(Copy)
+struct ZuGroupRect {
+    rect: ZuR
+    gi: u64
+}
+
+fn zu_finite(v: f32) -> bool { std.f64.is_finite(v.to_f64()) }
+fn zu_whole(v: f32) -> str { fixed(v.to_f64(), 0) }
+
+fn zu_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = parse_zenuml(src)?
+    let actor_margin = ZU_ACTOR_MARGIN
+    let mirror = false
+    let numbers = false
+    if src.contains("config") || src.contains("init") {
+        if zu_config(src, "actorMargin") is .Some(v) {
+            if ar_json_number(v) is .Some(n) {
+                if n >= 0.0 && n <= 10000.0 { actor_margin = max32(n.to_f32(), 16.0) }
+            }
+        }
+        mirror = zu_flag(src, "mirrorActors")
+        numbers = zu_flag(src, "showSequenceNumbers")
+    }
+    let tm = zu_tm()
+    let title: Option<ZuLabel> = .None
+    if doc.title is .Some(t) {
+        let trimmed_title = trim(t)
+        if !trimmed_title.is_empty() { title = .Some(zu_label(tm, trimmed_title, ZUF_TITLE, std.f32.INFINITY)) }
+    }
+    let title_band: f32 = 0.0
+    if title is .Some(t) { title_band = t.h + ZU_TITLE_GAP_Y }
+    let c = zu_columns(doc, tm, numbers, actor_margin)
+    let group_top = title_band
+    let header_top = group_top + c.group_header_h
+    let rows_start = header_top + c.header_h + ZU_FIRST_ROW_GAP
+    let w = ZuWalker { show_numbers: numbers, msgs: [], acts: [], notes: [], frags: [], refs: [], divs: [], created_y: Map.new(), y: rows_start, seq: 0, stacks: [], frames: [] }
+    for i in 0..c.cols.len() { w.stacks.push([]) }
+    zu_walk(mut w, c, tm, doc.statements)
+    let has_content = c.cols.len() > 0 || doc.statements.len() > 0
+    let lifeline_bottom = ZU_EMPTY_H
+    if has_content { lifeline_bottom = max32(w.y, header_top + c.header_h + ZU_FOOTER_GAP) }
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+
+    let ps: Vec<ZuSpan> = []
+    for i in 0..c.cols.len() {
+        let top = w.created_y.lookup(i) ?? header_top
+        let life_top = top + c.cols[i].height
+        ps.push(ZuSpan { top, life_top, bottom: max32(lifeline_bottom, life_top) })
+    }
+    let max_footer: f32 = 0.0
+    if mirror {
+        for i in 0..c.cols.len() {
+            if !c.cols[i].implicit { max_footer = max32(max_footer, c.cols[i].height) }
+        }
+    }
+    let group_bottom = lifeline_bottom + max_footer + ZU_GROUP_PAD_BOTTOM
+    let groups: Vec<ZuGroupRect> = []
+    for gi in 0..c.groups.len() {
+        let min_x = std.f32.INFINITY
+        let max_x = 0.0 - std.f32.INFINITY
+        let any = false
+        for k in 0..c.groups[gi].participants.len() {
+            if c.by_id.lookup(c.groups[gi].participants[k].clone()) is .Some(i) {
+                any = true
+                min_x = min32(min_x, c.cols[i].x)
+                max_x = max32(max_x, c.cols[i].x + c.cols[i].width)
+            }
+        }
+        if !any { continue }
+        min_x -= ZU_GROUP_PAD_X
+        max_x += ZU_GROUP_PAD_X
+        groups.push(ZuGroupRect { rect: ZuR { x: min_x, y: group_top, w: max_x - min_x, h: group_bottom - group_top }, gi })
+    }
+    let b = ZuBounds { x0: std.f32.INFINITY, y0: std.f32.INFINITY, x1: 0.0 - std.f32.INFINITY, y1: 0.0 - std.f32.INFINITY }
+    for i in 0..c.cols.len() {
+        zu_add(mut b, c.cols[i].x, ps[i].top, c.cols[i].width, ps[i].bottom - ps[i].top)
+        if mirror && !c.cols[i].implicit { zu_add(mut b, c.cols[i].x, ps[i].bottom, c.cols[i].width, c.cols[i].height) }
+    }
+    for i in 0..groups.len() { zu_add(mut b, groups[i].rect.x, groups[i].rect.y, groups[i].rect.w, groups[i].rect.h) }
+    for i in 0..w.acts.len() { zu_add(mut b, w.acts[i].x, w.acts[i].y, w.acts[i].w, w.acts[i].h) }
+    for i in 0..w.notes.len() {
+        let r = w.notes[i].rect
+        zu_add(mut b, r.x, r.y, r.w, r.h)
+    }
+    for i in 0..w.frags.len() {
+        let r = w.frags[i].rect
+        zu_add(mut b, r.x, r.y, r.w, r.h)
+        let t = w.frags[i].tab
+        zu_add(mut b, t.x, t.y, t.w, t.h)
+    }
+    for i in 0..w.refs.len() {
+        let r = w.refs[i].rect
+        zu_add(mut b, r.x, r.y, r.w, r.h)
+    }
+    for i in 0..w.divs.len() { zu_add(mut b, w.divs[i].x1, w.divs[i].rect.y, w.divs[i].x2 - w.divs[i].x1, w.divs[i].rect.h) }
+    for i in 0..w.msgs.len() {
+        let right = max32(w.msgs[i].from_x, w.msgs[i].to_x)
+        let bottom = w.msgs[i].y
+        if w.msgs[i].self_loop is .Some(s) {
+            right = max32(right, s.right)
+            bottom = s.bottom
+        }
+        let left = min32(w.msgs[i].from_x, w.msgs[i].to_x)
+        zu_add(mut b, left, w.msgs[i].y, right - left, bottom - w.msgs[i].y)
+        let lw = w.msgs[i].label.w
+        let lh = w.msgs[i].label.h
+        zu_add(mut b, w.msgs[i].label_x - lw / 2.0, w.msgs[i].label_y - lh / 2.0, lw, lh)
+    }
+    if !zu_finite(b.x0) || !zu_finite(b.y0) {
+        b.x0 = 0.0
+        b.y0 = 0.0
+        b.x1 = ZU_EMPTY_W
+        b.y1 = ZU_EMPTY_H
+    }
+    let content_cx = (b.x0 + b.x1) / 2.0
+    let cx_left = b.x0
+    let cx_right = b.x1
+    if title is .Some(t) {
+        let cy = t.h / 2.0
+        b.x0 = min32(b.x0, content_cx - t.w / 2.0)
+        b.x1 = max32(b.x1, content_cx + t.w / 2.0)
+        b.y0 = min32(b.y0, cy - t.h / 2.0)
+        b.y1 = max32(b.y1, cy + t.h / 2.0)
+    }
+    for i in 0..w.divs.len() {
+        b.x0 = min32(b.x0, min32(cx_left, w.divs[i].x1))
+        b.x1 = max32(b.x1, max32(cx_right, w.divs[i].x2))
+    }
+    let vx = zu_whole(std.f32.floor(b.x0 - ZU_MARGIN_X))
+    let vy = zu_whole(std.f32.floor(b.y0 - ZU_MARGIN_Y))
+    let vw = zu_whole(max32(std.f32.ceil((b.x1 - b.x0) + 2.0 * ZU_MARGIN_X), 1.0))
+    let vh = zu_whole(max32(std.f32.ceil((b.y1 - b.y0) + 2.0 * ZU_MARGIN_Y), 1.0))
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+
+    let p = zu_paint(look)
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"$vx $vy $vw $vh\" width=\"$vw\" height=\"$vh\" role=\"img\" aria-roledescription=\"zenuml\" font-family=\"${look.font}\" font-size=\"14\">"
+    if doc.acc_title is .Some(t) {
+        o.push("<title>")
+        zu_esc(t, mut o)
+        o.push("</title>")
+    }
+    if doc.acc_descr is .Some(t) {
+        o.push("<desc>")
+        zu_esc(t, mut o)
+        o.push("</desc>")
+    }
+    o.push("<rect x=\"$vx\" y=\"$vy\" width=\"$vw\" height=\"$vh\" fill=\"${look.bg}\"/>")
+    for i in 0..groups.len() {
+        let gi = groups[i].gi
+        let r = groups[i].rect
+        let fill = zu_author_color(c.groups[gi].color, look.cluster_fill)
+        zu_rect_attrs(mut o, r)
+        o.push(" rx=\"6\" ry=\"6\" fill=\"$fill\" fill-opacity=\"0.35\" stroke=\"${look.cluster_stroke}\" stroke-width=\"1.25\"/>")
+        if c.groups[gi].label is .Some(l) { zu_text_block(mut o, l, r.x + r.w / 2.0, r.y + ZU_GROUP_PAD_TOP + l.h / 2.0, ZU_FONT, readable(look.cluster_text, look.bg, 4.5), " font-weight=\"bold\"") }
+    }
+    for i in 0..c.cols.len() {
+        if ps[i].bottom > ps[i].life_top {
+            let cx = f2(c.cols[i].cx)
+            o.push("<line x1=\"$cx\" y1=\"${f2(ps[i].life_top)}\" x2=\"$cx\" y2=\"${f2(ps[i].bottom)}\" stroke=\"${p.lifeline}\" stroke-width=\"1.25\" stroke-dasharray=\"4 4\"/>")
+        }
+    }
+    for i in 0..w.acts.len() {
+        zu_rect_attrs(mut o, w.acts[i])
+        o.push(" rx=\"2\" ry=\"2\" fill=\"${p.act_fill}\" stroke=\"${p.act_stroke}\" stroke-width=\"1\"/>")
+    }
+    for i in 0..w.frags.len() {
+        let rect = w.frags[i].rect
+        o.push("<g class=\"zenuml-fragment zenuml-fragment-${w.frags[i].tab_name}\">")
+        zu_rect_attrs(mut o, rect)
+        o.push(" rx=\"3\" ry=\"3\" fill=\"none\" stroke=\"${p.frag_border}\" stroke-width=\"1.5\"/>")
+        zu_draw_tab(mut o, p, w.frags[i].tab, w.frags[i].tab_label)
+        if w.frags[i].guard is .Some(g) { zu_text_block(mut o, g.label, g.x, g.y, ZU_SMALL, p.actor_text, "") }
+        for k in 0..w.frags[i].sections.len() {
+            let y = f2(w.frags[i].sections[k].y)
+            o.push("<line x1=\"${f2(rect.x)}\" y1=\"$y\" x2=\"${f2(rect.x + rect.w)}\" y2=\"$y\" stroke=\"${p.frag_border}\" stroke-width=\"1\" stroke-dasharray=\"4 3\"/>")
+            if w.frags[i].sections[k].label is .Some(l) { zu_text_block(mut o, l, w.frags[i].sections[k].label_x, w.frags[i].sections[k].label_y, ZU_SMALL, p.actor_text, "") }
+        }
+        o.push("</g>")
+    }
+    for i in 0..w.refs.len() {
+        let rect = w.refs[i].rect
+        let tab = w.refs[i].tab
+        zu_rect_attrs(mut o, rect)
+        o.push(" rx=\"3\" ry=\"3\" fill=\"${p.frag_fill}\" stroke=\"${p.frag_border}\" stroke-width=\"1.5\"/>")
+        zu_draw_tab(mut o, p, tab, w.refs[i].tab_label)
+        zu_text_block(mut o, w.refs[i].label, rect.x + rect.w / 2.0, rect.y + tab.h + (rect.h - tab.h) / 2.0, ZU_FONT, p.actor_text, "")
+    }
+    for i in 0..w.divs.len() {
+        let dx1 = min32(w.divs[i].x1, cx_left)
+        let dx2 = max32(w.divs[i].x2, cx_right)
+        let cxm = (dx1 + dx2) / 2.0
+        let y = f2(w.divs[i].y)
+        let r = w.divs[i].rect
+        o.push("<line x1=\"${f2(dx1)}\" y1=\"$y\" x2=\"${f2(dx2)}\" y2=\"$y\" stroke=\"${p.div_border}\" stroke-width=\"1.5\"/>")
+        zu_rect_attrs(mut o, ZuR { x: cxm - r.w / 2.0, y: r.y, w: r.w, h: r.h })
+        o.push(" rx=\"4\" ry=\"4\" fill=\"${p.div_fill}\" stroke=\"${p.div_border}\" stroke-width=\"1\"/>")
+        zu_text_block(mut o, w.divs[i].label, cxm, r.y + r.h / 2.0, ZU_FONT, p.actor_text, " font-weight=\"bold\"")
+    }
+    for i in 0..w.notes.len() {
+        let r = w.notes[i].rect
+        zu_rect_attrs(mut o, r)
+        o.push(" rx=\"3\" ry=\"3\" fill=\"${look.note_fill}\" stroke=\"${look.note_stroke}\" stroke-width=\"1\"/>")
+        zu_text_block(mut o, w.notes[i].label, r.x + r.w / 2.0, r.y + r.h / 2.0, ZU_SMALL, readable(look.note_text, look.note_fill, 4.5), "")
+    }
+    let msg = p.msg.clone()
+    for i in 0..w.msgs.len() {
+        o.push("<g class=\"zenuml-message zenuml-message-${w.msgs[i].kind}\">")
+        zu_text_block(mut o, w.msgs[i].label, w.msgs[i].label_x, w.msgs[i].label_y, ZU_FONT, msg, "")
+        let dash = if w.msgs[i].dashed { " stroke-dasharray=\"4 4\"" } else { "" }
+        let from_x = w.msgs[i].from_x
+        let to_x = w.msgs[i].to_x
+        let y = w.msgs[i].y
+        let filled = w.msgs[i].filled
+        let looped = w.msgs[i].self_loop.is_some()
+        if w.msgs[i].self_loop is .Some(s) {
+            let corner = min32(min32(6.0, (s.bottom - y) / 3.0), (s.right - from_x) / 3.0)
+            let right = f2(s.right)
+            let bottom = f2(s.bottom)
+            let ys = f2(y)
+            let turn = f2(s.right - corner)
+            o.push("<path d=\"M${f2(from_x)},${ys}L$turn,${ys}Q$right,$ys $right,${f2(y + corner)}L$right,${f2(s.bottom - corner)}Q$right,$bottom $turn,${bottom}L${f2(to_x)},$bottom\" fill=\"none\" stroke=\"$msg\" stroke-width=\"1.5\"$dash/>")
+            zu_arrowhead(mut o, filled, to_x, s.bottom, ZU_PI, msg)
+        } else {
+            let ltr = to_x >= from_x
+            let gap: f32 = 0.0
+            if filled { gap = ZU_ARROW_GAP }
+            let stop = if ltr { to_x - gap } else { to_x + gap }
+            let ys = f2(y)
+            o.push("<line x1=\"${f2(from_x)}\" y1=\"$ys\" x2=\"${f2(stop)}\" y2=\"$ys\" fill=\"none\" stroke=\"$msg\" stroke-width=\"1.5\"$dash/>")
+            let angle: f32 = 0.0
+            if !ltr { angle = ZU_PI }
+            zu_arrowhead(mut o, filled, to_x, y, angle, msg)
+        }
+        if w.msgs[i].seq is .Some(n) {
+            let dir: f32 = if looped || to_x >= from_x { 1.0 } else { -1.0 }
+            let cx = f2(from_x + dir * ZU_NUMBER_X)
+            let text = "$n"
+            let digits = if text.len() > 2 { "9" } else { "11" }
+            o.push("<circle cx=\"$cx\" cy=\"${f2(y)}\" r=\"9\" fill=\"$msg\"/><text x=\"$cx\" y=\"${f2(y + 3.5)}\" font-size=\"$digits\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"${readable("#ffffff", msg, 4.5)}\">$text</text>")
+        }
+        o.push("</g>")
+    }
+    for i in 0..c.cols.len() {
+        zu_draw_participant(mut o, p, look, c.cols[i], ps[i].top)
+        if mirror && !c.cols[i].implicit { zu_draw_participant(mut o, p, look, c.cols[i], ps[i].bottom) }
+    }
+    if title is .Some(t) { zu_text_block(mut o, t, content_cx, t.h / 2.0, ZU_TITLE, readable(look.text, look.bg, 4.5), " font-weight=\"bold\"") }
+    o.push("</svg>")
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+    let notes: Vec<str> = []
+    notes.push("the participant drop shadows of Mermaid's redux themes are not drawn")
+    let missing = false
+    for i in 0..doc.participants.len() {
+        if doc.participants[i].kind == "!missing" { missing = true }
+    }
+    if missing { notes.push("an annotator that is a property of every JS object (such as `@constructor`) is drawn as a plain participant") }
+    Rendered { svg: move o, notes: move notes, built_ms, layout_ms, draw_ms }
+}
