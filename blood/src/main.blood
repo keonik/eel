@@ -65,8 +65,9 @@ fn read_input(input: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails {
     std.bytes.Bytes.into_vec(move buffer)
 }
 
-fn render_diagram(name: str, src: str, theme: str) -> Rendered needs { std.sys.Fs } fails { Fail } {
+fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs { std.sys.Clock, std.sys.Fs } fails { Fail } {
     if name == "info" { return render_info(src, theme)? }
+    if name == "c4beta" { return cb_render(src, theme, fast)? }
     fail failure("the Blood port does not draw $name yet")
 }
 
@@ -178,7 +179,7 @@ fn run(job: Job) -> u8 needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } 
         match kind {
             .Er => {}
             .Other { name } => {
-                let rendered = render_diagram(name, src, job.theme ?? "paper")?
+                let rendered = render_diagram(name, src, job.theme ?? "paper", job.fast)?
                 write_output(name, rendered, output)?
                 return 0
             }
