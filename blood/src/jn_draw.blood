@@ -1,0 +1,296 @@
+namespace eel
+
+struct JnCfg {
+    margin_x: f32
+    margin_y: f32
+    left: f32
+    max_label: f32
+    width: f32
+    height: f32
+    gap: f32
+    pad: f32
+}
+
+fn jn_cfg(src: str) -> JnCfg {
+    let all = bk_config_of(src)
+    let j = all.get("journey") ?? Json.object()
+    JnCfg {
+        margin_x: bk_setting(j, "diagramMarginX", 50.0),
+        margin_y: bk_setting(j, "diagramMarginY", 10.0),
+        left: bk_setting(j, "leftMargin", 150.0),
+        max_label: bk_setting(j, "maxLabelWidth", 360.0),
+        width: bk_setting(j, "width", 150.0),
+        height: bk_setting(j, "height", 50.0),
+        gap: bk_setting(j, "taskMargin", 50.0),
+        pad: bk_setting(j, "boxTextMargin", 5.0),
+    }
+}
+
+fn jn_drawn(score: Option<f64>) -> f32 {
+    let .Some(s) = score else { return 3.0 }
+    std.num.min<f64>(std.num.max<f64>(s, 0.0), 5.0).to_f32()
+}
+
+fn jn_point(mut o: std.bytes.Bytes, x: f32, y: f32) {
+    kit_num(mut o, x)
+    o.push_str(",")
+    kit_num(mut o, y)
+}
+
+fn jn_arc(mut o: std.bytes.Bytes, cx: f32, cy: f32, up: bool) {
+    let face: f32 = 15.0
+    let outer = face / 2.0
+    let inner = face / 2.2
+    let from: f32 = if up { 1.0 } else { -1.0 }
+    o.push_str("M")
+    jn_point(mut o, cx + from * outer, cy)
+    o.push_str("A")
+    jn_point(mut o, outer, outer)
+    o.push_str(" 0 1,1 ")
+    jn_point(mut o, cx - from * outer, cy)
+    o.push_str("L")
+    jn_point(mut o, cx - from * inner, cy)
+    o.push_str("A")
+    jn_point(mut o, inner, inner)
+    o.push_str(" 0 1,0 ")
+    jn_point(mut o, cx + from * inner, cy)
+    o.push_str("Z")
+}
+
+fn jn_circle(mut o: std.bytes.Bytes, cx: f32, cy: f32, r: f32) {
+    o.push_str("<circle")
+    kit_attr(mut o, "cx", cx)
+    kit_attr(mut o, "cy", cy)
+    kit_attr(mut o, "r", r)
+}
+
+fn jn_rect(mut o: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, fill: str, stroke: str) {
+    o.push_str("<rect")
+    kit_attr(mut o, "x", x)
+    kit_attr(mut o, "y", y)
+    kit_attr(mut o, "width", w)
+    kit_attr(mut o, "height", h)
+    o.push_str(" rx=\"3\" ry=\"3\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"1\"/>")
+}
+
+fn jn_line(mut o: std.bytes.Bytes, x1: f32, y1: f32, x2: f32, y2: f32) {
+    o.push_str("<line")
+    kit_attr(mut o, "x1", x1)
+    kit_attr(mut o, "y1", y1)
+    kit_attr(mut o, "x2", x2)
+    kit_attr(mut o, "y2", y2)
+}
+
+fn jn_h(lines: [str], lh: f32) -> f32 { max32(lines.len().to_f32() * lh, 0.0) }
+
+struct JnRun {
+    start: u64
+    end: u64
+    lines: Vec<str>
+}
+
+fn jn_draw(doc: JnDoc, cfg: JnCfg, look: Look, tm: KitTm, tt: KitTm) -> std.bytes.Bytes {
+    let font: f32 = 14.0
+    let title_font: f32 = 28.0
+    let lh: f32 = font * 1.15
+    let face: f32 = 15.0
+    let b = bk_bounds()
+    let n = doc.tasks.len()
+    let actor_slot: Vec<u64> = []
+    let legend: Vec<Vec<str>> = []
+    for i in 0..doc.actors.len() {
+        if doc.actors[i].is_empty() { continue }
+        actor_slot.push(i)
+        legend.push(bk_wrap(tm, false, kit_plain(doc.actors[i]), cfg.max_label))
+    }
+    let widest: f32 = 0.0
+    for i in 0..legend.len() { widest = max32(widest, bk_widest(tm, legend[i], false)) }
+    let inset = 2.0 * cfg.pad
+    let left = if actor_slot.is_empty() { cfg.left } else { max32(cfg.left, 40.0 + inset + widest + inset) }
+    let names: Vec<Vec<str>> = []
+    let widths: Vec<f32> = []
+    for i in 0..n {
+        let lines = bk_wrap(tm, false, kit_plain(doc.tasks[i].name), cfg.width)
+        widths.push(max32(bk_widest(tm, lines, false), cfg.width))
+        names.push(move lines)
+    }
+    let runs: Vec<JnRun> = []
+    let last = ""
+    for i in 0..n {
+        if doc.tasks[i].section == last { continue }
+        last = doc.tasks[i].section.clone()
+        let e = i + 1
+        while e < n && doc.tasks[e].section == last { e += 1 }
+        let empty: Vec<str> = []
+        runs.push(JnRun { start: i, end: e, lines: move empty })
+    }
+    for r in 0..runs.len() {
+        let i = runs[r].start
+        let e = runs[r].end
+        let w = (e - i - 1).to_f32() * cfg.gap
+        let sum: f32 = 0.0
+        for k in i..e { sum += widths[k] }
+        w += sum
+        let lines = bk_wrap(tm, false, kit_plain(doc.tasks[i].section), w)
+        let extra = (bk_widest(tm, lines, false) - w) / (e - i).to_f32()
+        if extra > 0.0 {
+            for k in i..e { widths[k] = widths[k] + extra }
+        }
+        runs[r].lines = move lines
+    }
+    let band_grow: f32 = 0.0
+    for r in 0..runs.len() { band_grow = max32(band_grow, max32(jn_h(runs[r].lines, lh) - cfg.height, 0.0)) }
+    let name_grow: f32 = 0.0
+    for i in 0..n { name_grow = max32(name_grow, max32(jn_h(names[i], lh) - cfg.height, 0.0)) }
+    let drop_faces = band_grow + name_grow
+    let task_y = 2.0 * cfg.height + cfg.margin_y + band_grow
+    let body = std.bytes.Bytes.new()
+    let y: f32 = 60.0
+    for k in 0..actor_slot.len() {
+        let col = look.series(actor_slot[k])
+        jn_circle(mut body, 20.0, y, 7.0)
+        body.push_str(" fill=\"$col\" stroke=\"${look.text}\" stroke-width=\"1\"/>")
+        bk_text_block(mut body, legend[k], 40.0 + inset, y + 0.0, font, lh, "start", look.text, false)
+        let h = max32(jn_h(legend[k], lh), 20.0)
+        bk_add(mut b, 13.0, y - 7.0, 27.0 + inset + bk_widest(tm, legend[k], false), 14.0)
+        y += max32(h, 20.0)
+    }
+    let x = left
+    let slot: u64 = 0
+    let xs: Vec<f32> = []
+    let slots: Vec<u64> = []
+    let band_i: u64 = 0
+    let run: u64 = 0
+    for i in 0..n {
+        if run < runs.len() && runs[run].start == i {
+            let s = runs[run].start
+            let e = runs[run].end
+            slot = band_i % 8
+            band_i += 1
+            let w = (e - s - 1).to_f32() * cfg.gap
+            let sum: f32 = 0.0
+            for k in s..e { sum += widths[k] }
+            w += sum
+            let h = max32(cfg.height, jn_h(runs[run].lines, lh))
+            let col = look.series(slot)
+            let fill = bk_tint(look, col, 0.13)
+            jn_rect(mut body, x, 50.0, w, h, fill, look.node_stroke)
+            bk_text_block(mut body, runs[run].lines, x + w / 2.0, 50.0 + h / 2.0, font, lh, "middle", look.text, false)
+            bk_add(mut b, x, 50.0, w, h)
+            run += 1
+        }
+        xs.push(x)
+        slots.push(slot)
+        x += widths[i] + cfg.gap
+    }
+    for i in 0..n {
+        let x = xs[i]
+        let w = widths[i]
+        let h = max32(cfg.height, jn_h(names[i], lh))
+        let cx = x + w / 2.0
+        let col = look.series(slots[i])
+        let fill = bk_tint(look, col, 0.13)
+        let score = doc.tasks[i].score.clone()
+        let fy = 300.0 + drop_faces + (5.0 - jn_drawn(score)) * 30.0
+        let line_end = max32(300.0 + drop_faces + 5.0 * 30.0, task_y)
+        jn_line(mut body, cx, task_y, cx, line_end)
+        body.push_str(" stroke=\"${look.text}\" stroke-width=\"1\" stroke-dasharray=\"4 2\"/>")
+        jn_circle(mut body, cx, fy, face)
+        body.push_str(" fill=\"${look.node_fill}\" stroke=\"${look.line}\" stroke-width=\"2\"/>")
+        for side in 0..2 {
+            let sign: f32 = if side == 0 { -1.0 } else { 1.0 }
+            jn_circle(mut body, cx + sign * face / 3.0, fy - face / 3.0, 1.5)
+            body.push_str(" fill=\"${look.text}\" stroke=\"${look.text}\" stroke-width=\"2\"/>")
+        }
+        let mood: f64 = score ?? 3.0
+        if mood > 3.0 || mood < 3.0 {
+            body.push_str("<path d=\"")
+            if mood > 3.0 { jn_arc(mut body, cx, fy + 2.0, true) } else { jn_arc(mut body, cx, fy + 7.0, false) }
+            body.push_str("\" fill=\"${look.text}\" stroke=\"${look.text}\" stroke-width=\"1\"/>")
+        } else {
+            body.push_str("<path d=\"M")
+            jn_point(mut body, cx - 5.0, fy + 7.0)
+            body.push_str("L")
+            jn_point(mut body, cx + 5.0, fy + 7.0)
+            body.push_str("\" fill=\"none\" stroke=\"${look.text}\" stroke-width=\"1\"/>")
+        }
+        bk_add(mut b, cx - face - 1.0, fy - face - 1.0, 2.0 * face + 2.0, 2.0 * face + 2.0)
+        bk_add(mut b, cx, task_y, 0.0, line_end - task_y)
+        jn_rect(mut body, x, task_y, w, h, fill, look.node_stroke)
+        bk_add(mut b, x, task_y, w, h)
+        let k: u64 = 0
+        for p in doc.tasks[i].people {
+            if p.is_empty() { continue }
+            let at: u64 = 0
+            for a in 0..doc.actors.len() {
+                if doc.actors[a] == p {
+                    at = a
+                    break
+                }
+            }
+            let c = look.series(at)
+            jn_circle(mut body, x + 14.0 + k.to_f32() * 10.0, task_y, 7.0)
+            body.push_str(" fill=\"$c\" stroke=\"${look.text}\" stroke-width=\"1\"><title>")
+            sk_esc(p, mut body)
+            body.push_str("</title></circle>")
+            bk_add(mut b, x + 7.0 + k.to_f32() * 10.0, task_y - 7.0, 14.0, 14.0)
+            k += 1
+        }
+        bk_text_block(mut body, names[i], cx, task_y + h / 2.0, font, lh, "middle", look.text, false)
+    }
+    let end = if n == 0 { left } else { xs[n - 1] + widths[n - 1] }
+    let tip = end + cfg.gap
+    let ay = 4.0 * cfg.height + drop_faces
+    let x2 = tip - 4.0
+    jn_line(mut body, left, ay, x2, ay)
+    body.push_str(" stroke=\"${look.text}\" stroke-width=\"4\"/>")
+    body.push_str("<path d=\"M")
+    jn_point(mut body, x2 - 20.0, ay - 8.0)
+    body.push_str("L")
+    jn_point(mut body, x2 - 20.0, ay + 8.0)
+    body.push_str("L")
+    jn_point(mut body, tip, ay)
+    body.push_str("Z\" fill=\"${look.text}\"/>")
+    bk_add(mut b, left, ay - 8.0, tip - left, 16.0)
+    if doc.title is .Some(title) {
+        let lines = bk_wrap(tt, true, kit_plain(title), std.f32.INFINITY)
+        let back: f32 = if lines.is_empty() { 0.0 } else { (lines.len() - 1).to_f32() }
+        for i in 0..lines.len() {
+            body.push_str("<text")
+            kit_attr(mut body, "x", left)
+            kit_attr(mut body, "y", 25.0 + (i.to_f32() - back) * title_font * 1.15)
+            body.push_str(" font-size=\"28\" font-weight=\"bold\" fill=\"${look.text}\">")
+            sk_esc(lines[i], mut body)
+            body.push_str("</text>")
+        }
+        bk_add(mut b, left, 25.0 - back * title_font * 1.15 - title_font * 0.85, bk_widest(tt, lines, true), (back + 1.0) * title_font * 1.15)
+    }
+    let v = bk_fixed(b)
+    let o = std.bytes.Bytes.new()
+    bk_open(mut o, look, v.x - cfg.margin_x, v.y - cfg.margin_y, v.w + 2.0 * cfg.margin_x, v.h + 2.0 * cfg.margin_y, 14, doc.acc_title, doc.acc_descr)
+    o.push_bytes(body.view_of())
+    o.push_str("</svg>")
+    o
+}
+
+fn jn_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = jn_parse(src)?
+    let cfg = jn_cfg(src)
+    let tm = kit_tm(14.0)
+    let tt = kit_tm(28.0)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let out = jn_draw(doc, cfg, look, tm, tt)
+    let svg = out.to_str() catch { _ => fail failure("the drawing is not valid text") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let bad: u64 = 0
+    for i in 0..doc.tasks.len() {
+        let fine = false
+        if doc.tasks[i].score is .Some(s) { fine = s >= 0.0 && s <= 5.0 }
+        if !fine { bad += 1 }
+    }
+    let notes: Vec<str> = []
+    if bad > 0 { notes.push("$bad scores are outside 0 to 5 (or not numbers): their faces are drawn at the nearest end, or at 3") }
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}
