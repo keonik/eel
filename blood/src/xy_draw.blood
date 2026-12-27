@@ -1,0 +1,772 @@
+namespace eel
+
+const XY_LH: f32 = 1.149
+const XY_POINT_LABEL_FONT: f32 = 12.0
+const XY_RADIANS: f32 = 0.017453292
+const XY_E10: f64 = 7.071067811865476
+const XY_E5: f64 = 3.1622776601683795
+const XY_E2: f64 = 1.4142135623730951
+
+const XY_LEFT: u8 = 0
+const XY_BOTTOM: u8 = 1
+const XY_TOP: u8 = 2
+
+struct XyAxisOpts {
+    show_label: bool
+    label_font: f32
+    label_pad: f32
+    show_title: bool
+    title_font: f32
+    title_pad: f32
+    show_tick: bool
+    tick_len: f32
+    tick_width: f32
+    show_line: bool
+    line_width: f32
+    rotation: f32
+}
+
+struct XyOpts {
+    w: f32
+    h: f32
+    title_font: f32
+    title_pad: f32
+    show_data_label: bool
+    data_label_outside: bool
+    show_title: bool
+    show_legend: bool
+    legend_font: f32
+    legend_pad: f32
+    horizontal: bool
+    reserved: f32
+    x: XyAxisOpts
+    y: XyAxisOpts
+}
+
+fn xy_size(section: Json, key: str, fallback: f32, mut notes: Vec<str>) -> f32 {
+    let .Some(v) = section.get(key) else { return fallback }
+    let found: Option<f64> = .None
+    match v {
+        .Int { v: n } => found = .Some(n.to_f64()),
+        .Float { v: n } => found = .Some(n),
+        .Str { v: s } => {
+            found = cb_finite_number(trim(s))
+        }
+        _ => {}
+    }
+    if found is .Some(x) {
+        if x >= 0.0 && x <= 100000.0 { return x.to_f32() }
+    }
+    notes.push("xyChart.$key is not a size; using ${num32(fallback)}")
+    fallback
+}
+
+fn xy_section(of: Json, key: str) -> Json {
+    if of.get(key) is .Some(v) { return v.clone() }
+    Json.object()
+}
+
+fn xy_axis_opts(sec: Json, name: str, mut notes: Vec<str>) -> XyAxisOpts {
+    let s = xy_section(sec, name)
+    let rot: f64 = 0.0
+    if s.get("labelRotation") is .Some(v) {
+        match v {
+            .Int { v: n } => rot = n.to_f64(),
+            .Float { v: n } => rot = n,
+            _ => {}
+        }
+    }
+    if !(rot >= -90.0 && rot <= 90.0) { rot = 0.0 }
+    let show_label = cb_bool_or(s, "showLabel", true)
+    let label_font = xy_size(s, "labelFontSize", 14.0, mut notes)
+    let label_pad = xy_size(s, "labelPadding", 5.0, mut notes)
+    let show_title = cb_bool_or(s, "showTitle", true)
+    let title_font = xy_size(s, "titleFontSize", 16.0, mut notes)
+    let title_pad = xy_size(s, "titlePadding", 5.0, mut notes)
+    let show_tick = cb_bool_or(s, "showTick", true)
+    let tick_len = xy_size(s, "tickLength", 5.0, mut notes)
+    let tick_width = xy_size(s, "tickWidth", 2.0, mut notes)
+    let show_line = cb_bool_or(s, "showAxisLine", true)
+    let line_width = xy_size(s, "axisLineWidth", 2.0, mut notes)
+    XyAxisOpts { show_label, label_font, label_pad, show_title, title_font, title_pad, show_tick, tick_len, tick_width, show_line, line_width, rotation: rot.to_f32() }
+}
+
+fn xy_opts(cfg: Json, doc: XyDoc, mut notes: Vec<str>) -> XyOpts {
+    let sec = xy_section(cfg, "xyChart")
+    let orientation = flow_or(doc.orientation.clone(), flow_or(kit_cfg_str(cfg, "xyChart", "chartOrientation"), ""))
+    let w = xy_size(sec, "width", 700.0, mut notes)
+    let h = xy_size(sec, "height", 500.0, mut notes)
+    let title_font = xy_size(sec, "titleFontSize", 20.0, mut notes)
+    let title_pad = xy_size(sec, "titlePadding", 10.0, mut notes)
+    let legend_font = xy_size(sec, "legendFontSize", 14.0, mut notes)
+    let legend_pad = xy_size(sec, "legendPadding", 10.0, mut notes)
+    let reserved = min32(xy_size(sec, "plotReservedSpacePercent", 50.0, mut notes), 100.0)
+    let x = xy_axis_opts(sec, "xAxis", mut notes)
+    let y = xy_axis_opts(sec, "yAxis", mut notes)
+    XyOpts {
+        w,
+        h,
+        title_font,
+        title_pad,
+        show_data_label: cb_bool_or(sec, "showDataLabel", false),
+        data_label_outside: cb_bool_or(sec, "showDataLabelOutsideBar", false),
+        show_title: cb_bool_or(sec, "showTitle", true),
+        show_legend: cb_bool_or(sec, "showLegend", true),
+        legend_font,
+        legend_pad,
+        horizontal: orientation == "horizontal",
+        reserved,
+        x,
+        y,
+    }
+}
+
+struct XySpec {
+    first: f64
+    last: f64
+    step: f64
+}
+
+fn xy_tick_spec(start: f64, stop: f64, count: f64) -> XySpec needs { Libm } {
+    let step = (stop - start) / std.f64.max(count, 0.0)
+    let power = std.f64.floor(Libm.log_ten(step))
+    let error = step / Libm.power(10.0, power)
+    let factor = if error >= XY_E10 { 10.0 } else if error >= XY_E5 { 5.0 } else if error >= XY_E2 { 2.0 } else { 1.0 }
+    let i1: f64 = 0.0
+    let i2: f64 = 0.0
+    let inc: f64 = 0.0
+    if power < 0.0 {
+        let per = Libm.power(10.0, 0.0 - power) / factor
+        i1 = std.f64.round(start * per)
+        i2 = std.f64.round(stop * per)
+        if i1 / per < start { i1 += 1.0 }
+        if i2 / per > stop { i2 -= 1.0 }
+        inc = 0.0 - per
+    } else {
+        let per = Libm.power(10.0, power) * factor
+        i1 = std.f64.round(start / per)
+        i2 = std.f64.round(stop / per)
+        if i1 * per < start { i1 += 1.0 }
+        if i2 * per > stop { i2 -= 1.0 }
+        inc = per
+    }
+    if i2 < i1 && count >= 0.5 && count < 2.0 { return xy_tick_spec(start, stop, count * 2.0) }
+    XySpec { first: i1, last: i2, step: inc }
+}
+
+fn xy_ticks(start: f64, stop: f64) -> Vec<f64> needs { Libm } {
+    let out: Vec<f64> = []
+    if std.f64.is_nan(start) || std.f64.is_infinite(start) || std.f64.is_nan(stop) || std.f64.is_infinite(stop) { return out }
+    if start == stop {
+        out.push(start)
+        return out
+    }
+    let reverse = stop < start
+    let spec = if reverse { xy_tick_spec(stop, start, 10.0) } else { xy_tick_spec(start, stop, 10.0) }
+    if !(spec.last >= spec.first) || std.f64.is_infinite(spec.first) || std.f64.is_infinite(spec.last) || spec.last - spec.first > 100000.0 { return out }
+    let n = (spec.last - spec.first).to_u64() + 1
+    for i in 0..n {
+        let k = if reverse { spec.last - i.to_f64() } else { spec.first + i.to_f64() }
+        out.push(if spec.step < 0.0 { k / (0.0 - spec.step) } else { k * spec.step })
+    }
+    out
+}
+
+struct XyAxis {
+    band: bool
+    d0: f64
+    d1: f64
+    title: str
+    o: XyAxisOpts
+    pos: u8
+    r0: f32
+    r1: f32
+    bx: f32
+    by: f32
+    bw: f32
+    bh: f32
+    show_title: bool
+    show_label: bool
+    show_tick: bool
+    show_line: bool
+    padding: f32
+    title_h: f32
+    values: Vec<str>
+    nums: Vec<f64>
+    label_w: f32
+    label_h: f32
+    uniq: Map<str, u64>
+}
+
+fn xy_axis(band: bool, categories: [str], d0: f64, d1: f64, title: str, move o: XyAxisOpts) -> XyAxis needs { Libm } {
+    let lt = kit_tm(o.label_font)
+    let values: Vec<str> = []
+    let nums: Vec<f64> = []
+    let uniq: Map<str, u64> = Map.new()
+    if band {
+        for c in categories {
+            values.push(kit_one_line_label(c))
+            if !uniq.contains(c) {
+                let at = uniq.len()
+                uniq.insert(c.clone(), at)
+            }
+        }
+    } else {
+        for t in xy_ticks(d0, d1) {
+            values.push(xy_js_num(t))
+            nums.push(t)
+        }
+    }
+    let widest: f32 = 0.0
+    for v in values { widest = max32(widest, kit_width(lt, v)) }
+    let title_h = o.title_font * XY_LH
+    let label_h = o.label_font * XY_LH
+    XyAxis {
+        band,
+        d0,
+        d1,
+        title: kit_one_line_label(title),
+        o,
+        pos: XY_LEFT,
+        r0: 0.0,
+        r1: 10.0,
+        bx: 0.0,
+        by: 0.0,
+        bw: 0.0,
+        bh: 0.0,
+        show_title: false,
+        show_label: false,
+        show_tick: false,
+        show_line: false,
+        padding: 0.0,
+        title_h,
+        values,
+        nums,
+        label_w: widest,
+        label_h,
+        uniq,
+    }
+}
+
+fn xy_set_range(mut a: XyAxis, r0: f32, r1: f32) {
+    a.r0 = r0
+    a.r1 = r1
+    if a.pos == XY_LEFT { a.bh = r1 - r0 } else { a.bw = r1 - r0 }
+}
+
+fn xy_set_position(mut a: XyAxis, p: u8) {
+    a.pos = p
+    let r0 = a.r0
+    let r1 = a.r1
+    xy_set_range(mut a, r0, r1)
+}
+
+fn xy_padded_low(a: XyAxis) -> f32 { a.r0 + a.padding }
+
+fn xy_padded_high(a: XyAxis) -> f32 { a.r1 - a.padding }
+
+fn xy_tick_count(a: XyAxis) -> u64 { if a.band { a.values.len() } else { a.nums.len() } }
+
+fn xy_tick_distance(a: XyAxis) -> f32 {
+    let n = xy_tick_count(a)
+    abs32(xy_padded_low(a) - xy_padded_high(a)) / (if n > 1 { n } else { 1 }).to_f32()
+}
+
+fn xy_pad_for_bars(mut a: XyAxis) {
+    if 0.7 * xy_tick_distance(a) > a.padding * 2.0 { a.padding = std.f32.floor(0.7 * xy_tick_distance(a) / 2.0) }
+}
+
+fn xy_label_depth(a: XyAxis) -> f32 needs { Libm } {
+    let w = a.label_w
+    let h = a.label_h
+    if a.pos == XY_LEFT { return w }
+    if a.pos != XY_BOTTOM || a.o.rotation == 0.0 { return h }
+    let r = a.o.rotation * XY_RADIANS
+    max32(h, abs32(Libm.sine(r) * w) + abs32(Libm.cosine(r) * h))
+}
+
+fn xy_space(mut a: XyAxis, avail_w: f32, avail_h: f32) -> Size needs { Libm } {
+    let left = a.pos == XY_LEFT
+    let across = if left { avail_w } else { avail_h }
+    let along = if left { avail_h } else { avail_w }
+    let room = across
+    if a.o.show_line && room > a.o.line_width {
+        room -= a.o.line_width
+        a.show_line = true
+    }
+    if a.o.show_label {
+        let size_along = if left { a.label_h } else { a.label_w }
+        a.padding = min32(size_along / 2.0, 0.2 * along)
+        let need = xy_label_depth(a) + a.o.label_pad * 2.0
+        if need <= room {
+            room -= need
+            a.show_label = true
+        }
+    }
+    if a.o.show_tick && room >= a.o.tick_len {
+        a.show_tick = true
+        room -= a.o.tick_len
+    }
+    if a.o.show_title && !a.title.is_empty() {
+        let need = a.title_h + a.o.title_pad * 2.0
+        if need <= room {
+            room -= need
+            a.show_title = true
+        }
+    }
+    if left {
+        a.bw = across - room
+        a.bh = along
+    } else {
+        a.bh = across - room
+        a.bw = along
+    }
+    Size { w: a.bw, h: a.bh }
+}
+
+fn xy_scale_band(a: XyAxis, v: str) -> f32 {
+    let n = a.uniq.len()
+    let r0 = xy_padded_low(a)
+    let r1 = xy_padded_high(a)
+    let reverse = r1 < r0
+    let start = if reverse { r1 } else { r0 }
+    let stop = if reverse { r0 } else { r1 }
+    let gaps: u64 = if n > 0 { n - 1 } else { 0 }
+    let step = (stop - start) / (if gaps > 1 { gaps } else { 1 }).to_f32()
+    start += (stop - start - step * gaps.to_f32()) * 0.5
+    let i = a.uniq.lookup(v) ?? 0
+    if reverse && n > 0 { i = n - 1 - i }
+    start + step * i.to_f32()
+}
+
+fn xy_scale_linear(a: XyAxis, x: f64) -> f32 {
+    let d0 = if a.pos == XY_LEFT { a.d1 } else { a.d0 }
+    let d1 = if a.pos == XY_LEFT { a.d0 } else { a.d1 }
+    let low = xy_padded_low(a).to_f64()
+    let high = xy_padded_high(a).to_f64()
+    if d1 < d0 {
+        let keep = d0
+        d0 = d1
+        d1 = keep
+        let other = low
+        low = high
+        high = other
+    }
+    let span = d1 - d0
+    let t = if span != 0.0 { (x - d0) / span } else { 0.5 }
+    (low * (1.0 - t) + high * t).to_f32()
+}
+
+fn xy_scale(a: XyAxis, v: str) -> f32 {
+    if a.band { return xy_scale_band(a, v) }
+    if xy_parse_number(v) is .Some(n) {
+        if !std.f64.is_nan(n) && !std.f64.is_infinite(n) { return xy_scale_linear(a, n) }
+    }
+    xy_padded_low(a)
+}
+
+fn xy_clamp(v: f64) -> f64 { std.f64.min(std.f64.max(v, -1.0e300), 1.0e300) }
+
+fn xy_clamp32(v: f32, lo: f32, hi: f32) -> f32 { min32(max32(v, lo), hi) }
+
+struct XyText {
+    anchor: str
+    top: bool
+    rot: f32
+}
+
+fn xy_put_text(mut o: std.bytes.Bytes, mut b: QdBounds, tm: KitTm, x: f32, y: f32, style: XyText, fill: str, s: str) needs { Libm } {
+    let size = tm.size
+    let w = kit_width(tm, s)
+    let h = size * XY_LH
+    let dy = if style.top { size * 0.8 } else { size * 0.35 }
+    o.push_str("<text x=\"0\"")
+    kit_attr(mut o, "y", dy)
+    o.push_str(" fill=\"$fill\"")
+    kit_attr(mut o, "font-size", size)
+    if style.anchor != "start" { o.push_str(" text-anchor=\"${style.anchor}\"") }
+    o.push_str(" transform=\"translate(")
+    kit_num(mut o, x)
+    o.push_str(",")
+    kit_num(mut o, y)
+    o.push_str(")")
+    if style.rot != 0.0 {
+        o.push_str(" rotate(")
+        kit_num(mut o, style.rot)
+        o.push_str(")")
+    }
+    o.push_str("\">")
+    kit_esc(s, mut o)
+    o.push_str("</text>")
+    let x0: f32 = 0.0
+    if style.anchor == "middle" { x0 = (0.0 - w) / 2.0 }
+    if style.anchor == "end" { x0 = 0.0 - w }
+    let y0 = if style.top { (0.0 - size) * 0.12 } else { (0.0 - h) / 2.0 }
+    let c = Libm.cosine(style.rot * XY_RADIANS)
+    let sn = Libm.sine(style.rot * XY_RADIANS)
+    for corner in 0..4 {
+        let px = if corner % 2 == 1 { x0 + w } else { x0 }
+        let py = if corner >= 2 { y0 + h } else { y0 }
+        qd_put(mut b, x + px * c - py * sn, y + px * sn + py * c)
+    }
+}
+
+fn xy_seg(mut o: std.bytes.Bytes, mut b: QdBounds, x1: f32, y1: f32, x2: f32, y2: f32, w: f32, col: str) {
+    qd_line_tag(mut o, x1, y1, x2, y2, w, col)
+    let x = min32(x1, x2) - w / 2.0
+    let y = min32(y1, y2) - w / 2.0
+    xy_cover(mut b, x, y, abs32(x1 - x2) + w, abs32(y1 - y2) + w)
+}
+
+fn xy_cover(mut b: QdBounds, x: f32, y: f32, w: f32, h: f32) {
+    qd_put(mut b, x, y)
+    qd_put(mut b, x + w, y + h)
+}
+
+fn xy_paint_axis(a: XyAxis, mut body: std.bytes.Bytes, mut b: QdBounds, text: str, line_col: str) needs { Libm } {
+    let lt = kit_tm(a.o.label_font)
+    let tt = kit_tm(a.o.title_font)
+    let line_in: f32 = if a.show_line { a.o.line_width } else { 0.0 }
+    let bx = a.bx
+    let by = a.by
+    let bw = a.bw
+    let bh = a.bh
+    if a.show_line {
+        let lw = a.o.line_width
+        if a.pos == XY_LEFT {
+            xy_seg(mut body, mut b, bx + bw - lw / 2.0, by, bx + bw - lw / 2.0, by + bh, lw, line_col)
+        } else if a.pos == XY_BOTTOM {
+            xy_seg(mut body, mut b, bx, by + lw / 2.0, bx + bw, by + lw / 2.0, lw, line_col)
+        } else {
+            xy_seg(mut body, mut b, bx, by + bh - lw / 2.0, bx + bw, by + bh - lw / 2.0, lw, line_col)
+        }
+    }
+    let n = xy_tick_count(a)
+    for i in 0..n {
+        let k = if !a.band && a.pos == XY_LEFT { n - 1 - i } else { i }
+        let label = a.values[if a.band { i } else { k }].clone()
+        let at = if a.band { xy_scale_band(a, label) } else { xy_scale_linear(a, a.nums[k]) }
+        if a.show_tick {
+            let t = a.o.tick_len
+            if a.pos == XY_LEFT {
+                xy_seg(mut body, mut b, bx + bw - line_in, at, bx + bw - line_in - t, at, a.o.tick_width, line_col)
+            } else if a.pos == XY_BOTTOM {
+                xy_seg(mut body, mut b, at, by + line_in, at, by + line_in + t, a.o.tick_width, line_col)
+            } else {
+                xy_seg(mut body, mut b, at, by + bh - line_in, at, by + bh - line_in - t, a.o.tick_width, line_col)
+            }
+        }
+        if a.show_label {
+            let tick: f32 = if a.show_tick { a.o.tick_len } else { 0.0 }
+            let rot = a.o.rotation
+            if a.pos == XY_LEFT {
+                xy_put_text(mut body, mut b, lt, bx + bw - a.o.label_pad - tick - line_in, at, XyText { anchor: "end", top: false, rot: 0.0 }, text, label)
+            } else if a.pos == XY_BOTTOM {
+                let off_w: f32 = 0.0
+                let off_h: f32 = 0.0
+                if rot != 0.0 {
+                    off_w = Libm.sine(rot * XY_RADIANS) * a.label_w / 2.0
+                    off_h = Libm.sine(rot * XY_RADIANS) * a.label_h / 2.0
+                }
+                let y = by + a.o.label_pad + tick + line_in + abs32(off_w)
+                xy_put_text(mut body, mut b, lt, at + off_h, y, XyText { anchor: "middle", top: true, rot }, text, label)
+            } else {
+                let title_room: f32 = if a.show_title { a.title_h + a.o.title_pad * 2.0 } else { 0.0 }
+                let y = by + title_room + a.o.label_pad
+                xy_put_text(mut body, mut b, lt, at, y, XyText { anchor: "middle", top: true, rot: 0.0 }, text, label)
+            }
+        }
+    }
+    if a.show_title {
+        if a.pos == XY_LEFT {
+            xy_put_text(mut body, mut b, tt, bx + a.o.title_pad + a.title_h, by + bh / 2.0, XyText { anchor: "middle", top: true, rot: 270.0 }, text, a.title)
+        } else if a.pos == XY_BOTTOM {
+            xy_put_text(mut body, mut b, tt, a.r0 + (a.r1 - a.r0) / 2.0, by + bh - a.o.title_pad - a.title_h, XyText { anchor: "middle", top: true, rot: 0.0 }, text, a.title)
+        } else {
+            xy_put_text(mut body, mut b, tt, bx + bw / 2.0, by + a.o.title_pad, XyText { anchor: "middle", top: true, rot: 0.0 }, text, a.title)
+        }
+    }
+}
+
+fn xy_draw(doc: XyDoc, look: Look, cfg: Json, mut notes: Vec<str>) -> str needs { Libm } fails { Fail } {
+    let op = xy_opts(cfg, doc, mut notes)
+    let horizontal = op.horizontal
+    let xd0 = if doc.linear { xy_clamp(doc.x_min) } else { 0.0 }
+    let xd1 = if doc.linear { xy_clamp(doc.x_max) } else { 0.0 }
+    let xa = xy_axis(!doc.linear, doc.categories, xd0, xd1, doc.x_title, op.x.clone())
+    let no_categories: Vec<str> = []
+    let ya = xy_axis(false, no_categories, xy_clamp(doc.y_min), xy_clamp(doc.y_max), doc.y_title, op.y.clone())
+    if (doc.linear && xd0 == xd1) || doc.y_min == doc.y_max { notes.push("an axis range is empty (min = max): its values are drawn at the axis middle") }
+
+    let ttm = kit_tm(op.title_font)
+    let title: Option<str> = .None
+    if doc.title is .Some(t) {
+        if !t.is_empty() { title = .Some(kit_one_line_label(t)) }
+    }
+    let title_w: f32 = if title is .Some(t) { kit_width(ttm, t) } else { 0.0 }
+    let title_h_full = op.title_font * XY_LH + 2.0 * op.title_pad
+
+    let lfont = op.legend_font
+    let ltm = kit_tm(lfont)
+    let named: Vec<u64> = []
+    if op.show_legend {
+        for i in 0..doc.plots.len() {
+            if !doc.plots[i].name.is_empty() { named.push(i) }
+        }
+    }
+    let marker = lfont * 0.75
+    let marker_spacing = lfont * 0.35
+    let item_spacing = lfont * 0.5
+    let legend_text_w: f32 = 0.0
+    for i in named { legend_text_w = max32(legend_text_w, kit_width(ltm, kit_one_line_label(doc.plots[i].name))) }
+
+    let width = op.w
+    let height = op.h
+    let plot_w = std.f32.floor(width * op.reserved / 100.0)
+    let plot_h = std.f32.floor(height * op.reserved / 100.0)
+    width -= plot_w
+    height -= plot_h
+    let title_h: f32 = 0.0
+    let title_shown = false
+    if title.is_some() && title_h_full <= height && op.show_title {
+        title_h = title_h_full
+        title_shown = true
+    }
+    height -= title_h
+    let plot_x: f32 = 0.0
+    let plot_y: f32 = 0.0
+    if horizontal {
+        xy_set_position(mut xa, XY_LEFT)
+        let px = xy_space(mut xa, width, height).w
+        width -= px
+        xy_set_position(mut ya, XY_TOP)
+        let yh = xy_space(mut ya, width, height).h
+        height -= yh
+        plot_x = px
+        plot_y = title_h + yh
+    } else {
+        plot_y = title_h
+        xy_set_position(mut xa, XY_BOTTOM)
+        height -= xy_space(mut xa, width, height).h
+        xy_set_position(mut ya, XY_LEFT)
+        let px = xy_space(mut ya, width, height).w
+        width -= px
+        plot_x = px
+    }
+    let legend_w: f32 = 0.0
+    let legend_h: f32 = 0.0
+    let legend_on = false
+    if named.len() > 0 {
+        let w = op.legend_pad * 2.0 + marker + marker_spacing + legend_text_w
+        let h = op.legend_pad * 2.0 + named.len().to_f32() * lfont + 0.0 + (named.len().to_f32() - 1.0) * item_spacing
+        if w <= width && h <= plot_h {
+            legend_w = w
+            legend_h = h
+            legend_on = true
+        }
+    }
+    width -= legend_w
+    if width > 0.0 { plot_w += width }
+    if height > 0.0 { plot_h += height }
+    let half_title = min32(title_w, op.w) / 2.0
+    let title_center = min32(max32((plot_x + plot_x + plot_w) / 2.0, half_title), op.w - half_title)
+    let lx = plot_x + plot_w
+    let ly = plot_y + max32((plot_h - legend_h) / 2.0, 0.0)
+    if horizontal {
+        xy_set_range(mut ya, plot_x, plot_x + plot_w)
+        ya.bx = plot_x
+        ya.by = title_h
+        xy_set_range(mut xa, plot_y, plot_y + plot_h)
+        xa.bx = 0.0
+        xa.by = plot_y
+    } else {
+        xy_set_range(mut xa, plot_x, plot_x + plot_w)
+        xa.bx = plot_x
+        xa.by = plot_y + plot_h
+        xy_set_range(mut ya, plot_y, plot_y + plot_h)
+        ya.bx = 0.0
+        ya.by = plot_y
+    }
+    let any_bar = false
+    for i in 0..doc.plots.len() {
+        if doc.plots[i].bar { any_bar = true }
+    }
+    if any_bar { xy_pad_for_bars(mut xa) }
+    let right = plot_x + plot_w
+    let bottom = plot_y + plot_h
+
+    let b = QdBounds { x0: 0.0, y0: 0.0, x1: op.w, y1: op.h }
+    let body = std.bytes.Bytes.new()
+    xy_paint_axis(xa, mut body, mut b, look.text, look.line)
+    xy_paint_axis(ya, mut body, mut b, look.text, look.line)
+
+    let from_zero = std.f64.min(doc.y_min, doc.y_max) <= 0.0 && std.f64.max(doc.y_min, doc.y_max) >= 0.0
+    let bar_size = min32(xa.padding * 2.0, xy_tick_distance(xa)) * (1.0 - 0.05)
+    let pt = kit_tm(XY_POINT_LABEL_FONT)
+    let labels_out = std.bytes.Bytes.new()
+    let base = if horizontal { plot_x } else { bottom }
+    if from_zero {
+        let z = xy_scale_linear(ya, 0.0)
+        base = if horizontal { xy_clamp32(z, plot_x, right) } else { xy_clamp32(z, plot_y, bottom) }
+    }
+    let missing = false
+    for pi in 0..doc.plots.len() {
+        let col = look.series(pi)
+        if doc.plots[pi].bar {
+            for di in 0..doc.plots[pi].data.len() {
+                let .Some(y) = doc.plots[pi].data[di].y else {
+                    missing = true
+                    continue
+                }
+                let value = xy_clamp(y)
+                let lo = xy_scale(xa, doc.plots[pi].data[di].x) - bar_size / 2.0
+                let x: f32 = 0.0
+                let yy: f32 = 0.0
+                let w: f32 = 0.0
+                let h: f32 = 0.0
+                let across_lo = if horizontal { plot_y } else { plot_x }
+                let across_hi = if horizontal { bottom } else { right }
+                let at = lo
+                let span = bar_size
+                if !(lo >= across_lo && lo + bar_size <= across_hi) {
+                    at = xy_clamp32(lo, min32(across_lo, across_hi), max32(across_hi, across_lo))
+                    span = xy_clamp32(lo + bar_size, min32(across_lo, across_hi), max32(across_hi, across_lo)) - at
+                }
+                if horizontal {
+                    let end = xy_clamp32(xy_scale_linear(ya, value), plot_x, right)
+                    x = min32(base, end)
+                    yy = at
+                    w = abs32(end - base)
+                    h = span
+                } else {
+                    let end = xy_clamp32(xy_scale_linear(ya, value), plot_y, bottom)
+                    x = at
+                    yy = min32(base, end)
+                    w = span
+                    h = abs32(base - end)
+                }
+                body.push_str("<rect")
+                kit_attr(mut body, "x", x)
+                kit_attr(mut body, "y", yy)
+                kit_attr(mut body, "width", w)
+                kit_attr(mut body, "height", h)
+                body.push_str(" fill=\"$col\"/>")
+                xy_cover(mut b, x, yy, w, h)
+                if op.show_data_label && w > 0.0 && h > 0.0 {
+                    let s = xy_js_num(value)
+                    let n = chars_of(s).len().to_f32()
+                    let fitted = if horizontal { min32(h * 0.7, (w - 10.0) / (n * 0.7)) } else { min32(w / (n * 0.7), h - 10.0) }
+                    let size = std.f32.floor(min32(fitted, op.y.label_font))
+                    if size >= 8.0 {
+                        let ft = kit_tm(size)
+                        let ink = look.on(col)
+                        let outside = op.data_label_outside
+                        if horizontal {
+                            let style = XyText { anchor: if outside { "start" } else { "end" }, top: false, rot: 0.0 }
+                            let fill = if outside { look.text.clone() } else { ink.clone() }
+                            xy_put_text(mut labels_out, mut b, ft, if outside { x + w + 4.0 } else { x + w - 5.0 }, yy + h / 2.0, style, fill, s)
+                        } else if outside {
+                            xy_put_text(mut labels_out, mut b, ft, x + w / 2.0, yy - 4.0 - size, XyText { anchor: "middle", top: true, rot: 0.0 }, look.text, s)
+                        } else {
+                            xy_put_text(mut labels_out, mut b, ft, x + w / 2.0, yy + 5.0, XyText { anchor: "middle", top: true, rot: 0.0 }, ink, s)
+                        }
+                    }
+                }
+            }
+        } else {
+            let has: Vec<bool> = []
+            let pts: Vec<Pt> = []
+            for di in 0..doc.plots[pi].data.len() {
+                if doc.plots[pi].data[di].y is .Some(y) {
+                    let along = xy_scale(xa, doc.plots[pi].data[di].x)
+                    let across = xy_scale_linear(ya, xy_clamp(y))
+                    pts.push(if horizontal { Pt { x: across, y: along } } else { Pt { x: along, y: across } })
+                    has.push(true)
+                } else {
+                    pts.push(Pt { x: 0.0, y: 0.0 })
+                    has.push(false)
+                    missing = true
+                }
+            }
+            let path = std.bytes.Bytes.new()
+            let run: u64 = 0
+            for i in 0..pts.len() {
+                if !has[i] {
+                    if run == 1 { path.push_str("Z") }
+                    run = 0
+                    continue
+                }
+                path.push_str(if run == 0 { "M" } else { "L" })
+                kit_num(mut path, pts[i].x)
+                path.push_str(",")
+                kit_num(mut path, pts[i].y)
+                run += 1
+                xy_cover(mut b, pts[i].x - 2.0, pts[i].y - 2.0, 4.0, 4.0)
+            }
+            if run == 1 { path.push_str("Z") }
+            body.push_str("<path d=\"")
+            body.push_bytes(path.view_of())
+            body.push_str("\" fill=\"none\" stroke=\"$col\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>")
+            if doc.plots[pi].point_labels is .Some(labels) {
+                for i in 0..pts.len() {
+                    if !has[i] || i >= labels.len() || labels[i].is_empty() { continue }
+                    let s = kit_one_line_label(labels[i])
+                    if horizontal {
+                        xy_put_text(mut labels_out, mut b, pt, pts[i].x + 10.0, pts[i].y, XyText { anchor: "start", top: false, rot: 0.0 }, look.text, s)
+                    } else {
+                        xy_put_text(mut labels_out, mut b, pt, pts[i].x, pts[i].y - 10.0 - XY_POINT_LABEL_FONT, XyText { anchor: "middle", top: true, rot: 0.0 }, look.text, s)
+                    }
+                }
+            }
+        }
+    }
+    if missing { notes.push("a plot has fewer values than categories: those points are not drawn") }
+    body.push_bytes(labels_out.view_of())
+
+    if legend_on {
+        let x = lx + op.legend_pad
+        let y = ly + op.legend_pad
+        for i in named {
+            let col = look.series(i)
+            let mid = y + marker / 2.0
+            if doc.plots[i].bar {
+                body.push_str("<rect")
+                kit_attr(mut body, "x", x)
+                kit_attr(mut body, "y", y)
+                kit_attr(mut body, "width", marker)
+                kit_attr(mut body, "height", marker)
+                body.push_str(" fill=\"$col\"/>")
+            } else {
+                xy_seg(mut body, mut b, x, mid, x + marker, mid, 2.0, col)
+            }
+            xy_cover(mut b, x, y, marker, marker)
+            xy_put_text(mut body, mut b, ltm, x + marker + marker_spacing, mid, XyText { anchor: "start", top: false, rot: 0.0 }, look.text, kit_one_line_label(doc.plots[i].name))
+            y += lfont + item_spacing
+        }
+    }
+    if title_shown {
+        if title is .Some(t) { xy_put_text(mut body, mut b, ttm, title_center, title_h_full / 2.0 - 0.0, XyText { anchor: "middle", top: false, rot: 0.0 }, look.text, t) }
+    }
+
+    let vx = std.f32.floor(b.x0)
+    let vy = std.f32.floor(b.y0)
+    let vw = max32(std.f32.ceil(b.x1) - vx, 1.0)
+    let vh = max32(std.f32.ceil(b.y1) - vy, 1.0)
+    let o = std.bytes.Bytes.new()
+    kit_open(mut o, vx, vy, vw, vh, look.font, 14.0, look.bg, doc.acc_title, doc.acc_descr, "xychart")
+    o.push_bytes(body.view_of())
+    o.push_str("</svg>")
+    o.to_str() catch { _ => fail failure("the drawing is not UTF-8") }
+}
+
+fn xy_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = xy_parse(src, std.u64.MAX)?
+    let cfg = kit_merged_config(src)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let notes: Vec<str> = []
+    let svg = xy_draw(doc, look, cfg, mut notes)?
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}

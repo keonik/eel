@@ -64,9 +64,9 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | mindmap | 256 | 42 | 0 | 0 | 0.0% |
 | outputs | 48 | 11 | 3 | 3 | 6.2% |
 | packet | 219 | 80 | 2 | 2 | 0.9% |
-| pie | 234 | 55 | 2 | 2 | 0.9% |
-| quadrant | 228 | 93 | 14 | 14 | 6.1% |
-| radar | 346 | 130 | 10 | 10 | 2.9% |
+| pie | 234 | 234 | 234 | 234 | 100.0% |
+| quadrant | 228 | 228 | 228 | 228 | 100.0% |
+| radar | 346 | 346 | 346 | 346 | 100.0% |
 | railroad | 438 | 205 | 5 | 5 | 1.1% |
 | requirement | 463 | 92 | 2 | 2 | 0.4% |
 | sankey | 283 | 65 | 0 | 0 | 0.0% |
@@ -80,10 +80,10 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | usecase | 421 | 180 | 2 | 2 | 0.5% |
 | venn | 370 | 149 | 5 | 5 | 1.4% |
 | wardley | 292 | 130 | 1 | 1 | 0.3% |
-| xychart | 304 | 134 | 3 | 3 | 1.0% |
+| xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 9407 | 6237 | 6237 | 37.4% |
+| **total** | 16686 | 10107 | 7320 | 7320 | 43.9% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -141,7 +141,7 @@ A box is ticked when every scoreboard case for it matches.
 - [ ] zenuml
 - [x] pie
 - [x] quadrantChart
-- [ ] xychart
+- [x] xychart
 - [x] radar
 - [ ] mindmap
 - [ ] treemap

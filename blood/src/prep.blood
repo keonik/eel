@@ -419,12 +419,50 @@ pub fn decode_placeholders(text: str) -> str {
 
 pub fn prepare(src: str) -> Prepared fails { Fail } { prepare_with(src, true)? }
 
-pub fn prepare_with(src: str, placeholders: bool) -> Prepared fails { Fail } {
+pub fn prepare_with(src: str, placeholders: bool) -> Prepared fails { Fail } { prepare_full(src, placeholders, false)? }
+
+pub fn prepare_v12(src: str) -> Prepared fails { Fail } { prepare_full(src, true, true)? }
+
+fn prep_remove_directives_v12(text: str) -> str {
+    if !text.contains("%%{") { return text.clone() }
+    let out = ""
+    let copied: u64 = 0
+    let from: u64 = 0
+    let n = text.len()
+    while find_at(text, "%%{", from) is .Some(at) {
+        let name_start = spaces(text, at + 3)
+        let name_end = word_end(text, name_start)
+        if name_end == name_start {
+            from = at + 1
+            continue
+        }
+        let colon = spaces(text, name_end)
+        let i = spaces(text, if byte_at(text, colon) == ':' { colon + 1 } else { name_end })
+        let word = word_end(text, i)
+        if word > i {
+            i = word
+        } else {
+            while i < n {
+                if text.matches_at(i, "\u{2028}") || text.matches_at(i, "\u{2029}") || (text.byte(i) == '}' && text.matches_at(i + 1, "%%")) { break }
+                i += step_at(text, i)
+            }
+        }
+        i = spaces(text, i)
+        if byte_at(text, i) == '}' && text.matches_at(i + 1, "%%") { i += 3 }
+        out.push(text[copied..at])
+        copied = i
+        from = i
+    }
+    out.push(text[copied..n])
+    out
+}
+
+fn prepare_full(src: str, placeholders: bool, v12: bool) -> Prepared fails { Fail } {
     let front = front_matter(src)?
     let text = tail(src, front.body_start)
     if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
     text = tag_quotes(text)
-    text = remove_directives(text)
+    text = if v12 { prep_remove_directives_v12(text) } else { remove_directives(text) }
     text = remove_comments(text)
     text = drop_style_semicolons(text)
     if placeholders { text = entities_to_placeholders(text) }

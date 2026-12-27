@@ -1,0 +1,717 @@
+namespace eel
+
+const XY_HEADER: u8 = 16
+const XY_ORIENTATION: u8 = 17
+const XY_TITLE: u8 = 18
+const XY_ACC_TITLE: u8 = 19
+const XY_ACC_TITLE_VALUE: u8 = 20
+const XY_ACC_DESCR: u8 = 21
+const XY_ACC_DESCR_VALUE: u8 = 22
+const XY_MULTILINE: u8 = 23
+const XY_MULTILINE_VALUE: u8 = 24
+const XY_MULTILINE_END: u8 = 25
+const XY_X_AXIS: u8 = 26
+const XY_Y_AXIS: u8 = 27
+const XY_SQ_START: u8 = 28
+const XY_SQ_END: u8 = 29
+const XY_ARROW: u8 = 30
+const XY_LINE: u8 = 31
+const XY_BAR: u8 = 32
+const XY_NUMBER: u8 = 33
+const XY_STRING_START: u8 = 34
+const XY_STR: u8 = 35
+const XY_STRING_END: u8 = 36
+const XY_ALPHA: u8 = 37
+const XY_COLON: u8 = 38
+const XY_PLUS: u8 = 39
+const XY_COMMA: u8 = 40
+const XY_EQUALS: u8 = 41
+const XY_MULT: u8 = 42
+const XY_BRKT: u8 = 43
+const XY_UNDERSCORE: u8 = 44
+const XY_DOT: u8 = 45
+const XY_AMP: u8 = 46
+const XY_MINUS: u8 = 47
+const XY_NUM: u8 = 48
+const XY_BLANKS: u8 = 49
+const XY_SEMI: u8 = 50
+const XY_T_EOF: u8 = 51
+const XY_DEAD_MD: u8 = 52
+const XY_COMMENT: u8 = 53
+
+const XY_INITIAL: u8 = 0
+const XY_S_ACC_TITLE: u8 = 1
+const XY_S_ACC_DESCR: u8 = 2
+const XY_S_MULTILINE: u8 = 3
+const XY_S_STR: u8 = 4
+const XY_S_AXIS_DATA: u8 = 5
+const XY_S_AXIS_BAND: u8 = 6
+const XY_S_DATA: u8 = 7
+const XY_S_DATA_INNER: u8 = 8
+
+const XY_POP: u8 = 255
+const XY_STAY: u8 = 254
+
+fn xy_rule_kind(k: u8) -> u8 {
+    if k <= 1 || k == 5 { return XY_COMMENT }
+    if k <= 4 { return KIT_NEWLINE }
+    if k == 6 { return XY_TITLE }
+    if k == 7 { return XY_ACC_TITLE }
+    if k == 8 { return XY_ACC_TITLE_VALUE }
+    if k == 9 { return XY_ACC_DESCR }
+    if k == 10 { return XY_ACC_DESCR_VALUE }
+    if k == 11 { return XY_MULTILINE }
+    if k == 12 { return XY_MULTILINE_END }
+    if k == 13 { return XY_MULTILINE_VALUE }
+    if k <= 15 { return XY_HEADER }
+    if k == 16 { return XY_ORIENTATION }
+    if k == 17 { return XY_X_AXIS }
+    if k == 18 { return XY_Y_AXIS }
+    if k == 19 || k == 23 || k == 30 { return XY_SQ_START }
+    if k == 20 { return XY_ARROW }
+    if k == 21 { return XY_LINE }
+    if k == 22 { return XY_BAR }
+    if k == 24 { return XY_NUMBER }
+    if k == 25 || k == 31 { return XY_SQ_END }
+    if k == 26 { return XY_DEAD_MD }
+    if k == 27 { return XY_STRING_START }
+    if k == 28 { return XY_STRING_END }
+    if k == 29 { return XY_STR }
+    if k == 32 { return XY_ALPHA }
+    if k <= 42 { return XY_COLON + (k - 33) }
+    if k == 43 { return XY_NUM }
+    if k == 44 { return XY_BLANKS }
+    if k == 45 { return XY_SEMI }
+    XY_T_EOF
+}
+
+fn xy_rule_act(k: u8) -> u8 {
+    if k == 2 || k == 3 || k == 8 || k == 10 || k == 12 || k == 25 || k == 26 || k == 28 { return XY_POP }
+    if k == 7 { return XY_S_ACC_TITLE }
+    if k == 9 { return XY_S_ACC_DESCR }
+    if k == 11 { return XY_S_MULTILINE }
+    if k == 17 || k == 18 { return XY_S_AXIS_DATA }
+    if k == 19 { return XY_S_AXIS_BAND }
+    if k == 21 || k == 22 { return XY_S_DATA }
+    if k == 23 { return XY_S_DATA_INNER }
+    if k == 27 { return XY_S_STR }
+    XY_STAY
+}
+
+fn xy_single_char(k: u8) -> u8 {
+    if k == 33 { return ':' }
+    if k == 34 { return '+' }
+    if k == 35 { return ',' }
+    if k == 36 { return '=' }
+    if k == 37 { return '*' }
+    if k == 38 { return '#' }
+    if k == 39 { return '_' }
+    if k == 40 { return '.' }
+    if k == 41 { return '&' }
+    '-'
+}
+
+fn xy_char_if(lx: KitLx, c: u8, p: u64) -> Option<u64> {
+    if p < lx.n && lx.t.byte(p) == c { .Some(p + 1) } else { .None }
+}
+
+fn xy_number(lx: KitLx, p: u64) -> Option<u64> {
+    let s = if kit_at(lx, p) == '+' || kit_at(lx, p) == '-' { p + 1 } else { p }
+    let whole = kit_digits(lx, s)
+    if whole > s {
+        if kit_at(lx, whole) != '.' { return .Some(whole) }
+        let frac = kit_digits(lx, whole + 1)
+        return .Some(if frac > whole + 1 { frac } else { whole })
+    }
+    if kit_at(lx, s) != '.' { return .None }
+    let frac = kit_digits(lx, s + 1)
+    if frac > s + 1 { .Some(frac) } else { .None }
+}
+
+fn xy_line_break(lx: KitLx, p: u64) -> Option<u64> {
+    let q = if kit_at(lx, p) == '\r' { p + 1 } else { p }
+    if kit_at(lx, q) == '\n' { .Some(q + 1) } else { .None }
+}
+
+fn xy_dead_md() -> str {
+    let wide = "                                    "
+    let narrow = "                  "
+    "`)$wide{ this.pushstate(md_string); }\n<md_string>(?:(?!`\").)+$narrow{ return md_str; }\n<md_string>(?:`"
+}
+
+fn xy_match(lx: KitLx, k: u8, p: u64) -> Option<u64> {
+    let n = lx.n
+    let c = kit_at(lx, p)
+    if k == 0 {
+        if c == '%' && kit_at(lx, p + 1) == '%' && kit_at(lx, p + 2) != '{' { return .Some(qd_run_to(lx, "\n", p)) }
+        return .None
+    }
+    if k == 1 {
+        if p >= n || c == '}' { return .None }
+        let cl = step_at(lx.t, p)
+        if cl == 4 || kit_at(lx, p + cl) != '%' || kit_at(lx, p + cl + 1) != '%' { return .None }
+        return .Some(qd_run_to(lx, "\n", p + cl + 2))
+    }
+    if k == 2 || k == 3 { return xy_line_break(lx, p) }
+    if k == 4 {
+        let j = p
+        while j < n && (lx.t.byte(j) == '\n' || lx.t.byte(j) == '\r') { j += 1 }
+        return if j > p { .Some(j) } else { .None }
+    }
+    if k == 5 {
+        if c == '%' && kit_at(lx, p + 1) == '%' { return .Some(qd_run_to(lx, "\n", p)) }
+        return .None
+    }
+    if k == 6 { return qd_keyword(lx, "title", p) }
+    if k == 7 { return qd_word_then(lx, "acctitle", ':', p) }
+    if k == 8 || k == 10 { return .Some(qd_run_to(lx, "\n", p)) }
+    if k == 9 { return qd_word_then(lx, "accdescr", ':', p) }
+    if k == 11 { return qd_word_then(lx, "accdescr", '{', p) }
+    if k == 12 { return xy_char_if(lx, '}', p) }
+    if k == 13 { return .Some(qd_run_to(lx, "}", p)) }
+    if k == 14 { return qd_keyword(lx, "xychart-beta", p) }
+    if k == 15 { return qd_keyword(lx, "xychart", p) }
+    if k == 16 {
+        if qd_literal(lx, "vertical", p) is .Some(e) { return .Some(e) }
+        return qd_literal(lx, "horizontal", p)
+    }
+    if k == 17 { return qd_keyword(lx, "x-axis", p) }
+    if k == 18 { return qd_keyword(lx, "y-axis", p) }
+    if k == 19 || k == 23 || k == 30 { return xy_char_if(lx, '[', p) }
+    if k == 20 { return if lx.t.matches_at(p, "-->") { .Some(p + 3) } else { .None } }
+    if k == 21 { return qd_keyword(lx, "line", p) }
+    if k == 22 { return qd_keyword(lx, "bar", p) }
+    if k == 24 { return xy_number(lx, p) }
+    if k == 25 || k == 31 { return xy_char_if(lx, ']', p) }
+    if k == 26 {
+        if c != '`' { return .None }
+        return qd_literal(lx, xy_dead_md(), p)
+    }
+    if k == 27 { return xy_char_if(lx, '"', p) }
+    if k == 28 { return xy_char_if(lx, '"', p) }
+    if k == 29 { return .Some(qd_run_to(lx, "\"", p)) }
+    if k == 32 {
+        let j = p
+        while j < n {
+            let b = lx.t.byte(j)
+            if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) { break }
+            j += 1
+        }
+        return if j > p { .Some(j) } else { .None }
+    }
+    if k <= 42 { return xy_char_if(lx, xy_single_char(k), p) }
+    if k == 43 {
+        let j = kit_digits(lx, p)
+        return if j > p { .Some(j) } else { .None }
+    }
+    if k == 44 {
+        let e = kit_spaces(lx, p)
+        return if e > p { .Some(e) } else { .None }
+    }
+    if k == 45 { return xy_char_if(lx, ';', p) }
+    if p == n { .Some(p) } else { .None }
+}
+
+fn xy_add(mut out: Vec<u8>, from: u8, to: u8) {
+    for k in from..to + 1 { out.push(k) }
+}
+
+fn xy_conditions(s: u8) -> Vec<u8> {
+    let v: Vec<u8> = []
+    if s == XY_S_ACC_TITLE {
+        v.push(8)
+    } else if s == XY_S_ACC_DESCR {
+        v.push(10)
+    } else if s == XY_S_MULTILINE {
+        xy_add(mut v, 12, 13)
+    } else if s == XY_S_STR {
+        xy_add(mut v, 28, 29)
+    } else {
+        xy_add(mut v, 0, 1)
+        if s == XY_S_AXIS_DATA { v.push(2) }
+        if s == XY_S_DATA { v.push(3) }
+        xy_add(mut v, 4, 7)
+        v.push(9)
+        v.push(11)
+        xy_add(mut v, 14, 18)
+        if s == XY_S_AXIS_DATA {
+            xy_add(mut v, 19, 22)
+            v.push(24)
+        } else {
+            xy_add(mut v, 21, 22)
+        }
+        if s == XY_S_AXIS_BAND { v.push(25) }
+        if s == XY_S_DATA { v.push(23) }
+        if s == XY_S_DATA_INNER { xy_add(mut v, 24, 25) }
+        xy_add(mut v, 26, 27)
+        xy_add(mut v, 30, 46)
+    }
+    v
+}
+
+fn xy_lex(text: str) -> Vec<KitTok> {
+    let n = text.len()
+    let lx = KitLx { t: text.clone(), n, double_fails: 0, single_fails: 0, yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX }
+    let table: Vec<Vec<u8>> = []
+    for s in 0..9 { table.push(xy_conditions(s.to_u8())) }
+    let out: Vec<KitTok> = []
+    let stack: Vec<u8> = []
+    let state = XY_INITIAL
+    let p: u64 = 0
+    let done = false
+    while !done {
+        if p >= n { done = true }
+        let rule: u8 = XY_STAY
+        let end: u64 = 0
+        let at = state.to_u64()
+        for i in 0..table[at].len() {
+            let k = table[at][i]
+            if xy_match(lx, k, p) is .Some(e) {
+                rule = k
+                end = e
+                break
+            }
+        }
+        if rule != XY_STAY {
+            let act = xy_rule_act(rule)
+            if act == XY_POP {
+                state = stack.pop() catch { _ => XY_INITIAL }
+            } else if act != XY_STAY {
+                stack.push(state)
+                state = act
+            }
+            let kind = xy_rule_kind(rule)
+            if kind != XY_COMMENT { out.push(KitTok { kind, s: p, e: end }) }
+            p = end
+        } else {
+            if p >= n { break }
+            let next = if lx.t.byte(p) == '\n' { p } else { p + step_at(text, p) }
+            out.push(KitTok { kind: KIT_ERROR, s: p, e: next })
+            stack.clear()
+            state = XY_INITIAL
+            p = next
+        }
+    }
+    out.push(KitTok { kind: KIT_EOF, s: n, e: n })
+    out
+}
+
+struct XyDatum {
+    x: str
+    y: Option<f64>
+}
+
+struct XyPlot {
+    bar: bool
+    name: str
+    data: Vec<XyDatum>
+    point_labels: Option<Vec<str>>
+}
+
+struct XyBuilder {
+    linear: bool
+    x_title: str
+    categories: Vec<str>
+    x_min: f64
+    x_max: f64
+    y_title: str
+    y_min: f64
+    y_max: f64
+    has_x: bool
+    has_y: bool
+    plots: Vec<XyPlot>
+}
+
+struct XyDoc {
+    orientation: Option<str>
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+    linear: bool
+    x_title: str
+    categories: Vec<str>
+    x_min: f64
+    x_max: f64
+    y_title: str
+    y_min: f64
+    y_max: f64
+    plots: Vec<XyPlot>
+}
+
+fn xy_js_num(v: f64) -> str {
+    if std.f64.is_nan(v) { return "NaN" }
+    if std.f64.is_infinite(v) { return if v > 0.0 { "Infinity" } else { "-Infinity" } }
+    if v == 0.0 { return "0" }
+    let plain = num(std.f64.abs(v))
+    let digits = ""
+    let point: i64 = 0
+    let seen_point = false
+    let leading: i64 = 0
+    for i in 0..plain.len() {
+        let b = plain.byte(i)
+        if b == '.' {
+            seen_point = true
+            continue
+        }
+        if !seen_point { point += 1 }
+        if digits.is_empty() && b == '0' {
+            leading += 1
+            continue
+        }
+        digits.push_byte(b)
+    }
+    while digits.len() > 1 && digits.byte(digits.len() - 1) == '0' { digits = slice(digits, 0, digits.len() - 1) }
+    let k = digits.len().to_i64()
+    let n = point - leading
+    let out = if v < 0.0 { "-" } else { "" }
+    if k <= n && n <= 21 {
+        out.push(digits)
+        for _i in 0..(n - k).to_u64() { out.push("0") }
+    } else if 0 < n && n <= 21 {
+        out.push(digits[0..n.to_u64()])
+        out.push(".")
+        out.push(digits[n.to_u64()..digits.len()])
+    } else if -6 < n && n <= 0 {
+        out.push("0.")
+        for _i in 0..(0 - n).to_u64() { out.push("0") }
+        out.push(digits)
+    } else {
+        out.push(digits[0..1])
+        if k > 1 {
+            out.push(".")
+            out.push(digits[1..digits.len()])
+        }
+        let exp = n - 1
+        out.push(if exp >= 0 { "e+" } else { "e-" })
+        let mag = if exp >= 0 { exp } else { 0 - exp }
+        out.push("$mag")
+    }
+    out
+}
+
+fn xy_parse_number(s: str) -> Option<f64> {
+    let t = s.clone()
+    if t.starts_with("+") { t = tail(t, 1) }
+    if t.starts_with(".") {
+        t = "0$t"
+    } else if t.starts_with("-.") {
+        t = "-0${tail(t, 1)}"
+    }
+    let v = std.num.parse_f64(t) catch { _ => return .None }
+    .Some(v)
+}
+
+fn xy_trim_all(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in items { out.push(js_trim(c)) }
+    out
+}
+
+fn xy_transform(mut b: XyBuilder, values: [f64]) -> Vec<XyDatum> {
+    let out: Vec<XyDatum> = []
+    if values.len() == 0 { return out }
+    if !b.has_x {
+        let lo = if b.linear { b.x_min } else { std.f64.INFINITY }
+        let hi = if b.linear { b.x_max } else { 0.0 - std.f64.INFINITY }
+        b.x_min = std.f64.min(lo, 1.0)
+        b.x_max = std.f64.max(hi, values.len().to_f64())
+        b.linear = true
+        b.has_x = true
+    }
+    let count = values.len()
+    if !b.linear && count > b.categories.len() { count = b.categories.len() }
+    if !b.has_y {
+        for i in 0..count {
+            b.y_min = std.f64.min(b.y_min, values[i])
+            b.y_max = std.f64.max(b.y_max, values[i])
+        }
+    }
+    if !b.linear {
+        for i in 0..b.categories.len() {
+            let y: Option<f64> = .None
+            if i < count { y = .Some(values[i]) }
+            out.push(XyDatum { x: b.categories[i].clone(), y })
+        }
+    } else if count == 1 {
+        out.push(XyDatum { x: xy_js_num(b.x_min), y: .Some(values[0]) })
+    } else {
+        let step = (b.x_max - b.x_min) / (count.to_f64() - 1.0)
+        for i in 0..count { out.push(XyDatum { x: xy_js_num(b.x_min + i.to_f64() * step), y: .Some(values[i]) }) }
+    }
+    out
+}
+
+struct XyP {
+    text: str
+    toks: Vec<KitTok>
+    pos: u64
+    last: u64
+    points: u64
+    max_nodes: u64
+}
+
+fn xy_is_alpha_num(k: u8) -> bool {
+    k == XY_AMP || k == XY_NUM || k == XY_ALPHA || k == XY_PLUS || k == XY_EQUALS || k == XY_MULT || k == XY_DOT || k == XY_BRKT || k == XY_MINUS || k == XY_UNDERSCORE
+}
+
+fn xy_is_text_start(k: u8) -> bool { xy_is_alpha_num(k) || k == XY_STR }
+
+fn xy_is_eol(k: u8) -> bool { k == KIT_NEWLINE || k == XY_SEMI || k == XY_T_EOF }
+
+fn xy_is_after_statement(k: u8) -> bool {
+    xy_is_eol(k) || k == XY_TITLE || k == XY_X_AXIS || k == XY_Y_AXIS || k == XY_LINE || k == XY_BAR || k == XY_ACC_TITLE || k == XY_ACC_DESCR || k == XY_MULTILINE_VALUE || k == KIT_EOF
+}
+
+fn xy_is_glue(k: u8) -> bool {
+    k == XY_STRING_START || k == XY_STRING_END || k == XY_MULTILINE || k == XY_MULTILINE_END || k == XY_DEAD_MD || k == XY_BLANKS
+}
+
+fn xy_kind(p: XyP) -> u8 { p.toks[p.pos].kind }
+
+fn xy_skip(mut p: XyP) {
+    while p.pos + 1 < p.toks.len() && xy_is_glue(p.toks[p.pos].kind) { p.pos += 1 }
+}
+
+fn xy_next(mut p: XyP) {
+    p.last = p.pos
+    if p.pos + 1 < p.toks.len() { p.pos += 1 }
+    xy_skip(mut p)
+}
+
+fn xy_raw_at(p: XyP, i: u64) -> str {
+    let t = p.toks[i]
+    let last = p.text.len() - 1
+    let te = if t.e < last { t.e } else { last }
+    let ts = if t.s < last { t.s } else { last }
+    let end = if te > ts { te } else { ts }
+    slice(p.text, if t.s < end { t.s } else { end }, end)
+}
+
+fn xy_take(mut p: XyP) -> str {
+    let v = decode_placeholders(xy_raw_at(p, p.pos))
+    xy_next(mut p)
+    v
+}
+
+fn xy_kind_after(p: XyP, i: u64) -> u8 { if i + 1 < p.toks.len() { p.toks[i + 1].kind } else { KIT_EOF } }
+
+fn xy_line_of(p: XyP, upto: u64) -> u64 {
+    let line: u64 = 1
+    let end = if upto < p.text.len() { upto } else { p.text.len() }
+    for i in 0..end {
+        if p.text.byte(i) == '\n' { line += 1 }
+    }
+    line
+}
+
+fn xy_fail(p: XyP, what: str) -> Fail {
+    let t = p.toks[p.pos]
+    let found = "the end of the line"
+    if !(xy_is_eol(t.kind) || t.kind == KIT_EOF) {
+        let cs = chars_of(trim(xy_raw_at(p, p.pos)))
+        let shown: Vec<u32> = []
+        for i in 0..cs.len() {
+            if i < 24 { shown.push(cs[i]) }
+        }
+        found = "`${text_of(shown)}`"
+    }
+    failure("Line ${xy_line_of(p, t.s)}: expected $what, found $found")
+}
+
+fn xy_expect(mut p: XyP, k: u8, what: str) -> str fails { Fail } {
+    if xy_kind(p) != k { fail xy_fail(p, what) }
+    xy_take(mut p)
+}
+
+fn xy_end(p: XyP, what: str) fails { Fail } {
+    if !xy_is_after_statement(xy_kind(p)) { fail xy_fail(p, what) }
+}
+
+fn xy_closed(p: XyP) fails { Fail } {
+    if xy_kind_after(p, p.pos) != XY_STRING_END { fail failure("Unclosed string at line ${xy_line_of(p, p.toks[p.pos].s)}") }
+}
+
+fn xy_blanks_before(p: XyP, i: u64) -> bool {
+    let j = p.last + 1
+    while j < i {
+        if p.toks[j].kind == XY_BLANKS { return true }
+        j += 1
+    }
+    false
+}
+
+fn xy_text(mut p: XyP, what: str) -> str fails { Fail } {
+    if !xy_is_text_start(xy_kind(p)) { fail xy_fail(p, what) }
+    if xy_kind(p) == XY_STR {
+        xy_closed(p)?
+        return xy_take(mut p)
+    }
+    let text = xy_take(mut p)
+    while xy_is_alpha_num(xy_kind(p)) {
+        if xy_blanks_before(p, p.pos) { text.push(" ") }
+        text.push(xy_take(mut p))
+    }
+    text
+}
+
+const XY_CATEGORY: str = "a category such as `jan` or `\"Q1 2024\"`"
+const XY_A_NUMBER: str = "a number such as `12`, `-3.5` or `.25`"
+
+fn xy_value(text: str) -> f64 { xy_parse_number(text) ?? std.f64.NAN }
+
+fn xy_parse(src: str, max_nodes: u64) -> XyDoc fails { Fail } {
+    kit_check_source(src)?
+    let prepared = prepare_v12(src)?
+    if !kit_detect_start(prepared.text).starts_with("xychart") { fail failure("not an XY chart") }
+    let p = XyP { text: prepared.text.clone(), toks: xy_lex(prepared.text), pos: 0, last: 0, points: 0, max_nodes }
+    xy_skip(mut p)
+
+    let orientation: Option<str> = .None
+    loop {
+        let k = xy_kind(p)
+        if xy_is_eol(k) {
+            xy_next(mut p)
+        } else if k == XY_HEADER {
+            xy_next(mut p)
+            if xy_kind(p) == XY_ORIENTATION {
+                let w = xy_take(mut p)
+                orientation = .Some(if w == "horizontal" { "horizontal" } else { "vertical" })
+            } else if !xy_is_after_statement(xy_kind(p)) && xy_kind(p) != XY_HEADER {
+                fail xy_fail(p, "`vertical` or `horizontal`, or a statement")
+            }
+        } else {
+            break
+        }
+    }
+
+    let b = XyBuilder { linear: false, x_title: "", categories: [], x_min: 0.0, x_max: 0.0, y_title: "", y_min: std.f64.INFINITY, y_max: 0.0 - std.f64.INFINITY, has_x: false, has_y: false, plots: [] }
+    let title: Option<str> = .None
+    let acc_title = ""
+    let acc_descr = ""
+    loop {
+        let k = xy_kind(p)
+        if k == KIT_EOF { break }
+        if xy_is_eol(k) {
+            xy_next(mut p)
+            continue
+        }
+        if k == XY_TITLE {
+            xy_next(mut p)
+            let t = xy_text(mut p, "a title such as `Sales` or `\"Sales 2024\"`")?
+            xy_end(p, "a line break or `;`")?
+            title = .Some(js_trim(t))
+        } else if k == XY_ACC_TITLE || k == XY_ACC_DESCR {
+            xy_next(mut p)
+            let v = js_trim(xy_take(mut p))
+            xy_end(p, "a line break or `;`")?
+            if k == XY_ACC_TITLE { acc_title = v.clone() } else { acc_descr = qd_collapse_indent(v) }
+        } else if k == XY_MULTILINE_VALUE {
+            let v = js_trim(xy_take(mut p))
+            xy_end(p, "a line break or `;`")?
+            acc_descr = qd_collapse_indent(v)
+        } else if k == XY_X_AXIS || k == XY_Y_AXIS {
+            let x = k == XY_X_AXIS
+            xy_next(mut p)
+            let ttl: Option<str> = .None
+            let cats: Vec<str> = []
+            let band = false
+            let range = false
+            let lo: f64 = 0.0
+            let hi: f64 = 0.0
+            if xy_is_text_start(xy_kind(p)) { ttl = .Some(xy_text(mut p, "")?) }
+            if x && xy_kind(p) == XY_SQ_START {
+                xy_next(mut p)
+                cats.push(xy_text(mut p, XY_CATEGORY)?)
+                while xy_kind(p) == XY_COMMA {
+                    xy_next(mut p)
+                    cats.push(xy_text(mut p, XY_CATEGORY)?)
+                }
+                let _ = xy_expect(mut p, XY_SQ_END, "`,` and a category, or `]`")?
+                band = true
+            } else if xy_kind(p) == XY_NUMBER {
+                let min = xy_take(mut p)
+                let _ = xy_expect(mut p, XY_ARROW, "`-->` and the end of the range")?
+                let max = xy_expect(mut p, XY_NUMBER, XY_A_NUMBER)?
+                lo = xy_value(min)
+                hi = xy_value(max)
+                range = true
+            } else if ttl.is_none() {
+                fail xy_fail(p, "an axis title, categories or a range")
+            }
+            xy_end(p, "a line break or `;`")?
+            let t = flow_or(ttl, "")
+            if x {
+                if band {
+                    b.categories = xy_trim_all(cats)
+                    b.linear = false
+                    b.has_x = true
+                } else if range {
+                    b.x_min = lo
+                    b.x_max = hi
+                    b.linear = true
+                    b.has_x = true
+                }
+                b.x_title = js_trim(t)
+            } else {
+                if range {
+                    b.y_min = lo
+                    b.y_max = hi
+                    b.has_y = true
+                }
+                b.y_title = js_trim(t)
+            }
+        } else if k == XY_LINE || k == XY_BAR {
+            xy_next(mut p)
+            let name = ""
+            if xy_is_text_start(xy_kind(p)) { name = xy_text(mut p, "")? }
+            let _ = xy_expect(mut p, XY_SQ_START, "`[` and the values, such as `[1, 2, 3]`")?
+            let values: Vec<f64> = []
+            let labels: Vec<str> = []
+            loop {
+                let v = xy_expect(mut p, XY_NUMBER, XY_A_NUMBER)?
+                let label = ""
+                if xy_kind(p) == XY_STR {
+                    xy_closed(p)?
+                    label = xy_take(mut p)
+                }
+                p.points += 1
+                if p.points > p.max_nodes { fail failure("The chart has more than ${p.max_nodes} data points.") }
+                values.push(xy_value(v))
+                labels.push(js_trim(label))
+                if xy_kind(p) == XY_COMMA { xy_next(mut p) } else { break }
+            }
+            let _ = xy_expect(mut p, XY_SQ_END, "a point label, `,` and a value, or `]`")?
+            xy_end(p, "a line break or `;`")?
+            let data = xy_transform(mut b, values)
+            let point_labels: Option<Vec<str>> = .None
+            if k == XY_LINE {
+                let any = false
+                for l in labels {
+                    if !l.is_empty() { any = true }
+                }
+                if any { point_labels = .Some(labels.clone()) }
+            }
+            b.plots.push(XyPlot { bar: k == XY_BAR, name: js_trim(name), data, point_labels })
+        } else {
+            fail xy_fail(p, "a statement such as `title`, `x-axis`, `y-axis`, `bar`, `line`, `accTitle:` or `accDescr`")
+        }
+    }
+    if b.plots.len() == 0 { fail failure("No Plot to render, please provide a plot with some data") }
+    let empty = b.y_min > b.y_max && !b.has_y
+    if title.is_none() { title = prepared.title.clone() }
+    XyDoc {
+        orientation,
+        title,
+        acc_title: acc_title.clone(),
+        acc_descr: acc_descr.clone(),
+        linear: b.linear,
+        x_title: b.x_title.clone(),
+        categories: b.categories.clone(),
+        x_min: b.x_min,
+        x_max: b.x_max,
+        y_title: b.y_title.clone(),
+        y_min: if empty { 0.0 } else { b.y_min },
+        y_max: if empty { 0.0 } else { b.y_max },
+        plots: b.plots.clone(),
+    }
+}

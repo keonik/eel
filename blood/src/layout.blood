@@ -3,6 +3,8 @@ namespace eel
 extern service Libm {
     fn cosine(x: f32) -> f32 = "cosf";
     fn sine(x: f32) -> f32 = "sinf";
+    fn power(x: f64, y: f64) -> f64 = "pow";
+    fn log_ten(x: f64) -> f64 = "log10";
 }
 
 @derive(Copy)
