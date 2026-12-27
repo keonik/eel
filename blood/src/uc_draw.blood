@@ -1,0 +1,798 @@
+namespace eel
+
+const UC_LH: f32 = 1.15
+const UC_PAD: f32 = 20.0
+const UC_ACTOR_FONT: f32 = 14.0
+const UC_FONT: f32 = 12.0
+const UC_BASE_FONT: f32 = 16.0
+const UC_EDGE_FONT: f32 = 10.0
+const UC_WRAP: f32 = 120.0
+const UC_MIN_W: f32 = 120.0
+const UC_GLYPH_W: f32 = 56.0
+const UC_GLYPH_H: f32 = 72.0
+
+const UCV_ACTOR: u8 = 0
+const UCV_USECASE: u8 = 1
+const UCV_NOTE: u8 = 2
+const UCV_TABLE: u8 = 3
+
+struct UcLab {
+    lines: Vec<str>
+    w: f32
+    h: f32
+    size: f32
+}
+
+struct UcCell {
+    key: UcLab
+    value: UcLab
+    top: f32
+    h: f32
+}
+
+struct UcView {
+    kind: u8
+    at: u64
+    label: UcLab
+    stereo: Option<UcLab>
+    label_top: f32
+    stereo_top: f32
+    gap: f32
+    block_w: f32
+    block_h: f32
+    key_w: f32
+    value_w: f32
+    title_h: f32
+    rows: Vec<UcCell>
+    style: FlowStyle
+}
+
+struct UcRelView {
+    label: Option<UcLab>
+    start: str
+    end: str
+    dotted: bool
+    style: FlowStyle
+}
+
+struct UcFrame {
+    label: UcLab
+    tabbed: bool
+    tab_w: f32
+    tab_h: f32
+    style: FlowStyle
+}
+
+fn uc_wrap(m: Metrics, text: str, size: f32, max: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in text.split("\n") {
+        if m.width(para, size) <= max {
+            out.push(para.clone())
+            continue
+        }
+        let line = ""
+        for word in para.split(" ") {
+            if line.is_empty() {
+                line.push(word)
+            } else if m.width("$line $word", size) <= max {
+                line.push(" ")
+                line.push(word)
+            } else {
+                out.push(std.mem.replace(mut line, ""))
+                line.push(word)
+            }
+        }
+        out.push(line)
+    }
+    out
+}
+
+fn uc_plain(s: str, markdown: bool) -> str {
+    if s.contains("<") || s.contains("&") || s.contains("\\") || markdown {
+        return flow_plain_label(s.replace("\\n", "\n"), if markdown { FL_MARKDOWN } else { FL_TEXT })
+    }
+    s.clone()
+}
+
+fn uc_lab(m: Metrics, text: str, markdown: bool, size: f32, max: f32) -> UcLab {
+    let lines = uc_wrap(m, uc_plain(text, markdown), size, max)
+    let w: f32 = 0.0
+    for i in 0..lines.len() { w = max32(w, m.width(lines[i], size)) }
+    UcLab { h: lines.len().to_f32() * size * UC_LH, lines: move lines, w, size }
+}
+
+fn uc_style_of(doc: UcDoc, classes: [str], own: [str], mut skipped: Vec<u64>) -> FlowStyle {
+    let s = flow_style()
+    for i in 0..doc.class_defs.len() {
+        if doc.class_defs[i].id == "default" {
+            skipped[0] += s.apply(doc.class_defs[i].styles)
+            break
+        }
+    }
+    for c in classes {
+        for i in 0..doc.class_defs.len() {
+            if doc.class_defs[i].id == c {
+                skipped[0] += s.apply(doc.class_defs[i].styles)
+                break
+            }
+        }
+    }
+    skipped[0] += s.apply(own)
+    s
+}
+
+fn uc_view(kind: u8, at: u64, move label: UcLab, move style: FlowStyle) -> UcView {
+    UcView { kind, at, label: move label, stereo: .None, label_top: 0.0, stereo_top: 0.0, gap: 0.0, block_w: 0.0, block_h: 0.0, key_w: 0.0, value_w: 0.0, title_h: 0.0, rows: [], style: move style }
+}
+
+fn uc_esc(s: str, mut o: str) {
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let with = ""
+        if c == '&' { with = "&amp;" }
+        else if c == '<' { with = "&lt;" }
+        else if c == '>' { with = "&gt;" }
+        else if c == '"' { with = "&quot;" }
+        else if !(c < 32 && c != '\t') { continue }
+        o.push(s[done..i])
+        o.push(with)
+        done = i + 1
+    }
+    o.push(s[done..s.len()])
+}
+
+fn uc_lines(mut o: str, lab: UcLab, x: f32, top: f32, anchor: str, fill: str, class: str) {
+    let lh = lab.size * UC_LH
+    o.push("<text")
+    if !class.is_empty() { o.push(" class=\"$class\"") }
+    o.push(" font-size=\"${num32(lab.size)}\" text-anchor=\"$anchor\" fill=\"$fill\">")
+    if lab.lines.len() == 1 {
+        o.push("<tspan x=\"${f1(x)}\" y=\"${f2(top + lh / 2.0 + lab.size * 0.33)}\">")
+        uc_esc(lab.lines[0], mut o)
+        o.push("</tspan>")
+    } else {
+        for i in 0..lab.lines.len() {
+            o.push("<tspan x=\"${f1(x)}\" y=\"${f2(top + i.to_f32() * lh + lh / 2.0 + lab.size * 0.33)}\">")
+            uc_esc(lab.lines[i], mut o)
+            o.push("</tspan>")
+        }
+    }
+    o.push("</text>")
+}
+
+fn uc_chord(cy: f32, r: f32) -> UcSeg needs { Libm } {
+    let angle: f32 = 1.0471975511965977
+    let off = r * 0.6
+    let share: f32 = 1.0
+    share -= 0.36
+    let half = r * std.f32.sqrt(share)
+    let dx = Libm.cosine(angle)
+    let dy = -Libm.sine(angle)
+    let cx = off * -dy
+    let my = cy + off * dx
+    UcSeg { x1: cx - half * dx, y1: my - half * dy, x2: cx + half * dx, y2: my + half * dy }
+}
+
+@derive(Copy)
+struct UcSeg {
+    x1: f32
+    y1: f32
+    x2: f32
+    y2: f32
+}
+
+fn uc_glyph(mut o: str, a: UcActor, fill: str, stroke: str, sw: str, dash: str) -> bool needs { Libm } {
+    let paint = "fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\"$dash"
+    let hollow = "fill=\"none\" stroke=\"$stroke\" stroke-width=\"$sw\"$dash"
+    let icon = false
+    if a.ty == "normal" {
+        o.push("<path d=\"M0,-12C6.63,-12 12,-17.37 12,-24C12,-30.63 6.63,-36 0,-36C-6.63,-36 -12,-30.63 -12,-24C-12,-17.37 -6.63,-12 0,-12ZM0,-12L0,8M-17,-5L17,-5M0,8L-15,28M0,8L15,28\" $paint/>")
+    } else if a.ty == "hollow" {
+        o.push("<circle cx=\"0\" cy=\"-23\" r=\"9\" $hollow/><path d=\"M-22,-10L22,-10L22,0L6,0L22,17L13,28L0,13L-13,28L-22,17L-6,0L-22,0Z\" $hollow/>")
+    } else if a.ty == "awesome" {
+        o.push("<path d=\"M0,-34C7.18,-34 13,-28.18 13,-21C13,-13.82 7.18,-8 0,-8C-7.18,-8 -13,-13.82 -13,-21C-13,-28.18 -7.18,-34 0,-34ZM-24,25C-24,7 -14,-3 0,-3C14,-3 24,7 24,25C24,28 21,30 18,30L-18,30C-21,30 -24,28 -24,25Z\" $paint/>")
+    } else {
+        o.push("<rect x=\"-26\" y=\"-28\" width=\"52\" height=\"52\" rx=\"4\" $paint/>")
+        icon = true
+    }
+    if a.business {
+        let s = UcSeg { x1: 12.0, y1: -8.0, x2: 26.0, y2: -26.0 }
+        if a.ty == "normal" { s = uc_chord(-24.0, 12.0) }
+        else if a.ty == "hollow" { s = uc_chord(-23.0, 9.0) }
+        else if a.ty == "awesome" { s = uc_chord(-21.0, 13.0) }
+        o.push("<path d=\"M${f2(s.x1)},${f2(s.y1)}L${f2(s.x2)},${f2(s.y2)}\" fill=\"none\" stroke=\"$stroke\" stroke-width=\"$sw\"/>")
+    }
+    icon
+}
+
+fn uc_trim_of(m: str) -> f32 {
+    if m == "point" { return 7.0 }
+    if m == "circle" { return 6.6 }
+    if m == "cross" { return 6.5 }
+    if m == "extension" { return 17.0 }
+    0.0
+}
+
+struct UcGeo {
+    pts: Vec<Pt>
+    vertical: bool
+    s: Pt
+    sd: Pt
+    e: Pt
+    ed: Pt
+}
+
+fn uc_signum(v: f32) -> f32 { if v < 0.0 { -1.0 } else { 1.0 } }
+
+fn uc_unit(a: Pt, b: Pt) -> Pt needs { Libm } {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let l = Libm.hypotenuse_narrow(dx, dy)
+    if l > 0.001 { Pt { x: dx / l, y: dy / l } } else { Pt { x: 1.0, y: 0.0 } }
+}
+
+fn uc_tangent(a: Pt, b: Pt, vertical: bool) -> Pt needs { Libm } {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    if std.f32.abs(dx) > 1.0 && std.f32.abs(dy) > 1.0 {
+        if vertical { Pt { x: 0.0, y: uc_signum(dy) } } else { Pt { x: uc_signum(dx), y: 0.0 } }
+    } else {
+        uc_unit(a, b)
+    }
+}
+
+fn uc_geo(route: [Pt], vertical: bool, trim_s: f32, trim_e: f32) -> UcGeo needs { Libm } {
+    let pts: Vec<Pt> = []
+    for i in 0..route.len() {
+        if pts.len() > 0 {
+            let last = pts[pts.len() - 1]
+            if std.f32.abs(route[i].x - last.x) < 0.05 && std.f32.abs(route[i].y - last.y) < 0.05 { continue }
+        }
+        pts.push(route[i])
+    }
+    if pts.len() < 2 {
+        pts.clear()
+        pts.push(route[0])
+        pts.push(Pt { x: route[0].x + 1.0, y: route[0].y })
+    }
+    let n = pts.len()
+    let ds = uc_tangent(pts[0], pts[1], vertical)
+    let de = uc_tangent(pts[n - 1], pts[n - 2], vertical)
+    let s = pts[0]
+    let e = pts[n - 1]
+    if trim_s > 0.0 && Libm.hypotenuse_narrow(pts[1].x - pts[0].x, pts[1].y - pts[0].y) > trim_s {
+        pts[0] = Pt { x: pts[0].x + ds.x * trim_s, y: pts[0].y + ds.y * trim_s }
+    }
+    if trim_e > 0.0 && Libm.hypotenuse_narrow(pts[n - 2].x - pts[n - 1].x, pts[n - 2].y - pts[n - 1].y) > trim_e {
+        pts[n - 1] = Pt { x: pts[n - 1].x + de.x * trim_e, y: pts[n - 1].y + de.y * trim_e }
+    }
+    UcGeo { pts: move pts, vertical, s, sd: ds, e, ed: de }
+}
+
+fn uc_path(g: UcGeo, mut o: str) {
+    o.push("M${f1(g.pts[0].x)},${f1(g.pts[0].y)}")
+    for i in 1..g.pts.len() {
+        let a = g.pts[i - 1]
+        let b = g.pts[i]
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        if std.f32.abs(dx) > 1.0 && std.f32.abs(dy) > 1.0 {
+            if g.vertical {
+                let m = a.y + dy / 2.0
+                o.push("C${f1(a.x)},${f1(m)} ${f1(b.x)},${f1(m)} ${f1(b.x)},${f1(b.y)}")
+            } else {
+                let m = a.x + dx / 2.0
+                o.push("C${f1(m)},${f1(a.y)} ${f1(m)},${f1(b.y)} ${f1(b.x)},${f1(b.y)}")
+            }
+        } else {
+            o.push("L${f1(b.x)},${f1(b.y)}")
+        }
+    }
+}
+
+fn uc_at(tip: Pt, back: Pt, k: f32, w: f32) -> Pt {
+    Pt { x: tip.x + back.x * k + (-back.y) * w, y: tip.y + back.y * k + back.x * w }
+}
+
+fn uc_marker(mut o: str, ty: str, tip: Pt, d: Pt, line: str, hollow: str) {
+    if ty == "none" { return }
+    if ty == "point" {
+        let a = uc_at(tip, d, 8.0, 4.0)
+        let b = uc_at(tip, d, 8.0, -4.0)
+        o.push("<path class=\"marker point\" d=\"M${f1(tip.x)},${f1(tip.y)}L${f1(a.x)},${f1(a.y)}L${f1(b.x)},${f1(b.y)}Z\" fill=\"$line\" stroke=\"none\"/>")
+    } else if ty == "extension" {
+        let a = uc_at(tip, d, 17.0, 6.0)
+        let b = uc_at(tip, d, 17.0, -6.0)
+        o.push("<path class=\"marker extension\" d=\"M${f1(tip.x)},${f1(tip.y)}L${f1(a.x)},${f1(a.y)}L${f1(b.x)},${f1(b.y)}Z\" fill=\"$hollow\" stroke=\"$line\" stroke-width=\"1\" stroke-linejoin=\"miter\"/>")
+    } else if ty == "circle" {
+        let reach: f32 = 1.1
+        reach += 5.5
+        let c = uc_at(tip, d, reach, 0.0)
+        o.push("<circle class=\"marker circle\" cx=\"${f1(c.x)}\" cy=\"${f1(c.y)}\" r=\"5.5\" fill=\"$line\" stroke=\"none\"/>")
+    } else {
+        let a = uc_at(tip, d, 2.0, 4.5)
+        let b = uc_at(tip, d, 11.0, -4.5)
+        let c = uc_at(tip, d, 2.0, -4.5)
+        let e = uc_at(tip, d, 11.0, 4.5)
+        o.push("<path class=\"marker cross\" d=\"M${f1(a.x)},${f1(a.y)}L${f1(b.x)},${f1(b.y)}M${f1(c.x)},${f1(c.y)}L${f1(e.x)},${f1(e.y)}\" fill=\"none\" stroke=\"$line\" stroke-width=\"2\"/>")
+    }
+}
+
+fn uc_clamp(v: f32, lo: f32, len: f32, oval: bool) -> f32 {
+    let low = if oval { lo + len / 4.0 } else { lo + std.f32.min(len, 20.0) / 2.0 }
+    let high = if oval { lo + len * 0.75 } else { lo + len - std.f32.min(len, 20.0) / 2.0 }
+    if v < low { low } else if v > high { high } else { v }
+}
+
+fn uc_face(rect: LyRect, oval: bool, across: f32, side: f32, vertical: bool) -> Pt {
+    let x = rect.x
+    let y = rect.y
+    let w = rect.w
+    let h = rect.h
+    if vertical {
+        let cx = uc_clamp(across, x, w, oval)
+        if oval {
+            let ex = cx - (x + w / 2.0)
+            let ey = h / 2.0
+            let r = ex / (w / 2.0)
+            let dy = ey * std.f32.sqrt(std.f32.max(1.0 - r * r, 0.0))
+            return Pt { x: cx, y: y + h / 2.0 + side * dy }
+        }
+        return Pt { x: cx, y: if side > 0.0 { y + h } else { y } }
+    }
+    let cy = uc_clamp(across, y, h, oval)
+    if oval {
+        let ey = cy - (y + h / 2.0)
+        let r = ey / (h / 2.0)
+        let dx = (w / 2.0) * std.f32.sqrt(std.f32.max(1.0 - r * r, 0.0))
+        return Pt { x: x + w / 2.0 + side * dx, y: cy }
+    }
+    Pt { x: if side > 0.0 { x + w } else { x }, y: cy }
+}
+
+fn uc_attach(mut r: Vec<Pt>, a: LyRect, a_oval: bool, b: LyRect, b_oval: bool, vertical: bool) {
+    let n = r.len()
+    if n < 2 { return }
+    let p0 = r[0]
+    let p1 = r[1]
+    let along = if vertical { p1.y - p0.y } else { p1.x - p0.x }
+    let across = if vertical { p1.x } else { p1.y }
+    if std.f32.abs(along) > 0.5 { r[0] = uc_face(a, a_oval, across, uc_signum(along), vertical) }
+    let q0 = r[n - 1]
+    let q1 = r[n - 2]
+    let back = if vertical { q1.y - q0.y } else { q1.x - q0.x }
+    let over = if vertical { q1.x } else { q1.y }
+    if std.f32.abs(back) > 0.5 { r[n - 1] = uc_face(b, b_oval, over, uc_signum(back), vertical) }
+}
+
+fn uc_colour(rel: UcRelView, ty: u8, look: Look) -> str {
+    match rel.style.stroke {
+        .Some(c) => c.clone(),
+        .None => if ty == UCR_INCLUDE { look.series(3) } else if ty == UCR_EXTEND { look.series(2) } else { look.line.clone() },
+    }
+}
+
+fn uc_render(src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = parse_usecase(src)?
+    let m = Metrics.new()
+    let skipped: Vec<u64> = []
+    skipped.push(0)
+
+    let ix: Map<str, u64> = Map.new()
+    let views: Vec<UcView> = []
+    let nodes: Vec<LyNode> = []
+    let parent_of: Vec<Option<str>> = []
+    for a in 0..doc.actors.len() {
+        let style = uc_style_of(doc, doc.actors[a].classes, doc.actors[a].styles, mut skipped)
+        let lab = uc_lab(m, doc.actors[a].label, doc.actors[a].markdown, UC_ACTOR_FONT, UC_WRAP)
+        let stereo: Option<UcLab> = .None
+        let stereo_w: f32 = 0.0
+        let stereo_h: f32 = 0.0
+        if doc.actors[a].stereotype is .Some(s) {
+            let l = uc_lab(m, "«$s»", false, UC_ACTOR_FONT, UC_WRAP)
+            stereo_w = l.w
+            stereo_h = l.h + 2.0
+            stereo = .Some(move l)
+        }
+        let stereo_top = 10.0 + UC_GLYPH_H + 8.0
+        let label_top = stereo_top + stereo_h
+        let w = max32(max32(UC_GLYPH_W, lab.w), stereo_w) + 20.0
+        let h = label_top + lab.h + 10.0
+        ix.insert(doc.actors[a].id.clone(), views.len())
+        nodes.push(LyNode { w, h })
+        parent_of.push(doc.actors[a].parent.clone())
+        let v = uc_view(UCV_ACTOR, a, move lab, move style)
+        v.stereo = move stereo
+        v.label_top = label_top
+        v.stereo_top = stereo_top
+        views.push(move v)
+    }
+    for u in 0..doc.use_cases.len() {
+        let style = uc_style_of(doc, doc.use_cases[u].classes, doc.use_cases[u].styles, mut skipped)
+        let lab = uc_lab(m, doc.use_cases[u].label, doc.use_cases[u].markdown, UC_FONT, UC_WRAP)
+        let stereo: Option<UcLab> = .None
+        let stereo_w: f32 = 0.0
+        let stereo_h: f32 = 0.0
+        if doc.use_cases[u].stereotype is .Some(s) {
+            let l = uc_lab(m, "«$s»", false, UC_FONT, UC_WRAP)
+            stereo_w = l.w
+            stereo_h = l.h
+            stereo = .Some(move l)
+        }
+        let business = !doc.use_cases[u].rect && doc.use_cases[u].business
+        let gap: f32 = 0.0
+        if stereo.is_some() && business { gap = 2.0 }
+        let bh = lab.h
+        if stereo.is_some() { bh = lab.h + (stereo_h + gap) }
+        let bw = max32(max32(lab.w, stereo_w), UC_MIN_W)
+        let w = if doc.use_cases[u].rect { bw + 32.0 } else { bw + 40.0 }
+        let h = if doc.use_cases[u].rect { bh + 24.0 } else { bh + 40.0 }
+        ix.insert(doc.use_cases[u].id.clone(), views.len())
+        nodes.push(LyNode { w, h })
+        parent_of.push(doc.use_cases[u].parent.clone())
+        let v = uc_view(UCV_USECASE, u, move lab, move style)
+        v.stereo = move stereo
+        v.gap = gap
+        v.block_w = bw
+        v.block_h = bh
+        views.push(move v)
+    }
+    let note_from: Vec<u64> = []
+    let note_to: Vec<u64> = []
+    for n in 0..doc.notes.len() {
+        let .Some(target) = ix.lookup(doc.notes[n].target.clone()) else { continue }
+        let lab = uc_lab(m, doc.notes[n].label, doc.notes[n].markdown, UC_BASE_FONT, UC_WRAP)
+        let w = max32(lab.w, UC_MIN_W) + 20.0
+        let h = lab.h + 20.0
+        note_from.push(views.len())
+        note_to.push(target)
+        nodes.push(LyNode { w, h })
+        parent_of.push(.None)
+        views.push(uc_view(UCV_NOTE, n, move lab, flow_style()))
+    }
+    for t in 0..doc.tables.len() {
+        let style = uc_style_of(doc, doc.tables[t].classes, doc.tables[t].styles, mut skipped)
+        let title = uc_lab(m, doc.tables[t].id, false, UC_BASE_FONT, std.f32.INFINITY)
+        let cells: Vec<UcCell> = []
+        let keys: f32 = 0.0
+        let values: f32 = 0.0
+        for r in 0..doc.tables[t].rows.len() {
+            let k = uc_lab(m, doc.tables[t].rows[r].key, false, UC_BASE_FONT, 200.0)
+            let v = uc_lab(m, doc.tables[t].rows[r].value, false, UC_BASE_FONT, 200.0)
+            keys = max32(keys, k.w)
+            values = max32(values, v.w)
+            cells.push(UcCell { key: move k, value: move v, top: 0.0, h: 0.0 })
+        }
+        let key_w = keys + 16.0
+        let title_w = max32(title.w, UC_MIN_W) + 16.0
+        let inner = max32(title_w, key_w + values + 16.0)
+        let title_h = title.h + 8.0
+        let top = 1.0 + title_h
+        for r in 0..cells.len() {
+            let h = max32(cells[r].key.h, cells[r].value.h) + 8.0
+            cells[r].top = top
+            cells[r].h = h
+            top += h
+        }
+        ix.insert(doc.tables[t].id.clone(), views.len())
+        nodes.push(LyNode { w: inner + 2.0, h: top + 1.0 })
+        parent_of.push(.None)
+        let v = uc_view(UCV_TABLE, t, move title, move style)
+        v.key_w = key_w
+        v.value_w = inner - key_w
+        v.title_h = title_h
+        v.rows = move cells
+        views.push(move v)
+    }
+
+    let edges: Vec<LyEdge> = []
+    let rels: Vec<UcRelView> = []
+    for k in 0..doc.relationships.len() {
+        let style = uc_style_of(doc, doc.relationships[k].classes, doc.relationships[k].styles, mut skipped)
+        let ty = doc.relationships[k].ty
+        let text: Option<str> = .None
+        if ty == UCR_INCLUDE || ty == UCR_EXTEND {
+            text = .Some("«${uc_rel_name(ty)}»")
+        } else if ty == UCR_ASSOCIATION {
+            text = doc.relationships[k].label.clone()
+        }
+        let lab: Option<UcLab> = .None
+        if text is .Some(t) {
+            let l = uc_lab(m, t, doc.relationships[k].label.is_some() && doc.relationships[k].markdown && ty == UCR_ASSOCIATION, UC_EDGE_FONT, 200.0)
+            let inked = false
+            for i in 0..l.lines.len() {
+                if !trim(l.lines[i]).is_empty() { inked = true }
+            }
+            if inked { lab = .Some(move l) }
+        }
+        let arrow = doc.relationships[k].arrow.clone()
+        let start = "none"
+        let end = "point"
+        if ty == UCR_GENERALIZATION {
+            end = "extension"
+        } else if ty == UCR_ASSOCIATION {
+            if arrow == "point" || arrow == "circle" || arrow == "cross" {
+                end = arrow.clone()
+            } else if arrow == "reversedPoint" {
+                start = "point"
+                end = "none"
+            } else if arrow == "reversedCircle" {
+                start = "circle"
+                end = "none"
+            } else if arrow == "reversedCross" {
+                start = "cross"
+                end = "none"
+            } else {
+                end = "none"
+            }
+        }
+        let a = ix.lookup(doc.relationships[k].source.clone()) ?? 0
+        let b = ix.lookup(doc.relationships[k].target.clone()) ?? 0
+        let room: Option<Size> = .None
+        if lab is .Some(l) { room = .Some(Size { w: l.w + 16.0, h: l.h + 8.0 }) }
+        edges.push(LyEdge { from: a, to: b, label: room, min_len: doc.relationships[k].minlen.to_u32() })
+        rels.push(UcRelView { label: move lab, start: move start, end: move end, dotted: ty == UCR_INCLUDE || ty == UCR_EXTEND, style: move style })
+    }
+    let first_note_edge = edges.len()
+    for i in 0..note_from.len() { edges.push(LyEdge { from: note_from[i], to: note_to[i], label: .None, min_len: 1 }) }
+
+    let clusters: Vec<LyCluster> = []
+    let frames: Vec<UcFrame> = []
+    for b in 0..doc.boundaries.len() {
+        let style = uc_style_of(doc, doc.boundaries[b].classes, doc.boundaries[b].styles, mut skipped)
+        let lab = uc_lab(m, doc.boundaries[b].label, doc.boundaries[b].markdown, UC_BASE_FONT, 200.0)
+        let tabbed = doc.boundaries[b].package
+        let tab_w = max32(lab.w + 20.0, 80.0)
+        let tab_h = lab.h + 10.0
+        let members: Vec<u64> = []
+        for i in 0..nodes.len() {
+            if parent_of[i] is .Some(p) {
+                if p == doc.boundaries[b].id { members.push(i) }
+            }
+        }
+        let title = if tabbed { Size { w: tab_w, h: tab_h } } else { Size { w: lab.w, h: lab.h } }
+        clusters.push(LyCluster { nodes: move members, children: [], pad: UC_PAD, title })
+        frames.push(UcFrame { label: move lab, tabbed, tab_w, tab_h, style: move style })
+    }
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+
+    let parallel: Map<str, u64> = Map.new()
+    let widest: u64 = 1
+    for i in 0..edges.len() {
+        let key = "${std.num.min(edges[i].from, edges[i].to)} ${std.num.max(edges[i].from, edges[i].to)}"
+        let c = (parallel.lookup(key.clone()) ?? 0) + 1
+        parallel.insert(move key, c)
+        widest = std.num.max(widest, c)
+    }
+    let params = LyParams.plain()
+    params.direction = flow_direction(doc.direction)
+    params.fast = fast
+    if widest > 1 { params.fan = std.f32.min(30.0 / (widest - 1).to_f32(), 10.0) }
+    let lay = if nodes.is_empty() { LyLayout { pos: [], routes: [], labels: [], clusters: [], size: Pt { x: 0.0, y: 0.0 } } } else { ly_layout(nodes, edges, clusters, params) }
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+
+    let vertical = doc.direction == "TB" || doc.direction == "BT"
+    let title = ""
+    if doc.title is .Some(t) { title = uc_plain(trim(t), false) }
+    let top_pad: f32 = 0.0
+    if !title.is_empty() { top_pad = 34.0 }
+    let w = max32(lay.size.x + 2.0 * UC_PAD, 1.0)
+    let h = max32(lay.size.y + 2.0 * UC_PAD + top_pad, 1.0)
+    let left = f1(-UC_PAD)
+    let above = f1(-UC_PAD - top_pad)
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"$left $above ${f1(w)} ${f1(h)}\" width=\"${fixed(w.to_f64(), 0)}\" height=\"${fixed(h.to_f64(), 0)}\" font-family=\"${look.font}\" font-size=\"16\" role=\"img\" aria-roledescription=\"usecase\">"
+    if !doc.acc_title.is_empty() {
+        o.push("<title>")
+        uc_esc(doc.acc_title, mut o)
+        o.push("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push("<desc>")
+        uc_esc(doc.acc_descr, mut o)
+        o.push("</desc>")
+    }
+    o.push("<rect x=\"$left\" y=\"$above\" width=\"${f1(w)}\" height=\"${f1(h)}\" fill=\"${look.bg}\"/>")
+    if !title.is_empty() {
+        o.push("<text class=\"usecase-title\" x=\"${f1(lay.size.x / 2.0)}\" y=\"${f1(-UC_PAD - top_pad + 28.0)}\" text-anchor=\"middle\" fill=\"${look.text}\">")
+        uc_esc(title, mut o)
+        o.push("</text>")
+    }
+
+    for i in 0..frames.len() {
+        if i >= lay.clusters.len() { continue }
+        let r = lay.clusters[i]
+        let fill = flow_or(frames[i].style.fill, look.cluster_fill)
+        let stroke = flow_or(frames[i].style.stroke, look.cluster_stroke)
+        let sw = flow_or(frames[i].style.stroke_width, "1")
+        let dash = ""
+        if frames[i].style.dash is .Some(d) { dash = " stroke-dasharray=\"$d\"" }
+        let tcol = flow_or(frames[i].style.color, look.cluster_text)
+        let top: f32 = 0.0
+        if frames[i].tabbed { top = frames[i].tab_h }
+        o.push("<g class=\"cluster usecase-system-boundary\" data-id=\"")
+        uc_esc(doc.boundaries[i].id, mut o)
+        o.push("\"><rect x=\"${f1(r.x)}\" y=\"${f1(r.y + top)}\" width=\"${f1(r.w)}\" height=\"${f1(std.f32.max(r.h - top, 0.0))}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\"$dash/>")
+        let tx = r.x + r.w / 2.0
+        let ty = r.y + UC_PAD / 2.0
+        if frames[i].tabbed {
+            let tw = std.f32.min(frames[i].tab_w, r.w)
+            o.push("<rect x=\"${f1(r.x)}\" y=\"${f1(r.y)}\" width=\"${f1(tw)}\" height=\"${f1(frames[i].tab_h)}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\"$dash/>")
+            tx = r.x + tw / 2.0
+            ty = r.y + frames[i].tab_h / 2.0 - frames[i].label.h / 2.0 + 5.0 * 0.0
+        }
+        uc_lines(mut o, frames[i].label, tx, ty, "middle", tcol, "")
+        o.push("</g>")
+    }
+
+    o.push("<g class=\"edgePaths\" fill=\"none\">")
+    for k in 0..edges.len() {
+        if k >= lay.routes.len() || lay.routes[k].len() < 2 { continue }
+        let r: Vec<Pt> = []
+        for i in 0..lay.routes[k].len() { r.push(lay.routes[k][i]) }
+        let from = edges[k].from
+        let to = edges[k].to
+        if from != to {
+            let a = LyRect { x: lay.pos[from].x, y: lay.pos[from].y, w: nodes[from].w, h: nodes[from].h }
+            let b = LyRect { x: lay.pos[to].x, y: lay.pos[to].y, w: nodes[to].w, h: nodes[to].h }
+            let a_oval = views[from].kind == UCV_USECASE && !doc.use_cases[views[from].at].rect
+            let b_oval = views[to].kind == UCV_USECASE && !doc.use_cases[views[to].at].rect
+            uc_attach(mut r, a, a_oval, b, b_oval, vertical)
+        }
+        let real = k < first_note_edge
+        let colour = if real { uc_colour(rels[k], doc.relationships[k].ty, look) } else { look.line.clone() }
+        let start = if real { rels[k].start.clone() } else { "none" }
+        let end = if real { rels[k].end.clone() } else { "none" }
+        let dotted = !real || rels[k].dotted
+        let animated = real && doc.relationships[k].animate
+        let sw = if real { flow_or(rels[k].style.stroke_width, "1") } else { "1" }
+        o.push("<g class=\"relationship")
+        if real {
+            o.push(" relationship-")
+            o.push(uc_rel_name(doc.relationships[k].ty))
+            o.push("\" data-id=\"")
+            uc_esc(doc.relationships[k].id, mut o)
+        } else {
+            o.push(" relationship-note")
+        }
+        o.push("\">")
+        let geo = uc_geo(r, vertical, uc_trim_of(start), uc_trim_of(end))
+        o.push("<path d=\"")
+        uc_path(geo, mut o)
+        o.push("\" fill=\"none\" stroke=\"$colour\" stroke-width=\"$sw\"")
+        if animated {
+            let dur = if doc.relationships[k].animation == 2 { "50" } else { "20" }
+            o.push(" stroke-dasharray=\"9,5\" stroke-linecap=\"round\"><animate attributeName=\"stroke-dashoffset\" from=\"900\" to=\"0\" dur=\"$dur\" repeatCount=\"indefinite\"/></path>")
+        } else if dotted {
+            o.push(" stroke-dasharray=\"3\"/>")
+        } else {
+            let done = false
+            if real {
+                if rels[k].style.dash is .Some(d) {
+                    o.push(" stroke-dasharray=\"$d\"/>")
+                    done = true
+                }
+            }
+            if !done { o.push("/>") }
+        }
+        uc_marker(mut o, start, geo.s, geo.sd, colour, look.bg)
+        uc_marker(mut o, end, geo.e, geo.ed, colour, look.bg)
+        o.push("</g>")
+    }
+    o.push("</g>")
+
+    o.push("<g class=\"edgeLabels\">")
+    for k in 0..rels.len() {
+        if k >= lay.labels.len() { continue }
+        let .Some(spot) = lay.labels[k] else { continue }
+        if rels[k].label is .Some(lab) {
+            let lw = lab.w + 16.0
+            let lh = lab.h + 8.0
+            let c = uc_colour(rels[k], doc.relationships[k].ty, look)
+            o.push("<g class=\"edgeLabel\"><rect x=\"${f1(spot.x)}\" y=\"${f1(spot.y)}\" width=\"${f1(lw)}\" height=\"${f1(lh)}\" rx=\"6\" fill=\"${look.label_bg}\" stroke=\"$c\" stroke-width=\"1\"/>")
+            uc_lines(mut o, lab, spot.x + lw / 2.0, spot.y + 4.0, "middle", look.text, "relationship-label")
+            o.push("</g>")
+        }
+    }
+    o.push("</g>")
+
+    o.push("<g class=\"nodes\">")
+    let icons: Vec<str> = []
+    for i in 0..views.len() {
+        let x = lay.pos[i].x
+        let y = lay.pos[i].y
+        let nw = nodes[i].w
+        let nh = nodes[i].h
+        let cx = x + nw / 2.0
+        let cy = y + nh / 2.0
+        let sw = flow_or(views[i].style.stroke_width, "2")
+        let dash = ""
+        if views[i].style.dash is .Some(d) { dash = " stroke-dasharray=\"$d\"" }
+        let at = views[i].at
+        if views[i].kind == UCV_ACTOR {
+            let fill = flow_or(views[i].style.fill, look.node_fill)
+            let stroke = match views[i].style.stroke {
+                .Some(c) => c.clone(),
+                .None => look.series(0),
+            }
+            let ink = flow_or(views[i].style.color, look.text)
+            o.push("<g class=\"node usecase-actor usecase-actor-")
+            o.push(doc.actors[at].ty)
+            o.push("\" data-id=\"")
+            uc_esc(doc.actors[at].id, mut o)
+            let gy = y + 10.0 + UC_GLYPH_H / 2.0
+            o.push("\"><g transform=\"translate(${f1(cx)},${f1(gy)})\">")
+            if uc_glyph(mut o, doc.actors[at], fill, stroke, sw, dash) { icons.push(flow_or(doc.actors[at].icon, "")) }
+            o.push("</g>")
+            if views[i].stereo is .Some(s) { uc_lines(mut o, s, cx, y + views[i].stereo_top, "middle", ink, "usecase-stereotype") }
+            uc_lines(mut o, views[i].label, cx, y + views[i].label_top, "middle", ink, "usecase-actor-label")
+            o.push("</g>")
+        } else if views[i].kind == UCV_USECASE {
+            let fill = flow_or(views[i].style.fill, look.node_fill)
+            let stroke = flow_or(views[i].style.stroke, look.node_stroke)
+            let ink = flow_or(views[i].style.color, look.node_text)
+            o.push("<g class=\"node usecase-element usecase-")
+            o.push(if doc.use_cases[at].rect { "rect" } else { "ellipse" })
+            o.push("\" data-id=\"")
+            uc_esc(doc.use_cases[at].id, mut o)
+            o.push("\">")
+            let rx = nw / 2.0
+            let ry = nh / 2.0
+            if !doc.use_cases[at].rect {
+                o.push("<ellipse cx=\"${f1(cx)}\" cy=\"${f1(cy)}\" rx=\"${f1(rx)}\" ry=\"${f1(ry)}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\"$dash/>")
+                if doc.use_cases[at].business {
+                    let sx = views[i].block_w / 2.0 + 2.0
+                    let ex = rx - 2.0
+                    let a = sx / rx
+                    let b = ex / rx
+                    let on_s = ry * std.f32.sqrt(std.f32.max(1.0 - a * a, 0.0))
+                    let on_e = ry * std.f32.sqrt(std.f32.max(1.0 - b * b, 0.0))
+                    o.push("<path d=\"M${f1(cx + sx)},${f1(cy + on_s)}L${f1(cx + ex)},${f1(cy - on_e)}\" fill=\"none\" stroke=\"$stroke\" stroke-width=\"1\"/>")
+                }
+            } else {
+                o.push("<rect x=\"${f1(x)}\" y=\"${f1(y)}\" width=\"${f1(nw)}\" height=\"${f1(nh)}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\"$dash/>")
+            }
+            let top = cy - views[i].block_h / 2.0
+            let ty = top
+            if views[i].stereo is .Some(s) {
+                uc_lines(mut o, s, cx, top, "middle", ink, "usecase-stereotype")
+                ty += s.h + views[i].gap
+            }
+            uc_lines(mut o, views[i].label, cx, ty, "middle", ink, "usecase-label")
+            o.push("</g>")
+        } else if views[i].kind == UCV_NOTE {
+            o.push("<g class=\"node usecase-note\"><rect x=\"${f1(x)}\" y=\"${f1(y)}\" width=\"${f1(nw)}\" height=\"${f1(nh)}\" fill=\"${look.note_fill}\" stroke=\"${look.note_stroke}\" stroke-width=\"1.3\"/>")
+            uc_lines(mut o, views[i].label, cx, y + 10.0, "middle", look.note_text, "noteLabel")
+            o.push("</g>")
+        } else {
+            let fill = flow_or(views[i].style.fill, look.node_fill)
+            let stroke = flow_or(views[i].style.stroke, look.node_stroke)
+            let ink = flow_or(views[i].style.color, look.node_text)
+            let key_w = views[i].key_w
+            let value_w = views[i].value_w
+            o.push("<g class=\"node usecase-json-table\" data-id=\"")
+            uc_esc(doc.tables[at].id, mut o)
+            o.push("\"><rect x=\"${f1(x)}\" y=\"${f1(y)}\" width=\"${f1(nw)}\" height=\"${f1(nh)}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"1\"/>")
+            let inner = nw - 2.0
+            o.push("<rect x=\"${f1(x + 1.0)}\" y=\"${f1(y + 1.0)}\" width=\"${f1(inner)}\" height=\"${f1(views[i].title_h)}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"1\"/>")
+            uc_lines(mut o, views[i].label, cx, y + 1.0 + 4.0, "middle", ink, "usecase-json-title")
+            for r in 0..views[i].rows.len() {
+                let rh = views[i].rows[r].h
+                let ry = y + views[i].rows[r].top
+                o.push("<rect x=\"${f1(x + 1.0)}\" y=\"${f1(ry)}\" width=\"${f1(key_w)}\" height=\"${f1(rh)}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"1\"/><rect x=\"${f1(x + 1.0 + key_w)}\" y=\"${f1(ry)}\" width=\"${f1(value_w)}\" height=\"${f1(rh)}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"1\"/>")
+                uc_lines(mut o, views[i].rows[r].key, x + 1.0 + key_w / 2.0, ry + (rh - views[i].rows[r].key.h) / 2.0, "middle", ink, "usecase-json-key")
+                uc_lines(mut o, views[i].rows[r].value, x + 1.0 + key_w + value_w / 2.0, ry + (rh - views[i].rows[r].value.h) / 2.0, "middle", ink, "usecase-json-value")
+            }
+            o.push("</g>")
+        }
+    }
+    o.push("</g></svg>")
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+
+    let notes: Vec<str> = []
+    if skipped[0] > 0 { notes.push("${skipped[0]} style properties are not drawn (only fill, stroke, stroke-width, stroke-dasharray and color are)") }
+    if icons.len() > 0 { notes.push("icon actors are drawn as their frame alone (no icon set): ${std.text.join(icons, ", ")}") }
+    Rendered { svg: o, notes: move notes, built_ms, layout_ms, draw_ms }
+}

@@ -10,6 +10,7 @@ extern service Libm {
     fn arc_cosine(x: f64) -> f64 = "acos";
     fn arc_tangent(y: f64, x: f64) -> f64 = "atan2";
     fn hypotenuse(x: f64, y: f64) -> f64 = "hypot";
+    fn hypotenuse_narrow(x: f32, y: f32) -> f32 = "hypotf";
 }
 
 @derive(Copy)

@@ -77,13 +77,13 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | timeline | 197 | 197 | 197 | 197 | 100.0% |
 | treemap | 319 | 319 | 319 | 319 | 100.0% |
 | treeview | 413 | 413 | 413 | 413 | 100.0% |
-| usecase | 421 | 180 | 2 | 2 | 0.5% |
+| usecase | 421 | 421 | 421 | 421 | 100.0% |
 | venn | 370 | 370 | 370 | 370 | 100.0% |
 | wardley | 292 | 130 | 1 | 1 | 0.3% |
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 16022 | 15555 | 15555 | 93.2% |
+| **total** | 16686 | 16263 | 15974 | 15974 | 95.7% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -131,7 +131,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] packet
 - [x] json
 - [x] yaml
-- [ ] usecase
+- [x] usecase
 - [x] journey
 - [x] timeline
 - [x] kanban

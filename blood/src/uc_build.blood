@@ -1,0 +1,622 @@
+namespace eel
+
+@derive(Copy)
+struct UcOrigin {
+    kind: u8
+    generated: bool
+}
+
+struct UcSymbol {
+    actor: bool
+    id: str
+    label: UcLabel
+    start: u64
+    parent: Option<str>
+    shape: u8
+    stereotype: Option<str>
+    classes: Vec<str>
+    styles: Vec<str>
+    actor_type: Option<str>
+    icon: Option<str>
+    business: u8
+}
+
+struct UcActor {
+    id: str
+    label: str
+    markdown: bool
+    ty: str
+    icon: Option<str>
+    business: bool
+    stereotype: Option<str>
+    parent: Option<str>
+    classes: Vec<str>
+    styles: Vec<str>
+}
+
+struct UcUseCase {
+    id: str
+    label: str
+    markdown: bool
+    rect: bool
+    business: bool
+    stereotype: Option<str>
+    parent: Option<str>
+    classes: Vec<str>
+    styles: Vec<str>
+}
+
+struct UcBoundary {
+    id: str
+    label: str
+    markdown: bool
+    package: bool
+    classes: Vec<str>
+    styles: Vec<str>
+}
+
+struct UcRelation {
+    id: str
+    source: str
+    target: str
+    ty: u8
+    arrow: str
+    label: Option<str>
+    markdown: bool
+    minlen: u64
+    classes: Vec<str>
+    styles: Vec<str>
+    animate: bool
+    animation: u8
+}
+
+struct UcNote {
+    target: str
+    label: str
+    markdown: bool
+}
+
+struct UcTable {
+    id: str
+    rows: Vec<UcRow>
+    classes: Vec<str>
+    styles: Vec<str>
+}
+
+struct UcClassDef {
+    id: str
+    styles: Vec<str>
+}
+
+struct UcDoc {
+    actors: Vec<UcActor>
+    use_cases: Vec<UcUseCase>
+    boundaries: Vec<UcBoundary>
+    relationships: Vec<UcRelation>
+    notes: Vec<UcNote>
+    tables: Vec<UcTable>
+    class_defs: Vec<UcClassDef>
+    direction: str
+    acc_title: str
+    acc_descr: str
+    title: Option<str>
+}
+
+fn uc_entity_table() -> str {
+    "amp 38;lt 60;gt 62;quot 34;nbsp 160;shy 173;copy 169;reg 174;deg 176;plusmn 177;times 215;divide 247;middot 183;sect 167;para 182;pound 163;yen 165;cent 162;laquo 171;raquo 187;apos 39;trade 8482;bull 8226;hellip 8230;ndash 8211;mdash 8212;lsquo 8216;rsquo 8217;ldquo 8220;rdquo 8221;euro 8364;larr 8592;rarr 8594;uarr 8593;darr 8595;harr 8596;rArr 8658;lArr 8656;hArr 8660;ne 8800;le 8804;ge 8805;infin 8734;check 10003;hearts 9829;colon 58;semi 59;vert 124;verbar 124;lpar 40;rpar 41;lsqb 91;rsqb 93;lcub 123;rcub 125;num 35;excl 33;quest 63;commat 64;equals 61;plus 43;comma 44;period 46;sol 47;bsol 92;grave 96;lowbar 95;percnt 37;dollar 36;ast 42"
+}
+
+fn uc_named_entity(name: str) -> Option<u32> {
+    for entry in uc_entity_table().split(";") {
+        let at = find(entry, " ") ?? 0
+        if slice(entry, 0, at) == name {
+            let v: u64 = std.num.parse_u64(tail(entry, at + 1)) catch { _ => 0 }
+            return .Some(v.to_u32())
+        }
+    }
+    .None
+}
+
+fn uc_numeric_code(name: str) -> Option<u64> {
+    let all_digits = true
+    for i in 0..name.len() {
+        if !uc_digit(name.byte(i)) { all_digits = false }
+    }
+    let from: u64 = 0
+    let radix: u64 = 10
+    if !all_digits {
+        if !(name.len() > 1 && (name.byte(0) == 'x' || name.byte(0) == 'X')) { return .None }
+        for i in 1..name.len() {
+            if !uc_hex(name.byte(i)) { return .None }
+        }
+        from = 1
+        radix = 16
+    }
+    let code: u64 = 0
+    for i in from..name.len() {
+        let c = name.byte(i)
+        let d = if uc_digit(c) { c - '0' } else if c >= 'a' { c - 'a' + 10 } else { c - 'A' + 10 }
+        if code <= 1114112 { code = code * radix + d.to_u64() }
+    }
+    .Some(code)
+}
+
+fn uc_shown(raw: str) -> str {
+    if !raw.contains(PH_OPEN) { return raw.clone() }
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while find_at(raw, PH_OPEN, i) is .Some(at) {
+        let after = at + PH_OPEN.len()
+        let numeric = raw.matches_at(after, "°")
+        let name_at = after + (if numeric { "°".len() } else { 0 })
+        let close = name_at
+        while close < raw.len() && fc_is_word(raw.byte(close)) { close += 1 }
+        if close == name_at || !raw.matches_at(close, PH_CLOSE) {
+            i = after
+            continue
+        }
+        out.push(raw[from..at])
+        let name = slice(raw, name_at, close)
+        if numeric {
+            match uc_numeric_code(name) {
+                .Some(code) => {
+                    let ok = code > 0 && code <= 1114111 && !(code >= 55296 && code <= 57343)
+                    out.push(text_of([if ok { code.to_u32() } else { 65533 }]))
+                },
+                .None => out.push("&#$name;"),
+            }
+        } else {
+            match uc_named_entity(name) {
+                .Some(ch) => out.push(text_of([ch])),
+                .None => out.push("#$name;"),
+            }
+        }
+        from = close + PH_CLOSE.len()
+        i = from
+    }
+    out.push(raw[from..raw.len()])
+    out
+}
+
+fn uc_shown_all(v: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..v.len() { out.push(uc_shown(v[i])) }
+    out
+}
+
+fn uc_shown_option(v: Option<str>) -> Option<str> {
+    match v {
+        .Some(s) => .Some(uc_shown(s)),
+        .None => .None,
+    }
+}
+
+fn uc_push_unique(mut target: Vec<str>, values: [str]) {
+    for v in values {
+        if !target.contains(v) { target.push(v.clone()) }
+    }
+}
+
+fn uc_geometry(p: UcProp) -> bool { !p.is_bool && (p.s == "normal" || p.s == "hollow" || p.s == "awesome") }
+
+fn uc_clash(id: str, generated: bool, kind: u8, symbols: Map<str, UcOrigin>) fails { Fail } {
+    let .Some(o) = symbols.lookup(id.clone()) else { return }
+    if o.kind != kind {
+        fail failure("ID '$id' is declared as both ${uc_entity_name(o.kind)} and ${uc_entity_name(kind)}")
+    }
+    if o.generated || generated { fail failure("Generated ID '$id' collides with another declaration") }
+}
+
+fn uc_actor_property(mut st: UcSymbol, p: UcProp, replace: bool) fails { Fail } {
+    if p.key == "type" && uc_geometry(p) {
+        if !replace {
+            if st.actor_type is .Some(t) {
+                if t != p.s { fail failure("Actor '${st.id}' has conflicting type metadata") }
+            }
+        }
+        st.actor_type = .Some(p.s.clone())
+    } else if p.key == "icon" && !p.is_bool {
+        if !replace {
+            if st.icon is .Some(i) {
+                if i != p.s { fail failure("Actor '${st.id}' has conflicting icon metadata") }
+            }
+        }
+        st.icon = .Some(p.s.clone())
+    } else if p.key == "business" && p.is_bool {
+        let want: u8 = if p.b { 2 } else { 1 }
+        if !replace && st.business != 0 && st.business != want { fail failure("Actor '${st.id}' has conflicting business metadata") }
+        st.business = want
+    } else {
+        fail failure("Metadata property '${p.key}' is invalid for actor '${st.id}'")
+    }
+}
+
+fn uc_declaration_metadata(mut st: UcSymbol, props: [UcProp]) fails { Fail } {
+    for i in 0..props.len() {
+        if st.actor {
+            uc_actor_property(mut st, props[i], false)?
+        } else if props[i].key == "business" && props[i].is_bool {
+            let want: u8 = if props[i].b { 2 } else { 1 }
+            if st.business != 0 && st.business != want { fail failure("Use case '${st.id}' has conflicting business metadata") }
+            st.business = want
+        } else {
+            fail failure("Metadata property '${props[i].key}' is invalid for usecase '${st.id}'")
+        }
+    }
+}
+
+fn uc_merge(mut e: UcSymbol, d: UcElement) fails { Fail } {
+    if e.label.raw != d.label.raw || e.label.markdown != d.label.markdown { fail failure("ID '${d.id}' has conflicting labels") }
+    if d.shape != UCS_NONE && e.shape != UCS_NONE && d.shape != e.shape { fail failure("Use case '${d.id}' has conflicting shapes") }
+    if d.parent is .Some(a) {
+        if e.parent is .Some(b) {
+            if a != b { fail failure("Element '${d.id}' belongs to more than one system boundary") }
+        }
+    }
+    if d.stereotype is .Some(a) {
+        if e.stereotype is .Some(b) {
+            if a != b { fail failure("Element '${d.id}' has conflicting stereotypes") }
+        }
+    }
+    if e.shape == UCS_NONE { e.shape = d.shape }
+    if e.parent.is_none() { e.parent = d.parent.clone() }
+    if e.stereotype.is_none() { e.stereotype = d.stereotype.clone() }
+    uc_push_unique(mut e.classes, d.classes)
+    uc_declaration_metadata(mut e, d.metadata)?
+}
+
+struct UcTables {
+    symbols: Map<str, UcOrigin>
+    els: Vec<UcSymbol>
+    el_ix: Map<str, u64>
+    bds: Vec<UcBoundary>
+    bd_ix: Map<str, u64>
+    first: Map<str, u64>
+}
+
+fn uc_seen(mut first: Map<str, u64>, id: str, at: u64) {
+    match first.lookup(id.clone()) {
+        .Some(w) => { if at < w { first.insert(id.clone(), at) } },
+        .None => first.insert(id.clone(), at),
+    }
+}
+
+fn uc_collect_element(d: UcElement, mut t: UcTables) fails { Fail } {
+    let kind = if d.actor { UCE_ACTOR } else { UCE_USECASE }
+    uc_clash(d.id, d.generated, kind, t.symbols)?
+    if t.el_ix.lookup(d.id.clone()) is .Some(i) {
+        uc_merge(mut t.els[i], d)?
+        return
+    }
+    let st = UcSymbol {
+        actor: d.actor,
+        id: d.id.clone(),
+        label: uc_label_copy(d.label),
+        start: d.start,
+        parent: d.parent.clone(),
+        shape: d.shape,
+        stereotype: d.stereotype.clone(),
+        classes: uc_strings(d.classes),
+        styles: [],
+        actor_type: .None,
+        icon: .None,
+        business: 0,
+    }
+    uc_declaration_metadata(mut st, d.metadata)?
+    t.el_ix.insert(d.id.clone(), t.els.len())
+    t.els.push(move st)
+    t.symbols.insert(d.id.clone(), UcOrigin { kind, generated: d.generated })
+}
+
+fn uc_collect_boundary(d: UcBoundaryDraft, mut t: UcTables) fails { Fail } {
+    uc_clash(d.id, d.generated, UCE_BOUNDARY, t.symbols)?
+    if t.bd_ix.lookup(d.id.clone()) is .Some(i) {
+        if t.bds[i].label != d.label.raw || t.bds[i].markdown != d.label.markdown { fail failure("Boundary '${d.id}' has conflicting titles") }
+        uc_push_unique(mut t.bds[i].classes, d.classes)
+        return
+    }
+    t.bd_ix.insert(d.id.clone(), t.bds.len())
+    t.bds.push(UcBoundary { id: d.id.clone(), label: d.label.raw.clone(), markdown: d.label.markdown, package: false, classes: uc_strings(d.classes), styles: [] })
+    t.symbols.insert(d.id.clone(), UcOrigin { kind: UCE_BOUNDARY, generated: d.generated })
+}
+
+fn uc_register_unique(mut t: UcTables, id: str, kind: u8) fails { Fail } {
+    if t.symbols.lookup(id.clone()) is .Some(p) {
+        fail failure("ID '$id' is declared more than once (${uc_entity_name(p.kind)} and ${uc_entity_name(kind)})")
+    }
+    t.symbols.insert(id.clone(), UcOrigin { kind, generated: false })
+}
+
+fn uc_resolve(end: UcEndpoint, mut t: UcTables) -> u8 fails { Fail } {
+    if end.classes && !end.declaration { fail failure("Relationship endpoint '${end.id}' uses ::: without declaring the node") }
+    if t.symbols.lookup(end.id.clone()) is .Some(o) { return o.kind }
+    t.el_ix.insert(end.id.clone(), t.els.len())
+    t.els.push(UcSymbol { actor: false, id: end.id.clone(), label: uc_label_copy(end.label), start: end.start, parent: .None, shape: UCS_ELLIPSE, stereotype: .None, classes: [], styles: [], actor_type: .None, icon: .None, business: 0 })
+    t.symbols.insert(end.id.clone(), UcOrigin { kind: UCE_USECASE, generated: end.generated })
+    uc_seen(mut t.first, end.id, end.start)
+    UCE_USECASE
+}
+
+fn uc_check_relationship(d: UcRelDraft, sk: u8, tk: u8) fails { Fail } {
+    if !(sk == UCE_ACTOR || sk == UCE_USECASE || sk == UCE_JSON) { fail failure("Relationship source '${d.source.id}' cannot be ${uc_entity_name(sk)}") }
+    if !(tk == UCE_ACTOR || tk == UCE_USECASE || tk == UCE_JSON) { fail failure("Relationship target '${d.target.id}' cannot be ${uc_entity_name(tk)}") }
+    let ty = d.arrow.ty
+    let bad = false
+    if ty == UCR_INCLUDE || ty == UCR_EXTEND {
+        bad = sk != UCE_USECASE || tk != UCE_USECASE
+    } else if ty == UCR_GENERALIZATION {
+        bad = (sk != UCE_ACTOR && sk != UCE_USECASE) || sk != tk
+    } else {
+        let a = d.arrow.arrow.clone()
+        bad = (sk == UCE_JSON || tk == UCE_JSON) && !(a == "point" || a == "reversedPoint" || a == "line")
+    }
+    if bad { fail failure("Invalid relationship '${d.source.id}' to '${d.target.id}'") }
+}
+
+fn uc_apply_metadata(b: UcBuilder, mut t: UcTables, mut rels: Vec<UcRelation>) fails { Fail } {
+    let edge_ix: Map<str, u64> = Map.new()
+    for i in 0..rels.len() { edge_ix.insert(rels[i].id.clone(), i) }
+    for a in 0..b.assignments.len() {
+        let target = b.assignments[a].target.clone()
+        let .Some(origin) = t.symbols.lookup(target.clone()) else { fail failure("Metadata target '$target' is unresolved") }
+        let n = b.assignments[a].props.len()
+        let element = (origin.kind == UCE_ACTOR || origin.kind == UCE_USECASE) && t.el_ix.contains(target)
+        if element {
+            let e = t.el_ix.lookup(target.clone()) ?? 0
+            for k in 0..n {
+                if t.els[e].actor {
+                    uc_actor_property(mut t.els[e], b.assignments[a].props[k], true)?
+                } else if b.assignments[a].props[k].key == "business" && b.assignments[a].props[k].is_bool {
+                    t.els[e].business = if b.assignments[a].props[k].b { 2 } else { 1 }
+                } else {
+                    fail failure("Metadata property '${b.assignments[a].props[k].key}' is invalid for usecase '${t.els[e].id}'")
+                }
+            }
+        } else if origin.kind == UCE_BOUNDARY {
+            for k in 0..n {
+                let key = b.assignments[a].props[k].key.clone()
+                let v = b.assignments[a].props[k].s.clone()
+                if !b.assignments[a].props[k].is_bool && key == "type" && (v == "rect" || v == "package") {
+                    if t.bd_ix.lookup(target.clone()) is .Some(bi) { t.bds[bi].package = v == "package" }
+                } else {
+                    fail failure("Metadata property '$key' is invalid for boundary '$target'")
+                }
+            }
+        } else if origin.kind == UCE_EDGE {
+            let .Some(ri) = edge_ix.lookup(target.clone()) else { fail failure("Metadata target '$target' is not an explicit edge") }
+            for k in 0..n {
+                let key = b.assignments[a].props[k].key.clone()
+                let is_bool = b.assignments[a].props[k].is_bool
+                let v = b.assignments[a].props[k].s.clone()
+                if key == "animate" && is_bool {
+                    rels[ri].animate = b.assignments[a].props[k].b
+                } else if key == "animation" && !is_bool && (v == "fast" || v == "slow") {
+                    rels[ri].animation = if v == "slow" { 2 } else { 1 }
+                    rels[ri].animate = true
+                } else {
+                    fail failure("Metadata property '$key' is invalid for edge '$target'")
+                }
+            }
+        } else if n > 0 {
+            fail failure("Metadata property '${b.assignments[a].props[0].key}' is invalid for ${uc_entity_name(origin.kind)} '$target'")
+        }
+    }
+    for i in 0..rels.len() {
+        if rels[i].animation != 0 { rels[i].animate = true }
+    }
+}
+
+fn uc_check_elements(els: [UcSymbol]) fails { Fail } {
+    for i in 0..els.len() {
+        let icon = false
+        if els[i].icon is .Some(v) { icon = !v.is_empty() }
+        let ty = if icon { "icon" } else { flow_or(els[i].actor_type, "normal") }
+        if els[i].actor {
+            if icon {
+                if els[i].actor_type is .Some(t) {
+                    if t != "normal" { fail failure("Actor '${els[i].id}' cannot combine icon with type") }
+                }
+            }
+            if els[i].business == 2 && (ty == "icon" || ty == "awesome") { fail failure("Business actor '${els[i].id}' must use normal or hollow geometry") }
+        } else if els[i].shape == UCS_RECT && els[i].business == 2 {
+            fail failure("Rectangular use case '${els[i].id}' cannot be a business use case")
+        }
+    }
+}
+
+fn uc_order_by_first(first: Map<str, u64>, ids: [str]) -> Vec<u64> {
+    let keys: Vec<f64> = []
+    for i in 0..ids.len() { keys.push((first.lookup(ids[i].clone()) ?? 0).to_f64()) }
+    vn_rising(keys)
+}
+
+@derive(Copy)
+struct UcTarget {
+    kind: u8
+    index: u64
+}
+
+fn uc_stylable(symbols: Map<str, UcOrigin>, targets: Map<str, UcTarget>, id: str) -> UcTarget fails { Fail } {
+    if targets.lookup(id.clone()) is .Some(t) {
+        if symbols.lookup(id.clone()) is .Some(o) {
+            if o.kind == t.kind { return t }
+        }
+    }
+    fail failure("Class/style target '$id' is unresolved or anonymous")
+}
+
+fn uc_add_classes(mut d: UcDoc, t: UcTarget, classes: [str]) {
+    if t.kind == UCE_ACTOR { uc_push_unique(mut d.actors[t.index].classes, classes) }
+    else if t.kind == UCE_USECASE { uc_push_unique(mut d.use_cases[t.index].classes, classes) }
+    else if t.kind == UCE_BOUNDARY { uc_push_unique(mut d.boundaries[t.index].classes, classes) }
+    else if t.kind == UCE_JSON { uc_push_unique(mut d.tables[t.index].classes, classes) }
+    else { uc_push_unique(mut d.relationships[t.index].classes, classes) }
+}
+
+fn uc_append(mut into: Vec<str>, from: [str]) {
+    for i in 0..from.len() { into.push(uc_shown(from[i])) }
+}
+
+fn uc_add_styles(mut d: UcDoc, t: UcTarget, styles: [str]) {
+    if t.kind == UCE_ACTOR { uc_append(mut d.actors[t.index].styles, styles) }
+    else if t.kind == UCE_USECASE { uc_append(mut d.use_cases[t.index].styles, styles) }
+    else if t.kind == UCE_BOUNDARY { uc_append(mut d.boundaries[t.index].styles, styles) }
+    else if t.kind == UCE_JSON { uc_append(mut d.tables[t.index].styles, styles) }
+    else { uc_append(mut d.relationships[t.index].styles, styles) }
+}
+
+fn uc_build(b: UcBuilder, title: Option<str>) -> UcDoc fails { Fail } {
+    let t = UcTables { symbols: Map.new(), els: [], el_ix: Map.new(), bds: [], bd_ix: Map.new(), first: Map.new() }
+    for i in 0..b.relationships.len() {
+        uc_seen(mut t.first, b.relationships[i].source.id, b.relationships[i].source.start)
+        uc_seen(mut t.first, b.relationships[i].target.id, b.relationships[i].target.start)
+    }
+    for i in 0..b.elements.len() { uc_seen(mut t.first, b.elements[i].id, b.elements[i].start) }
+    for i in 0..b.boundaries.len() { uc_seen(mut t.first, b.boundaries[i].id, b.boundaries[i].start) }
+    for i in 0..b.jsons.len() { uc_seen(mut t.first, b.jsons[i].id, b.jsons[i].start) }
+
+    let starts: Vec<f64> = []
+    let sorts: Vec<u8> = []
+    let at: Vec<u64> = []
+    for i in 0..b.elements.len() {
+        starts.push(b.elements[i].start.to_f64())
+        sorts.push(0)
+        at.push(i)
+    }
+    for i in 0..b.boundaries.len() {
+        starts.push(b.boundaries[i].start.to_f64())
+        sorts.push(1)
+        at.push(i)
+    }
+    for i in 0..b.jsons.len() {
+        starts.push(b.jsons[i].start.to_f64())
+        sorts.push(2)
+        at.push(i)
+    }
+    for i in 0..b.relationships.len() {
+        if b.relationships[i].edge_id.is_some() {
+            starts.push(b.relationships[i].edge_at.to_f64())
+            sorts.push(3)
+            at.push(i)
+        }
+    }
+    let order = vn_rising(starts)
+    for o in 0..order.len() {
+        let k = order[o]
+        let i = at[k]
+        if sorts[k] == 0 {
+            uc_collect_element(b.elements[i], mut t)?
+        } else if sorts[k] == 1 {
+            uc_collect_boundary(b.boundaries[i], mut t)?
+        } else if sorts[k] == 2 {
+            uc_register_unique(mut t, b.jsons[i].id, UCE_JSON)?
+        } else if b.relationships[i].edge_id is .Some(id) {
+            uc_register_unique(mut t, id, UCE_EDGE)?
+        }
+    }
+
+    let rels: Vec<UcRelation> = []
+    let anonymous: u64 = 0
+    for i in 0..b.relationships.len() {
+        let sk = uc_resolve(b.relationships[i].source, mut t)?
+        let tk = uc_resolve(b.relationships[i].target, mut t)?
+        uc_check_relationship(b.relationships[i], sk, tk)?
+        let id = ""
+        match b.relationships[i].edge_id {
+            .Some(e) => id = e.clone(),
+            .None => {
+                id = "edge-$anonymous"
+                anonymous += 1
+            },
+        }
+        let label: Option<str> = .None
+        let markdown = false
+        if b.relationships[i].arrow.label is .Some(l) {
+            label = .Some(l.raw.clone())
+            markdown = l.markdown
+        }
+        rels.push(UcRelation { id: move id, source: b.relationships[i].source.id.clone(), target: b.relationships[i].target.id.clone(), ty: b.relationships[i].arrow.ty, arrow: b.relationships[i].arrow.arrow.clone(), label: move label, markdown, minlen: b.relationships[i].arrow.minlen, classes: [], styles: [], animate: false, animation: 0 })
+    }
+
+    uc_apply_metadata(b, mut t, mut rels)?
+    uc_check_elements(t.els)?
+
+    let notes: Vec<UcNote> = []
+    for i in 0..b.notes.len() {
+        let target = b.notes[i].target.clone()
+        let .Some(o) = t.symbols.lookup(target.clone()) else { fail failure("Note target '$target' is unresolved") }
+        if o.kind != UCE_ACTOR && o.kind != UCE_USECASE { fail failure("Note target '$target' must be an actor or use case, not ${uc_entity_name(o.kind)}") }
+        notes.push(UcNote { target: move target, label: uc_shown(b.notes[i].label.raw), markdown: b.notes[i].label.markdown })
+    }
+
+    let d = UcDoc { actors: [], use_cases: [], boundaries: [], relationships: [], notes: move notes, tables: [], class_defs: [], direction: b.direction.clone(), acc_title: uc_shown(b.acc_title), acc_descr: uc_shown(b.acc_descr), title: title.clone() }
+    let targets: Map<str, UcTarget> = Map.new()
+    let el_ids: Vec<str> = []
+    for i in 0..t.els.len() { el_ids.push(t.els[i].id.clone()) }
+    let el_order = uc_order_by_first(t.first, el_ids)
+    for o in 0..el_order.len() {
+        let i = el_order[o]
+        let id = t.els[i].id.clone()
+        if t.els[i].actor {
+            let icon: Option<str> = .None
+            if t.els[i].icon is .Some(v) {
+                if !v.is_empty() { icon = .Some(v.clone()) }
+            }
+            let ty = if icon.is_some() { "icon" } else { flow_or(t.els[i].actor_type, "normal") }
+            targets.insert(id.clone(), UcTarget { kind: UCE_ACTOR, index: d.actors.len() })
+            d.actors.push(UcActor { id: move id, label: uc_shown(t.els[i].label.raw), markdown: t.els[i].label.markdown, ty: move ty, icon: move icon, business: t.els[i].business == 2, stereotype: uc_shown_option(t.els[i].stereotype), parent: t.els[i].parent.clone(), classes: uc_strings(t.els[i].classes), styles: uc_shown_all(t.els[i].styles) })
+        } else {
+            targets.insert(id.clone(), UcTarget { kind: UCE_USECASE, index: d.use_cases.len() })
+            d.use_cases.push(UcUseCase { id: move id, label: uc_shown(t.els[i].label.raw), markdown: t.els[i].label.markdown, rect: t.els[i].shape == UCS_RECT, business: t.els[i].business == 2, stereotype: uc_shown_option(t.els[i].stereotype), parent: t.els[i].parent.clone(), classes: uc_strings(t.els[i].classes), styles: uc_shown_all(t.els[i].styles) })
+        }
+    }
+    let bd_ids: Vec<str> = []
+    for i in 0..t.bds.len() { bd_ids.push(t.bds[i].id.clone()) }
+    let bd_order = uc_order_by_first(t.first, bd_ids)
+    for o in 0..bd_order.len() {
+        let i = bd_order[o]
+        targets.insert(t.bds[i].id.clone(), UcTarget { kind: UCE_BOUNDARY, index: d.boundaries.len() })
+        d.boundaries.push(UcBoundary { id: t.bds[i].id.clone(), label: uc_shown(t.bds[i].label), markdown: t.bds[i].markdown, package: t.bds[i].package, classes: uc_strings(t.bds[i].classes), styles: [] })
+    }
+    let json_ids: Vec<str> = []
+    for i in 0..b.jsons.len() { json_ids.push(b.jsons[i].id.clone()) }
+    let json_order = uc_order_by_first(t.first, json_ids)
+    for o in 0..json_order.len() {
+        let i = json_order[o]
+        targets.insert(b.jsons[i].id.clone(), UcTarget { kind: UCE_JSON, index: d.tables.len() })
+        let rows: Vec<UcRow> = []
+        for r in 0..b.jsons[i].rows.len() { rows.push(UcRow { key: uc_shown(b.jsons[i].rows[r].key), value: uc_shown(b.jsons[i].rows[r].value) }) }
+        d.tables.push(UcTable { id: b.jsons[i].id.clone(), rows: move rows, classes: uc_strings(b.jsons[i].classes), styles: [] })
+    }
+    for i in 0..rels.len() {
+        if b.relationships[i].edge_id.is_some() { targets.insert(rels[i].id.clone(), UcTarget { kind: UCE_EDGE, index: i }) }
+        d.relationships.push(UcRelation { id: rels[i].id.clone(), source: rels[i].source.clone(), target: rels[i].target.clone(), ty: rels[i].ty, arrow: rels[i].arrow.clone(), label: uc_shown_option(rels[i].label), markdown: rels[i].markdown, minlen: rels[i].minlen, classes: [], styles: [], animate: rels[i].animate, animation: rels[i].animation })
+    }
+    for i in 0..b.class_defs.len() {
+        for k in 0..b.class_defs[i].ids.len() {
+            let id = b.class_defs[i].ids[k].clone()
+            let styles = uc_shown_all(b.class_defs[i].values)
+            let found = false
+            for c in 0..d.class_defs.len() {
+                if !found && d.class_defs[c].id == id {
+                    d.class_defs[c].styles = uc_strings(styles)
+                    found = true
+                }
+            }
+            if !found { d.class_defs.push(UcClassDef { id: move id, styles: move styles }) }
+        }
+    }
+
+    for i in 0..b.class_assignments.len() {
+        for k in 0..b.class_assignments[i].ids.len() {
+            let target = uc_stylable(t.symbols, targets, b.class_assignments[i].ids[k])?
+            uc_add_classes(mut d, target, b.class_assignments[i].values)
+        }
+    }
+    for i in 0..b.style_assignments.len() {
+        let target = uc_stylable(t.symbols, targets, b.style_assignments[i].ids[0])?
+        uc_add_styles(mut d, target, b.style_assignments[i].values)
+    }
+    d
+}

@@ -2,5 +2,5 @@ Package {
     name: "eel"
     version: "0.8.0"
     entry: "eel.main"
-    ffi: Ffi { symbols: ["cosf", "sinf", "pow", "log10", "sin", "cos", "acos", "atan2", "hypot"] }
+    ffi: Ffi { symbols: ["cosf", "sinf", "pow", "log10", "sin", "cos", "acos", "atan2", "hypot", "hypotf"] }
 }
