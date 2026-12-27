@@ -1,0 +1,1379 @@
+namespace eel
+
+const GG_STEP: f64 = 40.0
+const GG_OFFSET: f64 = 10.0
+const GG_START: f64 = 30.0
+const GG_LANE_PITCH: f64 = 50.0
+const GG_ROTATED_LANE_PITCH: f64 = 40.0
+const GG_LANE_LIFT: f64 = 2.0
+const GG_LABEL_SIZE: f64 = 10.0
+const GG_TITLE_SIZE: f64 = 18.0
+const GG_SIN45: f64 = 0.7071067811865475
+const GG_COS45: f64 = 0.7071067811865476
+
+struct GgGeo {
+    node_colors: bool
+    bold: bool
+    commit_radius: f64
+    lane_offset: f64
+    bl_pad_x: f64
+    bl_pad_y: f64
+    bl_radius: f64
+    bl_offset_x: f64
+    bl_offset_y: f64
+    arrow_w: f64
+    line_w: f64
+    highlight_inner: f64
+    merge_r: f64
+    cross: f64
+    cherry_dot: f64
+    font: f64
+    commit_font: f64
+    tag_font: f64
+}
+
+fn gg_default_geo() -> GgGeo {
+    GgGeo {
+        node_colors: true, bold: true, commit_radius: 7.0, lane_offset: 9.0 - GG_LANE_LIFT,
+        bl_pad_x: 16.0, bl_pad_y: 12.0, bl_radius: 0.0, bl_offset_x: -11.0, bl_offset_y: 22.0,
+        arrow_w: 2.0, line_w: 2.0, highlight_inner: 8.0, merge_r: 5.0, cross: 4.0, cherry_dot: 2.5,
+        font: 14.0, commit_font: GG_LABEL_SIZE, tag_font: GG_LABEL_SIZE,
+    }
+}
+
+fn gg_classic_geo() -> GgGeo {
+    GgGeo {
+        node_colors: false, bold: false, commit_radius: 10.0, lane_offset: 0.0 - GG_LANE_LIFT,
+        bl_pad_x: 0.0, bl_pad_y: 0.0, bl_radius: 4.0, bl_offset_x: 0.0, bl_offset_y: 0.0,
+        arrow_w: 8.0, line_w: 1.0, highlight_inner: 12.0, merge_r: 6.0, cross: 5.0, cherry_dot: 2.75,
+        font: 16.0, commit_font: GG_LABEL_SIZE, tag_font: GG_LABEL_SIZE,
+    }
+}
+
+struct GgConfig {
+    git: Json
+    vars: Json
+    theme: Option<str>
+}
+
+fn gg_config(src: str) -> GgConfig {
+    let git = Json.object()
+    let vars = Json.object()
+    let theme: Option<str> = .None
+    if src.contains("config") || src.contains("%%{") {
+        for c in configs(src) {
+            if c.get("gitGraph") is .Some(g) {
+                if g is .Obj { keys, values } {
+                    for i in 0..keys.len() { git.set(keys[i], values[i].clone()) }
+                }
+            }
+            if c.get("themeVariables") is .Some(g) {
+                if g is .Obj { keys, values } {
+                    for i in 0..keys.len() { vars.set(keys[i], values[i].clone()) }
+                }
+            }
+            if c.get("theme") is .Some(t) {
+                if t.as_str() is .Some(name) { theme = .Some(name.clone()) }
+            }
+        }
+    }
+    GgConfig { git, vars, theme }
+}
+
+fn gg_number(object: Json, key: str) -> Option<f64> {
+    let .Some(v) = object.get(key) else { return .None }
+    match v {
+        .Int { v: n } => .Some(n.to_f64()),
+        .Float { v: n } => .Some(n),
+        _ => .None,
+    }
+}
+
+fn gg_usable(v: f64) -> bool { !std.f64.is_nan(v) && !std.f64.is_infinite(v) && v >= 0.0 }
+
+fn gg_var_length(vars: Json, key: str, current: f64) -> f64 {
+    let .Some(v) = vars.get(key) else { return current }
+    let found: f64 = -1.0
+    match v {
+        .Int { v: n } => found = n.to_f64(),
+        .Float { v: n } => found = n,
+        _ => {
+            if v.as_str() is .Some(s) {
+                let t = trim(s)
+                while t.ends_with("px") { t = slice(t, 0, t.len() - 2) }
+                found = std.num.parse_f64(trim(t)) catch { _ => -1.0 }
+            }
+        }
+    }
+    if gg_usable(found) { found } else { current }
+}
+
+fn gg_var_color(vars: Json, key: str) -> Option<str> {
+    let .Some(v) = vars.get(key) else { return .None }
+    let .Some(s) = v.as_str() else { return .None }
+    parse_color(s)
+}
+
+fn gg_color_or(vars: Json, key: str, fallback: str) -> str {
+    match gg_var_color(vars, key) {
+        .Some(c) => c.clone(),
+        .None => fallback.clone(),
+    }
+}
+
+fn gg_geo(theme: str, vars: Json) -> GgGeo {
+    let neo = theme == "neo" || theme == "neo-dark"
+    let classic = neo || theme == "classic" || theme == "classic-dark" || theme == "forest" || theme == "neutral" || theme == "base"
+    let g = if classic { gg_classic_geo() } else { gg_default_geo() }
+    if neo {
+        g.node_colors = true
+        g.font = 14.0
+        g.line_w = 2.0
+    }
+    g.commit_radius = gg_var_length(vars, "gitCommitRadius", g.commit_radius)
+    g.bl_pad_x = gg_var_length(vars, "gitBranchLabelPaddingX", g.bl_pad_x)
+    g.bl_pad_y = gg_var_length(vars, "gitBranchLabelPaddingY", g.bl_pad_y)
+    g.bl_radius = gg_var_length(vars, "gitBranchLabelRadius", g.bl_radius)
+    g.bl_offset_y = gg_var_length(vars, "gitBranchLabelOffsetY", g.bl_offset_y)
+    g.arrow_w = gg_var_length(vars, "gitArrowWidth", g.arrow_w)
+    g.line_w = gg_var_length(vars, "strokeWidth", g.line_w)
+    g.highlight_inner = gg_var_length(vars, "gitHighlightInnerSize", g.highlight_inner)
+    g.merge_r = gg_var_length(vars, "gitMergeRadius", g.merge_r)
+    g.cross = gg_var_length(vars, "gitReverseCrossSize", g.cross)
+    g.cherry_dot = gg_var_length(vars, "gitCherryPickDotRadius", g.cherry_dot)
+    g.font = gg_var_length(vars, "fontSize", g.font)
+    g.commit_font = gg_var_length(vars, "commitLabelFontSize", g.commit_font)
+    g.tag_font = gg_var_length(vars, "tagLabelFontSize", g.tag_font)
+    let shift = gg_var_length(vars, "gitLaneShift", -1.0)
+    if shift >= 0.0 { g.lane_offset = shift - GG_LANE_LIFT }
+    let label_shift = gg_var_length(vars, "gitBranchLabelShiftX", -1.0)
+    if label_shift >= 0.0 { g.bl_offset_x = 0.0 - label_shift }
+    if vars.get("gitNodeColors") is .Some(v) {
+        if v is .Bool { v: b } { g.node_colors = b }
+    }
+    if g.font <= 0.0 { g.font = 14.0 }
+    g
+}
+
+const GG_NAMED: str = "amp:38 lt:60 gt:62 quot:34 nbsp:160 shy:173 copy:169 reg:174 deg:176 plusmn:177 times:215 divide:247 middot:183 sect:167 para:182 pound:163 yen:165 cent:162 laquo:171 raquo:187 apos:39 trade:8482 bull:8226 hellip:8230 ndash:8211 mdash:8212 lsquo:8216 rsquo:8217 ldquo:8220 rdquo:8221 euro:8364 larr:8592 rarr:8594 uarr:8593 darr:8595 harr:8596 rArr:8658 lArr:8656 hArr:8660 ne:8800 le:8804 ge:8805 infin:8734 check:10003 hearts:9829 colon:58 semi:59 vert:124 verbar:124 lpar:40 rpar:41 lsqb:91 rsqb:93 lcub:123 rcub:125 num:35 excl:33 quest:63 commat:64 equals:61 plus:43 comma:44 period:46 sol:47 bsol:92 grave:96 lowbar:95 percnt:37 dollar:36 ast:42"
+const GG_LEGACY: u64 = 20
+
+struct GgNamed {
+    names: Vec<str>
+    codes: Vec<u32>
+}
+
+fn gg_named() -> GgNamed {
+    let names: Vec<str> = []
+    let codes: Vec<u32> = []
+    for pair in GG_NAMED.split(" ") {
+        let at = find(pair, ":") ?? 0
+        names.push(slice(pair, 0, at))
+        let code = std.num.parse_u64(tail(pair, at + 1)) catch { _ => 0 }
+        codes.push(code.to_u32())
+    }
+    GgNamed { names, codes }
+}
+
+fn gg_named_code(table: GgNamed, name: str, limit: u64) -> Option<u32> {
+    for i in 0..std.num.min<u64>(limit, table.names.len()) {
+        if table.names[i] == name { return .Some(table.codes[i]) }
+    }
+    .None
+}
+
+struct GgEntity {
+    code: u32
+    len: u64
+}
+
+fn gg_scalar(code: u64) -> u32 {
+    if code > 0 && code <= 1114111 && !(code >= 55296 && code <= 57343) { code.to_u32() } else { 65533 }
+}
+
+fn gg_radix(s: str, from: u64, to: u64, base: u64) -> u64 {
+    let value: u64 = 0
+    for i in from..to {
+        value = value * base + hex_digit(s.byte(i)).to_u64()
+        if value > 4294967295 { return 4294967295 }
+    }
+    value
+}
+
+fn gg_is_hex(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+fn gg_entity_at(table: GgNamed, all: str) -> Option<GgEntity> {
+    if byte_at(all, 1) == '#' {
+        let j = digits_from(all, 2)
+        if j > 2 {
+            let semi: u64 = if byte_at(all, j) == ';' { 1 } else { 0 }
+            return .Some(GgEntity { code: gg_scalar(gg_radix(all, 2, j, 10)), len: j + semi })
+        }
+        if byte_at(all, 2) == 'x' || byte_at(all, 2) == 'X' {
+            let k: u64 = 3
+            while k < all.len() && gg_is_hex(all.byte(k)) { k += 1 }
+            if k > 3 {
+                let semi: u64 = if byte_at(all, k) == ';' { 1 } else { 0 }
+                return .Some(GgEntity { code: gg_scalar(gg_radix(all, 3, k, 16)), len: k + semi })
+            }
+        }
+        return .None
+    }
+    let first = byte_at(all, 1)
+    if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) { return .None }
+    let j: u64 = 2
+    while j < all.len() && is_word_b(all.byte(j)) && all.byte(j) != '_' { j += 1 }
+    let name = slice(all, 1, j)
+    if byte_at(all, j) == ';' {
+        if gg_named_code(table, name, table.names.len()) is .Some(c) { return .Some(GgEntity { code: c, len: j + 1 }) }
+    }
+    let n = name.len()
+    while n >= 2 {
+        if gg_named_code(table, slice(name, 0, n), GG_LEGACY) is .Some(c) { return .Some(GgEntity { code: c, len: n + 1 }) }
+        n -= 1
+    }
+    .None
+}
+
+fn gg_decode(table: GgNamed, text: str) -> str {
+    if !text.contains("&") { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(text, "&", i) is .Some(at) {
+        let j = at + 1
+        while j < text.len() && (text.byte(j) == '#' || is_word_b(text.byte(j))) { j += 1 }
+        if j > at + 1 {
+            if byte_at(text, j) == ';' { j += 1 }
+            let all = slice(text, at, j)
+            if gg_entity_at(table, all) is .Some(found) {
+                out.push(slice(text, done, at))
+                out.push(text_of([found.code]))
+                out.push(tail(all, found.len))
+                done = j
+            }
+        }
+        i = std.num.max<u64>(j, at + 1)
+    }
+    out.push(tail(text, done))
+    out
+}
+
+struct GgMeasure {
+    reg: Vec<u64>
+    bold: Vec<u64>
+    other_reg: u64
+    other_bold: u64
+    named: GgNamed
+}
+
+fn gg_unpack(s: str) -> Vec<u64> {
+    let t: Vec<u64> = []
+    for i in 0..191 {
+        let at: u64 = i * 2
+        let value: u64 = 0
+        for k in 0..2 {
+            let b = s.byte(at + k)
+            let digit: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'z' { b - 'a' + 10 } else { b - 'A' + 10 }
+            value = value * 36 + digit.to_u64()
+        }
+        t.push(value)
+    }
+    t
+}
+
+fn gg_mean(t: [u64]) -> u64 {
+    let sum: u64 = 0
+    for c in 65..91 { sum += t[c] }
+    std.f64.round(sum.to_f64() / 26.0).to_u64()
+}
+
+fn gg_measure() -> GgMeasure {
+    let reg = gg_unpack(GG_ARIMO_REGULAR)
+    let bold = gg_unpack(GG_ARIMO_BOLD)
+    let other_reg = gg_mean(reg)
+    let other_bold = gg_mean(bold)
+    GgMeasure { reg, bold, other_reg, other_bold, named: gg_named() }
+}
+
+fn gg_advance(m: GgMeasure, c: u32, bold: bool) -> u64 {
+    let at: u64 = 0
+    if c >= 32 && c <= 126 {
+        at = c.to_u64() - 32
+    } else if c <= 31 || (c >= 127 && c <= 159) || c == 173 || (c >= 768 && c <= 879) || (c >= 8203 && c <= 8207) || (c >= 65024 && c <= 65039) || c == 65279 || (c >= 917504 && c <= 921599) {
+        return 0
+    } else if c >= 160 && c <= 255 {
+        at = c.to_u64() - 160 + 95
+    } else if c >= 65536 || (c >= 4352 && c <= 4447) || (c >= 11904 && c <= 42191) || (c >= 44032 && c <= 55203) || (c >= 63744 && c <= 64255) || (c >= 65072 && c <= 65103) || (c >= 65280 && c <= 65376) || (c >= 65504 && c <= 65510) {
+        return 1000
+    } else {
+        return if bold { m.other_bold } else { m.other_reg }
+    }
+    if bold { m.bold[at] } else { m.reg[at] }
+}
+
+fn gg_width(m: GgMeasure, s: str, size: f64, bold: bool) -> f64 {
+    let units: u64 = 0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        units += gg_advance(m, c, bold)
+    }
+    units.to_f64() * size / 1000.0
+}
+
+struct GgTxt {
+    lines: Vec<str>
+    w: f64
+    size: f64
+}
+
+fn gg_txt(m: GgMeasure, s: str, size: f64, bold: bool) -> GgTxt {
+    let decoded = gg_decode(m.named, s)
+    let w = gg_width(m, decoded, size, bold)
+    let lines: Vec<str> = []
+    lines.push(move decoded)
+    GgTxt { lines, w, size }
+}
+
+fn gg_name_txt(m: GgMeasure, name: str, size: f64, bold: bool) -> GgTxt {
+    let lines: Vec<str> = []
+    let w: f64 = 0.0
+    for part in name.split("\n") {
+        let decoded = gg_decode(m.named, js_trim(part))
+        w = std.f64.max(w, gg_width(m, decoded, size, bold))
+        lines.push(move decoded)
+    }
+    GgTxt { lines, w, size }
+}
+
+fn gg_line_height(t: GgTxt) -> f64 { 1150.0 * t.size / 1000.0 }
+
+fn gg_h(t: GgTxt) -> f64 { t.lines.len().to_f64() * gg_line_height(t) }
+
+fn gg_ascent(t: GgTxt) -> f64 { 905.0 * t.size / 1000.0 }
+
+@derive(Copy)
+struct GgPt {
+    x: f64
+    y: f64
+}
+
+@derive(Copy)
+struct GgRect {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+@derive(Copy)
+struct GgTf {
+    dx: f64
+    dy: f64
+    angle: f64
+    cx: f64
+    cy: f64
+}
+
+fn gg_apply(t: GgTf, p: GgPt) -> GgPt {
+    let sin = if t.angle < 0.0 { 0.0 - GG_SIN45 } else { GG_SIN45 }
+    let cos = GG_COS45
+    let x = p.x - t.cx
+    let y = p.y - t.cy
+    GgPt { x: t.cx + x * cos - y * sin + t.dx, y: t.cy + x * sin + y * cos + t.dy }
+}
+
+struct GgBounds {
+    x1: f64
+    y1: f64
+    x2: f64
+    y2: f64
+}
+
+fn gg_point(mut b: GgBounds, p: GgPt, reach: f64) {
+    b.x1 = std.f64.min(b.x1, p.x - reach)
+    b.y1 = std.f64.min(b.y1, p.y - reach)
+    b.x2 = std.f64.max(b.x2, p.x + reach)
+    b.y2 = std.f64.max(b.y2, p.y + reach)
+}
+
+fn gg_rect(mut b: GgBounds, r: GgRect, tf: Option<GgTf>) {
+    let corners = [GgPt { x: r.x, y: r.y }, GgPt { x: r.x + r.w, y: r.y }, GgPt { x: r.x + r.w, y: r.y + r.h }, GgPt { x: r.x, y: r.y + r.h }]
+    for i in 0..4 {
+        let p = corners[i]
+        match tf {
+            .Some(t) => gg_point(mut b, gg_apply(t, p), 0.0),
+            .None => gg_point(mut b, p, 0.0),
+        }
+    }
+}
+
+fn gg_finish(b: GgBounds, pad: f64) -> GgRect {
+    if b.x1 > b.x2 { return GgRect { x: 0.0 - pad, y: 0.0 - pad, w: 2.0 * pad, h: 2.0 * pad } }
+    GgRect { x: b.x1 - pad, y: b.y1 - pad, w: b.x2 - b.x1 + 2.0 * pad, h: b.y2 - b.y1 + 2.0 * pad }
+}
+
+fn gg_n(mut o: std.bytes.Bytes, v: f64) {
+    let r = std.f64.floor(v * 100.0 + 0.5)
+    if r == 0.0 {
+        o.push_str("0")
+        return
+    }
+    if std.f64.abs(r) >= 100000000000.0 {
+        o.push_str(num(r / 100.0))
+        return
+    }
+    let m = std.f64.abs(r).to_u64()
+    if r < 0.0 { o.push_str("-") }
+    let frac = m % 100
+    o.push_u64(m / 100)
+    if frac != 0 {
+        o.push_str(".")
+        o.push_u64(frac / 10)
+        if frac % 10 != 0 { o.push_u64(frac % 10) }
+    }
+}
+
+fn gg_attr(mut o: std.bytes.Bytes, name: str, v: f64) {
+    o.push_str(" $name=\"")
+    gg_n(mut o, v)
+    o.push_str("\"")
+}
+
+fn gg_esc(s: str, mut o: std.bytes.Bytes) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '&' {
+            o.push_str("&amp;")
+        } else if b == '<' {
+            o.push_str("&lt;")
+        } else if b == '>' {
+            o.push_str("&gt;")
+        } else if b == '"' {
+            o.push_str("&quot;")
+        } else if !(b < 32 && b != 9 && b != 10 && b != 13) {
+            o.push_byte(b)
+        }
+    }
+}
+
+struct GgLaneInk {
+    ink: str
+    highlight_fill: str
+    highlight_stroke: str
+    box_fill: str
+    box_stroke: Option<str>
+    name: str
+}
+
+struct GgPaints {
+    lanes: Vec<GgLaneInk>
+    inset: str
+    branch_line: str
+    cherry_fill: str
+    cherry_ink: str
+    tag_fill: str
+    tag_stroke: str
+    tag_text: str
+    label_text: str
+    label_bg: str
+    text: str
+}
+
+fn gg_complement(c: str, look: Look) -> str {
+    let m = mix(c, look.bg, 1.0)
+    let channels: Vec<u64> = [0, 0, 0]
+    for i in 0..3 {
+        let at: u64 = 1 + 2 * i
+        if at + 2 <= m.len() && gg_is_hex(m.byte(at)) && gg_is_hex(m.byte(at + 1)) {
+            channels[i] = gg_radix(m, at, at + 2, 16)
+        }
+    }
+    let high = std.num.max<u64>(std.num.max<u64>(channels[0], channels[1]), channels[2])
+    let low = std.num.min<u64>(std.num.min<u64>(channels[0], channels[1]), channels[2])
+    let out = "#"
+    let digits = "0123456789abcdef"
+    for i in 0..3 {
+        let v = high + low - channels[i]
+        let clamped = std.num.min<u64>(v, 255)
+        out.push(digits[clamped / 16..clamped / 16 + 1])
+        out.push(digits[clamped % 16..clamped % 16 + 1])
+    }
+    out
+}
+
+fn gg_lane(look: Look, geo: GgGeo, vars: Json, slot: u64) -> GgLaneInk {
+    if !geo.node_colors {
+        let ink = gg_color_or(vars, "git$slot", look.series(slot))
+        let inv = ""
+        match gg_var_color(vars, "gitInv$slot") {
+            .Some(c) => inv = c.clone(),
+            .None => inv = readable(gg_complement(ink, look), look.bg, 1.8),
+        }
+        let name = gg_color_or(vars, "gitBranchLabel$slot", look.on(ink))
+        return GgLaneInk { highlight_fill: inv.clone(), highlight_stroke: inv.clone(), box_fill: ink.clone(), box_stroke: .None, name, ink }
+    }
+    if slot == 0 {
+        let ink = look.line.clone()
+        return GgLaneInk { highlight_fill: look.node_fill.clone(), highlight_stroke: ink.clone(), box_fill: look.node_fill.clone(), box_stroke: .Some(ink.clone()), name: readable(look.node_text, look.node_fill, 4.5), ink }
+    }
+    let ink = look.series(slot)
+    let fill = if look.dark { look.node_fill.clone() } else { mix(ink, look.bg, 0.08) }
+    let name = readable(look.node_text, fill, 4.5)
+    GgLaneInk { highlight_fill: ink.clone(), highlight_stroke: ink.clone(), box_fill: fill, box_stroke: .Some(ink.clone()), name, ink }
+}
+
+fn gg_paints(look: Look, geo: GgGeo, vars: Json) -> GgPaints {
+    let main_ink = if !geo.node_colors { gg_color_or(vars, "git0", look.series(0)) } else { look.line.clone() }
+    let cherry_fill = ""
+    let tag_fill = ""
+    let tag_stroke = ""
+    if !geo.node_colors {
+        cherry_fill = look.text.clone()
+        tag_fill = gg_color_or(vars, "tagLabelBackground", look.node_fill)
+        tag_stroke = gg_color_or(vars, "tagLabelBorder", gg_color_or(vars, "tagBorder", look.node_stroke))
+    } else {
+        cherry_fill = main_ink.clone()
+        tag_fill = look.node_fill.clone()
+        tag_stroke = main_ink.clone()
+    }
+    let cherry_ink = look.on(cherry_fill)
+    let lanes: Vec<GgLaneInk> = []
+    for slot in 0..8 { lanes.push(gg_lane(look, geo, vars, slot)) }
+    GgPaints {
+        lanes,
+        inset: look.node_fill.clone(),
+        branch_line: if !geo.node_colors { look.line.clone() } else { mix(look.line, look.bg, 0.3) },
+        cherry_fill,
+        cherry_ink,
+        tag_fill,
+        tag_stroke,
+        tag_text: gg_color_or(vars, "tagLabelColor", look.node_text),
+        label_text: gg_color_or(vars, "commitLabelColor", look.text),
+        label_bg: gg_color_or(vars, "commitLabelBackground", look.label_bg),
+        text: look.text.clone(),
+    }
+}
+
+struct GgPlaced {
+    lanes: Vec<f64>
+    pts: Vec<GgPt>
+    raw: Vec<f64>
+    lane_of: Vec<u64>
+    max_pos: f64
+}
+
+struct GgParents {
+    first: Vec<u64>
+    second: Vec<u64>
+    count: Vec<u64>
+}
+
+fn gg_parent(p: GgParents, i: u64, slot: u64) -> u64 { if slot == 0 { p.first[i] } else { p.second[i] } }
+
+fn gg_closest_earlier(p: GgParents, i: u64, pos: [f64], low: bool) -> Option<u64> {
+    let best: Option<u64> = .None
+    for slot in 0..p.count[i] {
+        let j = gg_parent(p, i, slot)
+        if j >= i { continue }
+        match best {
+            .Some(have) => {
+                let better = if low { pos[j] <= pos[have] } else { pos[j] >= pos[have] }
+                if better { best = .Some(j) }
+            }
+            .None => best = .Some(j),
+        }
+    }
+    best
+}
+
+fn gg_write_text(mut o: std.bytes.Bytes, x: f64, base: f64, t: GgTxt, fill: str, class: str, size: f64, sized: bool, bold: bool, extra: str) {
+    o.push_str("<text class=\"$class\" fill=\"$fill\"")
+    if sized { o.push_str(" font-size=\"${num(size)}\"") }
+    if bold { o.push_str(" font-weight=\"700\"") }
+    let many = t.lines.len() > 1
+    let cx = x + t.w / 2.0
+    let cy = (base - gg_ascent(t)) + gg_h(t) / 2.0
+    let left = cx - t.w / 2.0
+    let top = cy - gg_h(t) / 2.0
+    if many {
+        o.push_str(" xml:space=\"preserve\"")
+    } else {
+        gg_attr(mut o, "x", left)
+        gg_attr(mut o, "y", top + gg_ascent(t))
+    }
+    o.push_str(extra)
+    o.push_str(">")
+    for k in 0..t.lines.len() {
+        if many {
+            o.push_str("<tspan")
+            gg_attr(mut o, "x", left)
+            gg_attr(mut o, "y", top + k.to_f64() * gg_line_height(t) + gg_ascent(t))
+            o.push_str(">")
+        }
+        gg_esc(t.lines[k], mut o)
+        if many { o.push_str("</tspan>") }
+    }
+    o.push_str("</text>")
+}
+
+fn gg_transform(mut o: std.bytes.Bytes, t: GgTf) {
+    o.push_str(" transform=\"")
+    if t.dx != 0.0 || t.dy != 0.0 {
+        o.push_str("translate(")
+        gg_n(mut o, t.dx)
+        o.push_str(",")
+        gg_n(mut o, t.dy)
+        o.push_str(") ")
+    }
+    o.push_str("rotate(")
+    gg_n(mut o, t.angle)
+    o.push_str(",")
+    gg_n(mut o, t.cx)
+    o.push_str(",")
+    gg_n(mut o, t.cy)
+    o.push_str(")\"")
+}
+
+fn gg_label_start(geo: GgGeo, lr: bool, t: GgTxt) -> f64 {
+    if lr { return geo.lane_offset - (gg_h(t) + 4.0 + geo.bl_pad_y) / 2.0 }
+    0.0 - t.w / 2.0 - 10.0 + geo.bl_offset_x
+}
+
+fn gg_label_size(geo: GgGeo, lr: bool, t: GgTxt) -> f64 {
+    if lr { return gg_h(t) + 4.0 + geo.bl_pad_y }
+    t.w + 18.0 + geo.bl_pad_x
+}
+
+fn gg_draw_lanes(mut o: std.bytes.Bytes, mut b: GgBounds, doc: GgDoc, names: [GgTxt], p: GgPlaced, paints: GgPaints, geo: GgGeo, show_branches: bool, rotate: bool) {
+    o.push_str("<g class=\"branches\">")
+    let lr = doc.direction == "LR"
+    if show_branches {
+        for i in 0..doc.branches.len() {
+            let slot = i % 8
+            let pos = p.lanes[i]
+            let spine = if lr { pos + geo.lane_offset } else { pos }
+            let width = names[i].w + 18.0 + geo.bl_pad_x
+            let height = gg_h(names[i]) + 4.0 + geo.bl_pad_y
+            let start = gg_label_start(geo, lr, names[i])
+            let bx: f64 = 0.0
+            let by: f64 = 0.0
+            let text_x: f64 = 0.0
+            if lr {
+                let turned: f64 = if rotate { 30.0 } else { 0.0 }
+                bx = 0.0 - names[i].w - 4.0 - turned + -19.0
+                by = pos + start
+                text_x = bx + (width - names[i].w) / 2.0
+            } else {
+                bx = pos + start
+                by = if doc.direction == "TB" { 0.0 - geo.bl_offset_y } else { p.max_pos + geo.bl_offset_y }
+                text_x = pos - names[i].w / 2.0 - 5.0
+            }
+            let top = by + (height - gg_h(names[i])) / 2.0 - 2.0
+            let base = top + names[i].size
+            let bt = doc.direction == "BT"
+            let from = if bt { p.max_pos } else { GG_START }
+            let to = if bt { GG_START } else { p.max_pos }
+            let x1 = if lr { 0.0 } else { pos }
+            let y1 = if lr { spine } else { from }
+            let x2 = if lr { p.max_pos } else { pos }
+            let y2 = if lr { spine } else { to }
+            let half = geo.line_w / 2.0
+            gg_point(mut b, GgPt { x: x1, y: y1 }, half)
+            gg_point(mut b, GgPt { x: x2, y: y2 }, half)
+            gg_rect(mut b, GgRect { x: bx, y: by, w: width, h: height }, .None)
+            gg_rect(mut b, GgRect { x: text_x, y: base - gg_ascent(names[i]), w: names[i].w, h: gg_h(names[i]) }, .None)
+            o.push_str("<g class=\"branch-lane\" data-id=\"")
+            gg_esc(doc.branches[i].name, mut o)
+            o.push_str("\"><line class=\"branch branch$slot\"")
+            gg_attr(mut o, "x1", x1)
+            gg_attr(mut o, "y1", y1)
+            gg_attr(mut o, "x2", x2)
+            gg_attr(mut o, "y2", y2)
+            let dash = if !geo.node_colors { "2" } else { "4 2" }
+            o.push_str(" stroke=\"${paints.branch_line}\" stroke-width=\"${num(geo.line_w)}\" stroke-dasharray=\"$dash\"/>")
+            o.push_str("<rect class=\"branchLabelBkg label$slot\"")
+            gg_attr(mut o, "x", bx)
+            gg_attr(mut o, "y", by)
+            gg_attr(mut o, "width", width)
+            gg_attr(mut o, "height", height)
+            if geo.bl_radius > 0.0 { o.push_str(" rx=\"${num(geo.bl_radius)}\" ry=\"${num(geo.bl_radius)}\"") }
+            o.push_str(" fill=\"${paints.lanes[slot].box_fill}\"")
+            if paints.lanes[slot].box_stroke is .Some(s) { o.push_str(" stroke=\"$s\" stroke-width=\"${num(geo.line_w)}\"") }
+            o.push_str("/>")
+            gg_write_text(mut o, text_x, base, names[i], paints.lanes[slot].name, "label branch-label$slot", 0.0, false, geo.bold, "")
+            o.push_str("</g>")
+        }
+    }
+    o.push_str("</g>")
+}
+
+fn gg_after(sorted: [f64], v: f64, inclusive: bool) -> u64 {
+    let lo: u64 = 0
+    let hi = sorted.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if sorted[mid] < v || (inclusive && sorted[mid] == v) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn gg_insert(mut sorted: Vec<f64>, v: f64) {
+    let at = gg_after(sorted, v, false)
+    if at < sorted.len() && sorted[at] == v { return }
+    sorted.push(v)
+    let i = sorted.len() - 1
+    while i > at {
+        sorted[i] = sorted[i - 1]
+        i -= 1
+    }
+    sorted[at] = v
+}
+
+fn gg_find_lane(mut taken: Vec<f64>, lo: f64, hi: f64) -> f64 {
+    let far = hi
+    let depth: u64 = 0
+    loop {
+        let candidate = lo + std.f64.abs(lo - far) / 2.0
+        if depth > 5 { return candidate }
+        let upto = gg_after(taken, candidate, true)
+        let below = upto == 0 || std.f64.abs(taken[upto - 1] - candidate) >= 10.0
+        let first = gg_after(taken, candidate, false)
+        let above = first == taken.len() || std.f64.abs(taken[first] - candidate) >= 10.0
+        if below && above {
+            gg_insert(mut taken, candidate)
+            return candidate
+        }
+        far -= std.f64.abs(lo - far) / 5.0
+        depth += 1
+    }
+}
+
+struct GgPath {
+    d: std.bytes.Bytes
+    pts: Vec<GgPt>
+}
+
+fn gg_to(mut path: GgPath, command: str, x: f64, y: f64) {
+    path.d.push_str(command)
+    gg_n(mut path.d, x)
+    path.d.push_str(",")
+    gg_n(mut path.d, y)
+    if path.pts.len() < 6 { path.pts.push(GgPt { x, y }) }
+}
+
+fn gg_arc(mut path: GgPath, x: f64, y: f64, r: f64, sweep: u64) {
+    path.d.push_str("A${num(r)},${num(r)} 0 0,$sweep ")
+    gg_n(mut path.d, x)
+    path.d.push_str(",")
+    gg_n(mut path.d, y)
+    if path.pts.len() < 6 { path.pts.push(GgPt { x, y }) }
+}
+
+struct GgList {
+    items: Vec<u64>
+}
+
+fn gg_draw_arrows(mut o: std.bytes.Bytes, mut b: GgBounds, doc: GgDoc, p: GgPlaced, parents: GgParents, paints: GgPaints, geo: GgGeo, show_branches: bool) {
+    let lr = doc.direction == "LR"
+    let tb = doc.direction == "TB"
+    let taken: Vec<f64> = []
+    if show_branches {
+        for i in 0..p.lanes.len() {
+            gg_insert(mut taken, if lr { p.lanes[i] + geo.lane_offset } else { p.lanes[i] })
+        }
+    }
+    let by_branch: Vec<GgList> = []
+    for _ in 0..doc.branches.len() {
+        let items: Vec<u64> = []
+        by_branch.push(GgList { items })
+    }
+    for i in 0..p.lane_of.len() { by_branch[p.lane_of[i]].items.push(i) }
+
+    o.push_str("<g class=\"commit-arrows\">")
+    for bi in 0..doc.commits.len() {
+        for k in 0..parents.count[bi] {
+            let ai = gg_parent(parents, bi, k)
+            if ai == bi || (k == 1 && parents.first[bi] == ai) { continue }
+            let p1 = p.pts[ai]
+            let p2 = p.pts[bi]
+            let second = doc.commits[bi].kind == "MERGE" && !(doc.commits[bi].parents.len() > 0 && doc.commits[ai].id == doc.commits[bi].parents[0])
+            let lane = if second { p.lane_of[ai] } else { p.lane_of[bi] }
+            let b_furthest = if lr { p1.y < p2.y } else { p1.x < p2.x }
+            let branch_lane = if b_furthest { p.lane_of[bi] } else { p.lane_of[ai] }
+            let low: u64 = 0
+            let high = by_branch[branch_lane].items.len()
+            while low < high {
+                let mid = (low + high) / 2
+                if by_branch[branch_lane].items[mid] <= ai { low = mid + 1 } else { high = mid }
+            }
+            let rerouted = low < by_branch[branch_lane].items.len() && by_branch[branch_lane].items[low] < bi
+            let pts: Vec<GgPt> = []
+            let path = GgPath { d: std.bytes.Bytes.new(), pts }
+            if rerouted {
+                let r: f64 = 10.0
+                let line_y = if p1.y < p2.y { gg_find_lane(mut taken, p1.y, p2.y) } else { gg_find_lane(mut taken, p2.y, p1.y) }
+                let line_x = if p1.x < p2.x { gg_find_lane(mut taken, p1.x, p2.x) } else { gg_find_lane(mut taken, p2.x, p1.x) }
+                if !lr {
+                    let s: f64 = if tb { 1.0 } else { -1.0 }
+                    let s1: u64 = if tb { 1 } else { 0 }
+                    let s2: u64 = if tb { 0 } else { 1 }
+                    if p1.x < p2.x {
+                        gg_to(mut path, "M", p1.x, p1.y)
+                        gg_to(mut path, "L", line_x - r, p1.y)
+                        gg_arc(mut path, line_x, p1.y + s * r, r, s1)
+                        gg_to(mut path, "L", line_x, p2.y - s * r)
+                        gg_arc(mut path, line_x + r, p2.y, r, s2)
+                        gg_to(mut path, "L", p2.x, p2.y)
+                    } else {
+                        lane = p.lane_of[ai]
+                        gg_to(mut path, "M", p1.x, p1.y)
+                        gg_to(mut path, "L", line_x + r, p1.y)
+                        gg_arc(mut path, line_x, p1.y + s * r, r, s2)
+                        gg_to(mut path, "L", line_x, p2.y - s * r)
+                        gg_arc(mut path, line_x - r, p2.y, r, s1)
+                        gg_to(mut path, "L", p2.x, p2.y)
+                    }
+                } else if p1.y < p2.y {
+                    gg_to(mut path, "M", p1.x, p1.y)
+                    gg_to(mut path, "L", p1.x, line_y - r)
+                    gg_arc(mut path, p1.x + r, line_y, r, 0)
+                    gg_to(mut path, "L", p2.x - r, line_y)
+                    gg_arc(mut path, p2.x, line_y + r, r, 1)
+                    gg_to(mut path, "L", p2.x, p2.y)
+                } else {
+                    lane = p.lane_of[ai]
+                    gg_to(mut path, "M", p1.x, p1.y)
+                    gg_to(mut path, "L", p1.x, line_y + r)
+                    gg_arc(mut path, p1.x + r, line_y, r, 1)
+                    gg_to(mut path, "L", p2.x - r, line_y)
+                    gg_arc(mut path, p2.x, line_y - r, r, 0)
+                    gg_to(mut path, "L", p2.x, p2.y)
+                }
+            } else {
+                let r: f64 = 20.0
+                gg_to(mut path, "M", p1.x, p1.y)
+                if lr {
+                    if p1.y == p2.y {
+                        gg_to(mut path, "L", p2.x, p2.y)
+                    } else {
+                        let s: f64 = if p1.y < p2.y { 1.0 } else { -1.0 }
+                        if second {
+                            gg_to(mut path, "L", p2.x - r, p1.y)
+                            gg_arc(mut path, p2.x, p1.y + s * r, r, if s > 0.0 { 1 } else { 0 })
+                        } else {
+                            gg_to(mut path, "L", p1.x, p2.y - s * r)
+                            gg_arc(mut path, p1.x + r, p2.y, r, if s <= 0.0 { 1 } else { 0 })
+                        }
+                        gg_to(mut path, "L", p2.x, p2.y)
+                    }
+                } else if p1.x == p2.x {
+                    gg_to(mut path, "L", p2.x, p2.y)
+                } else {
+                    let s: f64 = if tb { 1.0 } else { -1.0 }
+                    let right = p1.x < p2.x
+                    let h: f64 = if right { 1.0 } else { -1.0 }
+                    let across: u64 = if right == tb { 1 } else { 0 }
+                    let into = 1 - across
+                    if second {
+                        gg_to(mut path, "L", p1.x, p2.y - s * r)
+                        gg_arc(mut path, p1.x + h * r, p2.y, r, into)
+                    } else {
+                        gg_to(mut path, "L", p2.x - h * r, p1.y)
+                        gg_arc(mut path, p2.x, p1.y + s * r, r, across)
+                    }
+                    gg_to(mut path, "L", p2.x, p2.y)
+                }
+            }
+            let half = geo.arrow_w / 2.0
+            for i in 0..path.pts.len() { gg_point(mut b, path.pts[i], half) }
+            let slot = lane % 8
+            o.push_str("<path class=\"arrow arrow$slot\" data-id=\"")
+            gg_esc(doc.commits[ai].id, mut o)
+            o.push_str("&gt;")
+            gg_esc(doc.commits[bi].id, mut o)
+            o.push_str("\" d=\"")
+            o.push_bytes(path.d.view_of())
+            o.push_str("\" fill=\"none\" stroke=\"${paints.lanes[slot].ink}\" stroke-width=\"${num(geo.arrow_w)}\" stroke-linecap=\"round\"/>")
+        }
+    }
+    o.push_str("</g>")
+}
+
+fn gg_draw_bullets(mut o: std.bytes.Bytes, mut b: GgBounds, doc: GgDoc, p: GgPlaced, paints: GgPaints, geo: GgGeo) {
+    o.push_str("<g class=\"commit-bullets\">")
+    let r = geo.commit_radius
+    for i in 0..doc.commits.len() {
+        let pt = p.pts[i]
+        gg_point(mut b, pt, r)
+        let slot = p.lane_of[i] % 8
+        let symbol = doc.commits[i].kind.clone()
+        if doc.commits[i].custom_type is .Some(k) { symbol = k.clone() }
+        let x = pt.x
+        let y = pt.y
+        let class = if symbol == "REVERSE" {
+            "commit-reverse"
+        } else if symbol == "HIGHLIGHT" {
+            "commit-highlight"
+        } else if symbol == "MERGE" {
+            "commit-merge"
+        } else if symbol == "CHERRY_PICK" {
+            "commit-cherry-pick"
+        } else {
+            "commit-normal"
+        }
+        o.push_str("<g class=\"commit-bullet $class\" data-id=\"")
+        gg_esc(doc.commits[i].id, mut o)
+        o.push_str("\">")
+        if symbol == "HIGHLIGHT" {
+            o.push_str("<rect class=\"commit commit-highlight$slot $class-outer\"")
+            gg_attr(mut o, "x", x - r)
+            gg_attr(mut o, "y", y - r)
+            o.push_str(" width=\"${num(2.0 * r)}\" height=\"${num(2.0 * r)}\" fill=\"${paints.lanes[slot].highlight_fill}\" stroke=\"${paints.lanes[slot].highlight_stroke}\"/>")
+            let s = geo.highlight_inner
+            o.push_str("<rect class=\"commit commit$slot $class-inner\"")
+            gg_attr(mut o, "x", x - s / 2.0)
+            gg_attr(mut o, "y", y - s / 2.0)
+            o.push_str(" width=\"${num(s)}\" height=\"${num(s)}\" fill=\"${paints.inset}\" stroke=\"${paints.inset}\"/>")
+        } else if symbol == "CHERRY_PICK" {
+            o.push_str("<circle class=\"commit $class\"")
+            gg_attr(mut o, "cx", x)
+            gg_attr(mut o, "cy", y)
+            o.push_str(" r=\"${num(r)}\" fill=\"${paints.cherry_fill}\"/>")
+            for k in 0..2 {
+                let side: f64 = if k == 0 { -1.0 } else { 1.0 }
+                o.push_str("<circle class=\"commit $class\"")
+                gg_attr(mut o, "cx", x + side * 3.0)
+                gg_attr(mut o, "cy", y + 2.0)
+                o.push_str(" r=\"${num(geo.cherry_dot)}\" fill=\"${paints.cherry_ink}\"/>")
+            }
+            for k in 0..2 {
+                let side: f64 = if k == 0 { 1.0 } else { -1.0 }
+                o.push_str("<line class=\"commit $class\"")
+                gg_attr(mut o, "x1", x + side * 3.0)
+                gg_attr(mut o, "y1", y + 1.0)
+                gg_attr(mut o, "x2", x)
+                gg_attr(mut o, "y2", y - 5.0)
+                o.push_str(" stroke=\"${paints.cherry_ink}\"/>")
+            }
+        } else {
+            o.push_str("<circle class=\"commit commit$slot\"")
+            gg_attr(mut o, "cx", x)
+            gg_attr(mut o, "cy", y)
+            o.push_str(" r=\"${num(r)}\" fill=\"${paints.lanes[slot].ink}\" stroke=\"${paints.lanes[slot].ink}\"/>")
+            if symbol == "MERGE" {
+                o.push_str("<circle class=\"commit $class commit$slot\"")
+                gg_attr(mut o, "cx", x)
+                gg_attr(mut o, "cy", y)
+                o.push_str(" r=\"${num(geo.merge_r)}\" fill=\"${paints.inset}\" stroke=\"${paints.inset}\"/>")
+            } else if symbol == "REVERSE" {
+                let k = geo.cross
+                o.push_str("<path class=\"commit $class commit$slot\" d=\"M")
+                gg_n(mut o, x - k)
+                o.push_str(",")
+                gg_n(mut o, y - k)
+                o.push_str("L")
+                gg_n(mut o, x + k)
+                o.push_str(",")
+                gg_n(mut o, y + k)
+                o.push_str("M")
+                gg_n(mut o, x - k)
+                o.push_str(",")
+                gg_n(mut o, y + k)
+                o.push_str("L")
+                gg_n(mut o, x + k)
+                o.push_str(",")
+                gg_n(mut o, y - k)
+                let w = if !geo.node_colors { 3.0 } else { geo.line_w }
+                o.push_str("\" fill=\"none\" stroke=\"${paints.inset}\" stroke-width=\"${num(w)}\"/>")
+            }
+        }
+        o.push_str("</g>")
+    }
+    o.push_str("</g>")
+}
+
+fn gg_draw_tags(mut o: std.bytes.Bytes, mut b: GgBounds, m: GgMeasure, c: GgCommit, at: GgPt, raw: f64, paints: GgPaints, geo: GgGeo, lr: bool) {
+    let texts: Vec<GgTxt> = []
+    for i in 0..c.tags.len() { texts.push(gg_txt(m, c.tags[i], geo.tag_font, false)) }
+    let max_w: f64 = 0.0
+    let max_h: f64 = 0.0
+    for i in 0..texts.len() {
+        max_w = std.f64.max(max_w, texts[i].w)
+        max_h = std.f64.max(max_h, gg_h(texts[i]))
+    }
+    let h2 = max_h / 2.0
+    let count = texts.len()
+    for i in 0..count {
+        let y_offset = (count - 1 - i).to_f64() * 20.0
+        let pts: Vec<GgPt> = []
+        let hole = GgPt { x: 0.0, y: 0.0 }
+        let tx: f64 = 0.0
+        let base: f64 = 0.0
+        let tf: Option<GgTf> = .None
+        let ttf: Option<GgTf> = .None
+        if lr {
+            let ly = at.y - 19.2 - y_offset
+            let left = at.x - max_w / 2.0 - 4.0
+            let right = at.x + max_w / 2.0 + 4.0
+            let tail_x = raw - max_w / 2.0 - 4.0 / 2.0
+            pts.push(GgPt { x: tail_x, y: ly + 2.0 })
+            pts.push(GgPt { x: tail_x, y: ly - 2.0 })
+            pts.push(GgPt { x: left, y: ly - h2 - 2.0 })
+            pts.push(GgPt { x: right, y: ly - h2 - 2.0 })
+            pts.push(GgPt { x: right, y: ly + h2 + 2.0 })
+            pts.push(GgPt { x: left, y: ly + h2 + 2.0 })
+            hole = GgPt { x: raw - max_w / 2.0 + 4.0 / 2.0, y: ly }
+            tx = at.x - texts[i].w / 2.0
+            base = at.y - 16.0 - y_offset
+        } else {
+            let yo = raw + y_offset
+            let body = at.x + 10.0
+            let end = body + max_w + 4.0
+            pts.push(GgPt { x: at.x, y: yo + 2.0 })
+            pts.push(GgPt { x: at.x, y: yo - 2.0 })
+            pts.push(GgPt { x: body, y: yo - h2 - 2.0 })
+            pts.push(GgPt { x: end, y: yo - h2 - 2.0 })
+            pts.push(GgPt { x: end, y: yo + h2 + 2.0 })
+            pts.push(GgPt { x: body, y: yo + h2 + 2.0 })
+            hole = GgPt { x: at.x + 4.0 / 2.0, y: yo }
+            tx = at.x + 5.0
+            base = yo + 3.0
+            tf = .Some(GgTf { dx: 12.0, dy: 12.0, angle: 45.0, cx: at.x, cy: raw })
+            ttf = .Some(GgTf { dx: 14.0, dy: 14.0, angle: 45.0, cx: at.x, cy: raw })
+        }
+        for k in 0..pts.len() { gg_rect(mut b, GgRect { x: pts[k].x, y: pts[k].y, w: 0.0, h: 0.0 }, tf) }
+        match tf {
+            .Some(t) => gg_point(mut b, gg_apply(t, hole), 1.5),
+            .None => gg_point(mut b, hole, 1.5),
+        }
+        gg_rect(mut b, GgRect { x: tx, y: base - gg_ascent(texts[i]), w: texts[i].w, h: gg_h(texts[i]) }, ttf)
+
+        o.push_str("<polygon class=\"tag-label-bkg\" data-id=\"")
+        gg_esc(c.id, mut o)
+        o.push_str("\" points=\"")
+        for k in 0..pts.len() {
+            if k > 0 { o.push_str(" ") }
+            gg_n(mut o, pts[k].x)
+            o.push_str(",")
+            gg_n(mut o, pts[k].y)
+        }
+        o.push_str("\" fill=\"${paints.tag_fill}\" stroke=\"${paints.tag_stroke}\"")
+        if tf is .Some(t) { gg_transform(mut o, t) }
+        o.push_str("/><circle class=\"tag-hole\" data-id=\"")
+        gg_esc(c.id, mut o)
+        o.push_str("\"")
+        gg_attr(mut o, "cx", hole.x)
+        gg_attr(mut o, "cy", hole.y)
+        o.push_str(" r=\"1.5\" fill=\"${paints.text}\"")
+        if tf is .Some(t) { gg_transform(mut o, t) }
+        o.push_str("/>")
+        let extra = std.bytes.Bytes.new()
+        extra.push_str(" data-id=\"")
+        gg_esc(c.id, mut extra)
+        extra.push_str("\"")
+        if ttf is .Some(t) { gg_transform(mut extra, t) }
+        let extra_text = extra.to_str() catch { _ => "" }
+        gg_write_text(mut o, tx, base, texts[i], paints.tag_text, "tag-label", geo.tag_font, true, false, extra_text)
+    }
+}
+
+fn gg_draw_labels(mut o: std.bytes.Bytes, mut b: GgBounds, doc: GgDoc, m: GgMeasure, p: GgPlaced, paints: GgPaints, geo: GgGeo, show_commit_label: bool, rotate: bool) {
+    o.push_str("<g class=\"commit-labels\">")
+    let lr = doc.direction == "LR"
+    for i in 0..doc.commits.len() {
+        let at = p.pts[i]
+        let raw = p.raw[i]
+        let labelled = doc.commits[i].kind != "CHERRY_PICK" && (doc.commits[i].kind != "MERGE" || doc.commits[i].custom_id)
+        if show_commit_label && labelled {
+            let t = gg_txt(m, doc.commits[i].id, geo.commit_font, geo.bold)
+            let w = t.w
+            let h = gg_h(t)
+            let bw = w + 2.0 * 2.0
+            let bh = h + 2.0 * 2.0
+            let bx: f64 = 0.0
+            let by: f64 = 0.0
+            let tx: f64 = 0.0
+            let base: f64 = 0.0
+            let tf: Option<GgTf> = .None
+            if lr {
+                bx = at.x - w / 2.0 - 2.0
+                by = at.y + 13.5
+                tx = at.x - w / 2.0
+                base = at.y + 25.0
+                if rotate {
+                    tf = .Some(GgTf { dx: -7.5 - ((w + 10.0) / 25.0) * 9.5, dy: 10.0 + (w / 25.0) * 8.5, angle: -45.0, cx: raw, cy: at.y })
+                }
+            } else {
+                bx = at.x - (w + 16.0 + 5.0)
+                by = at.y - 12.0
+                tx = at.x - (w + 16.0)
+                base = at.y + h - 12.0
+                if rotate { tf = .Some(GgTf { dx: 0.0, dy: 0.0, angle: -45.0, cx: at.x, cy: at.y }) }
+            }
+            gg_rect(mut b, GgRect { x: bx, y: by, w: bw, h: bh }, tf)
+            gg_rect(mut b, GgRect { x: tx, y: base - gg_ascent(t), w, h }, tf)
+            o.push_str("<g data-id=\"")
+            gg_esc(doc.commits[i].id, mut o)
+            o.push_str("\"")
+            if tf is .Some(turn) { gg_transform(mut o, turn) }
+            o.push_str("><rect class=\"commit-label-bkg\"")
+            gg_attr(mut o, "x", bx)
+            gg_attr(mut o, "y", by)
+            gg_attr(mut o, "width", bw)
+            gg_attr(mut o, "height", bh)
+            if !geo.node_colors {
+                o.push_str(" fill=\"${paints.label_bg}\" opacity=\"0.5\"/>")
+            } else {
+                o.push_str(" fill=\"none\"/>")
+            }
+            gg_write_text(mut o, tx, base, t, paints.label_text, "commit-label", geo.commit_font, true, geo.bold, "")
+            o.push_str("</g>")
+        }
+        if doc.commits[i].tags.len() > 0 { gg_draw_tags(mut o, mut b, m, doc.commits[i], at, raw, paints, geo, lr) }
+    }
+    o.push_str("</g>")
+}
+
+fn gg_flag(conf: Json, key: str, fallback: bool) -> bool {
+    let .Some(v) = conf.get(key) else { return fallback }
+    match v {
+        .Bool { v: b } => b,
+        _ => fallback,
+    }
+}
+
+fn gg_length(conf: Json, key: str, fallback: f64) -> f64 {
+    let v = gg_number(conf, key) ?? -1.0
+    if gg_usable(v) { v } else { fallback }
+}
+
+fn gg_place(doc: GgDoc, names: [GgTxt], geo: GgGeo, parents: GgParents, show_branches: bool, rotate: bool, parallel: bool) -> GgPlaced {
+    let dir = doc.direction.clone()
+    let lr = dir == "LR"
+    let vertical = !lr
+    let nc = doc.commits.len()
+    let lanes: Vec<f64> = []
+    let at: f64 = 0.0
+    let label_end: f64 = std.f64.NEG_INFINITY
+    for i in 0..doc.branches.len() {
+        if show_branches {
+            let start = gg_label_start(geo, lr, names[i])
+            let size = gg_label_size(geo, lr, names[i])
+            if at + start < label_end { at = label_end + 10.0 - start }
+            label_end = at + start + size
+        }
+        lanes.push(at)
+        let turned: f64 = if rotate { GG_ROTATED_LANE_PITCH } else { 0.0 }
+        let wide: f64 = if vertical { names[i].w / 2.0 } else { 0.0 }
+        at += GG_LANE_PITCH + turned + wide
+    }
+
+    let lane_ix: Map<str, u64> = Map.new()
+    for i in 0..doc.branches.len() { lane_ix.insert(doc.branches[i].name.clone(), i) }
+    let lane_of: Vec<u64> = []
+    for i in 0..nc { lane_of.push(lane_ix.lookup(doc.commits[i].branch) ?? 0) }
+
+    let along: Vec<f64> = []
+    let raw: Vec<f64> = []
+    for _ in 0..nc {
+        along.push(0.0)
+        raw.push(0.0)
+    }
+    let max_pos: f64 = 0.0
+    if dir == "BT" && parallel {
+        let first: Vec<f64> = []
+        let root: Vec<bool> = []
+        let second: Vec<f64> = []
+        for _ in 0..nc {
+            first.push(0.0)
+            root.push(false)
+            second.push(0.0)
+        }
+        let cur = GG_START
+        let deepest = GG_START
+        for i in 0..nc {
+            if gg_closest_earlier(parents, i, first, true) is .Some(j) {
+                cur = first[j] + GG_STEP
+                deepest = std.f64.max(deepest, cur)
+            } else {
+                root[i] = true
+            }
+            first[i] = cur + GG_OFFSET
+        }
+        for i in 0..nc {
+            if root[i] { second[i] = deepest + GG_START }
+        }
+        for i in 0..nc {
+            if root[i] { continue }
+            if gg_closest_earlier(parents, i, second, true) is .Some(j) { second[i] = second[j] - GG_STEP - GG_OFFSET }
+        }
+        for back in 0..nc {
+            let i = nc - 1 - back
+            let pos = second[i] - GG_STEP
+            raw[i] = pos
+            along[i] = pos
+            max_pos = std.f64.max(max_pos, pos + GG_STEP)
+        }
+    } else {
+        let pos = if vertical { GG_START } else { 0.0 }
+        for step in 0..nc {
+            let i = if dir == "BT" { nc - 1 - step } else { step }
+            if parallel {
+                if gg_closest_earlier(parents, i, along, false) is .Some(j) {
+                    pos = along[j] + GG_STEP
+                } else {
+                    pos = if vertical { GG_START } else { 0.0 }
+                }
+            }
+            raw[i] = pos
+            along[i] = pos + GG_OFFSET
+            pos += GG_STEP + GG_OFFSET
+            max_pos = std.f64.max(max_pos, pos)
+        }
+    }
+    let pts: Vec<GgPt> = []
+    for i in 0..nc {
+        let lane = if lane_of[i] < lanes.len() { lanes[lane_of[i]] } else { 0.0 }
+        if vertical {
+            pts.push(GgPt { x: lane, y: along[i] })
+        } else {
+            pts.push(GgPt { x: along[i], y: lane + geo.lane_offset })
+        }
+    }
+    GgPlaced { lanes, pts, raw, lane_of, max_pos }
+}
+
+fn gg_svg(doc: GgDoc, cfg: GgConfig, look: Look, geo: GgGeo) -> str fails { Fail } {
+    let show_commit_label = gg_flag(cfg.git, "showCommitLabel", true)
+    let show_branches = gg_flag(cfg.git, "showBranches", true)
+    let rotate = gg_flag(cfg.git, "rotateCommitLabel", true)
+    let parallel = gg_flag(cfg.git, "parallelCommits", false)
+    let title_top = gg_length(cfg.git, "titleTopMargin", 25.0)
+    let padding = gg_length(cfg.git, "diagramPadding", 8.0)
+    let m = gg_measure()
+    let nc = doc.commits.len()
+
+    let names: Vec<GgTxt> = []
+    for i in 0..doc.branches.len() { names.push(gg_name_txt(m, doc.branches[i].name, geo.font, geo.bold)) }
+
+    let index: Map<str, u64> = Map.new()
+    for i in 0..nc { index.insert(doc.commits[i].id.clone(), i) }
+    let parents = GgParents { first: [], second: [], count: [] }
+    for i in 0..nc {
+        let found: Vec<u64> = [std.u64.MAX, std.u64.MAX]
+        let k: u64 = 0
+        for slot in 0..std.num.min<u64>(2, doc.commits[i].parents.len()) {
+            if index.lookup(doc.commits[i].parents[slot]) is .Some(j) {
+                found[k] = j
+                k += 1
+            }
+        }
+        parents.first.push(found[0])
+        parents.second.push(found[1])
+        parents.count.push(k)
+    }
+
+    let placed = gg_place(doc, names, geo, parents, show_branches, rotate, parallel)
+    let paints = gg_paints(look, geo, cfg.vars)
+    let bounds = GgBounds { x1: std.f64.INFINITY, y1: std.f64.INFINITY, x2: std.f64.NEG_INFINITY, y2: std.f64.NEG_INFINITY }
+    let body = std.bytes.Bytes.new()
+
+    gg_draw_lanes(mut body, mut bounds, doc, names, placed, paints, geo, show_branches, rotate)
+    gg_draw_arrows(mut body, mut bounds, doc, placed, parents, paints, geo, show_branches)
+    gg_draw_bullets(mut body, mut bounds, doc, placed, paints, geo)
+    gg_draw_labels(mut body, mut bounds, doc, m, placed, paints, geo, show_commit_label, rotate)
+
+    if doc.title is .Some(title) {
+        if !trim(title).is_empty() {
+            let t = gg_txt(m, title, GG_TITLE_SIZE, false)
+            let box_now = gg_finish(bounds, 0.0)
+            let x = box_now.x + box_now.w / 2.0 - t.w / 2.0
+            let base = 0.0 - title_top
+            gg_rect(mut bounds, GgRect { x, y: base - gg_ascent(t), w: t.w, h: gg_h(t) }, .None)
+            gg_write_text(mut body, x, base, t, paints.text, "gitTitleText", GG_TITLE_SIZE, true, false, "")
+        }
+    }
+
+    let vb = gg_finish(bounds, padding)
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    let vw = std.f64.max(std.f64.ceil(vb.w), 1.0)
+    let vh = std.f64.max(std.f64.ceil(vb.h), 1.0)
+    gg_n(mut o, vb.x)
+    o.push_str(" ")
+    gg_n(mut o, vb.y)
+    o.push_str(" ")
+    gg_n(mut o, vw)
+    o.push_str(" ")
+    gg_n(mut o, vh)
+    o.push_str("\"")
+    gg_attr(mut o, "width", vw)
+    gg_attr(mut o, "height", vh)
+    o.push_str(" font-family=\"${look.font}\" font-size=\"${num(geo.font)}\">")
+    if !doc.acc_title.is_empty() {
+        o.push_str("<title>")
+        gg_esc(doc.acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push_str("<desc>")
+        gg_esc(doc.acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect")
+    gg_attr(mut o, "x", vb.x)
+    gg_attr(mut o, "y", vb.y)
+    gg_attr(mut o, "width", vw)
+    gg_attr(mut o, "height", vh)
+    o.push_str(" fill=\"${look.bg}\"/>")
+    o.push_bytes(body.view_of())
+    o.push_str("</svg>")
+    o.to_str() catch { _ => fail failure("the drawing is not valid text") }
+}
+
+fn gg_document(src: str) -> GgDoc fails { Fail } {
+    let prepared = prepare_with(src, false)?
+    if !sk_detect_plain(src, "gitGraph") {
+        let d = sk_directives(src)
+        let i = sk_skip(src, d.dirs, d.body_start)
+        for k in 0..d.dirs.len() {
+            if d.dirs[k].end <= i { continue }
+            if d.dirs[k].start > i { break }
+            i = sk_skip(src, d.dirs, d.dirs[k].end)
+        }
+        if trim_matching(tail(src, std.num.min<u64>(i, src.len())), true, false, true).starts_with("---") {
+            fail failure("Diagrams beginning with --- are not valid. If you were trying to use a YAML front-matter, please ensure that you've correctly opened and closed the YAML front-matter with un-indented `---` blocks")
+        }
+        fail failure("No gitGraph detected: the diagram starts with `gitGraph`")
+    }
+    let main_branch = "main"
+    let main_order: f64 = 0.0
+    if src.contains("mainBranch") {
+        let conf = gg_config(src)
+        if conf.git.get("mainBranchName") is .Some(v) {
+            if v.as_str() is .Some(name) { main_branch = name.clone() }
+        }
+        main_order = gg_number(conf.git, "mainBranchOrder") ?? 0.0
+    }
+    let toks = gg_lex(prepared.text)?
+    let fm_title: Option<str> = .None
+    if prepared.title is .Some(t) { fm_title = .Some(t.clone()) }
+    gg_parse(prepared.text, move toks, main_branch, main_order, fm_title)?
+}
+
+fn gg_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = gg_document(src)?
+    let cfg = gg_config(src)
+    let name = theme.clone()
+    if cfg.theme is .Some(t) { name = t.clone() }
+    let geo = gg_geo(name, cfg.vars)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let svg = gg_svg(doc, cfg, look, geo)?
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let notes: Vec<str> = []
+    notes.push("the drop shadow behind branch labels and tags is not drawn")
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}
