@@ -1,0 +1,172 @@
+namespace eel
+
+fn xj_obj(keys: [str], move values: Vec<Json>) -> Json {
+    let ks: Vec<str> = []
+    let vs: Vec<Json> = []
+    for i in 0..keys.len() { object_insert(mut ks, mut vs, keys[i], values[i].clone()) }
+    .Obj { keys: move ks, values: move vs }
+}
+
+fn xj_s(s: str) -> Json { .Str { v: s.clone() } }
+fn xj_n(v: f64) -> Json { .Float { v } }
+fn xj_w(v: f32) -> Json { .Float { v: v.to_f64() } }
+fn xj_i(v: i64) -> Json { .Int { v } }
+fn xj_u(v: u64) -> Json { .Int { v: v.to_i64() } }
+fn xj_b(v: bool) -> Json { .Bool { v } }
+fn xj_arr(move items: Vec<Json>) -> Json { .Arr { items: move items } }
+fn xj_empty() -> Json {
+    let items: Vec<Json> = []
+    .Arr { items: move items }
+}
+fn xj_pair(a: f32, b: f32) -> Json {
+    let items: Vec<Json> = [xj_w(a), xj_w(b)]
+    xj_arr(move items)
+}
+
+fn xp_tenth(v: f32) -> f32 { round32(v * 10.0) / 10.0 }
+fn xp_safe_tenth(v: f32) -> f32 {
+    let f: f32 = 0.0
+    if std.f32.is_finite(v) { f = v }
+    round32(f * 10.0) / 10.0
+}
+fn xp_wide_tenth(v: f32) -> f64 { std.f64.round(v.to_f64() * 10.0) / 10.0 }
+
+fn xp_r1(v: f32) -> str {
+    let r = xp_tenth(v)
+    if r == std.f32.trunc(r) { return "${r.to_i64()}" }
+    "$r"
+}
+
+fn xp_n1(v: f32) -> str {
+    let r = xp_safe_tenth(v)
+    if r == std.f32.trunc(r) { return "${r.to_i64()}" }
+    "$r"
+}
+
+fn xp_f4(v: f32) -> str { fixed(v.to_f64(), 4) }
+
+fn xp_unit(v: f32) -> f32 { min32(max32(v, 0.0), 1.0) }
+
+fn xp_seed(s: str) -> u32 {
+    let h: u64 = 2166136261
+    for i in 0..s.len() {
+        h = ((h ^ s.byte(i).to_u64()) * 16777619) % 4294967296
+    }
+    (h % 2147483648).to_u32()
+}
+
+fn xp_xml(s: str, newline: str) -> str {
+    let o = ""
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' || c == '<' || c == '>' || c == '"' || c < 32 {
+            o.push(s[done..i])
+            if c == '&' { o.push("&amp;") }
+            else if c == '<' { o.push("&lt;") }
+            else if c == '>' { o.push("&gt;") }
+            else if c == '"' { o.push("&quot;") }
+            else if c == '\n' { o.push(newline) }
+            else if c == '\r' || c == '\t' { o.push(" ") }
+            done = i + 1
+        }
+    }
+    o.push(s[done..s.len()])
+    o
+}
+
+fn xp_drawio_open(mut o: str, id: str, name: str, w: f32, h: f32, bg: str, format: bool) {
+    let ws = if format { xp_n1(w) } else { xp_r1(w) }
+    let hs = if format { xp_n1(h) } else { xp_r1(h) }
+    o.push("<mxfile host=\"eel\" version=\"1\" type=\"device\"><diagram id=\"$id\" name=\"$name\"><mxGraphModel dx=\"$ws\" dy=\"$hs\" grid=\"0\" gridSize=\"10\" guides=\"1\" tooltips=\"1\" connect=\"1\" arrows=\"1\" fold=\"1\" page=\"0\" pageScale=\"1\" pageWidth=\"$ws\" pageHeight=\"$hs\" background=\"$bg\" math=\"0\" shadow=\"0\"><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>")
+}
+
+const XP_DRAWIO_END: str = "</root></mxGraphModel></diagram></mxfile>"
+
+fn xp_excalidraw_file(move elements: Vec<Json>, bg: str, pretty: bool) -> str {
+    let app_values: Vec<Json> = [xj_s(bg), .Null]
+    let files_values: Vec<Json> = []
+    let none: Vec<str> = []
+    let values: Vec<Json> = [xj_s("excalidraw"), xj_i(2), xj_s("eel"), xj_arr(move elements), xj_obj(["viewBackgroundColor", "gridSize"], move app_values), xj_obj(none, move files_values)]
+    xj_obj(["type", "version", "source", "elements", "appState", "files"], move values).to_text(pretty)
+}
+
+const XP_MIME: str = "application/vnd.excalidraw+json"
+const XP_B64: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+fn xp_base64(data: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity((data.len() + 2) / 3 * 4)
+    let i: u64 = 0
+    while i < data.len() {
+        let n = std.num.min(data.len() - i, 3)
+        let v: u64 = 0
+        for k in 0..3 {
+            v *= 256
+            if k < n { v += data[i + k].to_u64() }
+        }
+        let div: u64 = 262144
+        for k in 0..4 {
+            if k <= n {
+                out.push_byte(XP_B64.byte((v / div) % 64))
+            } else {
+                out.push_byte('=')
+            }
+            div /= 64
+        }
+        i += 3
+    }
+    out.to_str() ?? ""
+}
+
+fn xp_zlib(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push(0x78)
+    out.push(0xda)
+    for b in std.compress.deflate.deflate_level(data, 9) { out.push(b) }
+    let sum = std.compress.deflate.adler32(data).to_u64()
+    out.push((sum / 16777216).to_u8())
+    out.push(((sum / 65536) % 256).to_u8())
+    out.push(((sum / 256) % 256).to_u8())
+    out.push((sum % 256).to_u8())
+    out
+}
+
+fn xp_payload(scene: str) -> str {
+    let raw: Vec<u8> = []
+    for i in 0..scene.len() { raw.push(scene.byte(i)) }
+    let packed = xp_zlib(raw)
+    let text = std.bytes.Bytes.with_capacity(packed.len() * 2 + 64)
+    text.push_str("{\"compressed\":true,\"encoded\":")
+    json_quote_bytes(mut text, packed)
+    text.push_str(",\"encoding\":\"bstring\",\"version\":\"1\"}")
+    xp_base64(text.view_of())
+}
+
+fn xp_after_open(svg: str, block: str) -> str {
+    if find(svg, "<svg") is .Some(open) {
+        if find_at(svg, ">", open) is .Some(close) { return "${slice(svg, 0, close + 1)}$block${tail(svg, close + 1)}" }
+    }
+    "$svg$block"
+}
+
+fn xp_embed_scene(svg: str, scene: str) -> str {
+    xp_after_open(svg, "<metadata><!-- payload-type:$XP_MIME --><!-- payload-version:2 --><!-- payload-start -->${xp_payload(scene)}<!-- payload-end --></metadata>")
+}
+
+fn xp_is_excalidraw_svg(path: str) -> bool { path.ends_with(".excalidraw.svg") }
+
+fn xp_fence(text: str) -> str {
+    let longest: u64 = 0
+    let run: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '`' {
+            run += 1
+            longest = std.num.max(longest, run)
+        } else {
+            run = 0
+        }
+    }
+    let ticks = ""
+    for _i in 0..std.num.max<u64>(3, longest + 1) { ticks.push("`") }
+    "${ticks}mermaid\n${trim_matching(text, false, true, false)}\n$ticks\n"
+}

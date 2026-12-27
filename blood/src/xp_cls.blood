@@ -1,0 +1,164 @@
+namespace eel
+
+fn xp_head_of(ty: str) -> u8 {
+    if ty == "extension" { return XH_HOLLOW }
+    if ty == "composition" { return XH_DIAMOND }
+    if ty == "aggregation" { return XH_DIAMOND_OPEN }
+    if ty == "dependency" { return XH_FILLED }
+    if ty == "lollipop" { return XH_CIRCLE }
+    XH_NONE
+}
+
+fn xp_width_of(s: Option<str>, fallback: f32) -> f32 {
+    let .Some(raw) = s else { return fallback }
+    let v = raw.clone()
+    while v.ends_with("px") { v = slice(v, 0, v.len() - 2).clone() }
+    let n = std.num.parse_f64(v) catch { _ => std.f64.NAN }
+    if std.f64.is_finite(n) && n >= 0.0 { return n.to_f32() }
+    fallback
+}
+
+fn xp_cls_text(mut sc: XpScene, role: str, name: str, group: Option<u64>, tm: ClsTm, x: f32, baseline: f32, text: str, size: f32, bold: bool, italic: bool, underline: bool, center: bool, color: str) {
+    if trim(text).is_empty() { return }
+    let k = size / CLS_FONT
+    let lines = (cls_count(text, '\n') + 1).to_f64().to_f32()
+    let bw: f32 = if bold { CLS_BOLD } else { 1.0 }
+    let w = cls_wide(tm, text) * k * bw
+    let lh = CLS_LH * k
+    let base = CLS_BASE * k
+    let left = x
+    if center { left = x - w / 2.0 }
+    let it = xp_item(XK_TEXT, role, name, group)
+    it.x = left
+    it.y = baseline - base
+    it.w = w
+    it.h = lh * lines
+    it.text = text.clone()
+    it.size = size
+    it.line_h = lh
+    it.bold = bold
+    it.italic = italic
+    it.underline = underline
+    it.center = center
+    it.color = color.clone()
+    let _at = xp_push(mut sc, move it)
+}
+
+fn xp_cls_scene(doc: ClsDoc, laid: ClsLaid, p: Look, tm: ClsTm) -> XpScene needs { Libm } {
+    let sc = xp_scene(-10.0, -10.0, laid.lay.size.x + 20.0, laid.lay.size.y + 20.0, p.bg, "Class diagram")
+    for i in 0..laid.cluster_titles.len() {
+        if i >= laid.lay.clusters.len() { continue }
+        let c = laid.lay.clusters[i]
+        let title = laid.cluster_titles[i].clone()
+        let g = xp_group(mut sc)
+        let _box = xp_push(mut sc, xp_rect("namespace", title, .Some(g), c.x, c.y, c.w, c.h, 0.0, .Some(p.cluster_fill.clone()), .Some(p.cluster_stroke.clone()), 1.0, XD_SOLID))
+        if !title.is_empty() { xp_cls_text(mut sc, "namespace", title, .Some(g), tm, c.x + c.w / 2.0, c.y + 20.67, xp_one_line(title), CLS_FONT, false, false, false, true, p.text) }
+    }
+
+    let shape: Vec<u64> = []
+    let class_no: u64 = 0
+    for i in 0..laid.views.len() {
+        let x = laid.lay.pos[i].x
+        let y = laid.lay.pos[i].y
+        let nw = laid.views[i].w
+        let nh = laid.views[i].h
+        let id = laid.views[i].id.clone()
+        if laid.views[i].kind == CLS_CLASS {
+            let tone = p.box_tone(p.accents, id, class_no, p.row_text)
+            class_no += 1
+            let fill = flow_or(laid.views[i].style.fill, tone.fill)
+            let stroke = flow_or(laid.views[i].style.stroke, tone.stroke)
+            let sw = xp_width_of(laid.views[i].style.stroke_width, 2.0)
+            let g = xp_group(mut sc)
+            let dash = XD_SOLID
+            if laid.views[i].style.dash.is_some() { dash = XD_DASHED }
+            let item = xp_push(mut sc, xp_rect("class", id, .Some(g), x, y, nw, nh, 0.0, .Some(fill), .Some(stroke.clone()), sw, dash))
+            shape.push(item)
+            sc.pins.push(XpPin { item, id: id.clone(), at: Pt { x, y } })
+            let divs: Vec<f32> = [laid.views[i].div_a, laid.views[i].div_b]
+            for d in divs {
+                let _rule = xp_push(mut sc, xp_rule("divider", id, .Some(g), x, y + d, x + nw, y + d, stroke, sw, XD_SOLID))
+            }
+            let color = flow_or(laid.views[i].style.color, p.row_text)
+            let cx = x + nw / 2.0
+            let ty = y + CLS_PAD
+            if laid.views[i].annotation is .Some(a) {
+                xp_cls_text(mut sc, "annotation", id, .Some(g), tm, cx, ty + CLS_BASE, xp_one_line(a), CLS_FONT, false, false, false, true, color)
+                ty += CLS_LH
+            }
+            xp_cls_text(mut sc, "title", id, .Some(g), tm, cx, ty + CLS_BASE, xp_one_line(laid.views[i].title), CLS_FONT, true, false, false, true, color)
+            for k in 0..2 {
+                let top: f32 = if k == 0 { laid.views[i].div_a } else { laid.views[i].div_b }
+                let ry = y + top + CLS_PAD
+                let count = if k == 0 { laid.views[i].attrs.len() } else { laid.views[i].methods.len() }
+                for j in 0..count {
+                    if j > 0 { ry += CLS_ROW_GAP }
+                    let text = if k == 0 { laid.views[i].attrs[j].text.clone() } else { laid.views[i].methods[j].text.clone() }
+                    let classifier = if k == 0 { laid.views[i].attrs[j].classifier } else { laid.views[i].methods[j].classifier }
+                    xp_cls_text(mut sc, if k == 0 { "attribute" } else { "method" }, id, .Some(g), tm, x + CLS_PAD, ry + CLS_BASE, text, CLS_FONT, false, classifier == '*', classifier == '$', false, color)
+                    ry += CLS_LH * (cls_count(text, '\n') + 1).to_f64().to_f32()
+                }
+            }
+        } else if laid.views[i].kind == CLS_IFACE {
+            xp_cls_text(mut sc, "interface", id, .None, tm, x + nw / 2.0, y + nh / 2.0 + 4.6, xp_one_line(laid.views[i].title), CLS_FONT, false, false, false, true, p.text)
+            let item = sc.items.len() - 1
+            shape.push(item)
+            sc.pins.push(XpPin { item, id: id.clone(), at: Pt { x, y } })
+        } else {
+            let g = xp_group(mut sc)
+            let r = xp_push(mut sc, xp_rect("note", id, .Some(g), x, y, nw, nh, 0.0, .Some(p.note_fill.clone()), .Some(p.note_stroke.clone()), 2.0, XD_SOLID))
+            shape.push(r)
+            sc.pins.push(XpPin { item: r, id: id.clone(), at: Pt { x, y } })
+            xp_cls_text(mut sc, "note", id, .Some(g), tm, x + nw / 2.0, y + 6.0 + CLS_BASE, laid.views[i].title, CLS_FONT, false, false, false, true, p.note_text)
+        }
+    }
+
+    let vertical = doc.direction == "TB" || doc.direction == "BT"
+    for k in 0..doc.relations.len() {
+        let route = cls_final_route(laid, k, vertical)
+        if route.is_empty() { continue }
+        let name = "${doc.relations[k].start_id} ${doc.relations[k].end_id}"
+        let dash = XD_SOLID
+        if doc.relations[k].dotted { dash = XD_DOTTED }
+        let _link = xp_push(mut sc, xp_link("relation", name, move route, p.line, 2.0, dash, xp_head_of(doc.relations[k].start_type), xp_head_of(doc.relations[k].end_type), .Some(shape[laid.edges[k].from]), .Some(shape[laid.edges[k].to])))
+    }
+    for n in 0..laid.note_edges.len() {
+        let k = laid.note_edges[n]
+        let route = cls_final_route(laid, k, vertical)
+        if route.is_empty() { continue }
+        let _link = xp_push(mut sc, xp_link("note-link", "", move route, p.line, 2.0, XD_DOTTED, XH_NONE, XH_NONE, .Some(shape[laid.edges[k].from]), .Some(shape[laid.edges[k].to])))
+    }
+
+    for k in 0..doc.relations.len() {
+        if k < laid.lay.labels.len() && !laid.rel_labels[k].is_empty() {
+            if laid.lay.labels[k] is .Some(at) {
+                let lw: f32 = 0.0
+                let lh: f32 = 0.0
+                if laid.edges[k].label is .Some(size) {
+                    lw = size.w
+                    lh = size.h
+                }
+                let g = xp_group(mut sc)
+                let label = laid.rel_labels[k].clone()
+                let _box = xp_push(mut sc, xp_rect("label", label, .Some(g), at.x, at.y, lw, lh, 6.0, .Some(p.label_bg.clone()), .Some(p.line.clone()), 1.0, XD_SOLID))
+                xp_cls_text(mut sc, "label", label, .Some(g), tm, at.x + lw / 2.0, at.y + lh / 2.0 + 4.4, xp_one_line(label), CLS_FONT, false, false, false, true, p.text)
+            }
+        }
+        let route = cls_final_route(laid, k, vertical)
+        if route.is_empty() { continue }
+        let n = route.len()
+        for side in 0..2 {
+            let text = if side == 0 { doc.relations[k].start_mult.clone() } else { doc.relations[k].end_mult.clone() }
+            if text.is_empty() { continue }
+            let at = if side == 0 { route[0] } else { route[n - 1] }
+            let back = if side == 0 { route[1] } else { route[n - 2] }
+            let .Some(d) = cls_unit(at, back) else { continue }
+            let nrm = Pt { x: 0.0 - d.y, y: d.x }
+            if nrm.y < -0.01 || (std.f32.abs(nrm.y) <= 0.01 && nrm.x < 0.0) { nrm = Pt { x: 0.0 - nrm.x, y: 0.0 - nrm.y } }
+            let c = Pt { x: at.x + d.x * 12.0 + nrm.x * 13.0, y: at.y + d.y * 12.0 + nrm.y * 13.0 }
+            xp_cls_text(mut sc, "cardinality", text, .None, tm, c.x, c.y + 4.0, xp_one_line(cls_plain(text)), 11.0, false, false, false, true, p.text)
+        }
+    }
+    xp_fit(mut sc)
+    sc
+}

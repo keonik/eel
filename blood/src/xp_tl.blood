@@ -1,0 +1,215 @@
+namespace eel
+
+const XP_TL_PAGE: str = "page:page"
+const XP_TL_BASE: f32 = 18.0
+const XP_TL_SCHEMA: str = "{\"schemaVersion\":2,\"sequences\":{\"com.tldraw.store\":5,\"com.tldraw.asset\":1,\"com.tldraw.camera\":1,\"com.tldraw.document\":2,\"com.tldraw.instance\":26,\"com.tldraw.instance_page_state\":5,\"com.tldraw.page\":1,\"com.tldraw.instance_presence\":6,\"com.tldraw.pointer\":1,\"com.tldraw.shape\":4,\"com.tldraw.user\":1,\"com.tldraw.asset.image\":6,\"com.tldraw.asset.video\":5,\"com.tldraw.asset.bookmark\":2,\"com.tldraw.shape.arrow\":8,\"com.tldraw.shape.bookmark\":4,\"com.tldraw.shape.draw\":5,\"com.tldraw.shape.embed\":4,\"com.tldraw.shape.frame\":1,\"com.tldraw.shape.geo\":14,\"com.tldraw.shape.group\":0,\"com.tldraw.shape.highlight\":4,\"com.tldraw.shape.image\":7,\"com.tldraw.shape.line\":5,\"com.tldraw.shape.note\":15,\"com.tldraw.shape.text\":4,\"com.tldraw.shape.video\":6,\"com.tldraw.binding.arrow\":1}}"
+
+struct XpIds {
+    n: u64
+}
+
+fn xp_index_digits(v: u64, len: u64) -> str {
+    let d = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    let cs: Vec<u64> = []
+    let rest = v
+    for _k in 0..len {
+        cs.push(rest % 62)
+        rest /= 62
+    }
+    let out = ""
+    for k in 0..len {
+        let at = cs[len - 1 - k]
+        out.push(slice(d, at, at + 1))
+    }
+    out
+}
+
+fn xp_next(mut ids: XpIds) -> str {
+    let n = ids.n
+    ids.n += 1
+    if n < 62 { return "a${xp_index_digits(n, 1)}" }
+    if n < 3906 { return "b${xp_index_digits(n - 62, 2)}" }
+    "c${xp_index_digits(n - 3906, 3)}"
+}
+
+fn xp_rich_marks(text: str, bold: bool, italic: bool) -> Json {
+    let paragraphs: Vec<Json> = []
+    for line in text.split("\n") {
+        if line.is_empty() {
+            let v: Vec<Json> = [xj_s("paragraph")]
+            paragraphs.push(xj_obj(["type"], move v))
+            continue
+        }
+        let keys: Vec<str> = ["type", "text"]
+        let values: Vec<Json> = [xj_s("text"), xj_s(line)]
+        let marks: Vec<Json> = []
+        if bold {
+            let v: Vec<Json> = [xj_s("bold")]
+            marks.push(xj_obj(["type"], move v))
+        }
+        if italic {
+            let v: Vec<Json> = [xj_s("italic")]
+            marks.push(xj_obj(["type"], move v))
+        }
+        if marks.len() > 0 {
+            keys.push("marks")
+            values.push(xj_arr(move marks))
+        }
+        let content: Vec<Json> = [xj_obj(keys, move values)]
+        let v: Vec<Json> = [xj_s("paragraph"), xj_arr(move content)]
+        paragraphs.push(xj_obj(["type", "content"], move v))
+    }
+    let v: Vec<Json> = [xj_s("doc"), xj_arr(move paragraphs)]
+    xj_obj(["type", "content"], move v)
+}
+
+fn xp_rich(text: str) -> Json { xp_rich_marks(text, false, false) }
+
+fn xp_tl_shape(id: str, kind: str, parent: str, idx: str, x: f32, y: f32, move props: Json, move meta: Json) -> Json {
+    let values: Vec<Json> = [xj_w(xp_tenth(x)), xj_w(xp_tenth(y)), xj_i(0), xj_b(false), xj_i(1), move meta, xj_s(id), xj_s(kind), xj_s(parent), xj_s(idx), move props, xj_s("shape")]
+    xj_obj(["x", "y", "rotation", "isLocked", "opacity", "meta", "id", "type", "parentId", "index", "props", "typeName"], move values)
+}
+
+fn xp_geo_props(w: f32, h: f32, geo: str, label: str, color: str, fill: str, scale: f32, v_align: str, dash: str) -> Json {
+    let values: Vec<Json> = [xj_w(xp_tenth(w)), xj_w(xp_tenth(h)), xj_s(geo), xj_s(dash), xj_i(0), xj_s(""), xj_w(scale), xj_b(false), xj_b(false), xj_s("black"), xj_s(color), xj_s(fill), xj_s("s"), xj_s("sans"), xj_s("middle"), xj_s(v_align), xp_rich(label)]
+    xj_obj(["w", "h", "geo", "dash", "growY", "url", "scale", "flipX", "flipY", "labelColor", "color", "fill", "size", "font", "align", "verticalAlign", "richText"], move values)
+}
+
+fn xp_geo_shape(id: str, parent: str, idx: str, x: f32, y: f32, w: f32, h: f32, geo: str, label: str, color: str, fill: str, scale: f32, v_align: str, move meta: Json) -> Json {
+    xp_tl_shape(id, "geo", parent, idx, x, y, xp_geo_props(w, h, geo, label, color, fill, scale, v_align, "solid"), move meta)
+}
+
+struct XpArrow {
+    dash: str
+    size: str
+    scale: f64
+    fill: str
+}
+
+fn xp_arrow_shape(id: str, idx: str, from: Pt, to: Pt, start: str, end: str, label: str, color: str, style: XpArrow, move meta: Json) -> Json {
+    let a: Vec<Json> = [xj_i(0), xj_i(0)]
+    let b: Vec<Json> = [xj_w(xp_tenth(to.x - from.x)), xj_w(xp_tenth(to.y - from.y))]
+    let values: Vec<Json> = [xj_s("arc"), xj_s("black"), xj_s(color), xj_s(style.fill), xj_s(style.dash), xj_s(style.size), xj_s(start), xj_s(end), xj_s("sans"), xj_obj(["x", "y"], move a), xj_obj(["x", "y"], move b), xj_i(0), xp_rich(label), xj_n(0.5), xj_n(style.scale), xj_n(0.5)]
+    let props = xj_obj(["kind", "labelColor", "color", "fill", "dash", "size", "arrowheadStart", "arrowheadEnd", "font", "start", "end", "bend", "richText", "labelPosition", "scale", "elbowMidPoint"], move values)
+    xp_tl_shape(id, "arrow", XP_TL_PAGE, idx, from.x, from.y, move props, move meta)
+}
+
+fn xp_arrow_plain(dashed: bool) -> XpArrow { XpArrow { dash: if dashed { "dashed" } else { "solid" }, size: "m", scale: 0.62, fill: "none" } }
+
+fn xp_binding(id: str, from: str, to: str, ax: f32, ay: f32, terminal: str) -> Json {
+    let anchor: Vec<Json> = [xj_w(ax), xj_w(ay)]
+    let props: Vec<Json> = [xj_b(true), xj_b(false), xj_obj(["x", "y"], move anchor), xj_s(terminal), xj_s("none")]
+    let none: Vec<str> = []
+    let empty: Vec<Json> = []
+    let values: Vec<Json> = [xj_obj(none, move empty), xj_s(id), xj_s("arrow"), xj_s(from), xj_s(to), xj_obj(["isPrecise", "isExact", "normalizedAnchor", "terminal", "snap"], move props), xj_s("binding")]
+    xj_obj(["meta", "id", "type", "fromId", "toId", "props", "typeName"], move values)
+}
+
+fn xp_file_header(name: str) -> Vec<Json> {
+    let none: Vec<str> = []
+    let empty: Vec<Json> = []
+    let doc: Vec<Json> = [xj_i(10), xj_s(""), xj_obj(none, move empty), xj_s("document:document"), xj_s("document")]
+    let empty2: Vec<Json> = []
+    let page: Vec<Json> = [xj_obj(none, move empty2), xj_s(XP_TL_PAGE), xj_s(name), xj_s("a1"), xj_s("page")]
+    let out: Vec<Json> = [xj_obj(["gridSize", "name", "meta", "id", "typeName"], move doc), xj_obj(["meta", "id", "name", "index", "typeName"], move page)]
+    out
+}
+
+fn xp_tl_file(move records: Vec<Json>, move bindings: Vec<Json>) -> str {
+    for i in 0..bindings.len() { records.push(bindings[i].clone()) }
+    let schema = Json.parse(XP_TL_SCHEMA) catch { _ => .Null }
+    let values: Vec<Json> = [xj_i(1), move schema, xj_arr(move records)]
+    xj_obj(["tldrawFileFormatVersion", "schema", "records"], move values).to_text(false)
+}
+
+fn xp_named_rgb(c: str) -> Option<[u8; 3]> {
+    if c == "black" { return .Some([0, 0, 0]) }
+    if c == "white" { return .Some([255, 255, 255]) }
+    if c == "red" { return .Some([255, 0, 0]) }
+    if c == "green" { return .Some([0, 128, 0]) }
+    if c == "blue" { return .Some([0, 0, 255]) }
+    if c == "yellow" { return .Some([255, 255, 0]) }
+    if c == "orange" { return .Some([255, 165, 0]) }
+    if c == "purple" { return .Some([128, 0, 128]) }
+    if c == "pink" { return .Some([255, 192, 203]) }
+    if c == "gray" || c == "grey" { return .Some([128, 128, 128]) }
+    .None
+}
+
+fn xp_hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+fn xp_hex_pair(s: str, a: u64, b: u64) -> Option<u8> {
+    let .Some(hi) = xp_hex_value(byte_at(s, a)) else { return .None }
+    let .Some(lo) = xp_hex_value(byte_at(s, b)) else { return .None }
+    .Some(hi * 16 + lo)
+}
+
+fn xp_rgb(raw: str) -> Option<[u8; 3]> {
+    let c = trim(raw)
+    if c.starts_with("#") {
+        let h = tail(c, 1)
+        if h.len() == 3 {
+            let .Some(r) = xp_hex_pair(h, 0, 0) else { return .None }
+            let .Some(g) = xp_hex_pair(h, 1, 1) else { return .None }
+            let .Some(b) = xp_hex_pair(h, 2, 2) else { return .None }
+            return .Some([r, g, b])
+        }
+        if h.len() == 6 {
+            let .Some(r) = xp_hex_pair(h, 0, 1) else { return .None }
+            let .Some(g) = xp_hex_pair(h, 2, 3) else { return .None }
+            let .Some(b) = xp_hex_pair(h, 4, 5) else { return .None }
+            return .Some([r, g, b])
+        }
+        return .None
+    }
+    if c.starts_with("rgb(") && c.ends_with(")") {
+        let n: Vec<u8> = []
+        for part in slice(c, 4, c.len() - 1).split(",") {
+            let v = std.num.parse_u64(trim(part)) catch { _ => 1000 }
+            if v <= 255 { n.push(v.to_u8()) }
+        }
+        if n.len() == 3 { return .Some([n[0], n[1], n[2]]) }
+        return .None
+    }
+    xp_named_rgb(std.text.ascii_lower_str(c))
+}
+
+fn xp_nearest(c: str) -> str {
+    let .Some(v) = xp_rgb(c) else { return "black" }
+    let r = v[0].to_f64().to_f32() / 255.0
+    let g = v[1].to_f64().to_f32() / 255.0
+    let b = v[2].to_f64().to_f32() / 255.0
+    let hi = max32(max32(r, g), b)
+    let lo = min32(min32(r, g), b)
+    let l = (hi + lo) / 2.0
+    let d = hi - lo
+    let sat: f32 = 0.0
+    if d != 0.0 { sat = d / (1.0 - std.f32.abs(2.0 * l - 1.0)) }
+    if sat < 0.18 {
+        return if l < 0.3 { "black" } else if l < 0.8 { "grey" } else { "white" }
+    }
+    let h: f32 = 0.0
+    if hi == r {
+        h = (g - b) / d
+        while h < 0.0 { h += 6.0 }
+        while h >= 6.0 { h -= 6.0 }
+    } else if hi == g {
+        h = (b - r) / d + 2.0
+    } else {
+        h = (r - g) / d + 4.0
+    }
+    let hue = h * 60.0
+    let light = l > 0.68
+    if !(hue >= 15.0 && hue < 345.0) { return if light { "light-red" } else { "red" } }
+    if hue < 40.0 { return "orange" }
+    if hue < 70.0 { return "yellow" }
+    if hue < 165.0 { return if light { "light-green" } else { "green" } }
+    if hue < 255.0 { return if light || hue < 200.0 { "light-blue" } else { "blue" } }
+    if hue < 290.0 { return if light { "light-violet" } else { "violet" } }
+    "light-violet"
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import concurrent.futures
 import json
 import os
@@ -9,12 +10,15 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+import zlib
+from xml.sax.saxutils import escape
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests" / "corpus"
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:[eE]-?\d+)?")
 TIMING = re.compile(r"(parse\+build|measure|layout|svg) \d+\.\d( ms)?")
 TOLERANCE = 0.1
+PAYLOAD = re.compile(rb"(<!-- payload-start -->)([A-Za-z0-9+/=]+)(<!-- payload-end -->)")
 GROUPS = {
     "er": "er", "flowchart": "flowchart", "class": "class", "state": "state", "sequence": "sequence",
     "gantt": "gantt", "gantt-render": "gantt", "gitgraph": "gitgraph", "requirement": "requirement",
@@ -145,16 +149,29 @@ def pixels_match(a, b):
     return mean <= 1.0 and sum(histogram[33:]) <= total * 0.005
 
 
+def inflate_scene(svg):
+    def scene(match):
+        wrapper = json.loads(base64.b64decode(match[2]).decode("latin-1"))
+        if (wrapper["version"], wrapper["encoding"], wrapper["compressed"]) != ("1", "bstring", True):
+            raise ValueError("unexpected Excalidraw payload wrapper")
+        text = zlib.decompress(wrapper["encoded"].encode("latin-1")).decode()
+        return escape(text).encode()
+
+    return PAYLOAD.sub(scene, svg)
+
+
 def files_match(name, a, b):
     if a == b:
         return True
     try:
         if name.endswith(".png"):
             return pixels_match(a, b)
+        if name.endswith(".excalidraw.svg"):
+            a, b = inflate_scene(a), inflate_scene(b)
         if name.endswith(".svg") or name.endswith(".drawio"):
             return trees_match(ET.fromstring(a), ET.fromstring(b))
         return numbers_match(a.decode(), b.decode())
-    except (ET.ParseError, UnicodeDecodeError):
+    except (ET.ParseError, UnicodeDecodeError, ValueError, KeyError, zlib.error):
         return False
 
 

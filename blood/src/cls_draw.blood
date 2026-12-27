@@ -737,7 +737,7 @@ fn cls_svg(doc: ClsDoc, laid: ClsLaid, p: Look) -> str {
     o
 }
 
-fn run_class(job: Job, src: str, output: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run_class(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     if job.layout_in.is_some() { fail failure("the Blood port does not read --layout yet") }
     if job.check { fail failure("the Blood port does not run --check yet") }
     let timer = std.time.Timer.start()
@@ -747,7 +747,12 @@ fn run_class(job: Job, src: str, output: str) needs { std.sys.Clock, std.sys.Fs,
     let parsed_ms = timer.elapsed_ns().to_f64() / 1000000.0
     let laid = cls_lay_out(doc, tm, job.fast)
     let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms
+    if xp_format(output) {
+        write_scene("class", xp_cls_scene(doc, laid, look, tm), cls_left_out(doc, laid.skipped), output)?
+        return
+    }
     let svg = cls_svg(doc, laid, look)
+    if xp_is_excalidraw_svg(output) { svg = xp_embed_scene(svg, xp_scene_excalidraw(xp_cls_scene(doc, laid, look, tm))) }
     let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms - layout_ms
     let rendered = Rendered { svg, notes: cls_left_out(doc, laid.skipped), built_ms: parsed_ms, layout_ms, draw_ms }
     write_output("class", rendered, output)?

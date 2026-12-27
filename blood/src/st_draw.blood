@@ -1298,7 +1298,7 @@ fn sd_cluster_order(mut d: SdDrawing) -> Vec<u64> {
     order
 }
 
-fn run_state(job: Job, src: str, output: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run_state(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     if job.layout_in.is_some() { fail failure("the Blood port does not read --layout yet") }
     if job.check { fail failure("the Blood port does not run --check yet") }
     let timer = std.time.Timer.start()
@@ -1365,7 +1365,12 @@ fn run_state(job: Job, src: str, output: str) needs { std.sys.Clock, std.sys.Fs,
     let pos: Vec<Pt> = []
     for i in 0..lay.pos.len() { pos.push(lay.pos[i]) }
     let geo = SdGeo { pos: move pos, routes: move routes, labels: move labels, cl_rect: move cl_rect, size: lay.size }
+    if xp_format(output) {
+        write_scene("state", xp_state_scene(doc, d, geo, look, me), notes, output)?
+        return
+    }
     let svg = sd_draw(doc, d, geo, look, me)
+    if xp_is_excalidraw_svg(output) { svg = xp_embed_scene(svg, xp_scene_excalidraw(xp_state_scene(doc, d, geo, look, me))) }
     let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms - layout_ms
     let rendered = Rendered { svg, notes: move notes, built_ms: parsed_ms, layout_ms, draw_ms }
     write_output("state", rendered, output)?

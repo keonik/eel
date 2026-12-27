@@ -61,7 +61,7 @@ fn flow_writable(output: str) -> bool {
     output.ends_with(".svg") || output.ends_with(".png") || output.ends_with(".excalidraw") || output.ends_with(".drawio") || output.ends_with(".tldr") || output == "svg" || output == "drawio" || output == "excalidraw" || output == "tldr"
 }
 
-fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, parsed_ms: f64, output: str, notes: [str]) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, parsed_ms: f64, output: str, notes: [str]) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let look = resolve_look(job.theme, source, "paper")?
     if job.layout_in.is_some() { fail failure("the Blood port does not read --layout yet") }
     if job.check { fail failure("the Blood port does not run --check yet") }
@@ -70,23 +70,33 @@ fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, pars
     let size_ms = timer.elapsed_ns().to_f64() / 1000000.0
     let lay = layout_flow(built, sized, metrics, job.fast)
     let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - size_ms
-    let svg = flow_svg(built.flow, sized, lay, look, metrics)
+    let svg = ""
+    if output.ends_with(".drawio") {
+        svg = xp_flow_drawio(built.flow, sized, lay, look)
+    } else if output.ends_with(".excalidraw") {
+        svg = xp_flow_excalidraw(built.flow, sized, lay, look, metrics)
+    } else if output.ends_with(".tldr") {
+        svg = xp_flow_tldraw(built.flow, sized, lay, look)
+    } else {
+        svg = flow_svg(built.flow, sized, lay, look, metrics)
+    }
     if job.json_out is .Some(j) {
         let layout = flow_layout_json(built.flow, sized, lay)
-        svg = flow_embed_layout(svg, layout.to_text(false))
+        if output.ends_with(".svg") || output.ends_with(".excalidraw.svg") || output.ends_with(".png") { svg = flow_embed_layout(svg, layout.to_text(false)) }
         write_text(j, layout.to_text(true))?
     }
+    if xp_is_excalidraw_svg(output) { svg = xp_embed_scene(svg, xp_flow_excalidraw(built.flow, sized, lay, look, metrics)) }
     let svg_ms = timer.elapsed_ns().to_f64() / 1000000.0 - size_ms - layout_ms
     make_parent(output)?
     if !flow_writable(output) { fail failure("flowcharts are written as .svg, .png, .excalidraw, .drawio or .tldr") }
-    if !output.ends_with(".svg") && output != "svg" { fail failure("the Blood port does not write this format yet") }
+    if output.ends_with(".png") { fail failure("the Blood port does not write PNG yet") }
     write_text(output, svg)?
     for note in notes { std.sys.Stdio.eprintln(note) }
     if built.skipped > 0 { std.sys.Stdio.eprintln("note: ${built.skipped} in style lines are not drawn (fill, stroke, stroke-width, color and stroke-dasharray are)") }
     std.sys.Stdio.eprintln("${built.flow.nodes.len()} nodes, ${built.flow.edges.len()} edges | parse+build ${fixed(parsed_ms, 1)} ms, measure ${fixed(size_ms, 1)}, layout ${fixed(layout_ms, 1)}, svg ${fixed(svg_ms, 1)} ms")
 }
 
-fn run_flow(job: Job, src: str, output: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run_flow(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let metrics = Metrics.new()
     let timer = std.time.Timer.start()
     let doc = parse_flowchart(src)?
@@ -95,7 +105,7 @@ fn run_flow(job: Job, src: str, output: str) needs { std.sys.Clock, std.sys.Fs, 
     draw_flow(job, built, metrics, .Some(src.clone()), parsed_ms, output, [])?
 }
 
-fn run_dot(job: Job, move src: Vec<u8>, output: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run_dot(job: Job, move src: Vec<u8>, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let metrics = Metrics.new()
     let timer = std.time.Timer.start()
     let graph = parse_dot(move src) catch { e => fail failure("parse error: ${e.message}") }

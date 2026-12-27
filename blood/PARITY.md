@@ -16,6 +16,7 @@ matches when all of these hold:
 | files written | the same names |
 | `.svg`, `.drawio` | the same XML tree: same elements, attributes and text in the same order; numbers within 0.1 (px) |
 | `.excalidraw`, `.tldr`, layout `.json`, `.md` | equal text apart from numbers within 0.1 |
+| `.excalidraw.svg` | as `.svg`, with the embedded Excalidraw scene decompressed before comparing: Blood's `std.compress.deflate` and `miniz_oxide` pack the same scene into different bytes |
 | `.png` | same pixel size, mean channel difference at most 1 of 255, at most 0.5% of pixels off by more than 32 |
 
 "Byte-identical" is counted beside it, since it is the stronger result.
@@ -62,7 +63,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | kanban | 239 | 239 | 239 | 239 | 100.0% |
 | migrations | 6 | 6 | 6 | 6 | 100.0% |
 | mindmap | 256 | 256 | 256 | 256 | 100.0% |
-| outputs | 48 | 10 | 6 | 6 | 12.5% |
+| outputs | 48 | 40 | 40 | 33 | 83.3% |
 | packet | 219 | 219 | 219 | 219 | 100.0% |
 | pie | 234 | 234 | 234 | 234 | 100.0% |
 | quadrant | 228 | 228 | 228 | 228 | 100.0% |
@@ -83,7 +84,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 97 | 97 | 97 | 100.0% |
-| **total** | 16686 | 16635 | 16626 | 16626 | 99.6% |
+| **total** | 16686 | 16665 | 16660 | 16653 | 99.8% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -157,11 +158,11 @@ A box is ticked when every scoreboard case for it matches.
 
 - [ ] SVG, with the layout in `data-*` attributes and `<metadata>`
 - [ ] PNG
-- [ ] `.excalidraw` (ER, flowchart, DOT, class, state)
-- [ ] `.excalidraw.svg`
-- [ ] `.drawio`
-- [ ] `.tldr`
-- [ ] `.md` (Mermaid input only)
+- [x] `.excalidraw` (ER, flowchart, DOT, class, state)
+- [x] `.excalidraw.svg`
+- [x] `.drawio`
+- [x] `.tldr`
+- [x] `.md` (Mermaid input only)
 
 ### Text, fonts and looks
 

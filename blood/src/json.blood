@@ -296,31 +296,38 @@ pub fn Json.parse(src: str) -> Json fails { Fail } {
 
 pub fn json_quote(mut out: std.bytes.Bytes, s: str) {
     out.push_byte('"')
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if b == '"' {
-            out.push_str("\\\"")
-        } else if b == '\\' {
-            out.push_str("\\\\")
-        } else if b >= 32 {
-            out.push_byte(b)
-        } else if b == '\n' {
-            out.push_str("\\n")
-        } else if b == '\r' {
-            out.push_str("\\r")
-        } else if b == '\t' {
-            out.push_str("\\t")
-        } else if b == 8 {
-            out.push_str("\\b")
-        } else if b == 12 {
-            out.push_str("\\f")
-        } else {
-            out.push_str("\\u00")
-            out.push_str(if b < 16 { "0" } else { "1" })
-            out.push_byte("0123456789abcdef".byte((b % 16).to_u64()))
-        }
-    }
+    for i in 0..s.len() { json_quote_byte(mut out, s.byte(i)) }
     out.push_byte('"')
+}
+
+fn json_quote_bytes(mut out: std.bytes.Bytes, s: [u8]) {
+    out.push_byte('"')
+    for i in 0..s.len() { json_quote_byte(mut out, s[i]) }
+    out.push_byte('"')
+}
+
+fn json_quote_byte(mut out: std.bytes.Bytes, b: u8) {
+    if b == '"' {
+        out.push_str("\\\"")
+    } else if b == '\\' {
+        out.push_str("\\\\")
+    } else if b >= 32 {
+        out.push_byte(b)
+    } else if b == '\n' {
+        out.push_str("\\n")
+    } else if b == '\r' {
+        out.push_str("\\r")
+    } else if b == '\t' {
+        out.push_str("\\t")
+    } else if b == 8 {
+        out.push_str("\\b")
+    } else if b == 12 {
+        out.push_str("\\f")
+    } else {
+        out.push_str("\\u00")
+        out.push_str(if b < 16 { "0" } else { "1" })
+        out.push_byte("0123456789abcdef".byte((b % 16).to_u64()))
+    }
 }
 
 fn json_newline(mut out: std.bytes.Bytes, pretty: bool, level: u64) {

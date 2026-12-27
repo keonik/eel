@@ -1,0 +1,228 @@
+namespace eel
+
+fn xp_sd_lines(d: SdDrawing, t0: u64, n: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in 0..n { out.push(d.texts[t0 + j].clone()) }
+    out
+}
+
+fn xp_sd_text(mut sc: XpScene, role: str, name: str, group: Option<u64>, me: SdMeas, cx: f32, baseline: f32, lines: [str], size: f32, color: str) {
+    let widest: f32 = 0.0
+    let any = false
+    for i in 0..lines.len() {
+        widest = max32(widest, sd_w(me, lines[i]))
+        if !trim(lines[i]).is_empty() { any = true }
+    }
+    if !any { return }
+    let w = widest * size / 14.0
+    let lh = SD_LH * size / 14.0
+    let joined = ""
+    for i in 0..lines.len() {
+        if i > 0 { joined.push("\n") }
+        joined.push(xp_one_line(lines[i]))
+    }
+    let base: f32 = 12.67
+    let it = xp_item(XK_TEXT, role, name, group)
+    it.x = cx - w / 2.0
+    it.y = baseline - base * size / 14.0
+    it.w = w
+    it.h = lh * lines.len().to_f64().to_f32()
+    it.text = move joined
+    it.size = size
+    it.line_h = lh
+    it.center = true
+    it.color = color.clone()
+    let _at = xp_push(mut sc, move it)
+}
+
+fn xp_sd_pin(mut sc: XpScene, item: u64, name: str, at: Pt) {
+    if !name.is_empty() { sc.pins.push(XpPin { item, id: name.clone(), at }) }
+}
+
+fn xp_sd_sort(mut rs: Vec<LyRect>, horizontal: bool) {
+    if horizontal {
+        rs.sort_by { a, b => if sd_total_key(a.y) < sd_total_key(b.y) { .Less } else if sd_total_key(a.y) > sd_total_key(b.y) { .Greater } else { .Equal } }
+    } else {
+        rs.sort_by { a, b => if sd_total_key(a.x) < sd_total_key(b.x) { .Less } else if sd_total_key(a.x) > sd_total_key(b.x) { .Greater } else { .Equal } }
+    }
+}
+
+fn xp_sd_end(cluster_item: [u64], node_item: [u64], node: u64, cluster: u64) -> Option<u64> {
+    let it = SD_NONE
+    if cluster != SD_NONE {
+        if cluster < cluster_item.len() { it = cluster_item[cluster] }
+    } else if node < node_item.len() {
+        it = node_item[node]
+    }
+    if it == SD_NONE { .None } else { .Some(it) }
+}
+
+fn xp_state_scene(doc: StDoc, d: SdDrawing, g: SdGeo, p: Look, me: SdMeas) -> XpScene needs { Libm } {
+    let finals = sd_final_routes(d, g, me)
+    let size_x = g.size.x
+    let size_y = g.size.y
+    for k in 0..finals.routes.len() {
+        for n in 0..finals.routes[k].len() {
+            size_x = max32(size_x, finals.routes[k][n].x)
+            size_y = max32(size_y, finals.routes[k][n].y)
+        }
+    }
+    for k in 0..d.edges.len() {
+        if d.edges[k].nt == 0 || k >= finals.labels.len() { continue }
+        if finals.labels[k] is .Some(at) {
+            let lw: f32 = 0.0
+            for j in 0..d.edges[k].nt { lw = max32(lw, sd_w(me, d.texts[d.edges[k].t0 + j])) }
+            size_x = max32(size_x, at.x + lw + 8.0)
+            size_y = max32(size_y, at.y + d.edges[k].nt.to_f32() * SD_LH + 8.0)
+        }
+    }
+    let title_h: f32 = if doc.title.is_some() { 34.0 } else { 0.0 }
+    let w = size_x + 20.0
+    let h = size_y + 20.0 + title_h
+    let x0: f32 = -10.0
+    let title_w: f32 = 0.0
+    if doc.title is .Some(t) { title_w = sd_w(me, t) * 18.0 / 14.0 + 20.0 }
+    if title_w > w {
+        x0 -= (title_w - w) / 2.0
+        w = title_w
+    }
+    let sc = xp_scene(x0, -10.0 - title_h, w, h, p.bg, "State diagram")
+    if doc.title is .Some(t) {
+        let one: Vec<str> = [t.clone()]
+        xp_sd_text(mut sc, "title", t, .None, me, size_x / 2.0, -10.0, one, 18.0, p.text)
+    }
+
+    let cluster_item: Vec<u64> = []
+    for _i in 0..d.clusters.len() { cluster_item.push(SD_NONE) }
+    for n in 0..d.order.len() {
+        let i = d.order[n]
+        let r = g.cl_rect[i]
+        if r.w <= 0.0 || r.h <= 0.0 || d.clusters[i].is_region { continue }
+        let style = d.clusters[i].style
+        let fill: Option<str> = .None
+        let stroke = p.node_stroke.clone()
+        let sw: f32 = 2.0
+        let color = p.node_text.clone()
+        if style != SD_NONE {
+            fill = d.styles[style].fill.clone()
+            stroke = flow_or(d.styles[style].stroke, p.node_stroke)
+            sw = xp_width_of(d.styles[style].stroke_width, 2.0)
+            color = flow_or(d.styles[style].color, p.node_text)
+        }
+        let inner = flow_or(fill, if d.clusters[i].depth % 2 == 0 { p.bg } else { p.cluster_fill })
+        let lines = xp_sd_lines(d, d.clusters[i].t0, d.clusters[i].nt)
+        let name = std.text.join(lines, " ")
+        let gr = xp_group(mut sc)
+        cluster_item[i] = xp_push(mut sc, xp_rect("composite", name, .Some(gr), r.x, r.y, r.w, r.h, 12.0, .Some(flow_or(fill, p.node_fill)), .Some(stroke.clone()), sw, XD_SOLID))
+        let _body = xp_push(mut sc, xp_rect("composite", name, .Some(gr), r.x, r.y + SD_TITLE_H, r.w, max32(r.h - SD_TITLE_H, 0.0), 0.0, .Some(inner), .Some(stroke.clone()), sw, XD_SOLID))
+        if d.clusters[i].nt > 0 { xp_sd_text(mut sc, "composite-title", name, .Some(gr), me, r.x + r.w / 2.0, r.y + 20.7, lines, 14.0, color) }
+        let rs: Vec<LyRect> = []
+        for c in 0..d.clusters[i].children.len() {
+            let k = d.clusters[i].children[c]
+            if d.clusters[k].is_region { rs.push(g.cl_rect[k]) }
+        }
+        if rs.len() > 1 {
+            let horizontal = d.direction == LY_LR || d.direction == LY_RL
+            xp_sd_sort(mut rs, horizontal)
+            for k in 1..rs.len() {
+                let a = rs[k - 1]
+                let b = rs[k]
+                if horizontal {
+                    let m = (a.y + a.h + b.y) / 2.0
+                    let _rule = xp_push(mut sc, xp_rule("region-divider", name, .Some(gr), r.x, m, r.x + r.w, m, stroke, sw, XD_DASHED))
+                } else {
+                    let m = (a.x + a.w + b.x) / 2.0
+                    let _rule = xp_push(mut sc, xp_rule("region-divider", name, .Some(gr), m, r.y + SD_TITLE_H, m, r.y + r.h, stroke, sw, XD_DASHED))
+                }
+            }
+        }
+    }
+
+    let node_item: Vec<u64> = []
+    for _i in 0..d.nodes.len() { node_item.push(SD_NONE) }
+    for i in 0..d.nodes.len() {
+        let n = d.nodes[i]
+        if n.sh == SH_HIDDEN_S { continue }
+        let x = g.pos[i].x
+        let y = g.pos[i].y
+        let cx = x + n.w / 2.0
+        let cy = y + n.h / 2.0
+        let at = Pt { x, y }
+        let name = ""
+        if n.state != SD_NONE { name = doc.states[n.state].id.clone() }
+        let stroke = p.node_stroke.clone()
+        let fill = p.node_fill.clone()
+        let sw: f32 = 2.0
+        let dash = XD_SOLID
+        let color = p.node_text.clone()
+        if n.style != SD_NONE {
+            stroke = flow_or(d.styles[n.style].stroke, p.node_stroke)
+            fill = flow_or(d.styles[n.style].fill, p.node_fill)
+            sw = xp_width_of(d.styles[n.style].stroke_width, 2.0)
+            if d.styles[n.style].dash.is_some() { dash = XD_DASHED }
+            color = flow_or(d.styles[n.style].color, p.node_text)
+        }
+        if n.sh == SH_START_S {
+            node_item[i] = xp_push(mut sc, xp_box(XK_ELLIPSE, "start", name, .None, cx - 7.0, cy - 7.0, 14.0, 14.0, .Some(p.line.clone()), .None, 0.0))
+            xp_sd_pin(mut sc, node_item[i], name, at)
+        } else if n.sh == SH_END_S {
+            let gr = xp_group(mut sc)
+            node_item[i] = xp_push(mut sc, xp_box(XK_ELLIPSE, "end", name, .Some(gr), cx - 7.0, cy - 7.0, 14.0, 14.0, .Some(p.node_fill.clone()), .Some(p.line.clone()), 2.0))
+            xp_sd_pin(mut sc, node_item[i], name, at)
+            let _dot = xp_push(mut sc, xp_box(XK_ELLIPSE, "end", name, .Some(gr), cx - 2.5, cy - 2.5, 5.0, 5.0, .Some(p.node_stroke.clone()), .Some(p.node_stroke.clone()), 2.0))
+        } else if n.sh == SH_FORK_S {
+            node_item[i] = xp_push(mut sc, xp_rect("fork", name, .None, x, y, n.w, n.h, 0.0, .Some(p.line.clone()), .None, 0.0, XD_SOLID))
+            xp_sd_pin(mut sc, node_item[i], name, at)
+        } else if n.sh == SH_CHOICE_S {
+            node_item[i] = xp_push(mut sc, xp_box(XK_DIAMOND, "choice", name, .None, cx - 14.0, cy - 14.0, 28.0, 28.0, .Some(fill), .Some(stroke), sw))
+            xp_sd_pin(mut sc, node_item[i], name, at)
+        } else if n.sh == SH_NOTE_S {
+            let gr = xp_group(mut sc)
+            node_item[i] = xp_push(mut sc, xp_rect("note", name, .Some(gr), x, y, n.w, n.h, 0.0, .Some(p.note_fill.clone()), .Some(p.note_stroke.clone()), 2.0, XD_SOLID))
+            if n.nt > 0 { xp_sd_text(mut sc, "note", name, .Some(gr), me, cx, y + 15.0 + 12.67, xp_sd_lines(d, n.t0, n.nt), 14.0, p.note_text) }
+        } else {
+            let gr = xp_group(mut sc)
+            node_item[i] = xp_push(mut sc, xp_rect("state", name, .Some(gr), x, y, n.w, n.h, 5.0, .Some(fill), .Some(stroke.clone()), sw, dash))
+            xp_sd_pin(mut sc, node_item[i], name, at)
+            if n.nt > 0 { xp_sd_text(mut sc, "state-title", name, .Some(gr), me, cx, y + 8.0 + 12.67, xp_sd_lines(d, n.t0, n.nt), 14.0, color) }
+            if n.nd > 0 {
+                let dy = y + 8.0 + n.nt.to_f32() * SD_LH + 4.0
+                let _rule = xp_push(mut sc, xp_rule("divider", name, .Some(gr), x, dy, x + n.w, dy, stroke, sw, XD_SOLID))
+                xp_sd_text(mut sc, "state-description", name, .Some(gr), me, cx, dy + 4.0 + 12.67, xp_sd_lines(d, n.t0 + n.nt, n.nd), 14.0, color)
+            }
+        }
+    }
+
+    for k in 0..d.edges.len() {
+        if finals.routes[k].len() < 2 { continue }
+        let pts: Vec<Pt> = []
+        for q in 0..finals.routes[k].len() { pts.push(finals.routes[k][q]) }
+        let from = xp_sd_end(cluster_item, node_item, d.edges[k].from, d.edges[k].from_cluster)
+        let to = xp_sd_end(cluster_item, node_item, d.edges[k].to, d.edges[k].to_cluster)
+        let note = d.edges[k].note
+        let dash = XD_SOLID
+        let end = XH_FILLED
+        if note {
+            dash = XD_DOTTED
+            end = XH_NONE
+        }
+        let name = if note { "note" } else { "$k" }
+        let _link = xp_push(mut sc, xp_link(if note { "note-link" } else { "transition" }, name, move pts, p.line, 2.0, dash, XH_NONE, end, from, to))
+    }
+
+    for k in 0..d.edges.len() {
+        if d.edges[k].nt == 0 || k >= finals.labels.len() { continue }
+        let .Some(at) = finals.labels[k] else { continue }
+        let lw: f32 = 0.0
+        for j in 0..d.edges[k].nt { lw = max32(lw, sd_w(me, d.texts[d.edges[k].t0 + j])) }
+        let bw = lw + 8.0
+        let bh = d.edges[k].nt.to_f32() * SD_LH + 8.0
+        let ls = xp_sd_lines(d, d.edges[k].t0, d.edges[k].nt)
+        let name = std.text.join(ls, " ")
+        let gr = xp_group(mut sc)
+        let _box = xp_push(mut sc, xp_rect("label", name, .Some(gr), at.x, at.y, bw, bh, 6.0, .Some(p.label_bg.clone()), .Some(p.line.clone()), 1.0, XD_SOLID))
+        xp_sd_text(mut sc, "label", name, .Some(gr), me, at.x + bw / 2.0, at.y + 4.0 + 11.4, ls, 14.0, p.text)
+    }
+    xp_fit(mut sc)
+    sc
+}
