@@ -39,7 +39,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 <!-- scoreboard -->
 | group | cases | same exit status | matching | byte-identical files | matching % |
 |---|--:|--:|--:|--:|--:|
-| agentflow | 616 | 98 | 1 | 1 | 0.2% |
+| agentflow | 616 | 616 | 616 | 616 | 100.0% |
 | architecture | 294 | 141 | 4 | 4 | 1.4% |
 | block | 345 | 345 | 345 | 345 | 100.0% |
 | c4 | 423 | 423 | 423 | 423 | 100.0% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 15283 | 14575 | 14575 | 87.3% |
+| **total** | 16686 | 15801 | 15190 | 15190 | 91.0% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -136,7 +136,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] timeline
 - [x] kanban
 - [x] eventmodeling
-- [ ] agentflow
+- [x] agentflow
 - [x] sankey
 - [ ] zenuml
 - [x] pie

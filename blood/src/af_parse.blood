@@ -1,0 +1,907 @@
+namespace eel
+
+const AF_MAX_TEXT: u64 = 50000
+
+fn af_is_part(part: u8, k: u8) -> bool {
+    if part == FP_ID {
+        return k == AK_NUM || k == AK_NODE_STRING || k == AK_DOWN || k == AK_MINUS || k == AK_DEFAULT || k == AK_COMMA || k == AK_COLON || k == AK_AMP || k == AK_BRKT || k == AK_MULT || k == AK_UNICODE_TEXT
+    }
+    if part == FP_ALPHANUM {
+        return k == AK_NUM || k == AK_UNICODE_TEXT || k == AK_NODE_STRING || k == AK_DIR || k == AK_DOWN || k == AK_MINUS || k == AK_COMMA || k == AK_COLON || k == AK_AMP || k == AK_BRKT || k == AK_MULT
+    }
+    if part == FP_NO_TAGS {
+        return k == AK_NUM || k == AK_NODE_STRING || k == AK_SPACE || k == AK_MINUS || k == AK_AMP || k == AK_UNICODE_TEXT || k == AK_COLON || k == AK_MULT || k == AK_BRKT || k == AK_STYLE || k == AK_LINK_STYLE || k == AK_CLASS_DEF || k == AK_CLASS || k == AK_CLICK || k == AK_GRAPH || k == AK_DIR || k == AK_FLOW || k == AK_CONNECTOR || k == AK_GLOBAL || k == AK_END || k == AK_DOWN || k == AK_UP || k == AK_START_LINK
+    }
+    if part == FP_STYLE { return k == AK_NUM || k == AK_NODE_STRING || k == AK_COLON || k == AK_SPACE || k == AK_BRKT || k == AK_STYLE }
+    if part == FP_TEXT { return k == AK_TEXT || k == AK_TAG_START || k == AK_TAG_END || k == AK_UNICODE_TEXT }
+    if part == FP_EDGE { return k == AK_EDGE_TEXT || k == AK_UNICODE_TEXT }
+    false
+}
+
+struct AfFrame {
+    global: bool
+    id: Option<str>
+    title: Option<FcLabel>
+    data: Option<Json>
+    list: Vec<str>
+    dir: str
+    collect: bool
+}
+
+struct AfParser {
+    text: str
+    toks: Vec<AfTok>
+    i: u64
+    b: AfDoc
+    frames: Vec<AfFrame>
+    list: Vec<str>
+    dir: str
+    collect: bool
+    has_hash: bool
+}
+
+fn AfParser.kind(p: AfParser, j: u64) -> u8 { if j < p.toks.len() { p.toks[j].k } else { AK_EOS } }
+
+fn AfParser.k(p: AfParser) -> u8 { p.kind(p.i) }
+
+fn AfParser.slice_of(p: AfParser, j: u64) -> str {
+    let t = p.toks[j]
+    slice(p.text, t.s.to_u64(), t.e.to_u64())
+}
+
+fn AfParser.raw(p: AfParser, j: u64) -> str {
+    if p.has_hash { fc_cook(p.slice_of(j)) } else { p.slice_of(j) }
+}
+
+fn AfParser.run_text(p: AfParser, from: u64, to: u64) -> str {
+    if to - from == 1 { return p.raw(from) }
+    let contiguous = true
+    for j in from + 1..to {
+        if p.toks[j].s != p.toks[j - 1].e { contiguous = false }
+    }
+    if contiguous {
+        let whole = slice(p.text, p.toks[from].s.to_u64(), p.toks[to - 1].e.to_u64())
+        if !p.has_hash || !whole.contains("#") { return whole }
+    }
+    let out = ""
+    for j in from..to { out.push(p.raw(j)) }
+    out
+}
+
+fn AfParser.found(p: AfParser, j: u64) -> str {
+    let k = p.kind(j)
+    if k == AK_EOS || k == AK_EOF { return "the end of the text" }
+    if k == AK_NEWLINE { return "a line break" }
+    if k == AK_SPACE { return "a space" }
+    let t = trim(p.slice_of(j))
+    let cut: u64 = 0
+    let count: u64 = 0
+    while cut < t.len() && count < 24 {
+        cut += step_at(t, cut)
+        count += 1
+    }
+    "`${slice(t, 0, cut)}`"
+}
+
+fn AfParser.line_of(p: AfParser, j: u64) -> u64 {
+    let at = if j < p.toks.len() { p.toks[j].s.to_u64() } else { p.text.len() }
+    let line: u64 = 1
+    for i in 0..std.num.min<u64>(at, p.text.len()) {
+        if p.text.byte(i) == '\n' { line += 1 }
+    }
+    line
+}
+
+fn AfParser.wanted(p: AfParser, want: str) -> Fail {
+    failure("Error at line ${p.line_of(p.i)}: Expected $want, got ${p.found(p.i)}")
+}
+
+fn AfParser.expect(mut p: AfParser, k: u8, want: str) -> u64 fails { Fail } {
+    if p.k() != k { fail p.wanted(want) }
+    p.i += 1
+    p.i - 1
+}
+
+fn AfParser.at_line_end(p: AfParser) -> bool {
+    let k = p.k()
+    k == AK_NEWLINE || k == AK_SEMI || k == AK_EOF || k == AK_COMMENT
+}
+
+fn AfParser.separator(mut p: AfParser) fails { Fail } {
+    if !p.at_line_end() { fail p.wanted("a line break, `;` or a comment") }
+    p.i += 1
+}
+
+fn AfParser.run_of(mut p: AfParser, part: u8, want: str) -> str fails { Fail } {
+    if !af_is_part(part, p.k()) { fail p.wanted(want) }
+    let from = p.i
+    p.i += 1
+    while af_is_part(part, p.k()) { p.i += 1 }
+    p.run_text(from, p.i)
+}
+
+fn AfParser.id_string(mut p: AfParser) -> str fails { Fail } { p.run_of(FP_ID, "a node id")? }
+
+fn AfParser.label_run(mut p: AfParser, part: u8, str_type: u8, want: str) -> FcLabel fails { Fail } {
+    let from = p.i
+    let k = p.k()
+    let ty = if k == AK_STR {
+        str_type
+    } else if k == AK_MD_STR {
+        FL_MARKDOWN
+    } else if af_is_part(part, k) {
+        FL_TEXT
+    } else {
+        fail p.wanted(want)
+    }
+    p.i += 1
+    while af_is_part(part, p.k()) { p.i += 1 }
+    FcLabel { text: p.run_text(from, p.i), ty }
+}
+
+fn AfParser.text_label(mut p: AfParser) -> FcLabel fails { Fail } { p.label_run(FP_TEXT, FL_STRING, "label text")? }
+
+fn AfParser.expect_str(mut p: AfParser) -> str fails { Fail } {
+    if p.k() != AK_STR { fail p.wanted("a quoted string") }
+    let l = p.label_run(FP_NONE, FL_STRING, "a quoted string")?
+    l.text.clone()
+}
+
+fn AfParser.vertex(mut p: AfParser) -> str fails { Fail } {
+    let name = p.id_string()?
+    let parts = p.shape_parts()?
+    p.b.add_vertex(name, parts)?
+    name
+}
+
+fn AfParser.closed(mut p: AfParser, typ: str, close: u8, what: str) -> FcParts fails { Fail } {
+    p.i += 1
+    let label = p.text_label()?
+    p.expect(close, what)?
+    fc_shaped(move label, typ)
+}
+
+fn AfParser.shape_parts(mut p: AfParser) -> FcParts fails { Fail } {
+    let k = p.k()
+    if k == AK_SQS { return p.closed("square", AK_SQE, "`]`")? }
+    if k == AK_DOUBLE_CIRCLE_START { return p.closed("doublecircle", AK_DOUBLE_CIRCLE_END, "`)))`")? }
+    if k == AK_ELLIPSE_START { return p.closed("ellipse", AK_ELLIPSE_END, "`-)`")? }
+    if k == AK_STADIUM_START { return p.closed("stadium", AK_STADIUM_END, "`])`")? }
+    if k == AK_SUBROUTINE_START { return p.closed("subroutine", AK_SUBROUTINE_END, "`]]`")? }
+    if k == AK_CYLINDER_START { return p.closed("cylinder", AK_CYLINDER_END, "`)]`")? }
+    if k == AK_TAG_END { return p.closed("odd", AK_SQE, "`]`")? }
+    if k == AK_PS || k == AK_DIAMOND_START {
+        let round = k == AK_PS
+        let close = if round { AK_PE } else { AK_DIAMOND_STOP }
+        let what = if round { "`)`" } else { "`}`" }
+        p.i += 1
+        if p.k() != k {
+            let label = p.text_label()?
+            p.expect(close, what)?
+            return fc_shaped(move label, if round { "round" } else { "diamond" })
+        }
+        p.i += 1
+        let label = p.text_label()?
+        p.expect(close, what)?
+        p.expect(close, what)?
+        return fc_shaped(move label, if round { "circle" } else { "hexagon" })
+    }
+    if k == AK_PROPS_START {
+        p.i += 1
+        p.expect(AK_NODE_STRING, "a field name")?
+        p.expect(AK_COLON, "`:`")?
+        p.expect(AK_NODE_STRING, "a value")?
+        p.expect(AK_PIPE, "`|`")?
+        let label = p.text_label()?
+        p.expect(AK_SQE, "`]`")?
+        return fc_shaped(move label, "rect")
+    }
+    if k == AK_TRAP_START || k == AK_INV_TRAP_START {
+        let trap = k == AK_TRAP_START
+        p.i += 1
+        let label = p.text_label()?
+        let own = if trap { AK_INV_TRAP_END } else { AK_TRAP_END }
+        let other = if trap { AK_TRAP_END } else { AK_INV_TRAP_END }
+        if p.k() != own {
+            p.expect(other, "`\\]` or `/]`")?
+            return fc_shaped(move label, if trap { "trapezoid" } else { "inv_trapezoid" })
+        }
+        p.i += 1
+        return fc_shaped(move label, if trap { "lean_right" } else { "lean_left" })
+    }
+    fc_parts()
+}
+
+fn AfParser.styled_vertex(mut p: AfParser) -> str fails { Fail } {
+    let name = p.vertex()?
+    if p.k() == AK_STYLE_SEP {
+        p.i += 1
+        let cls = p.id_string()?
+        p.b.set_class(name, cls)
+    }
+    name
+}
+
+fn AfParser.node(mut p: AfParser, mut out: Vec<str>) fails { Fail } {
+    let first = p.styled_vertex()?
+    out.push(move first)
+    loop {
+        let data: Option<Json> = .None
+        let has_data = false
+        if p.k() == AK_SHAPE_DATA {
+            data = .Some(p.shape_data()?)
+            has_data = true
+        }
+        let next = ""
+        let more = false
+        if p.k() == AK_SPACE {
+            if p.ampersand(has_data)? {
+                next = p.styled_vertex()?
+                more = true
+            }
+        }
+        if has_data {
+            let name = out[out.len() - 1].clone()
+            p.b.add_vertex(name, FcParts { label: .None, typ: "", styles: .None, data: move data })?
+        }
+        if !more { return }
+        out.push(move next)
+    }
+}
+
+fn AfParser.ampersand(mut p: AfParser, after_data: bool) -> bool fails { Fail } {
+    loop {
+        p.i += 1
+        if p.k() != AK_SPACE { break }
+    }
+    if p.k() != AK_AMP {
+        if after_data { fail p.wanted("`&` (after metadata `@{ … }` only `&` and another node may follow on the line)") }
+        return false
+    }
+    p.i += 1
+    if p.k() != AK_SPACE { fail p.wanted("a space") }
+    while p.k() == AK_SPACE { p.i += 1 }
+    true
+}
+
+fn af_js_break_lines(piece: str) -> str {
+    let out = ""
+    let skipping = false
+    let i: u64 = 0
+    while i < piece.len() {
+        let w = step_at(piece, i)
+        let c = slice(piece, i, i + w)
+        i += w
+        if skipping && js_trim(c).is_empty() { continue }
+        skipping = c == "\n"
+        if skipping { out.push("<br/>") } else { out.push(c) }
+    }
+    out
+}
+
+fn AfParser.shape_data(mut p: AfParser) -> Json fails { Fail } {
+    p.i += 1
+    let built = ""
+    let in_string = false
+    loop {
+        while p.k() == AK_SHAPE_DATA {
+            let piece = p.raw(p.i)
+            if piece == "\"" {
+                in_string = !in_string
+                built.push("\"")
+            } else if in_string {
+                built.push(af_js_break_lines(piece))
+            } else {
+                built.push(piece)
+            }
+            p.i += 1
+        }
+        if p.k() != AK_SHAPE_DATA_END { fail p.wanted("`}`") }
+        p.i += 1
+        if p.k() != AK_SHAPE_DATA { break }
+        p.i += 1
+    }
+    let multiline = built.contains("\n")
+    let document = if multiline { "$built\n" } else { "{\n$built\n}" }
+    let failed = ""
+    let value: Json = .Null
+    match try yaml_parse(document, "") {
+        .Ok(v) => value = v.clone(),
+        .Err(e) => failed = e.message.clone(),
+    }
+    if !failed.is_empty() && multiline {
+        let stripped = af_strip_commas(built)
+        if stripped != built {
+            match try yaml_parse("$stripped\n", "") {
+                .Ok(v) => {
+                    value = v.clone()
+                    failed = ""
+                }
+                .Err(_) => {}
+            }
+        }
+    }
+    if !failed.is_empty() { fail failure("Invalid YAML: $failed") }
+    if value.is_object() { value } else { Json.object() }
+}
+
+struct AfOpen {
+    single: bool
+    double: bool
+    depth: u64
+}
+
+fn af_scan_line(line: str, mut open: AfOpen) -> u64 {
+    let i: u64 = 0
+    while i < line.len() {
+        let ch = line.byte(i)
+        if open.double {
+            if ch == '\\' { i += 1 } else if ch == '"' { open.double = false }
+        } else if open.single {
+            if ch == '\'' { open.single = false }
+        } else if ch == '"' {
+            open.double = true
+        } else if ch == '\'' {
+            open.single = true
+        } else if ch == '#' && (i == 0 || line.byte(i - 1) == ' ' || line.byte(i - 1) == '\t') {
+            return i
+        } else if ch == '[' || ch == '{' {
+            open.depth += 1
+        } else if ch == ']' || ch == '}' {
+            if open.depth > 0 { open.depth -= 1 }
+        }
+        i += 1
+    }
+    line.len()
+}
+
+fn af_opens_block(code: str) -> bool {
+    let t = trim_matching(code, false, true, true)
+    let end = t.len()
+    while end > 0 {
+        let c = t.byte(end - 1)
+        if (c >= '0' && c <= '9') || c == '+' || c == '-' { end -= 1 } else { break }
+    }
+    if end == 0 || (t.byte(end - 1) != '>' && t.byte(end - 1) != '|') { return false }
+    let head = slice(t, 0, end - 1)
+    trim_matching(head, false, true, true).ends_with(":")
+}
+
+fn af_strip_commas(body: str) -> str {
+    let open = AfOpen { single: false, double: false, depth: 0 }
+    let block = false
+    let block_indent: u64 = 0
+    let out = ""
+    let first = true
+    for line in body.split("\n") {
+        if !first { out.push("\n") }
+        first = false
+        let indent = line.len() - trim_matching(line, true, false, true).len()
+        if block {
+            if js_trim(line).is_empty() || indent > block_indent {
+                out.push(line)
+                continue
+            }
+            block = false
+        }
+        let comment = af_scan_line(line, mut open)
+        if open.single || open.double || open.depth > 0 {
+            out.push(line)
+            continue
+        }
+        let code = slice(line, 0, comment)
+        if af_opens_block(code) {
+            block = true
+            block_indent = indent
+            out.push(line)
+            continue
+        }
+        let end = code.len()
+        while end > 0 && (code.byte(end - 1) == ' ' || code.byte(end - 1) == '\t') { end -= 1 }
+        if end > 0 && code.byte(end - 1) == ',' {
+            out.push(code[0..end - 1])
+            out.push(code[end..code.len()])
+        } else {
+            out.push(code)
+        }
+        out.push(line[comment..line.len()])
+    }
+    out
+}
+
+fn af_destruct_link(end: str, start: str, started: bool) -> AfLink {
+    let s = js_trim(end)
+    let line = if s.is_empty() { "" } else { slice(s, 0, s.len() - 1) }
+    let ty = "arrow_open"
+    let last: u8 = if s.is_empty() { 0 } else { s.byte(s.len() - 1) }
+    if last == 'x' {
+        ty = "arrow_cross"
+    } else if last == '>' {
+        ty = "arrow_point"
+    } else {
+        line = s.clone()
+    }
+    let stroke = "normal"
+    let dots: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == '.' { dots += 1 }
+    }
+    let length: u64 = if line.len() > 0 { line.len() - 1 } else { 0 }
+    if dots > 0 {
+        stroke = "dotted"
+        length = dots
+    }
+    if started && js_trim(start).contains(".") != (stroke == "dotted") {
+        return AfLink { typ: "INVALID", stroke: "INVALID", length: 1, text: .None, id: .None }
+    }
+    AfLink { typ: move ty, stroke: move stroke, length: std.num.min<u64>(length, 1000).to_u32(), text: .None, id: .None }
+}
+
+fn AfParser.link(mut p: AfParser) -> AfLink fails { Fail } {
+    let id: Option<str> = .None
+    if p.k() == AK_LINK_ID {
+        id = .Some(p.raw(p.i))
+        p.i += 1
+    }
+    let k = p.k()
+    if k == AK_LINK {
+        let raw = p.raw(p.i)
+        p.i += 1
+        let info = af_destruct_link(raw, "", false)
+        info.id = move id
+        if p.k() == AK_PIPE {
+            p.i += 1
+            let label = p.text_label()?
+            info.text = .Some(move label)
+            p.expect(AK_PIPE, "`|`")?
+            if p.k() == AK_SPACE { p.i += 1 }
+        }
+        return info
+    }
+    if k == AK_START_LINK {
+        let start = p.raw(p.i)
+        p.i += 1
+        let label = p.label_run(FP_EDGE, FL_STRING, "label text")?
+        if p.k() != AK_LINK { fail p.wanted("an arrow such as `-->`") }
+        let end = p.raw(p.i)
+        p.i += 1
+        let info = af_destruct_link(end, start, true)
+        info.text = .Some(move label)
+        info.id = move id
+        return info
+    }
+    fail p.wanted("a link such as `-->`")
+}
+
+fn AfParser.vertex_statement(mut p: AfParser, collect: bool) -> Vec<str> fails { Fail } {
+    let cur: Vec<str> = []
+    p.node(mut cur)?
+    let first: Vec<str> = []
+    if collect {
+        for name in cur { first.push(name.clone()) }
+    }
+    let later: Vec<Vec<str>> = []
+    loop {
+        let t = p.k()
+        if t != AK_LINK && t != AK_START_LINK && t != AK_LINK_ID { break }
+        let info = p.link()?
+        let next: Vec<str> = []
+        p.node(mut next)?
+        p.b.add_link(cur, next, info)
+        if collect {
+            let names: Vec<str> = []
+            for name in next { names.push(name.clone()) }
+            later.push(move names)
+        }
+        cur = move next
+    }
+    if later.is_empty() { return first }
+    let out: Vec<str> = []
+    let i = later.len()
+    while i > 0 {
+        i -= 1
+        for name in later[i] { out.push(name.clone()) }
+    }
+    for name in first { out.push(name.clone()) }
+    out
+}
+
+fn AfParser.styles_opt(mut p: AfParser) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    out.push(p.run_of(FP_STYLE, "a style")?)
+    while p.k() == AK_COMMA {
+        p.i += 1
+        out.push(p.run_of(FP_STYLE, "a style")?)
+    }
+    out
+}
+
+fn AfParser.link_style(mut p: AfParser) fails { Fail } {
+    p.i += 1
+    p.expect(AK_SPACE, "a space")?
+    let positions: Vec<str> = []
+    if p.k() == AK_DEFAULT {
+        positions.push(p.raw(p.i))
+        p.i += 1
+    } else {
+        let n = p.expect(AK_NUM, "a link number such as `0`")?
+        positions.push(p.raw(n))
+        while p.k() == AK_COMMA {
+            p.i += 1
+            let more = p.expect(AK_NUM, "a link number such as `0`")?
+            positions.push(p.raw(more))
+        }
+    }
+    p.expect(AK_SPACE, "a space")?
+    if p.k() != AK_INTERPOLATE {
+        let styles = p.styles_opt()?
+        p.b.update_link(positions, move styles)?
+        return
+    }
+    p.i += 1
+    p.expect(AK_SPACE, "a space")?
+    p.run_of(FP_ALPHANUM, "a node id")?
+    if p.k() == AK_SPACE {
+        p.i += 1
+        let styles = p.styles_opt()?
+        p.b.check_positions(positions)?
+        p.b.update_link(positions, move styles)?
+    } else {
+        p.b.check_positions(positions)?
+    }
+}
+
+fn AfParser.click_statement(mut p: AfParser) fails { Fail } {
+    let id = p.raw(p.i)
+    p.i += 1
+    let k = p.k()
+    if k == AK_CALLBACK_NAME {
+        p.i += 1
+        if p.k() == AK_CALLBACK_ARGS { p.i += 1 }
+        p.callback(id)?
+        return
+    }
+    if k == AK_HREF {
+        p.i += 1
+        p.expect_str()?
+    } else if k == AK_STR {
+        p.expect_str()?
+    } else {
+        p.run_of(FP_ALPHANUM, "a node id")?
+        p.callback(id)?
+        return
+    }
+    if p.k() != AK_SPACE {
+        p.b.clickable(id)
+        return
+    }
+    p.i += 1
+    if p.k() == AK_LINK_TARGET {
+        p.i += 1
+        p.b.clickable(id)
+        return
+    }
+    p.expect_str()?
+    if p.k() == AK_SPACE {
+        p.i += 1
+        p.expect(AK_LINK_TARGET, "a link target such as `_blank`")?
+    }
+    p.b.clickable(id)
+}
+
+fn AfParser.callback(mut p: AfParser, id: str) fails { Fail } {
+    if p.k() == AK_SPACE {
+        p.i += 1
+        p.expect_str()?
+    }
+    p.b.clickable(id)
+}
+
+fn AfParser.statement(mut p: AfParser) -> Vec<str> fails { Fail } {
+    let t = p.k()
+    let nothing: Vec<str> = []
+    if t == AK_STYLE {
+        p.i += 1
+        p.expect(AK_SPACE, "a space")?
+        let id = p.id_string()?
+        p.expect(AK_SPACE, "a space")?
+        let styles = p.styles_opt()?
+        p.b.add_vertex(id, FcParts { label: .None, typ: "", styles: .Some(move styles), data: .None })?
+        p.separator()?
+        return nothing
+    }
+    if t == AK_LINK_STYLE {
+        p.link_style()?
+        p.separator()?
+        return nothing
+    }
+    if t == AK_CLASS_DEF {
+        p.i += 1
+        p.expect(AK_SPACE, "a space")?
+        let id = p.id_string()?
+        p.expect(AK_SPACE, "a space")?
+        let styles = p.styles_opt()?
+        p.b.add_class(id, styles)
+        p.separator()?
+        return nothing
+    }
+    if t == AK_CLASS {
+        p.i += 1
+        p.expect(AK_SPACE, "a space")?
+        let targets = p.id_string()?
+        p.expect(AK_SPACE, "a space")?
+        let cls = p.id_string()?
+        p.b.set_class(targets, cls)
+        p.separator()?
+        return nothing
+    }
+    if t == AK_CLICK {
+        p.click_statement()?
+        p.separator()?
+        return nothing
+    }
+    if t == AK_DIRECTION_TB || t == AK_DIRECTION_BT || t == AK_DIRECTION_RL || t == AK_DIRECTION_LR || t == AK_DIRECTION_TD {
+        p.i += 1
+        if p.collect { p.dir = if t == AK_DIRECTION_TB { "TB" } else if t == AK_DIRECTION_BT { "BT" } else if t == AK_DIRECTION_RL { "RL" } else if t == AK_DIRECTION_LR { "LR" } else { "TD" } }
+        return nothing
+    }
+    if t == AK_ACC_TITLE || t == AK_ACC_DESCR {
+        p.i += 1
+        let v = if t == AK_ACC_TITLE {
+            p.expect(AK_ACC_TITLE_VALUE, "an accessible title")?
+        } else {
+            p.expect(AK_ACC_DESCR_VALUE, "an accessible description")?
+        }
+        let value = js_trim(p.raw(v))
+        if t == AK_ACC_TITLE { p.b.set_acc_title(value) } else { p.b.set_acc_description(value) }
+        nothing.push(move value)
+        return nothing
+    }
+    if t == AK_ACC_DESCR_MULTI {
+        let value = js_trim(p.raw(p.i))
+        p.i += 1
+        p.b.set_acc_description(value)
+        nothing.push(move value)
+        return nothing
+    }
+    if t == AK_CONNECTOR { return p.connector()? }
+    if af_is_part(FP_ID, t) {
+        let names = p.vertex_statement(p.collect)?
+        p.separator()?
+        return names
+    }
+    fail p.wanted("a statement such as `style`, `classDef`, `class`, `click` or `subgraph`")
+}
+
+fn AfParser.connector(mut p: AfParser) -> Vec<str> fails { Fail } {
+    p.i += 1
+    p.expect(AK_SPACE, "a space")?
+    let id = p.label_run(FP_NO_TAGS, FL_TEXT, "a node id")?
+    let title: Option<FcLabel> = .None
+    if p.k() == AK_SQS {
+        p.i += 1
+        let bracketed = p.text_label()?
+        title = .Some(move bracketed)
+        p.expect(AK_SQE, "`]`")?
+    }
+    let data: Option<Json> = .None
+    if p.k() == AK_SHAPE_DATA { data = .Some(p.shape_data()?) }
+    if !p.at_line_end() { fail p.wanted("a line break, `;` or a comment") }
+    let sid = p.b.add_connector(id.text, title)
+    if data.is_some() && !sid.is_empty() {
+        p.b.add_vertex(sid, FcParts { label: .None, typ: "", styles: .None, data: move data })?
+    }
+    p.separator()?
+    let out: Vec<str> = []
+    out.push(move sid)
+    out
+}
+
+fn AfParser.flow_header(mut p: AfParser) fails { Fail } {
+    p.i += 1
+    let id: Option<str> = .None
+    let title: Option<FcLabel> = .None
+    let data: Option<Json> = .None
+    if !p.at_line_end() {
+        p.expect(AK_SPACE, "a space or a line break")?
+        let l = p.label_run(FP_NO_TAGS, FL_TEXT, "a node id")?
+        id = .Some(l.text.clone())
+        if p.k() == AK_SQS {
+            p.i += 1
+            let bracketed = p.text_label()?
+            title = .Some(move bracketed)
+            p.expect(AK_SQE, "`]`")?
+        }
+        if p.k() == AK_SHAPE_DATA { data = .Some(p.shape_data()?) }
+        if !p.at_line_end() { fail p.wanted("a line break, `;` or a comment") }
+    }
+    p.i += 1
+    p.open_frame(false, move id, move title, move data)
+}
+
+fn AfParser.global_header(mut p: AfParser) fails { Fail } {
+    p.i += 1
+    p.separator()?
+    p.open_frame(true, .None, .None, .None)
+}
+
+fn AfParser.open_frame(mut p: AfParser, global: bool, move id: Option<str>, move title: Option<FcLabel>, move data: Option<Json>) {
+    let outer: Vec<str> = []
+    std.mem.swap(mut outer, mut p.list)
+    p.frames.push(AfFrame { global, id: move id, title: move title, data: move data, list: move outer, dir: p.dir.clone(), collect: p.collect })
+    p.dir = ""
+    p.collect = true
+}
+
+fn AfParser.close_end(mut p: AfParser) fails { Fail } {
+    let frame = p.frames.pop() catch { NotFound => fail failure("Error at line ${p.line_of(p.i)}: Unexpected `end`: there is no open `flow` or `global` to close.") }
+    p.i += 1
+    let inner = p.list.clone()
+    let inner_dir = p.dir.clone()
+    p.list = frame.list.clone()
+    p.dir = frame.dir.clone()
+    let made = ""
+    if frame.global {
+        p.b.add_global(inner)
+    } else {
+        let title: Option<FcLabel> = .None
+        if frame.id.is_some() {
+            let label = FcLabel { text: "", ty: FL_TEXT }
+            if frame.title is .Some(t) { label = FcLabel { text: t.text.clone(), ty: t.ty } }
+            title = .Some(move label)
+        }
+        made = p.b.add_group(frame.id, inner, inner_dir, title)
+        if frame.data is .Some(d) {
+            p.b.add_vertex(made, FcParts { label: .None, typ: "", styles: .None, data: .Some(d.clone()) })?
+        }
+    }
+    p.collect = frame.collect
+    if p.collect && !frame.global { p.list.push(move made) }
+}
+
+fn AfParser.document(mut p: AfParser) fails { Fail } {
+    loop {
+        let t = p.k()
+        if t == AK_EOS { break }
+        p.document_item(t)?
+    }
+    if !p.frames.is_empty() { fail failure("Unclosed block: a `flow` or `global` has no `end`.") }
+}
+
+fn AfParser.document_item(mut p: AfParser, t: u8) fails { Fail } {
+    if t == AK_END {
+        p.close_end()?
+        return
+    }
+    if t == AK_SEMI || t == AK_NEWLINE || t == AK_SPACE || t == AK_EOF {
+        if p.collect { p.list.push(p.raw(p.i)) }
+        p.i += 1
+        return
+    }
+    if t == AK_COMMENT {
+        p.i += 1
+        return
+    }
+    if t == AK_FLOW {
+        p.flow_header()?
+        return
+    }
+    if t == AK_GLOBAL {
+        p.global_header()?
+        return
+    }
+    let items = p.statement()?
+    if p.collect {
+        for item in items { p.list.push(item.clone()) }
+    }
+}
+
+fn AfParser.header(mut p: AfParser) fails { Fail } {
+    while p.k() == AK_SPACE || p.k() == AK_NEWLINE || p.k() == AK_COMMENT { p.i += 1 }
+    if p.k() != AK_GRAPH { fail p.wanted("`agentflow` (or its alias `agentflow-beta`)") }
+    p.i += 1
+    if p.k() == AK_NO_DIR {
+        p.i += 1
+        p.b.set_direction("TB")
+        return
+    }
+    let d = p.expect(AK_DIR, "a direction such as `TD` or `LR`")?
+    p.b.set_direction(p.raw(d))
+    let t = p.k()
+    if t == AK_SPACE {
+        while p.k() == AK_SPACE { p.i += 1 }
+        if p.k() != AK_NEWLINE { fail p.wanted("a line break") }
+    } else if !(t == AK_SEMI || t == AK_NEWLINE || t == AK_COMMENT) {
+        fail p.wanted("a line break, `;` or a comment")
+    }
+    p.i += 1
+}
+
+struct AfPrepared {
+    text: str
+    title: Option<str>
+    inherit_dir: bool
+}
+
+fn af_collapse_braces(text: str) -> str {
+    if !text.contains("}") { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(text, "}", i) is .Some(at) {
+        let end = hspace(text, at + 1)
+        i = at + 1
+        if end > at + 1 && (end >= text.len() || text.byte(end) == '\n') {
+            out.push(text[done..at + 1])
+            done = end
+            i = end
+        }
+    }
+    out.push(text[done..text.len()])
+    out
+}
+
+fn af_prepare(src: str) -> AfPrepared fails { Fail } {
+    let front = front_matter(src)?
+    let text = tail(src, front.body_start)
+    if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
+    text = tag_quotes(text)
+    text = remove_directives(text)
+    let long = text.len() > AF_MAX_TEXT && utf16_len(text) > AF_MAX_TEXT
+    if long { text = remove_comments(text) }
+    text = drop_style_semicolons(text)
+    if long { text = tail(text, spaces(text, 0)) }
+    let out = af_collapse_braces(text)
+    out.push("\n")
+    let inherit_dir = false
+    if src.contains("inheritDir") {
+        for config in configs(src) {
+            if config.get("flowchart") is .Some(chart) {
+                if chart.get("inheritDir") is .Some(v) { inherit_dir = js_truthy(v) }
+            }
+        }
+    }
+    AfPrepared { text: move out, title: front.title.clone(), inherit_dir }
+}
+
+fn af_detected(text: str) fails { Fail } {
+    let i: u64 = 0
+    loop {
+        i = spaces(text, i)
+        if !text.matches_at(i, "%%") || text.matches_at(i, "%%{") { break }
+        match find_at(text, "\n", i) {
+            .Some(p) => i = p,
+            .None => {
+                i = text.len()
+                break
+            }
+        }
+    }
+    let rest = tail(text, i)
+    if rest.starts_with("---") { fail failure("Diagrams beginning with --- are not valid.") }
+    let ok = false
+    if rest.starts_with("agentflow") {
+        let after = tail(rest, 9)
+        if after.starts_with("-beta") { after = tail(after, 5) }
+        ok = after.is_empty() || after.starts_with(";") || spaces(after, 0) > 0
+    }
+    if !ok { fail failure("No diagram type detected: an agentflow starts with `agentflow` or `agentflow-beta`.") }
+}
+
+struct AfParsed {
+    doc: AfDoc
+    title: Option<str>
+}
+
+fn parse_agentflow(src: str) -> AfParsed fails { Fail } {
+    let prepared = af_prepare(src)?
+    af_detected(prepared.text)?
+    let toks = af_lex(prepared.text)?
+    let has_hash = prepared.text.contains("#")
+    let parser = AfParser { text: prepared.text.clone(), toks: move toks, i: 0, b: AfDoc.new(prepared.inherit_dir), frames: [], list: [], dir: "", collect: false, has_hash }
+    parser.header()?
+    parser.document()?
+    let doc = AfDoc.new(false)
+    std.mem.swap(mut doc, mut parser.b)
+    AfParsed { doc: move doc, title: prepared.title.clone() }
+}

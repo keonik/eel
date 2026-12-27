@@ -1,0 +1,434 @@
+namespace eel
+
+pub struct AfVertex {
+    id: str
+    text: str
+    label_type: u8
+    typ: str
+    styles: Vec<str>
+    classes: Vec<str>
+    connector: bool
+}
+
+pub struct AfEdge {
+    id: str
+    start: str
+    end: str
+    typ: str
+    stroke: str
+    text: str
+    label_type: u8
+    length: u32
+    classes: Vec<str>
+    style: Option<Vec<str>>
+}
+
+pub struct AfGroup {
+    id: str
+    title: str
+    label_type: u8
+    nodes: Vec<str>
+    classes: Vec<str>
+    styles: Vec<str>
+    has_dir: bool
+    collapsed: bool
+}
+
+pub struct AfLink {
+    typ: str
+    stroke: str
+    length: u32
+    text: Option<FcLabel>
+    id: Option<str>
+}
+
+pub struct AfDoc {
+    direction: str
+    vertices: Vec<AfVertex>
+    edges: Vec<AfEdge>
+    classes: Vec<FcClass>
+    groups: Vec<AfGroup>
+    vmap: Map<str, u64>
+    edge_by_id: Map<str, u64>
+    indexed: u64
+    user_ids: bool
+    pair_count: Map<str, u64>
+    default_style: Option<Vec<str>>
+    class_index: Map<str, u64>
+    group_index: Map<str, u64>
+    global_set: Set<str>
+    members: Set<str>
+    sub_count: u64
+    acc_title: str
+    acc_descr: str
+    has_extras: bool
+    inherit_dir: bool
+}
+
+fn AfDoc.new(inherit_dir: bool) -> AfDoc {
+    AfDoc {
+        direction: "TB",
+        vertices: [],
+        edges: [],
+        classes: [],
+        groups: [],
+        vmap: Map.new(),
+        edge_by_id: Map.new(),
+        indexed: 0,
+        user_ids: false,
+        pair_count: Map.new(),
+        default_style: .None,
+        class_index: Map.new(),
+        group_index: Map.new(),
+        global_set: Set.new(),
+        members: Set.new(),
+        sub_count: 0,
+        acc_title: "",
+        acc_descr: "",
+        has_extras: false,
+        inherit_dir,
+    }
+}
+
+fn af_alias(shape: str) -> str {
+    match shape {
+        "task" => "roundedRect",
+        "tool" => "subroutine",
+        "input" => "lean-right",
+        "lean_right" => "lean-right",
+        "decision" => "diamond",
+        "refdoc" => "lin-doc",
+        "action" => "hexagon",
+        "round" => "rect",
+        _ => shape.clone(),
+    }
+}
+
+fn af_value_text(v: Json) -> str {
+    if nonfinite(v) is .Some(_) { return "null" }
+    match v {
+        .Arr { items } => {
+            let out = ""
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                if !items[i].is_null() { out.push(af_value_text(items[i])) }
+            }
+            out
+        }
+        .Obj { keys: _, values: _ } => "[object Object]",
+        _ => js_string(v),
+    }
+}
+
+fn AfDoc.vertex_at(mut d: AfDoc, id: str) -> u64 {
+    if d.vmap.lookup(id) is .Some(at) { return at }
+    let vi = d.vertices.len()
+    d.vertices.push(AfVertex { id: id.clone(), text: id.clone(), label_type: FL_TEXT, typ: "", styles: [], classes: [], connector: false })
+    d.vmap.insert(id.clone(), vi)
+    vi
+}
+
+fn AfDoc.add_vertex(mut d: AfDoc, id: str, parts: FcParts) fails { Fail } {
+    if js_trim(id).is_empty() { return }
+    let data: Json = .Null
+    let has_data = false
+    if parts.data is .Some(found) {
+        data = found.clone()
+        has_data = true
+    }
+    if has_data && d.group_index.lookup(id) is .Some(gi) {
+        if data.get("view") is .Some(view) { d.groups[gi].collapsed = (view.as_str() ?? "") == "collapsed" }
+        return
+    }
+    if has_data && d.vmap.lookup(id) is .Some(vi) {
+        if d.vertices[vi].connector { return }
+    }
+    if id == "connectors" { return }
+    if d.edge_named(id) is .Some(_) { return }
+    let vi = d.vertex_at(id)
+    if parts.label is .Some(label) {
+        d.vertices[vi].label_type = label.ty
+        d.vertices[vi].text = fc_unquote(js_trim(label.text))
+    }
+    if !parts.typ.is_empty() { d.vertices[vi].typ = parts.typ.clone() }
+    if parts.styles is .Some(styles) {
+        for s in styles { d.vertices[vi].styles.push(s.clone()) }
+    }
+    if !has_data { return }
+    d.apply_data(vi, data)?
+}
+
+fn AfDoc.apply_data(mut d: AfDoc, vi: u64, doc: Json) fails { Fail } {
+    if doc.get("shape") is .Some(authored) {
+        let text: Option<str> = match authored.as_str() {
+            .Some(s) => if nonfinite(authored).is_none() { .Some(s.clone()) } else { .None },
+            .None => .None,
+        }
+        let resolved = match text.clone() {
+            .Some(s) => Json.text(af_alias(s)),
+            .None => authored.clone(),
+        }
+        if js_truthy(resolved) {
+            match text {
+                .Some(a) => {
+                    if fc_has_capital(a) || a.contains("_") { fail failure("No such shape: $a. Shape names should be lowercase.") }
+                    let name = js_string(resolved)
+                    if name.contains(" ") || !FC_SHAPE_NAMES.contains(" $name ") { fail failure("No such shape: $name.") }
+                    d.vertices[vi].typ = name.clone()
+                }
+                .None => fail failure("No such shape: ${js_string(authored)}."),
+            }
+        }
+    }
+    if fc_truthy_key(doc, "label") is .Some(l) {
+        let text = af_value_text(l)
+        let given = doc.get("labelType")
+        let md: Option<str> = if given.is_none() { fc_text_md(js_trim(text)) } else { .None }
+        match md {
+            .Some(inner) => {
+                d.vertices[vi].text = inner.clone()
+                d.vertices[vi].label_type = FL_MARKDOWN
+            }
+            .None => {
+                d.vertices[vi].text = text.clone()
+                let kind = match given {
+                    .Some(g) => fc_label_type_of(g),
+                    .None => FL_TEXT,
+                }
+                d.vertices[vi].label_type = kind
+            }
+        }
+    }
+}
+
+fn AfDoc.edge_named(mut d: AfDoc, id: str) -> Option<u64> {
+    if !d.user_ids && !id.starts_with("L_") { return .None }
+    while d.indexed < d.edges.len() {
+        let key = d.edges[d.indexed].id.clone()
+        if !d.edge_by_id.contains(key) { d.edge_by_id.insert(move key, d.indexed) }
+        d.indexed += 1
+    }
+    d.edge_by_id.lookup(id)
+}
+
+fn AfDoc.add_link(mut d: AfDoc, starts: [str], ends: [str], info: AfLink) {
+    let id = ""
+    if info.id is .Some(raw) {
+        id = match find(raw, "@") {
+            .Some(at) => "${slice(raw, 0, at)}${tail(raw, at + 1)}",
+            .None => raw.clone(),
+        }
+    }
+    let text = ""
+    let label_type = FL_TEXT
+    if info.text is .Some(t) {
+        text = fc_unquote(js_trim(t.text))
+        label_type = t.ty
+    }
+    for si in 0..starts.len() {
+        for ei in 0..ends.len() {
+            let own = !id.is_empty() && starts[si] == starts[starts.len() - 1] && ends[ei] == ends[0]
+            let pair = "${starts[si].len()}:${starts[si]}${ends[ei]}"
+            let count = d.pair_count.lookup(pair) ?? 0
+            let edge_id = ""
+            let mine = false
+            if own { mine = d.edge_named(id).is_none() }
+            if mine {
+                edge_id = id.clone()
+                d.user_ids = true
+            } else {
+                let n = if count == 0 { 0 } else { count + 1 }
+                edge_id = "L_${starts[si]}_${ends[ei]}_$n"
+            }
+            d.edges.push(AfEdge {
+                id: move edge_id,
+                start: starts[si].clone(),
+                end: ends[ei].clone(),
+                typ: info.typ.clone(),
+                stroke: info.stroke.clone(),
+                text: text.clone(),
+                label_type,
+                length: std.num.min<u32>(info.length, 10),
+                classes: [],
+                style: .None,
+            })
+            d.pair_count.insert(move pair, count + 1)
+        }
+    }
+}
+
+fn AfDoc.edge_at(d: AfDoc, pos: str) -> u64 fails { Fail } {
+    let canonical = pos == "0"
+    if !canonical && !pos.is_empty() && !pos.starts_with("0") {
+        canonical = true
+        for i in 0..pos.len() {
+            if !(pos.byte(i) >= '0' && pos.byte(i) <= '9') { canonical = false }
+        }
+    }
+    if canonical {
+        let i = std.num.parse_u64(pos) catch { _ => d.edges.len() }
+        if i < d.edges.len() { return i }
+    }
+    fail failure("The index $pos for linkStyle is out of bounds.")
+}
+
+fn AfDoc.check_positions(d: AfDoc, positions: [str]) fails { Fail } {
+    for pos in positions {
+        if pos != "default" { d.edge_at(pos)? }
+    }
+}
+
+fn AfDoc.update_link(mut d: AfDoc, positions: [str], move style: Vec<str>) fails { Fail } {
+    let targets: Vec<u64> = []
+    let to_default = false
+    for pos in positions {
+        if pos == "default" {
+            to_default = true
+            continue
+        }
+        let i = d.edge_at(pos)?
+        let filled = false
+        for s in style {
+            if s.starts_with("fill") { filled = true }
+        }
+        if !style.is_empty() && !filled { style.push("fill:none") }
+        targets.push(i)
+    }
+    for i in targets { d.edges[i].style = .Some(style.clone()) }
+    if to_default { d.default_style = .Some(move style) }
+}
+
+fn AfDoc.add_class(mut d: AfDoc, ids: str, styles: [str]) {
+    let joined = ""
+    for i in 0..styles.len() {
+        if i > 0 { joined.push(",") }
+        joined.push(styles[i])
+    }
+    let parts: Vec<str> = []
+    if joined.contains("\\,") || joined.contains("§§§") {
+        let swapped = joined.replace("\\,", "§§§").replace(",", ";").replace("§§§", ",")
+        for p in swapped.split(";") { parts.push(p.clone()) }
+    } else {
+        let unified = joined.replace(";", ",")
+        for p in unified.split(",") { parts.push(p.clone()) }
+    }
+    for id in ids.split(",") {
+        let key = id.clone()
+        let ci: u64 = 0
+        match d.class_index.lookup(key) {
+            .Some(c) => ci = c,
+            .None => {
+                ci = d.classes.len()
+                d.classes.push(FcClass { id: key.clone(), styles: [] })
+                d.class_index.insert(move key, ci)
+            }
+        }
+        for s in parts { d.classes[ci].styles.push(s.clone()) }
+    }
+}
+
+fn AfDoc.set_direction(mut d: AfDoc, dir: str) {
+    let text = js_trim(dir)
+    if text.contains("<") { text = "RL" }
+    if text.contains("^") { text = "BT" }
+    if text.contains(">") { text = "LR" }
+    if text.contains("v") { text = "TB" }
+    if text == "TD" { text = "TB" }
+    d.direction = text.clone()
+}
+
+fn AfDoc.set_class(mut d: AfDoc, ids: str, class: str) {
+    for id in ids.split(",") {
+        let key = id.clone()
+        if d.vmap.lookup(key) is .Some(vi) { d.vertices[vi].classes.push(class.clone()) }
+        if d.edge_named(key) is .Some(ei) { d.edges[ei].classes.push(class.clone()) }
+        if d.group_index.lookup(key) is .Some(gi) { d.groups[gi].classes.push(class.clone()) }
+    }
+}
+
+fn AfDoc.clickable(mut d: AfDoc, ids: str) {
+    d.has_extras = true
+    d.set_class(ids, "clickable")
+}
+
+fn AfDoc.set_acc_title(mut d: AfDoc, text: str) { d.acc_title = trim_matching(text, true, false, true) }
+
+fn AfDoc.set_acc_description(mut d: AfDoc, text: str) {
+    let out = ""
+    let skipping = false
+    let i: u64 = 0
+    while i < text.len() {
+        let w = step_at(text, i)
+        let piece = slice(text, i, i + w)
+        i += w
+        if skipping && js_trim(piece).is_empty() { continue }
+        out.push(piece)
+        skipping = piece == "\n"
+    }
+    d.acc_descr = move out
+}
+
+fn AfDoc.add_group(mut d: AfDoc, id_text: Option<str>, list: [str], dir: str, title: Option<FcLabel>) -> str {
+    let seen: Set<str> = Set.new()
+    let listed: Vec<str> = []
+    for item in list {
+        if !js_trim(item).is_empty() && seen.insert(item.clone()) { listed.push(item.clone()) }
+    }
+    let has_dir = !dir.is_empty() || d.inherit_dir
+    let id = ""
+    match id_text {
+        .Some(t) => id = js_trim(t),
+        .None => id = "subGraph${d.sub_count}",
+    }
+    d.sub_count += 1
+    let nodes: Vec<str> = []
+    for n in listed {
+        if n != id && !d.global_set.contains(n) && !d.members.contains(n) { nodes.push(n.clone()) }
+    }
+    for n in nodes { d.members.insert(n.clone()) }
+    let label_type = FL_MARKDOWN
+    let title_text = ""
+    if title is .Some(t) {
+        label_type = t.ty
+        title_text = js_trim(t.text)
+    }
+    if d.group_index.lookup(id) is .Some(i) {
+        for n in nodes { d.groups[i].nodes.push(n.clone()) }
+        if !title_text.is_empty() { d.groups[i].title = move title_text }
+        if has_dir { d.groups[i].has_dir = true }
+        return id
+    }
+    d.group_index.insert(id.clone(), d.groups.len())
+    d.groups.push(AfGroup { id: id.clone(), title: move title_text, label_type, nodes: move nodes, classes: [], styles: [], has_dir, collapsed: false })
+    id
+}
+
+fn AfDoc.add_global(mut d: AfDoc, list: [str]) {
+    for item in list {
+        let id = js_trim(item)
+        if !id.is_empty() { d.global_set.insert(move id) }
+    }
+}
+
+fn AfDoc.add_connector(mut d: AfDoc, name: str, title: Option<FcLabel>) -> str {
+    let id = js_trim(name)
+    if id.is_empty() { return "" }
+    let text = ""
+    let label_type = FL_TEXT
+    if title is .Some(t) {
+        text = js_trim(t.text)
+        if !text.is_empty() { label_type = t.ty }
+    }
+    if d.vmap.lookup(id) is .Some(vi) {
+        if d.vertices[vi].connector {
+            if !text.is_empty() {
+                d.vertices[vi].text = move text
+                d.vertices[vi].label_type = label_type
+            }
+            return id
+        }
+    }
+    let vi = d.vertex_at(id)
+    d.vertices[vi] = AfVertex { id: id.clone(), text: if text.is_empty() { id.clone() } else { move text }, label_type, typ: "", styles: [], classes: [], connector: true }
+    id
+}
