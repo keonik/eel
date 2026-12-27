@@ -45,7 +45,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | c4 | 423 | 59 | 1 | 1 | 0.2% |
 | c4beta | 991 | 991 | 991 | 991 | 100.0% |
 | class | 830 | 830 | 830 | 830 | 100.0% |
-| cynefin | 233 | 93 | 5 | 5 | 2.1% |
+| cynefin | 233 | 233 | 233 | 233 | 100.0% |
 | dbml | 1163 | 1163 | 1163 | 1163 | 100.0% |
 | dot | 96 | 96 | 96 | 96 | 100.0% |
 | er | 861 | 861 | 861 | 861 | 100.0% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 13265 | 11889 | 11889 | 71.3% |
+| **total** | 16686 | 13405 | 12117 | 12117 | 72.6% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -149,7 +149,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] ishikawa
 - [ ] wardley
 - [ ] venn
-- [ ] cynefin
+- [x] cynefin
 - [ ] railroad (four dialects)
 - [x] info
 
