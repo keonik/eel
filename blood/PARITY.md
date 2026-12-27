@@ -120,7 +120,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] flowchart / graph / flowchart-elk / swimlane-beta
 - [x] classDiagram
 - [x] stateDiagram
-- [ ] sequenceDiagram
+- [x] sequenceDiagram
 - [ ] gantt
 - [x] gitGraph
 - [x] requirementDiagram
