@@ -44,13 +44,13 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | block | 345 | 57 | 1 | 1 | 0.3% |
 | c4 | 423 | 59 | 1 | 1 | 0.2% |
 | c4beta | 991 | 852 | 0 | 0 | 0.0% |
-| class | 830 | 74 | 5 | 5 | 0.6% |
+| class | 830 | 830 | 830 | 830 | 100.0% |
 | cynefin | 233 | 93 | 5 | 5 | 2.1% |
 | dbml | 1163 | 1163 | 1163 | 1163 | 100.0% |
 | dot | 96 | 96 | 96 | 96 | 100.0% |
 | er | 861 | 861 | 861 | 861 | 100.0% |
 | eventmodeling | 316 | 126 | 1 | 1 | 0.3% |
-| flags | 42 | 22 | 19 | 19 | 45.2% |
+| flags | 42 | 24 | 20 | 20 | 47.6% |
 | flowchart | 1209 | 1209 | 1209 | 1209 | 100.0% |
 | gantt | 505 | 125 | 0 | 0 | 0.0% |
 | gitgraph | 367 | 61 | 9 | 9 | 2.5% |
@@ -62,7 +62,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | kanban | 239 | 62 | 0 | 0 | 0.0% |
 | migrations | 6 | 6 | 6 | 6 | 100.0% |
 | mindmap | 256 | 42 | 0 | 0 | 0.0% |
-| outputs | 48 | 9 | 3 | 3 | 6.2% |
+| outputs | 48 | 10 | 3 | 3 | 6.2% |
 | packet | 219 | 80 | 2 | 2 | 0.9% |
 | pie | 234 | 55 | 2 | 2 | 0.9% |
 | quadrant | 228 | 93 | 14 | 14 | 6.1% |
@@ -73,7 +73,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | sequence | 511 | 26 | 1 | 1 | 0.2% |
 | sql | 3 | 3 | 3 | 3 | 100.0% |
 | state | 445 | 49 | 3 | 3 | 0.7% |
-| themes | 89 | 59 | 56 | 56 | 62.9% |
+| themes | 89 | 69 | 67 | 67 | 75.3% |
 | timeline | 197 | 29 | 1 | 1 | 0.5% |
 | treemap | 319 | 97 | 1 | 1 | 0.3% |
 | treeview | 413 | 94 | 2 | 2 | 0.5% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 134 | 3 | 3 | 1.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 8090 | 3955 | 3955 | 23.7% |
+| **total** | 16686 | 8859 | 4792 | 4792 | 28.7% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -118,7 +118,7 @@ A box is ticked when every scoreboard case for it matches.
 
 - [x] erDiagram
 - [x] flowchart / graph / flowchart-elk / swimlane-beta
-- [ ] classDiagram
+- [x] classDiagram
 - [ ] stateDiagram
 - [ ] sequenceDiagram
 - [ ] gantt

@@ -182,6 +182,10 @@ fn run(job: Job) -> u8 needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } 
                 write_output(name, rendered, output)?
                 return 0
             }
+            .Class => {
+                run_class(job, src, output)?
+                return 0
+            }
             .Flowchart => {
                 run_flow(job, src, output)?
                 return 0

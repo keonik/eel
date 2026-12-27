@@ -1,0 +1,389 @@
+namespace eel
+
+pub struct ClsMember {
+    method: bool
+    visibility: str
+    name: str
+    parameters: str
+    return_type: str
+    classifier: str
+}
+
+pub struct ClsClass {
+    id: str
+    label: str
+    markdown: bool
+    generic: str
+    classes: Vec<str>
+    styles: Vec<str>
+    annotations: Vec<str>
+    attributes: Vec<ClsMember>
+    methods: Vec<ClsMember>
+    linked: bool
+    tooltip: bool
+    have_callback: bool
+}
+
+pub struct ClsRelation {
+    start_id: str
+    start_type: str
+    start_mult: str
+    end_id: str
+    end_type: str
+    end_mult: str
+    dotted: bool
+    label: str
+}
+
+pub struct ClsNamespace {
+    id: str
+    label: str
+    markdown: bool
+    parent: Option<str>
+    classes: Vec<str>
+    notes: Vec<str>
+    children: Vec<str>
+}
+
+pub struct ClsNote {
+    id: str
+    text: str
+    markdown: bool
+    class: Option<str>
+}
+
+pub struct ClsInterface {
+    id: str
+    label: str
+}
+
+pub struct ClsStyleClass {
+    id: str
+    styles: Vec<str>
+}
+
+pub struct ClsDoc {
+    direction: str
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+    classes: Vec<ClsClass>
+    class_index: Map<str, u64>
+    relations: Vec<ClsRelation>
+    namespaces: Vec<ClsNamespace>
+    ns_index: Map<str, u64>
+    ns_stack: Vec<str>
+    notes: Vec<ClsNote>
+    interfaces: Vec<ClsInterface>
+    style_classes: Vec<ClsStyleClass>
+}
+
+fn cls_doc() -> ClsDoc {
+    ClsDoc { direction: "TB", title: .None, acc_title: "", acc_descr: "", classes: [], class_index: Map.new(), relations: [], namespaces: [], ns_index: Map.new(), ns_stack: [], notes: [], interfaces: [], style_classes: [] }
+}
+
+fn cls_is_visibility(b: u8) -> bool { b == '#' || b == '+' || b == '~' || b == '-' }
+
+fn cls_is_classifier(b: u8) -> bool { b == '$' || b == '*' }
+
+fn cls_line_end_len(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    if b == '\n' || b == '\r' { return 1 }
+    if b == 0xE2 && byte_at(s, i + 1) == 0x80 && (byte_at(s, i + 2) == 0xA8 || byte_at(s, i + 2) == 0xA9) { return 3 }
+    0
+}
+
+fn cls_tidy_name(name: str) -> str {
+    if name.starts_with(" ") { " ${js_trim(name)}" } else { js_trim(name) }
+}
+
+fn cls_one_char(b: u8) -> str {
+    if b == '#' { "#" } else if b == '+' { "+" } else if b == '~' { "~" } else if b == '-' { "-" } else if b == '$' { "$$" } else if b == '*' { "*" } else { "" }
+}
+
+fn cls_method(text: str) -> Option<ClsMember> {
+    let n = text.len()
+    let a: u64 = 0
+    while true {
+        let e = a
+        while e < n && cls_line_end_len(text, e) == 0 { e += 1 }
+        let close: Option<u64> = .None
+        let i = e
+        while i > a {
+            i -= 1
+            if text.byte(i) == ')' {
+                close = .Some(i)
+                break
+            }
+        }
+        let open: Option<u64> = .None
+        if close is .Some(c) {
+            let k = c
+            while k > a {
+                k -= 1
+                if text.byte(k) == '(' {
+                    open = .Some(k)
+                    break
+                }
+            }
+        }
+        if close is .Some(c) {
+            if open is .Some(o) {
+                if o >= a + 1 {
+                    let first = text.byte(a)
+                    let has_vis = cls_is_visibility(first) && o >= a + 2
+                    let r = c + 1
+                    let mark = ""
+                    if r < n {
+                        let sl = cls_space_len(text, r)
+                        if sl > 0 {
+                            r += sl
+                        } else if cls_is_classifier(text.byte(r)) {
+                            mark = cls_one_char(text.byte(r))
+                            r += 1
+                        } else {
+                            r += cls_line_end_len(text, r)
+                        }
+                    }
+                    let e2 = r
+                    while e2 < n && cls_line_end_len(text, e2) == 0 { e2 += 1 }
+                    let return_type = js_trim(slice(text, r, e2))
+                    if mark.is_empty() && !return_type.is_empty() {
+                        let last = return_type.byte(return_type.len() - 1)
+                        if cls_is_classifier(last) {
+                            mark = cls_one_char(last)
+                            return_type = slice(return_type, 0, return_type.len() - 1)
+                        }
+                    }
+                    let visibility = if has_vis { cls_one_char(first) } else { "" }
+                    let from = if has_vis { a + 1 } else { a }
+                    return .Some(ClsMember { method: true, visibility, name: cls_tidy_name(slice(text, from, o)), parameters: js_trim(slice(text, o + 1, c)), return_type, classifier: mark })
+                }
+            }
+        }
+        if e >= n { return .None }
+        let w = cls_line_end_len(text, e)
+        a = e + (if w == 0 { 1 } else { w })
+        if a > n { return .None }
+    }
+    .None
+}
+
+fn cls_attribute(text: str) -> ClsMember {
+    let n = text.len()
+    let visibility = if n > 0 && cls_is_visibility(text.byte(0)) { cls_one_char(text.byte(0)) } else { "" }
+    let classifier = if n > 0 && cls_is_classifier(text.byte(n - 1)) { cls_one_char(text.byte(n - 1)) } else { "" }
+    let from = visibility.len()
+    let to = n - classifier.len()
+    let name = if from <= to { slice(text, from, to) } else { "" }
+    ClsMember { method: false, visibility, name: cls_tidy_name(name), parameters: "", return_type: "", classifier }
+}
+
+struct ClsName {
+    id: str
+    generic: str
+}
+
+fn cls_split_name(raw: str) -> ClsName {
+    let at = find(raw, "~") ?? 0
+    if at == 0 { return ClsName { id: raw.clone(), generic: "" } }
+    let rest = tail(raw, at + 1)
+    let end = find(rest, "~") ?? rest.len()
+    ClsName { id: slice(raw, 0, at), generic: slice(rest, 0, end) }
+}
+
+fn cls_is_markdown(text: str) -> bool {
+    text.len() >= 2 && text.starts_with("`") && text.ends_with("`") && !slice(text, 1, text.len() - 1).contains("`")
+}
+
+fn ClsDoc.add_class(mut d: ClsDoc, raw: str) {
+    let name = cls_split_name(raw)
+    if d.class_index.contains(name.id) { return }
+    d.class_index.insert(name.id.clone(), d.classes.len())
+    d.classes.push(ClsClass { id: name.id.clone(), label: name.id.clone(), markdown: false, generic: name.generic.clone(), classes: ["default"], styles: [], annotations: [], attributes: [], methods: [], linked: false, tooltip: false, have_callback: false })
+}
+
+fn ClsDoc.set_class_label(mut d: ClsDoc, raw: str, label: str) {
+    let id = cls_split_name(raw).id
+    if d.class_index.lookup(id) is .Some(i) {
+        d.classes[i].label = label.clone()
+        d.classes[i].markdown = cls_is_markdown(label)
+    }
+}
+
+fn ClsDoc.add_interface(mut d: ClsDoc, label: str) -> str {
+    let id = "interface${d.interfaces.len()}"
+    d.interfaces.push(ClsInterface { id: id.clone(), label: label.clone() })
+    id
+}
+
+fn ClsDoc.add_relation(mut d: ClsDoc, from: str, to: str, move r: ClsRelation) {
+    let from_s = from.clone()
+    let to_s = to.clone()
+    if r.start_type == "lollipop" && r.end_type == "none" {
+        d.add_class(to)
+        from_s = d.add_interface(from)
+    } else if r.end_type == "lollipop" && r.start_type == "none" {
+        d.add_class(from)
+        to_s = d.add_interface(to)
+    } else {
+        d.add_class(from)
+        d.add_class(to)
+    }
+    r.start_id = cls_split_name(from_s).id
+    r.end_id = cls_split_name(to_s).id
+    d.relations.push(move r)
+}
+
+fn ClsDoc.add_annotation(mut d: ClsDoc, raw: str, annotation: str) fails { Fail } {
+    let id = cls_split_name(raw).id
+    let .Some(i) = d.class_index.lookup(id) else { fail failure("Unknown class `$id`: declare it before giving it an annotation.") }
+    d.classes[i].annotations.push(annotation.clone())
+}
+
+fn ClsDoc.add_member(mut d: ClsDoc, raw: str, line: str) fails { Fail } {
+    d.add_class(raw)
+    let id = cls_split_name(raw).id
+    let text = js_trim(line)
+    let .Some(i) = d.class_index.lookup(id) else { return }
+    if text.starts_with("<<") && text.ends_with(">>") && text.len() >= 4 {
+        d.classes[i].annotations.push(slice(text, 2, text.len() - 2))
+        return
+    }
+    let paren = find(text, ")") ?? 0
+    if paren > 0 {
+        let .Some(m) = cls_method(text) else { fail failure("Invalid method: a method needs a name before its `(`.") }
+        d.classes[i].methods.push(move m)
+        return
+    }
+    if !text.is_empty() { d.classes[i].attributes.push(cls_attribute(text)) }
+}
+
+fn ClsDoc.add_note(mut d: ClsDoc, text: str, class: Option<str>) -> str {
+    let id = "note${d.notes.len()}"
+    d.notes.push(ClsNote { id: id.clone(), text: text.clone(), markdown: cls_is_markdown(text), class: class.clone() })
+    id
+}
+
+fn cls_lookup_id(part: str) -> str {
+    let digit = !part.is_empty() && part.byte(0) >= '0' && part.byte(0) <= '9'
+    let lookup = if digit { "classId-$part" } else { part.clone() }
+    cls_split_name(lookup).id
+}
+
+fn ClsDoc.set_css_class(mut d: ClsDoc, ids: str, cls: str) {
+    for part in ids.split(",") {
+        if d.class_index.lookup(cls_lookup_id(part)) is .Some(i) { d.classes[i].classes.push(cls.clone()) }
+    }
+}
+
+fn ClsDoc.define_class(mut d: ClsDoc, ids: [str], styles: [str]) {
+    for n in 0..ids.len() {
+        let at: Option<u64> = .None
+        for k in 0..d.style_classes.len() {
+            if d.style_classes[k].id == ids[n] {
+                at = .Some(k)
+                break
+            }
+        }
+        if at.is_none() {
+            d.style_classes.push(ClsStyleClass { id: ids[n].clone(), styles: [] })
+            at = .Some(d.style_classes.len() - 1)
+        }
+        let target = at ?? 0
+        for s in 0..styles.len() { d.style_classes[target].styles.push(styles[s].clone()) }
+        for c in 0..d.classes.len() {
+            if std.text.join(d.classes[c].classes, " ").contains(ids[n]) {
+                for s in 0..styles.len() {
+                    for part in styles[s].split(",") { d.classes[c].styles.push(part.clone()) }
+                }
+            }
+        }
+    }
+}
+
+fn ClsDoc.set_tooltip(mut d: ClsDoc, ids: str) {
+    for part in ids.split(",") {
+        if d.class_index.lookup(cls_split_name(part).id) is .Some(i) { d.classes[i].tooltip = true }
+    }
+}
+
+fn ClsDoc.set_link(mut d: ClsDoc, ids: str, url: str) {
+    let linked = !js_trim(url).is_empty()
+    for part in ids.split(",") {
+        if d.class_index.lookup(cls_lookup_id(part)) is .Some(i) { d.classes[i].linked = linked }
+    }
+    d.set_css_class(ids, "clickable")
+}
+
+fn ClsDoc.set_click_event(mut d: ClsDoc, ids: str) {
+    for part in ids.split(",") {
+        if d.class_index.lookup(cls_split_name(part).id) is .Some(i) { d.classes[i].have_callback = true }
+    }
+    d.set_css_class(ids, "clickable")
+}
+
+fn ClsDoc.set_css_style(mut d: ClsDoc, id: str, styles: [str]) {
+    if d.class_index.lookup(id.clone()) is .Some(i) {
+        for s in 0..styles.len() {
+            for part in styles[s].split(",") { d.classes[i].styles.push(part.clone()) }
+        }
+    }
+}
+
+fn ClsDoc.set_acc_descr(mut d: ClsDoc, text: str) {
+    let out = ""
+    let skipping = false
+    for c_char in text.chars() {
+        let c: u32 = c_char
+        if skipping && is_js_space(c) { continue }
+        skipping = c == 10
+        out.push_scalar(c)
+    }
+    d.acc_descr = out
+}
+
+fn ClsDoc.add_namespace(mut d: ClsDoc, id: str, label: Option<str>) {
+    let qualified = if d.ns_stack.len() > 0 { "${d.ns_stack[d.ns_stack.len() - 1]}.$id" } else { id.clone() }
+    d.ns_stack.push(qualified.clone())
+    let written = label.clone() ?? ""
+    if d.ns_index.lookup(qualified) is .Some(i) {
+        if !written.is_empty() {
+            d.namespaces[i].label = written.clone()
+            d.namespaces[i].markdown = cls_is_markdown(written)
+        }
+        return
+    }
+    let parts = qualified.split(".")
+    let current = ""
+    for i in 0..parts.len() {
+        let parent: Option<str> = if i > 0 { .Some(current.clone()) } else { .None }
+        current = if i > 0 { "$current.${parts[i]}" } else { parts[i].clone() }
+        let leaf = i == parts.len() - 1
+        if !d.ns_index.contains(current) {
+            let has_label = leaf && !written.is_empty()
+            d.ns_index.insert(current.clone(), d.namespaces.len())
+            d.namespaces.push(ClsNamespace { id: current.clone(), label: if has_label { written.clone() } else { parts[i].clone() }, markdown: has_label && cls_is_markdown(written), parent: parent.clone(), classes: [], notes: [], children: [] })
+        }
+        if parent is .Some(pid) {
+            if d.ns_index.lookup(pid.clone()) is .Some(pi) {
+                if d.ns_index.lookup(current.clone()) is .Some(ci) {
+                    if !d.namespaces[pi].children.contains(current) { d.namespaces[pi].children.push(current.clone()) }
+                    if d.namespaces[ci].parent.is_none() { d.namespaces[ci].parent = .Some(pid.clone()) }
+                }
+            }
+        }
+    }
+}
+
+fn ClsDoc.add_classes_to_namespace(mut d: ClsDoc, id: str, class_names: [str], note_ids: [str]) {
+    let .Some(ni) = d.ns_index.lookup(id.clone()) else { return }
+    for n in 0..class_names.len() {
+        let cid = cls_split_name(class_names[n]).id
+        if !d.class_index.contains(cid) { continue }
+        if !d.namespaces[ni].classes.contains(cid) { d.namespaces[ni].classes.push(cid.clone()) }
+    }
+    for n in 0..note_ids.len() {
+        if !d.namespaces[ni].notes.contains(note_ids[n]) { d.namespaces[ni].notes.push(note_ids[n].clone()) }
+    }
+}

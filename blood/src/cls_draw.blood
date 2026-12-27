@@ -1,0 +1,754 @@
+namespace eel
+
+const CLS_FONT: f32 = 14.0
+const CLS_LH: f32 = 16.1
+const CLS_PAD: f32 = 12.0
+const CLS_ROW_GAP: f32 = 3.0
+const CLS_BASE: f32 = 12.67
+const CLS_BOLD: f32 = 1.05
+const CLS_BOLD_PLUS: f32 = 1.4
+
+const CLS_CLASS: u8 = 0
+const CLS_IFACE: u8 = 1
+const CLS_NOTE: u8 = 2
+
+struct ClsTm {
+    asc: Vec<f32>
+    m: Metrics
+}
+
+fn cls_tm() -> ClsTm {
+    let m = Metrics.new()
+    let asc: Vec<f32> = []
+    for i in 0..128 {
+        let width: f32 = 0.0
+        if i >= 32 {
+            let c: u32 = i.to_u32()
+            width = m.width(text_of([c]), CLS_FONT)
+        }
+        asc.push(width)
+    }
+    ClsTm { asc: move asc, m: move m }
+}
+
+fn cls_w(tm: ClsTm, s: str) -> f32 {
+    let t: f32 = 0.0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if c < 128 {
+            t += tm.asc[c.to_u64()]
+        } else {
+            t += tm.m.width(text_of([c]), CLS_FONT)
+        }
+    }
+    t
+}
+
+fn cls_wide(tm: ClsTm, s: str) -> f32 {
+    let widest: f32 = 0.0
+    for line in s.split("\n") { widest = max32(widest, cls_w(tm, line)) }
+    widest
+}
+
+fn cls_count(s: str, b: u8) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == b { n += 1 }
+    }
+    n
+}
+
+fn cls_generic_set(s: str) -> str {
+    let count = cls_count(s, '~')
+    if count <= 1 { return s.clone() }
+    let lead = count % 2 != 0 && s.starts_with("~")
+    let text = if lead { tail(s, 1) } else { s.clone() }
+    let total = cls_count(text, '~')
+    let out = ""
+    if lead { out.push("~") }
+    let done: u64 = 0
+    let index: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '~' { continue }
+        let with = if index < total / 2 {
+            "&lt;"
+        } else if index >= total - total / 2 {
+            "&gt;"
+        } else {
+            "~"
+        }
+        out.push(slice(text, done, i))
+        out.push(with)
+        done = i + 1
+        index += 1
+    }
+    out.push(tail(text, done))
+    out
+}
+
+fn cls_generic(input: str) -> str {
+    if !input.contains("~") { return input.clone() }
+    let sets: Vec<str> = []
+    let from: u64 = 0
+    while find_at(input, ",", from) is .Some(at) {
+        sets.push(slice(input, from, at))
+        sets.push(",")
+        from = at + 1
+    }
+    sets.push(tail(input, from))
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < sets.len() {
+        let joins = sets[i] == "," && i > 0 && i + 1 < sets.len()
+        if joins && cls_count(sets[i - 1], '~') == 1 && cls_count(sets[i + 1], '~') == 1 {
+            let _ = out.pop() catch { NotFound => "" }
+            out.push(cls_generic_set("${sets[i - 1]},${sets[i + 1]}"))
+            i += 1
+        } else {
+            out.push(cls_generic_set(sets[i]))
+        }
+        i += 1
+    }
+    std.text.join(out, "")
+}
+
+fn cls_plain(s: str) -> str {
+    if s.contains("<") || s.contains("&") || s.contains("\\") {
+        flow_plain_label(s.replace("\\n", "\n"), FL_TEXT)
+    } else {
+        s.clone()
+    }
+}
+
+fn cls_member_text(m: ClsMember) -> str {
+    let t = "${m.visibility}${cls_generic(m.name)}"
+    if m.method {
+        t.push("(")
+        t.push(cls_generic(m.parameters))
+        t.push(")")
+        if !m.return_type.is_empty() {
+            t.push(" : ")
+            t.push(cls_generic(m.return_type))
+        }
+    }
+    cls_plain(trim(t))
+}
+
+fn cls_unmark(text: str, markdown: bool) -> str {
+    if markdown && text.len() >= 2 { slice(text, 1, text.len() - 1) } else { text.clone() }
+}
+
+fn cls_title(c: ClsClass) -> str {
+    let t = cls_plain(cls_unmark(c.label, c.markdown))
+    if !c.generic.is_empty() {
+        t.push("<")
+        t.push(cls_plain(cls_generic(c.generic)))
+        t.push(">")
+    }
+    t
+}
+
+fn cls_n1(mut o: str, v: f32) {
+    let t = round32(v * 10.0).to_i64()
+    if t < 0 { o.push("-") }
+    let a: i64 = if t < 0 { 0 - t } else { t }
+    let whole = a / 10
+    let tenth = a % 10
+    o.push("$whole.$tenth")
+}
+
+fn cls_esc(s: str, mut out: str) {
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let with = if c == '&' {
+            "&amp;"
+        } else if c == '<' {
+            "&lt;"
+        } else if c == '>' {
+            "&gt;"
+        } else if c == '"' {
+            "&quot;"
+        } else if c <= 8 || (c >= 11 && c <= 31) {
+            ""
+        } else {
+            continue
+        }
+        out.push(slice(s, done, i))
+        out.push(with)
+        done = i + 1
+    }
+    out.push(tail(s, done))
+}
+
+struct ClsRow {
+    text: str
+    classifier: u8
+}
+
+struct ClsView {
+    kind: u8
+    id: str
+    w: f32
+    h: f32
+    annotation: Option<str>
+    title: str
+    attrs: Vec<ClsRow>
+    methods: Vec<ClsRow>
+    div_a: f32
+    div_b: f32
+    style: FlowStyle
+}
+
+fn cls_split_styles(s: str, mut out: Vec<str>) {
+    let depth: i64 = 0
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '(' {
+            depth += 1
+        } else if c == ')' {
+            depth -= 1
+        } else if c == ',' && depth <= 0 {
+            out.push(slice(s, from, i))
+            from = i + 1
+        }
+    }
+    out.push(tail(s, from))
+}
+
+fn cls_style(c: ClsClass, doc: ClsDoc, mut skipped: Vec<u64>) -> FlowStyle {
+    let s = flow_style()
+    let lines: Vec<str> = []
+    for n in 0..c.classes.len() {
+        if c.classes[n] == "default" || c.classes[n] == "clickable" { continue }
+        for k in 0..doc.style_classes.len() {
+            if doc.style_classes[k].id != c.classes[n] { continue }
+            for l in 0..doc.style_classes[k].styles.len() { cls_split_styles(doc.style_classes[k].styles[l], mut lines) }
+            break
+        }
+    }
+    for n in 0..c.styles.len() { lines.push(c.styles[n].clone()) }
+    skipped[0] += s.apply(lines)
+    s
+}
+
+fn cls_rows(list: [ClsMember], tm: ClsTm, mut widest: Vec<f32>, mut height: Vec<f32>) -> Vec<ClsRow> {
+    let rows: Vec<ClsRow> = []
+    let at = CLS_PAD
+    for j in 0..list.len() {
+        let text = cls_member_text(list[j])
+        widest[0] = max32(widest[0], cls_wide(tm, text))
+        at += CLS_LH * (cls_count(text, '\n') + 1).to_f32()
+        if j > 0 { at += CLS_ROW_GAP }
+        let classifier: u8 = if list[j].classifier.is_empty() { 0 } else { list[j].classifier.byte(0) }
+        rows.push(ClsRow { text, classifier })
+    }
+    height[0] += at + CLS_PAD
+    rows
+}
+
+fn cls_measure(c: ClsClass, doc: ClsDoc, tm: ClsTm, mut skipped: Vec<u64>) -> ClsView {
+    let title = cls_title(c)
+    let annotation: Option<str> = .None
+    if c.annotations.len() > 0 { annotation = .Some("«${c.annotations[0]}»") }
+    let height: Vec<f32> = [CLS_PAD]
+    let widest: Vec<f32> = [cls_wide(tm, title) * CLS_BOLD + CLS_BOLD_PLUS]
+    if annotation is .Some(a) {
+        widest[0] = max32(widest[0], cls_wide(tm, a))
+        height[0] += CLS_LH
+    }
+    height[0] += CLS_LH + CLS_PAD
+    let none = c.attributes.len() == 0 && c.methods.len() == 0
+    let gap: f32 = if none { 1.5 * CLS_PAD } else { 2.0 * CLS_PAD }
+    let div_a = height[0]
+    let attrs: Vec<ClsRow> = []
+    if c.attributes.len() == 0 {
+        height[0] += gap
+    } else {
+        attrs = cls_rows(c.attributes, tm, mut widest, mut height)
+    }
+    let div_b = height[0]
+    let methods: Vec<ClsRow> = []
+    if c.methods.len() == 0 {
+        height[0] += gap
+    } else {
+        methods = cls_rows(c.methods, tm, mut widest, mut height)
+    }
+    let style = cls_style(c, doc, mut skipped)
+    ClsView { kind: CLS_CLASS, id: c.id.clone(), w: widest[0] + 2.0 * CLS_PAD, h: height[0], annotation, title, attrs: move attrs, methods: move methods, div_a, div_b, style: move style }
+}
+
+fn cls_plain_view(kind: u8, id: str, text: str, w: f32, h: f32) -> ClsView {
+    ClsView { kind, id: id.clone(), w, h, annotation: .None, title: text.clone(), attrs: [], methods: [], div_a: 0.0, div_b: 0.0, style: flow_style() }
+}
+
+struct ClsLaid {
+    views: Vec<ClsView>
+    edges: Vec<LyEdge>
+    rel_labels: Vec<str>
+    note_edges: Vec<u64>
+    cluster_titles: Vec<str>
+    lay: LyLayout
+    skipped: u64
+}
+
+fn cls_lay_out(doc: ClsDoc, tm: ClsTm, fast: bool) -> ClsLaid {
+    let skipped: Vec<u64> = [0]
+    let class_ix: Map<str, u64> = Map.new()
+    let views: Vec<ClsView> = []
+    for i in 0..doc.classes.len() {
+        class_ix.insert(doc.classes[i].id.clone(), views.len())
+        views.push(cls_measure(doc.classes[i], doc, tm, mut skipped))
+    }
+    let iface_ix: Map<str, u64> = Map.new()
+    for i in 0..doc.interfaces.len() {
+        iface_ix.insert(doc.interfaces[i].id.clone(), views.len())
+        let label = cls_plain(doc.interfaces[i].label)
+        let w = cls_wide(tm, label) + 16.0
+        views.push(cls_plain_view(CLS_IFACE, doc.interfaces[i].id, label, w, CLS_LH + 8.0))
+    }
+    let note_ix: Map<str, u64> = Map.new()
+    for i in 0..doc.notes.len() {
+        note_ix.insert(doc.notes[i].id.clone(), views.len())
+        let text = cls_plain(cls_unmark(doc.notes[i].text, doc.notes[i].markdown))
+        let w = cls_wide(tm, text) + 2.0 * CLS_PAD
+        let h = CLS_LH * (cls_count(text, '\n') + 1).to_f32() + 12.0
+        views.push(cls_plain_view(CLS_NOTE, doc.notes[i].id, text, w, h))
+    }
+
+    let edges: Vec<LyEdge> = []
+    let rel_labels: Vec<str> = []
+    for k in 0..doc.relations.len() {
+        let label = cls_plain(doc.relations[k].label)
+        let a = class_ix.lookup(doc.relations[k].start_id.clone()) ?? (iface_ix.lookup(doc.relations[k].start_id.clone()) ?? 0)
+        let b = class_ix.lookup(doc.relations[k].end_id.clone()) ?? (iface_ix.lookup(doc.relations[k].end_id.clone()) ?? 0)
+        let size: Option<Size> = .None
+        if !label.is_empty() { size = .Some(Size { w: cls_wide(tm, label) + 24.0, h: CLS_LH + 8.0 }) }
+        edges.push(LyEdge { from: a, to: b, label: size, min_len: 1 })
+        rel_labels.push(label)
+    }
+    let note_edges: Vec<u64> = []
+    for i in 0..doc.notes.len() {
+        if doc.notes[i].class is .Some(c) {
+            if class_ix.lookup(cls_split_name(c).id) is .Some(ci) {
+                let from = note_ix.lookup(doc.notes[i].id.clone()) ?? 0
+                note_edges.push(edges.len())
+                edges.push(LyEdge { from, to: ci, label: .None, min_len: 1 })
+            }
+        }
+    }
+
+    let count = doc.namespaces.len()
+    let depths: Vec<u64> = []
+    for start in 0..count {
+        let i = start
+        let d: u64 = 0
+        while doc.namespaces[i].parent is .Some(p) {
+            let .Some(up) = doc.ns_index.lookup(p.clone()) else { break }
+            i = up
+            d += 1
+            if d > count { break }
+        }
+        depths.push(d)
+    }
+    let order: Vec<u64> = []
+    let level: u64 = 0
+    while order.len() < count {
+        for i in 0..count {
+            if depths[i] == level { order.push(i) }
+        }
+        level += 1
+    }
+    let new_of = ly_zeros(count)
+    for n in 0..count { new_of[order[n]] = n.to_u32() }
+    let clusters: Vec<LyCluster> = []
+    let cluster_titles: Vec<str> = []
+    for n in 0..count {
+        let old = order[n]
+        let title = cls_plain(cls_unmark(doc.namespaces[old].label, doc.namespaces[old].markdown))
+        let members: Vec<u64> = []
+        for m in 0..doc.namespaces[old].classes.len() {
+            if class_ix.lookup(doc.namespaces[old].classes[m].clone()) is .Some(v) { members.push(v) }
+        }
+        for m in 0..doc.namespaces[old].notes.len() {
+            if note_ix.lookup(doc.namespaces[old].notes[m].clone()) is .Some(v) { members.push(v) }
+        }
+        let children: Vec<u64> = []
+        for m in 0..doc.namespaces[old].children.len() {
+            if doc.ns_index.lookup(doc.namespaces[old].children[m].clone()) is .Some(c) { children.push(ly(new_of[c])) }
+        }
+        clusters.push(LyCluster { nodes: move members, children: move children, pad: 16.0, title: Size { w: cls_w(tm, title) + 8.0, h: 20.0 } })
+        cluster_titles.push(title)
+    }
+
+    let nodes: Vec<LyNode> = []
+    for i in 0..views.len() { nodes.push(LyNode { w: views[i].w, h: views[i].h }) }
+    let params = LyParams.plain()
+    params.direction = flow_direction(doc.direction)
+    params.fast = fast
+    let lay = ly_layout(nodes, edges, clusters, params)
+    ClsLaid { views: move views, edges: move edges, rel_labels: move rel_labels, note_edges: move note_edges, cluster_titles: move cluster_titles, lay: move lay, skipped: skipped[0] }
+}
+
+fn cls_left_out(doc: ClsDoc, skipped: u64) -> Vec<str> {
+    let notes: Vec<str> = []
+    if skipped > 0 { notes.push("$skipped style properties are not drawn (only fill, stroke, stroke-width, stroke-dasharray and color are)") }
+    let extra: u64 = 0
+    let links: u64 = 0
+    for i in 0..doc.classes.len() {
+        if doc.classes[i].annotations.len() > 1 { extra += 1 }
+        if doc.classes[i].linked || doc.classes[i].have_callback || doc.classes[i].tooltip { links += 1 }
+    }
+    if extra > 0 { notes.push("$extra classes have more than one annotation; only the first is drawn") }
+    if links > 0 { notes.push("$links classes have links, callbacks or tooltips; they are not drawn") }
+    if doc.title.is_some() { notes.push("the front matter title is not drawn") }
+    notes
+}
+
+fn cls_clamp_face(v: f32, lo: f32, len: f32) -> f32 {
+    let half = min32(len, 20.0) / 2.0
+    let low = lo + half
+    let high = lo + len - half
+    if v < low { low } else if v > high { high } else { v }
+}
+
+fn cls_fix_ends(mut r: Vec<Pt>, a: LyRect, b: LyRect, vertical: bool) {
+    let n = r.len()
+    if n < 2 { return }
+    if vertical {
+        if r[1].y > r[0].y + 0.5 {
+            r[0] = Pt { x: cls_clamp_face(r[1].x, a.x, a.w), y: a.y + a.h }
+        } else if r[1].y < r[0].y - 0.5 {
+            r[0] = Pt { x: cls_clamp_face(r[1].x, a.x, a.w), y: a.y }
+        }
+        if r[n - 2].y < r[n - 1].y - 0.5 {
+            r[n - 1] = Pt { x: cls_clamp_face(r[n - 2].x, b.x, b.w), y: b.y }
+        } else if r[n - 2].y > r[n - 1].y + 0.5 {
+            r[n - 1] = Pt { x: cls_clamp_face(r[n - 2].x, b.x, b.w), y: b.y + b.h }
+        }
+    } else {
+        if r[1].x > r[0].x + 0.5 {
+            r[0] = Pt { x: a.x + a.w, y: cls_clamp_face(r[1].y, a.y, a.h) }
+        } else if r[1].x < r[0].x - 0.5 {
+            r[0] = Pt { x: a.x, y: cls_clamp_face(r[1].y, a.y, a.h) }
+        }
+        if r[n - 2].x < r[n - 1].x - 0.5 {
+            r[n - 1] = Pt { x: b.x, y: cls_clamp_face(r[n - 2].y, b.y, b.h) }
+        } else if r[n - 2].x > r[n - 1].x + 0.5 {
+            r[n - 1] = Pt { x: b.x + b.w, y: cls_clamp_face(r[n - 2].y, b.y, b.h) }
+        }
+    }
+}
+
+fn cls_orthogonal(route: [Pt], vertical: bool) -> Vec<Pt> {
+    let out: Vec<Pt> = [route[0]]
+    for i in 1..route.len() {
+        let a = route[i - 1]
+        let b = route[i]
+        if abs32(b.x - a.x) > 1.0 && abs32(b.y - a.y) > 1.0 {
+            if vertical {
+                let ym = (a.y + b.y) / 2.0
+                out.push(Pt { x: a.x, y: ym })
+                out.push(Pt { x: b.x, y: ym })
+            } else {
+                let xm = (a.x + b.x) / 2.0
+                out.push(Pt { x: xm, y: a.y })
+                out.push(Pt { x: xm, y: b.y })
+            }
+        }
+        out.push(b)
+    }
+    out
+}
+
+fn cls_rect(laid: ClsLaid, i: u64) -> LyRect {
+    LyRect { x: laid.lay.pos[i].x, y: laid.lay.pos[i].y, w: laid.views[i].w, h: laid.views[i].h }
+}
+
+fn cls_final_route(laid: ClsLaid, k: u64, vertical: bool) -> Vec<Pt> {
+    let fixed_route: Vec<Pt> = []
+    if k >= laid.lay.routes.len() || laid.lay.routes[k].len() < 2 { return fixed_route }
+    for i in 0..laid.lay.routes[k].len() { fixed_route.push(laid.lay.routes[k][i]) }
+    let from = laid.edges[k].from
+    let to = laid.edges[k].to
+    if from != to { cls_fix_ends(mut fixed_route, cls_rect(laid, from), cls_rect(laid, to), vertical) }
+    cls_orthogonal(fixed_route, vertical)
+}
+
+fn cls_unit(a: Pt, b: Pt) -> Option<Pt> {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let l = std.f32.hypot(dx, dy)
+    if l > 0.001 { .Some(Pt { x: dx / l, y: dy / l }) } else { .None }
+}
+
+fn cls_at(tip: Pt, d: Pt, k: f32, w: f32) -> Pt {
+    let nx = 0.0 - d.y
+    let ny = d.x
+    Pt { x: tip.x + d.x * k + nx * w, y: tip.y + d.y * k + ny * w }
+}
+
+fn cls_pt(p: Pt) -> str { "${f1(p.x)},${f1(p.y)}" }
+
+fn cls_marker(mut o: str, ty: str, tip: Pt, d: Pt, line: str, fill: str) -> f32 {
+    if ty == "extension" {
+        let a = cls_at(tip, d, 7.0, 5.0)
+        let b = cls_at(tip, d, 7.0, -5.0)
+        o.push("<path d=\"M${cls_pt(tip)}L${cls_pt(a)}L${cls_pt(b)}Z\" fill=\"none\" stroke=\"$line\" stroke-width=\"2\" stroke-linejoin=\"miter\"/>")
+        return 7.0
+    }
+    if ty == "composition" || ty == "aggregation" {
+        let solid = ty == "composition"
+        let len: f32 = if solid { 17.0 } else { 16.0 }
+        let half: f32 = if solid { 6.0 } else { 5.0 }
+        let a = cls_at(tip, d, len / 2.0, half)
+        let m = cls_at(tip, d, len, 0.0)
+        let b = cls_at(tip, d, len / 2.0, 0.0 - half)
+        let paint = if solid { "fill=\"$line\" stroke=\"none\"" } else { "fill=\"none\" stroke=\"$line\" stroke-width=\"2\"" }
+        o.push("<path d=\"M${cls_pt(tip)}L${cls_pt(a)}L${cls_pt(m)}L${cls_pt(b)}Z\" $paint stroke-linejoin=\"miter\"/>")
+        return len
+    }
+    if ty == "dependency" {
+        let a = cls_at(tip, d, 9.0, 6.0)
+        let m = cls_at(tip, d, 4.0, 0.0)
+        let b = cls_at(tip, d, 9.0, -6.0)
+        o.push("<path d=\"M${cls_pt(tip)}L${cls_pt(a)}L${cls_pt(m)}L${cls_pt(b)}Z\" fill=\"$line\" stroke=\"none\"/>")
+        return 4.0
+    }
+    if ty == "lollipop" {
+        let c = cls_at(tip, d, 6.0, 0.0)
+        o.push("<circle cx=\"${f1(c.x)}\" cy=\"${f1(c.y)}\" r=\"5\" fill=\"$fill\" stroke=\"$line\" stroke-width=\"2\"/>")
+        return 11.0
+    }
+    0.0
+}
+
+fn cls_smooth(mut o: str, pts: [Pt]) {
+    let r: f32 = 5.0
+    o.push("M${cls_pt(pts[0])}")
+    for i in 1..pts.len() {
+        if i + 1 == pts.len() {
+            o.push("L${cls_pt(pts[i])}")
+            break
+        }
+        let a = pts[i - 1]
+        let b = pts[i]
+        let c = pts[i + 1]
+        let l1 = std.f32.hypot(b.x - a.x, b.y - a.y)
+        let l2 = std.f32.hypot(c.x - b.x, c.y - b.y)
+        let k = min32(min32(r, l1 / 2.0), l2 / 2.0)
+        if l1 < 0.01 || l2 < 0.01 || k < 0.5 {
+            o.push("L${cls_pt(b)}")
+            continue
+        }
+        let p = Pt { x: b.x - (b.x - a.x) / l1 * k, y: b.y - (b.y - a.y) / l1 * k }
+        let q = Pt { x: b.x + (c.x - b.x) / l2 * k, y: b.y + (c.y - b.y) / l2 * k }
+        o.push("L${cls_pt(p)}Q${cls_pt(b)} ${cls_pt(q)}")
+    }
+}
+
+fn cls_cut(mut pts: Vec<Pt>, at: u64, tip: Pt, next: Pt, d: Pt, cut: f32) {
+    if cut > 0.0 && std.f32.hypot(next.x - tip.x, next.y - tip.y) > cut {
+        pts[at] = Pt { x: tip.x + d.x * cut, y: tip.y + d.y * cut }
+    }
+}
+
+fn cls_cardinality(mut o: str, text: str, at: Pt, back: Pt, color: str) {
+    if text.is_empty() { return }
+    let .Some(d) = cls_unit(at, back) else { return }
+    let nx = 0.0 - d.y
+    let ny = d.x
+    if ny < -0.01 || (abs32(ny) <= 0.01 && nx < 0.0) {
+        nx = 0.0 - nx
+        ny = 0.0 - ny
+    }
+    let cx = at.x + d.x * 12.0 + nx * 13.0
+    let cy = at.y + d.y * 12.0 + ny * 13.0
+    o.push("<text x=\"${f1(cx)}\" y=\"${f1(cy + 4.0)}\" text-anchor=\"middle\" font-size=\"11\" fill=\"$color\">")
+    cls_esc(cls_plain(text), mut o)
+    o.push("</text>")
+}
+
+fn cls_box_svg(mut o: str, view: ClsView, x: f32, y: f32, tone: BoxTone, row_text: str) {
+    let nw = view.w
+    let nh = view.h
+    let fill = flow_or(view.style.fill, tone.fill)
+    let stroke = flow_or(view.style.stroke, tone.stroke)
+    let sw = flow_or(view.style.stroke_width, "2")
+    o.push("<g class=\"node\" data-id=\"")
+    cls_esc(view.id, mut o)
+    o.push("\"><rect x=\"${f1(x)}\" y=\"${f1(y)}\" width=\"${f1(nw)}\" height=\"${f1(nh)}\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\"")
+    if view.style.dash is .Some(d) { o.push(" stroke-dasharray=\"$d\"") }
+    o.push("/><path d=\"M${f1(x)},${f1(y + view.div_a)}h${f1(nw)}M${f1(x)},${f1(y + view.div_b)}h${f1(nw)}\" fill=\"none\" stroke=\"$stroke\" stroke-width=\"$sw\"/>")
+    let color = flow_or(view.style.color, row_text)
+    let cx = x + nw / 2.0
+    let ty = y + CLS_PAD
+    if view.annotation is .Some(a) {
+        o.push("<text x=\"${f1(cx)}\" y=\"${f1(ty + CLS_BASE)}\" text-anchor=\"middle\" fill=\"$color\">")
+        cls_esc(a, mut o)
+        o.push("</text>")
+        ty += CLS_LH
+    }
+    o.push("<text x=\"${f1(cx)}\" y=\"${f1(ty + CLS_BASE)}\" text-anchor=\"middle\" font-weight=\"700\" fill=\"$color\">")
+    cls_esc(view.title, mut o)
+    o.push("</text>")
+    cls_rows_svg(mut o, view.attrs, x, y + view.div_a + CLS_PAD, color)
+    cls_rows_svg(mut o, view.methods, x, y + view.div_b + CLS_PAD, color)
+    o.push("</g>")
+}
+
+fn cls_rows_svg(mut o: str, rows: [ClsRow], x: f32, top: f32, color: str) {
+    let ry = top
+    for j in 0..rows.len() {
+        if j > 0 { ry += CLS_ROW_GAP }
+        o.push("<text x=\"")
+        cls_n1(mut o, x + CLS_PAD)
+        o.push("\" y=\"")
+        cls_n1(mut o, ry + CLS_BASE)
+        o.push("\" fill=\"")
+        o.push(color)
+        o.push("\"")
+        if rows[j].classifier == '*' {
+            o.push(" font-style=\"italic\"")
+        } else if rows[j].classifier == '$' {
+            o.push(" text-decoration=\"underline\"")
+        }
+        o.push(">")
+        if rows[j].text.contains("\n") {
+            let lines = rows[j].text.split("\n")
+            for li in 0..lines.len() {
+                if li > 0 { ry += CLS_LH }
+                o.push("<tspan x=\"${f1(x + CLS_PAD)}\" y=\"${f1(ry + CLS_BASE)}\">")
+                cls_esc(lines[li], mut o)
+                o.push("</tspan>")
+            }
+        } else {
+            cls_esc(rows[j].text, mut o)
+        }
+        o.push("</text>")
+        ry += CLS_LH
+    }
+}
+
+fn cls_svg(doc: ClsDoc, laid: ClsLaid, p: Look) -> str {
+    let w = fixed((laid.lay.size.x + 20.0).to_f64(), 0)
+    let h = fixed((laid.lay.size.y + 20.0).to_f64(), 0)
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-10 -10 $w $h\" width=\"$w\" height=\"$h\" font-family=\"${p.font}\" font-size=\"14\">"
+    if !doc.acc_title.is_empty() {
+        o.push("<title>")
+        cls_esc(doc.acc_title, mut o)
+        o.push("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push("<desc>")
+        cls_esc(doc.acc_descr, mut o)
+        o.push("</desc>")
+    }
+    o.push("<rect x=\"-10\" y=\"-10\" width=\"$w\" height=\"$h\" fill=\"${p.bg}\"/>")
+
+    for i in 0..laid.cluster_titles.len() {
+        if i >= laid.lay.clusters.len() { continue }
+        let c = laid.lay.clusters[i]
+        o.push("<rect x=\"${f1(c.x)}\" y=\"${f1(c.y)}\" width=\"${f1(c.w)}\" height=\"${f1(c.h)}\" fill=\"${p.cluster_fill}\" stroke=\"${p.cluster_stroke}\" stroke-width=\"1\"/>")
+        if !laid.cluster_titles[i].is_empty() {
+            o.push("<text x=\"${f1(c.x + c.w / 2.0)}\" y=\"${f1(c.y + 20.67)}\" text-anchor=\"middle\" fill=\"${p.text}\">")
+            cls_esc(laid.cluster_titles[i], mut o)
+            o.push("</text>")
+        }
+    }
+
+    let vertical = doc.direction == "TB" || doc.direction == "BT"
+    let ends: Vec<Vec<Pt>> = []
+    for k in 0..doc.relations.len() {
+        let route = cls_final_route(laid, k, vertical)
+        if route.is_empty() {
+            ends.push(move route)
+            continue
+        }
+        let pts: Vec<Pt> = []
+        for i in 0..route.len() { pts.push(route[i]) }
+        let n = route.len()
+        let markers = ""
+        if cls_unit(route[0], route[1]) is .Some(d) {
+            let cut = cls_marker(mut markers, doc.relations[k].start_type, route[0], d, p.line, p.node_fill)
+            cls_cut(mut pts, 0, route[0], route[1], d, cut)
+        }
+        if cls_unit(route[n - 1], route[n - 2]) is .Some(d) {
+            let cut = cls_marker(mut markers, doc.relations[k].end_type, route[n - 1], d, p.line, p.node_fill)
+            cls_cut(mut pts, n - 1, route[n - 1], route[n - 2], d, cut)
+        }
+        o.push("<path d=\"")
+        cls_smooth(mut o, pts)
+        o.push("\" fill=\"none\" stroke=\"${p.line}\" stroke-width=\"2\"")
+        if doc.relations[k].dotted { o.push(" stroke-dasharray=\"3\"") }
+        o.push("/>")
+        o.push(markers)
+        ends.push(move route)
+    }
+    for n in 0..laid.note_edges.len() {
+        let route = cls_final_route(laid, laid.note_edges[n], vertical)
+        if route.is_empty() { continue }
+        o.push("<path d=\"")
+        cls_smooth(mut o, route)
+        o.push("\" fill=\"none\" stroke=\"${p.line}\" stroke-width=\"2\" stroke-dasharray=\"2\"/>")
+    }
+
+    for k in 0..doc.relations.len() {
+        if k < laid.lay.labels.len() && !laid.rel_labels[k].is_empty() {
+            if laid.lay.labels[k] is .Some(at) {
+                let size = laid.edges[k].label ?? Size { w: 0.0, h: 0.0 }
+                o.push("<rect x=\"${f1(at.x)}\" y=\"${f1(at.y)}\" width=\"${f1(size.w)}\" height=\"${f1(size.h)}\" rx=\"6\" fill=\"${p.label_bg}\" stroke=\"${p.line}\"/><text x=\"${f1(at.x + size.w / 2.0)}\" y=\"${f1(at.y + size.h / 2.0 + 4.4)}\" text-anchor=\"middle\" fill=\"${p.text}\">")
+                cls_esc(laid.rel_labels[k], mut o)
+                o.push("</text>")
+            }
+        }
+        let n = ends[k].len()
+        if n == 0 { continue }
+        cls_cardinality(mut o, doc.relations[k].start_mult, ends[k][0], ends[k][1], p.text)
+        cls_cardinality(mut o, doc.relations[k].end_mult, ends[k][n - 1], ends[k][n - 2], p.text)
+    }
+
+    let class_no: u64 = 0
+    for i in 0..laid.views.len() {
+        let x = laid.lay.pos[i].x
+        let y = laid.lay.pos[i].y
+        let nw = laid.views[i].w
+        let nh = laid.views[i].h
+        if laid.views[i].kind == CLS_CLASS {
+            let tone = p.box_tone(p.accents, laid.views[i].id, class_no, p.row_text)
+            class_no += 1
+            cls_box_svg(mut o, laid.views[i], x, y, tone, p.row_text)
+        } else if laid.views[i].kind == CLS_IFACE {
+            o.push("<text x=\"${f1(x + nw / 2.0)}\" y=\"${f1(y + nh / 2.0 + 4.6)}\" text-anchor=\"middle\" fill=\"${p.text}\">")
+            cls_esc(laid.views[i].title, mut o)
+            o.push("</text>")
+        } else {
+            o.push("<rect x=\"${f1(x)}\" y=\"${f1(y)}\" width=\"${f1(nw)}\" height=\"${f1(nh)}\" fill=\"${p.note_fill}\" stroke=\"${p.note_stroke}\" stroke-width=\"2\"/>")
+            let lines = laid.views[i].title.split("\n")
+            for j in 0..lines.len() {
+                o.push("<text x=\"${f1(x + nw / 2.0)}\" y=\"${f1(y + 6.0 + CLS_LH * j.to_f32() + CLS_BASE)}\" text-anchor=\"middle\" fill=\"${p.note_text}\">")
+                cls_esc(lines[j], mut o)
+                o.push("</text>")
+            }
+        }
+    }
+    o.push("</svg>")
+    o
+}
+
+fn run_class(job: Job, src: str, output: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    if job.layout_in.is_some() { fail failure("the Blood port does not read --layout yet") }
+    if job.check { fail failure("the Blood port does not run --check yet") }
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(flow_or(job.theme, "paper")), .Some(src.clone()), "paper")?
+    let tm = cls_tm()
+    let doc = parse_class(src, 18446744073709551615)?
+    let parsed_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let laid = cls_lay_out(doc, tm, job.fast)
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms
+    let svg = cls_svg(doc, laid, look)
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms - layout_ms
+    let rendered = Rendered { svg, notes: cls_left_out(doc, laid.skipped), built_ms: parsed_ms, layout_ms, draw_ms }
+    write_output("class", rendered, output)?
+}
