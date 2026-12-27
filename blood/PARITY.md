@@ -28,7 +28,7 @@ and a command-line matrix of outputs, themes, flags and errors. Unit-level oracl
 
 ```sh
 cargo build --release
-(cd blood && blood build eel.main -o out/eel)
+blood/build.sh                                      # needs Blood on PATH and Python 3
 python3 blood/scoreboard/score.py --write          # --group flowchart --show 10 to look at failures
 ```
 
@@ -48,9 +48,9 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | cynefin | 233 | 93 | 5 | 5 | 2.1% |
 | dbml | 1163 | 337 | 0 | 0 | 0.0% |
 | dot | 96 | 35 | 0 | 0 | 0.0% |
-| er | 861 | 45 | 0 | 0 | 0.0% |
+| er | 861 | 861 | 861 | 861 | 100.0% |
 | eventmodeling | 316 | 126 | 1 | 1 | 0.3% |
-| flags | 42 | 8 | 7 | 7 | 16.7% |
+| flags | 42 | 12 | 11 | 11 | 26.2% |
 | flowchart | 1209 | 60 | 3 | 3 | 0.2% |
 | gantt | 505 | 125 | 0 | 0 | 0.0% |
 | gitgraph | 367 | 61 | 9 | 9 | 2.5% |
@@ -62,7 +62,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | kanban | 239 | 62 | 0 | 0 | 0.0% |
 | migrations | 6 | 0 | 0 | 0 | 0.0% |
 | mindmap | 256 | 42 | 0 | 0 | 0.0% |
-| outputs | 48 | 7 | 0 | 0 | 0.0% |
+| outputs | 48 | 8 | 0 | 0 | 0.0% |
 | packet | 219 | 80 | 2 | 2 | 0.9% |
 | pie | 234 | 55 | 2 | 2 | 0.9% |
 | quadrant | 228 | 93 | 14 | 14 | 6.1% |
@@ -73,7 +73,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | sequence | 511 | 26 | 1 | 1 | 0.2% |
 | sql | 3 | 0 | 0 | 0 | 0.0% |
 | state | 445 | 49 | 3 | 3 | 0.7% |
-| themes | 89 | 8 | 0 | 0 | 0.0% |
+| themes | 89 | 19 | 12 | 12 | 13.5% |
 | timeline | 197 | 29 | 1 | 1 | 0.5% |
 | treemap | 319 | 97 | 1 | 1 | 0.3% |
 | treeview | 413 | 94 | 2 | 2 | 0.5% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 134 | 3 | 3 | 1.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 5136 | 271 | 271 | 1.6% |
+| **total** | 16686 | 5968 | 1148 | 1148 | 6.9% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -116,7 +116,7 @@ A box is ticked when every scoreboard case for it matches.
 
 ### Mermaid diagram types
 
-- [ ] erDiagram
+- [x] erDiagram
 - [ ] flowchart / graph / flowchart-elk / swimlane-beta
 - [ ] classDiagram
 - [ ] stateDiagram
@@ -151,7 +151,7 @@ A box is ticked when every scoreboard case for it matches.
 - [ ] venn
 - [ ] cynefin
 - [ ] railroad (four dialects)
-- [ ] info
+- [x] info
 
 ### Outputs
 
@@ -178,5 +178,4 @@ A box is ticked when every scoreboard case for it matches.
 
 ### Not counted
 
-The Rust crate's string API and the WebAssembly package `@keonik/eel` are not part of the binary. Blood has no
-WebAssembly target in this toolchain, which the decision record counts.
+The Rust crate's string API and the WebAssembly package `@keonik/eel` are not part of the binary.

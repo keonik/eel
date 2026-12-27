@@ -1,0 +1,586 @@
+namespace eel
+
+const ER_FONT: f32 = 14.0
+const ROW_H: f32 = 26.0
+const HEAD_H: f32 = 32.0
+const ER_PAD: f32 = 10.0
+
+pub struct BoxGeom {
+    size: Size
+    col_type: f32
+    col_name: f32
+    col_mark: f32
+    col_comment: f32
+}
+
+pub struct ErEdge {
+    pts: Vec<Pt>
+    a: u64
+    b: u64
+}
+
+pub struct ErScene {
+    model: Model
+    boxes: Vec<BoxGeom>
+    pos: Vec<Pt>
+    edges: Vec<ErEdge>
+}
+
+fn column(width: f32) -> f32 { if width > 0.0 { width + 2.0 * ER_PAD } else { 0.0 } }
+
+pub fn size_boxes(model: Model, m: Metrics) -> Vec<BoxGeom> {
+    let out: Vec<BoxGeom> = []
+    for i in 0..model.entities.len() {
+        let t: f32 = 0.0
+        let n: f32 = 0.0
+        let k: f32 = 0.0
+        let c: f32 = 0.0
+        for a in model.entities[i].attrs {
+            t = max32(t, m.width(a.ty, ER_FONT))
+            n = max32(n, m.width(a.name, ER_FONT))
+            k = max32(k, m.width(a.marks, ER_FONT - 2.0))
+            c = max32(c, m.width(a.comment, ER_FONT))
+        }
+        let col_type = column(t)
+        let col_name = column(n)
+        let col_mark = column(k)
+        let col_comment = column(c)
+        let title = m.width(model.entities[i].name, ER_FONT) * 1.07 + 4.0 * ER_PAD
+        let body = col_type + col_name + col_mark + col_comment
+        let w = max32(max32(body, title), 80.0)
+        out.push(BoxGeom {
+            size: Size { w, h: HEAD_H + ROW_H * model.entities[i].attrs.len().to_f32() },
+            col_type,
+            col_name: w - col_type - col_mark - col_comment,
+            col_mark,
+            col_comment,
+        })
+    }
+    out
+}
+
+fn exit_point(x: f32, y: f32, w: f32, h: f32, inside: Pt, toward: Pt) -> Pt {
+    let dx = toward.x - inside.x
+    let dy = toward.y - inside.y
+    let t: f32 = std.f32.INFINITY
+    if dx > 1e-6 {
+        t = min32(t, (x + w - inside.x) / dx)
+    } else if dx < -1e-6 {
+        t = min32(t, (x - inside.x) / dx)
+    }
+    if dy > 1e-6 {
+        t = min32(t, (y + h - inside.y) / dy)
+    } else if dy < -1e-6 {
+        t = min32(t, (y - inside.y) / dy)
+    }
+    t = if std.f32.is_infinite(t) || std.f32.is_nan(t) { 0.0 } else { max32(t, 0.0) }
+    Pt { x: inside.x + dx * t, y: inside.y + dy * t }
+}
+
+@derive(Copy)
+pub struct Rect {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+}
+
+fn seg_clear(p: Pt, q: Pt, rects: [Rect], skip_a: u64, skip_b: u64) -> bool {
+    let lx = min32(p.x, q.x)
+    let hx = max32(p.x, q.x)
+    let ly = min32(p.y, q.y)
+    let hy = max32(p.y, q.y)
+    for i in 0..rects.len() {
+        if i == skip_a || i == skip_b { continue }
+        let r = rects[i]
+        if r.x1 < lx || r.x0 > hx || r.y1 < ly || r.y0 > hy { continue }
+        if through_box(p, q, r.x0, r.y0, r.x1, r.y1) { return false }
+    }
+    true
+}
+
+@derive(Copy)
+struct HeapItem {
+    cost: f32
+    node: u64
+}
+
+fn sift_up(mut heap: Vec<HeapItem>, from: u64) {
+    let pos = from
+    let elt = heap[pos]
+    while pos > 0 {
+        let parent = (pos - 1) / 2
+        if elt.cost >= heap[parent].cost { break }
+        heap[pos] = heap[parent]
+        pos = parent
+    }
+    heap[pos] = elt
+}
+
+fn heap_push(mut heap: Vec<HeapItem>, item: HeapItem) {
+    heap.push(item)
+    sift_up(mut heap, heap.len() - 1)
+}
+
+fn heap_pop(mut heap: Vec<HeapItem>) -> Option<HeapItem> {
+    if heap.len() == 0 { return .None }
+    let last = heap[heap.len() - 1]
+    heap.pop() catch { NotFound => return .None }
+    if heap.len() == 0 { return .Some(last) }
+    let top = heap[0]
+    let end = heap.len()
+    let pos: u64 = 0
+    let child: u64 = 1
+    let limit: u64 = if end >= 2 { end - 2 } else { 0 }
+    while child <= limit && child < end {
+        if child + 1 < end && heap[child + 1].cost <= heap[child].cost { child += 1 }
+        heap[pos] = heap[child]
+        pos = child
+        child = 2 * pos + 1
+    }
+    if end >= 1 && child == end - 1 {
+        heap[pos] = heap[child]
+        pos = child
+    }
+    heap[pos] = last
+    sift_up(mut heap, pos)
+    .Some(top)
+}
+
+fn detour_in(rects: [Rect], a: u64, b: u64, ca: Pt, cb: Pt, windowed: bool) -> Option<Vec<Pt>> {
+    let clear: f32 = 10.0
+    let window: f32 = 200.0
+    let obstacles: Vec<Rect> = []
+    for r in rects { obstacles.push(Rect { x0: r.x0 - clear + 2.0, y0: r.y0 - clear + 2.0, x1: r.x1 + clear - 2.0, y1: r.y1 + clear - 2.0 }) }
+    let nodes: Vec<Pt> = [ca, cb]
+    for i in 0..rects.len() {
+        if i == a || i == b { continue }
+        let r = rects[i]
+        if windowed {
+            if r.x1 < min32(ca.x, cb.x) - window || r.x0 > max32(ca.x, cb.x) + window || r.y1 < min32(ca.y, cb.y) - window || r.y0 > max32(ca.y, cb.y) + window { continue }
+        }
+        nodes.push(Pt { x: r.x0 - clear, y: r.y0 - clear })
+        nodes.push(Pt { x: r.x1 + clear, y: r.y0 - clear })
+        nodes.push(Pt { x: r.x1 + clear, y: r.y1 + clear })
+        nodes.push(Pt { x: r.x0 - clear, y: r.y1 + clear })
+    }
+    let n = nodes.len()
+    let g: Vec<f32> = []
+    let prev: Vec<u64> = []
+    let done: Vec<bool> = []
+    let none = std.u64.MAX
+    for _i in 0..n {
+        g.push(std.f32.INFINITY)
+        prev.push(none)
+        done.push(false)
+    }
+    let heap: Vec<HeapItem> = []
+    g[0] = 0.0
+    heap_push(mut heap, HeapItem { cost: distance(nodes[0], nodes[1]), node: 0 })
+    while heap_pop(mut heap) is .Some(item) {
+        let u = item.node
+        if done[u] { continue }
+        done[u] = true
+        if u == 1 {
+            let back: Vec<Pt> = []
+            let k: u64 = 1
+            while k != none {
+                back.push(nodes[k])
+                k = prev[k]
+            }
+            let path: Vec<Pt> = []
+            let i = back.len()
+            while i > 0 {
+                i -= 1
+                path.push(back[i])
+            }
+            return .Some(move path)
+        }
+        for v in 0..n {
+            if done[v] || v == u { continue }
+            let w = g[u] + distance(nodes[u], nodes[v])
+            if w >= g[v] { continue }
+            if seg_clear(nodes[u], nodes[v], obstacles, a, b) {
+                g[v] = w
+                prev[v] = u
+                heap_push(mut heap, HeapItem { cost: w + distance(nodes[v], nodes[1]), node: v })
+            }
+        }
+    }
+    .None
+}
+
+fn distance(a: Pt, b: Pt) -> f32 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    std.f32.sqrt(dx * dx + dy * dy)
+}
+
+pub fn route_tables(model: Model, pos: [Pt], boxes: [BoxGeom]) -> Vec<ErEdge> {
+    let rects: Vec<Rect> = []
+    let shrunk: Vec<Rect> = []
+    for i in 0..boxes.len() {
+        let r = Rect { x0: pos[i].x, y0: pos[i].y, x1: pos[i].x + boxes[i].size.w, y1: pos[i].y + boxes[i].size.h }
+        rects.push(r)
+        shrunk.push(Rect { x0: r.x0 + 2.0, y0: r.y0 + 2.0, x1: r.x1 - 2.0, y1: r.y1 - 2.0 })
+    }
+    let count: Map<u64, u64> = Map.new()
+    for r in model.rels {
+        let key = pair_key(r.a, r.b)
+        let held = count.lookup(key) ?? 0
+        count.insert(key, held + 1)
+    }
+    let seen: Map<u64, u64> = Map.new()
+    let edges: Vec<ErEdge> = []
+    for i in 0..model.rels.len() {
+        let a = model.rels[i].a
+        let b = model.rels[i].b
+        let pa = pos[a]
+        let sa = boxes[a].size
+        let pb = pos[b]
+        let sb = boxes[b].size
+        let key = pair_key(a, b)
+        let idx = seen.lookup(key) ?? 0
+        seen.insert(key, idx + 1)
+        if a == b {
+            let y0 = pa.y + HEAD_H + 6.0 + idx.to_f32() * 30.0
+            let x0 = pa.x + sa.w
+            edges.push(ErEdge { pts: [Pt { x: x0, y: y0 }, Pt { x: x0 + 34.0, y: y0 }, Pt { x: x0 + 34.0, y: y0 + 20.0 }, Pt { x: x0, y: y0 + 20.0 }], a, b })
+            continue
+        }
+        let total = count.lookup(key) ?? 1
+        let off = (idx.to_f32() - (total.to_f32() - 1.0) / 2.0) * 18.0
+        let ca = Pt { x: pa.x + sa.w / 2.0, y: pa.y + sa.h / 2.0 }
+        let cb = Pt { x: pb.x + sb.w / 2.0, y: pb.y + sb.h / 2.0 }
+        let dx = cb.x - ca.x
+        let dy = cb.y - ca.y
+        let len = max32(std.f32.sqrt(dx * dx + dy * dy), 1e-3)
+        let nx = -dy / len * off
+        let ny = dx / len * off
+        let s = Pt { x: ca.x + nx, y: ca.y + ny }
+        let e = Pt { x: cb.x + nx, y: cb.y + ny }
+        let p1 = exit_point(pa.x, pa.y, sa.w, sa.h, s, e)
+        let p2 = exit_point(pb.x, pb.y, sb.w, sb.h, e, s)
+        if !seg_clear(p1, p2, shrunk, a, b) {
+            let found = detour_in(rects, a, b, ca, cb, true)
+            if found.is_none() { found = detour_in(rects, a, b, ca, cb, false) }
+            if found is .Some(path) {
+                if path.len() > 2 {
+                    let pts: Vec<Pt> = [exit_point(pa.x, pa.y, sa.w, sa.h, ca, path[1])]
+                    for k in 1..path.len() - 1 { pts.push(path[k]) }
+                    pts.push(exit_point(pb.x, pb.y, sb.w, sb.h, cb, path[path.len() - 2]))
+                    edges.push(ErEdge { pts: move pts, a, b })
+                    continue
+                }
+            }
+        }
+        edges.push(ErEdge { pts: [p1, p2], a, b })
+    }
+    edges
+}
+
+fn marker_reach(c: u8) -> f32 {
+    if c == CARD_ONE { 15.0 } else if c == CARD_ZERO_ONE { 23.0 } else if c == CARD_ONE_MANY { 19.0 } else if c == CARD_ZERO_MANY { 27.0 } else if c == CARD_ARROW { 12.0 } else { 0.0 }
+}
+
+pub fn pair_room(model: Model, k: u64, m: Metrics, full: bool) -> Size {
+    let empty = model.rels[k].label.is_empty()
+    if !full {
+        return Size { w: if empty { 0.0 } else { m.width(model.rels[k].label, ER_FONT - 2.0) + 18.0 }, h: 0.0 }
+    }
+    let markers = marker_reach(model.rels[k].ca) + marker_reach(model.rels[k].cb)
+    let lw: f32 = if empty { 0.0 } else { m.width(model.rels[k].label, ER_FONT - 2.0) + 10.0 }
+    let lh: f32 = if empty { 0.0 } else { 17.0 }
+    let pad: f32 = if empty { 0.0 } else { 14.0 }
+    let need_x = markers + lw + pad
+    let need_y = markers + lh + pad
+    Size { w: max32(need_x - 36.0, 0.0), h: max32(need_y - 36.0, 0.0) }
+}
+
+fn put_point(mut out: std.bytes.Bytes, p: Pt) {
+    out.push_str(f1(p.x))
+    out.push_str(",")
+    out.push_str(f1(p.y))
+}
+
+struct Marker {
+    p: Pt
+    u: Pt
+}
+
+fn marker_at(k: Marker, d: f32, s: f32) -> Pt {
+    let vx = -k.u.y
+    let vy = k.u.x
+    Pt { x: k.p.x + k.u.x * d + vx * s, y: k.p.y + k.u.y * d + vy * s }
+}
+
+fn marker_line(mut out: std.bytes.Bytes, a: Pt, b: Pt) {
+    out.push_str("<path d=\"M")
+    put_point(mut out, a)
+    out.push_str("L")
+    put_point(mut out, b)
+    out.push_str("\"/>")
+}
+
+fn marker_circle(mut out: std.bytes.Bytes, k: Marker, d: f32, bg: str) {
+    let c = marker_at(k, d, 0.0)
+    out.push_str("<circle cx=\"${f1(c.x)}\" cy=\"${f1(c.y)}\" r=\"5\" fill=\"$bg\"/>")
+}
+
+fn draw_marker(mut out: std.bytes.Bytes, c: u8, k: Marker, look: Look) {
+    if c == CARD_ONE {
+        marker_line(mut out, marker_at(k, 8.0, -7.0), marker_at(k, 8.0, 7.0))
+        marker_line(mut out, marker_at(k, 14.0, -7.0), marker_at(k, 14.0, 7.0))
+    } else if c == CARD_ZERO_ONE {
+        marker_line(mut out, marker_at(k, 8.0, -7.0), marker_at(k, 8.0, 7.0))
+        marker_circle(mut out, k, 17.0, look.bg)
+    } else if c == CARD_ONE_MANY {
+        marker_line(mut out, marker_at(k, 14.0, 0.0), marker_at(k, 0.0, -8.0))
+        marker_line(mut out, marker_at(k, 14.0, 0.0), marker_at(k, 0.0, 0.0))
+        marker_line(mut out, marker_at(k, 14.0, 0.0), marker_at(k, 0.0, 8.0))
+        marker_line(mut out, marker_at(k, 18.0, -7.0), marker_at(k, 18.0, 7.0))
+    } else if c == CARD_ZERO_MANY {
+        marker_line(mut out, marker_at(k, 14.0, 0.0), marker_at(k, 0.0, -8.0))
+        marker_line(mut out, marker_at(k, 14.0, 0.0), marker_at(k, 0.0, 0.0))
+        marker_line(mut out, marker_at(k, 14.0, 0.0), marker_at(k, 0.0, 8.0))
+        marker_circle(mut out, k, 21.0, look.bg)
+    } else if c == CARD_ARROW {
+        out.push_str("<path d=\"M")
+        put_point(mut out, marker_at(k, 0.0, 0.0))
+        out.push_str("L")
+        put_point(mut out, marker_at(k, 12.0, -6.0))
+        out.push_str("L")
+        put_point(mut out, marker_at(k, 12.0, 6.0))
+        out.push_str("Z\" fill=\"${look.line}\"/>")
+    }
+}
+
+fn along_at(pts: [Pt], frac: f32) -> Pt {
+    let total: f32 = 0.0
+    for i in 1..pts.len() { total += distance(pts[i - 1], pts[i]) }
+    let left = total * frac
+    for i in 1..pts.len() {
+        let l = distance(pts[i - 1], pts[i])
+        if left <= l && l > 0.0 {
+            let t = left / l
+            return Pt { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t }
+        }
+        left -= l
+    }
+    pts[0]
+}
+
+pub fn er_bounds(s: ErScene) -> Rect {
+    let x0: f32 = std.f32.INFINITY
+    let y0: f32 = std.f32.INFINITY
+    let x1: f32 = -std.f32.INFINITY
+    let y1: f32 = -std.f32.INFINITY
+    for i in 0..s.boxes.len() {
+        x0 = min32(x0, s.pos[i].x)
+        y0 = min32(y0, s.pos[i].y)
+        x1 = max32(x1, s.pos[i].x + s.boxes[i].size.w)
+        y1 = max32(y1, s.pos[i].y + s.boxes[i].size.h)
+    }
+    for k in 0..s.edges.len() {
+        for p in s.edges[k].pts {
+            x0 = min32(x0, p.x - 30.0)
+            y0 = min32(y0, p.y - 30.0)
+            x1 = max32(x1, p.x + 30.0)
+            y1 = max32(y1, p.y + 30.0)
+        }
+    }
+    Rect { x0: x0 - 24.0, y0: y0 - 24.0, x1: x1 + 24.0, y1: y1 + 24.0 }
+}
+
+fn overlap_area(a: Rect, b: Rect) -> f32 {
+    let w = max32(min32(a.x1, b.x1) - max32(a.x0, b.x0), 0.0)
+    let h = max32(min32(a.y1, b.y1) - max32(a.y0, b.y0), 0.0)
+    w * h
+}
+
+fn pill_at(c: Pt, tw: f32, th: f32) -> Rect {
+    Rect { x0: c.x - tw / 2.0, y0: c.y - th / 2.0, x1: c.x + tw / 2.0, y1: c.y + th / 2.0 }
+}
+
+pub fn label_spots(s: ErScene, m: Metrics) -> Vec<Option<Pt>> {
+    let tables: Vec<Rect> = []
+    for i in 0..s.boxes.len() { tables.push(Rect { x0: s.pos[i].x, y0: s.pos[i].y, x1: s.pos[i].x + s.boxes[i].size.w, y1: s.pos[i].y + s.boxes[i].size.h }) }
+    let placed: Vec<Rect> = []
+    let out: Vec<Option<Pt>> = []
+    for _k in 0..s.edges.len() { out.push(.None) }
+    let fractions: [f32; 7] = [0.5, 0.4, 0.6, 0.3, 0.7, 0.22, 0.78]
+    for k in 0..s.edges.len() {
+        if s.model.rels[k].label.is_empty() { continue }
+        let tw = m.width(s.model.rels[k].label, ER_FONT - 2.0) + 10.0
+        let th: f32 = 17.0
+        if s.edges[k].pts.len() == 4 && s.edges[k].pts[0].x == s.edges[k].pts[3].x {
+            let c = Pt { x: s.edges[k].pts[1].x + 24.0, y: s.edges[k].pts[1].y }
+            placed.push(pill_at(c, tw, th))
+            out[k] = .Some(c)
+            continue
+        }
+        let best_cost: f32 = 0.0
+        let best = Pt { x: 0.0, y: 0.0 }
+        for i in 0..7 {
+            let c = along_at(s.edges[k].pts, fractions[i])
+            let rect = pill_at(c, tw, th)
+            let covered: f32 = 0.0
+            for t in tables { covered += overlap_area(rect, t) }
+            let crowded: f32 = 0.0
+            for p in placed { crowded += overlap_area(rect, p) }
+            let cost = covered + 2.0 * crowded + i.to_f32()
+            if i == 0 || cost < best_cost {
+                best_cost = cost
+                best = c
+            }
+            if cost < 1.0 { break }
+        }
+        placed.push(pill_at(best, tw, th))
+        out[k] = .Some(best)
+    }
+    out
+}
+
+fn escaped(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+fn direction_to(from: Pt, to: Pt) -> Pt {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let l = max32(std.f32.sqrt(dx * dx + dy * dy), 1e-3)
+    Pt { x: dx / l, y: dy / l }
+}
+
+struct Tone {
+    stroke: str
+    head: str
+    stripe: str
+    mark: str
+    body: str
+    ink: str
+    width: str
+}
+
+fn tone_for(look: Look, s: ErScene, index: u64) -> Tone {
+    let b = look.box_tone(look.entity_accents, s.model.entities[index].name, index, look.row_text)
+    let t = Tone { stroke: b.stroke.clone(), head: b.fill.clone(), stripe: b.stripe.clone(), mark: b.mark.clone(), body: look.row_odd.clone(), ink: look.row_text.clone(), width: "1.5" }
+    if s.model.entities[index].style.fill.clone() is .Some(f) {
+        t.head = f.clone()
+        t.body = f.clone()
+        t.stripe = f.clone()
+    }
+    if s.model.entities[index].style.stroke.clone() is .Some(c) { t.stroke = c.clone() }
+    if s.model.entities[index].style.stroke_width.clone() is .Some(w) { t.width = w.clone() }
+    if s.model.entities[index].style.color.clone() is .Some(c) {
+        t.ink = c.clone()
+        t.mark = c.clone()
+    }
+    t
+}
+
+fn put_text(mut o: std.bytes.Bytes, x: f32, y: str, attrs: str, body: str) {
+    o.push_str("<text x=\"${f1(x)}\" y=\"$y\"$attrs>${escaped(body)}</text>")
+}
+
+pub fn er_svg(s: ErScene, look: Look, m: Metrics, meta: str) -> str {
+    let bounds = er_bounds(s)
+    let x0 = fixed(bounds.x0.to_f64(), 0)
+    let y0 = fixed(bounds.y0.to_f64(), 0)
+    let w = fixed((bounds.x1 - bounds.x0).to_f64(), 0)
+    let h = fixed((bounds.y1 - bounds.y0).to_f64(), 0)
+    let o = std.bytes.Bytes.with_capacity(1048576)
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"$x0 $y0 $w $h\" width=\"$w\" height=\"$h\" font-family=\"${look.font}\" font-size=\"14\">")
+    o.push_str("<metadata id=\"erd-layout\"><![CDATA[")
+    o.push_str(meta)
+    o.push_str("]]></metadata>")
+    o.push_str("<rect x=\"$x0\" y=\"$y0\" width=\"$w\" height=\"$h\" fill=\"${look.bg}\"/>")
+
+    for k in 0..s.edges.len() {
+        let d = std.bytes.Bytes.new()
+        let route = std.bytes.Bytes.new()
+        let n = s.edges[k].pts.len()
+        for i in 0..n {
+            d.push_str(if i == 0 { "M" } else { "L" })
+            put_point(mut d, s.edges[k].pts[i])
+            if i > 0 { route.push_str(" ") }
+            put_point(mut route, s.edges[k].pts[i])
+        }
+        let a = s.model.rels[k].a
+        let b = s.model.rels[k].b
+        o.push_str("<g class=\"relation\" data-id=\"r$k\" data-from=\"${escaped(s.model.entities[a].name)}\" data-to=\"${escaped(s.model.entities[b].name)}\" data-route=\"")
+        o.push_bytes(route.view_of())
+        o.push_str("\" fill=\"none\" stroke=\"${look.line}\" stroke-width=\"1.5\">")
+        o.push_str("<path d=\"")
+        o.push_bytes(d.view_of())
+        o.push_str("\"")
+        if s.model.rels[k].dashed { o.push_str(" stroke-dasharray=\"6 4\"") }
+        o.push_str("/>")
+        let first = s.edges[k].pts[0]
+        let second = s.edges[k].pts[1]
+        let last = s.edges[k].pts[n - 1]
+        let before = s.edges[k].pts[n - 2]
+        draw_marker(mut o, s.model.rels[k].ca, Marker { p: first, u: direction_to(first, second) }, look)
+        draw_marker(mut o, s.model.rels[k].cb, Marker { p: last, u: direction_to(last, before) }, look)
+        o.push_str("</g>")
+    }
+
+    for i in 0..s.model.entities.len() {
+        let x = s.pos[i].x
+        let y = s.pos[i].y
+        let bw = s.boxes[i].size.w
+        let bh = s.boxes[i].size.h
+        let tone = tone_for(look, s, i)
+        let sx = f1(x)
+        let sy = f1(y)
+        let sbw = f1(bw)
+        let sbh = f1(bh)
+        let outline = "stroke=\"${tone.stroke}\" stroke-width=\"${tone.width}\""
+        o.push_str("<g class=\"entity\" data-id=\"${escaped(s.model.entities[i].name)}\" data-x=\"$sx\" data-y=\"$sy\" data-w=\"$sbw\" data-h=\"$sbh\"><rect x=\"$sx\" y=\"$sy\" width=\"$sbw\" height=\"$sbh\" fill=\"${tone.body}\" $outline/>")
+        o.push_str("<rect x=\"$sx\" y=\"$sy\" width=\"$sbw\" height=\"32\" fill=\"${tone.head}\" $outline/>")
+        put_text(mut o, x + bw / 2.0, f1(y + HEAD_H / 2.0 + 5.0), " text-anchor=\"middle\" font-weight=\"700\" fill=\"${tone.ink}\"", s.model.entities[i].name)
+        let col_type = s.boxes[i].col_type
+        let col_name = s.boxes[i].col_name
+        let col_mark = s.boxes[i].col_mark
+        let col_comment = s.boxes[i].col_comment
+        let rows = s.model.entities[i].attrs.len()
+        for k in 0..rows {
+            let ry = y + HEAD_H + ROW_H * k.to_f32()
+            if k % 2 == 1 {
+                o.push_str("<rect x=\"$sx\" y=\"${f1(ry)}\" width=\"$sbw\" height=\"26\" fill=\"${tone.stripe}\"/>")
+            }
+            let base = f1(ry + ROW_H / 2.0 + 5.0)
+            let ink = " fill=\"${tone.ink}\""
+            put_text(mut o, x + ER_PAD, base, ink, s.model.entities[i].attrs[k].ty)
+            put_text(mut o, x + col_type + ER_PAD, base, ink, s.model.entities[i].attrs[k].name)
+            if !s.model.entities[i].attrs[k].marks.is_empty() {
+                put_text(mut o, x + col_type + col_name + ER_PAD, base, " font-size=\"12\" fill=\"${tone.mark}\" font-weight=\"700\"", s.model.entities[i].attrs[k].marks)
+            }
+            if !s.model.entities[i].attrs[k].comment.is_empty() {
+                put_text(mut o, x + col_type + col_name + col_mark + ER_PAD, base, " fill=\"${tone.ink}\" fill-opacity=\"0.7\"", s.model.entities[i].attrs[k].comment)
+            }
+        }
+        if col_type > 0.0 && rows > 0 {
+            let top = f1(y + HEAD_H)
+            let bottom = f1(y + bh)
+            o.push_str("<path d=\"M${f1(x + col_type)},${top}V$bottom")
+            if col_mark > 0.0 || col_comment > 0.0 { o.push_str("M${f1(x + col_type + col_name)},${top}V$bottom") }
+            if col_mark > 0.0 && col_comment > 0.0 { o.push_str("M${f1(x + col_type + col_name + col_mark)},${top}V$bottom") }
+            o.push_str("\" stroke=\"${tone.stroke}\" stroke-width=\"0.75\" fill=\"none\"/>")
+        }
+        o.push_str("<rect x=\"$sx\" y=\"$sy\" width=\"$sbw\" height=\"$sbh\" fill=\"none\" $outline/></g>")
+    }
+
+    let spots = label_spots(s, m)
+    for k in 0..s.edges.len() {
+        let .Some(mid) = spots[k] else { continue }
+        o.push_str("<g class=\"label\" data-for=\"r$k\">")
+        let tw = m.width(s.model.rels[k].label, ER_FONT - 2.0) + 10.0
+        o.push_str("<rect x=\"${f1(mid.x - tw / 2.0)}\" y=\"${f1(mid.y - 8.5)}\" width=\"${f1(tw)}\" height=\"17\" rx=\"4\" fill=\"${look.bg}\" stroke=\"${look.line}\" stroke-width=\"1\"/>")
+        put_text(mut o, mid.x, f1(mid.y + 4.0), " font-size=\"12\" text-anchor=\"middle\" fill=\"${look.text}\"", s.model.rels[k].label)
+        o.push_str("</g>")
+    }
+
+    o.push_str("</svg>")
+    o.to_str() catch { std.Malformed { .. } => "" }
+}

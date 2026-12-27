@@ -1,0 +1,91 @@
+namespace eel
+
+fn narrow(x: f32) -> Json {
+    if std.f32.is_nan(x) || std.f32.is_infinite(x) { return .Null }
+    let value = std.num.parse_f64("$x") catch { _ => x.to_f64() }
+    .Float { v: value }
+}
+
+fn tenth(v: f32) -> f32 { round32(v * 10.0) / 10.0 }
+
+fn card_name(c: u8) -> str {
+    if c == CARD_ONE { "one" } else if c == CARD_ZERO_ONE { "zero-or-one" } else if c == CARD_ONE_MANY { "one-or-many" } else if c == CARD_ZERO_MANY { "zero-or-many" } else if c == CARD_ARROW { "arrow" } else { "none" }
+}
+
+pub fn line_keys(model: Model) -> Vec<str> {
+    let seen: Map<str, u64> = Map.new()
+    let keys: Vec<str> = []
+    for k in 0..model.rels.len() {
+        let a = model.entities[model.rels[k].a].name.clone()
+        let b = model.entities[model.rels[k].b].name.clone()
+        let plain = "$a>$b"
+        let count = (seen.lookup(plain) ?? 0) + 1
+        seen.insert(plain.clone(), count)
+        keys.push(if count == 1 { plain } else { "$plain#${count - 1}" })
+    }
+    keys
+}
+
+fn narrow_points(pts: [Pt]) -> Json {
+    let items: Vec<Json> = []
+    for p in pts {
+        let pair: Vec<Json> = [narrow(tenth(p.x)), narrow(tenth(p.y))]
+        items.push(.Arr { items: move pair })
+    }
+    .Arr { items: move items }
+}
+
+fn wide_points(pts: [Pt]) -> Json {
+    let items: Vec<Json> = []
+    for p in pts {
+        let pair: Vec<Json> = [.Float { v: tenth(p.x).to_f64() }, .Float { v: tenth(p.y).to_f64() }]
+        items.push(.Arr { items: move pair })
+    }
+    .Arr { items: move items }
+}
+
+pub fn layout_json(s: ErScene) -> Json {
+    let b = er_bounds(s)
+    let canvas_keys: Vec<str> = ["x", "y", "w", "h"]
+    let canvas_values: Vec<Json> = [narrow(tenth(b.x0)), narrow(tenth(b.y0)), narrow(tenth(b.x1 - b.x0)), narrow(tenth(b.y1 - b.y0))]
+
+    let entities: Vec<Json> = []
+    for i in 0..s.model.entities.len() {
+        let keys: Vec<str> = ["id", "x", "y", "w", "h", "rows"]
+        let values: Vec<Json> = [Json.text(s.model.entities[i].name), narrow(tenth(s.pos[i].x)), narrow(tenth(s.pos[i].y)), narrow(tenth(s.boxes[i].size.w)), narrow(tenth(s.boxes[i].size.h)), .Int { v: s.model.entities[i].attrs.len().to_i64() }]
+        entities.push(.Obj { keys: move keys, values: move values })
+    }
+
+    let relations: Vec<Json> = []
+    for k in 0..s.edges.len() {
+        let a = s.model.rels[k].a
+        let c = s.model.rels[k].b
+        let keys: Vec<str> = ["id", "from", "to", "label", "from_cardinality", "to_cardinality", "dashed", "route"]
+        let values: Vec<Json> = [Json.text("r$k"), Json.text(s.model.entities[a].name), Json.text(s.model.entities[c].name), Json.text(s.model.rels[k].label), Json.text(card_name(s.model.rels[k].ca)), Json.text(card_name(s.model.rels[k].cb)), .Bool { v: s.model.rels[k].dashed }, narrow_points(s.edges[k].pts)]
+        relations.push(.Obj { keys: move keys, values: move values })
+    }
+
+    let lines = line_keys(s.model)
+    let edges: Vec<Json> = []
+    for k in 0..lines.len() {
+        let a = s.model.rels[k].a
+        let c = s.model.rels[k].b
+        let keys: Vec<str> = ["from", "id", "ortho", "route", "to", "via"]
+        let none: Vec<Json> = []
+        let values: Vec<Json> = [Json.text(s.model.entities[a].name), Json.text(lines[k]), .Bool { v: false }, wide_points(s.edges[k].pts), Json.text(s.model.entities[c].name), .Arr { items: move none }]
+        edges.push(.Obj { keys: move keys, values: move values })
+    }
+
+    let keys: Vec<str> = ["format", "version", "units", "origin", "canvas", "entities", "relations", "edges"]
+    let values: Vec<Json> = [
+        Json.text("erd-layout"),
+        .Int { v: 1 },
+        Json.text("px"),
+        Json.text("top-left of each box; +x right, +y down; same coordinate space as the SVG viewBox"),
+        .Obj { keys: move canvas_keys, values: move canvas_values },
+        .Arr { items: move entities },
+        .Arr { items: move relations },
+        .Arr { items: move edges },
+    ]
+    .Obj { keys: move keys, values: move values }
+}

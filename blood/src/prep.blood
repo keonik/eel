@@ -148,7 +148,7 @@ pub fn front_matter(src: str) -> Front fails { Fail } {
     fail failure("The front matter is never closed.")
 }
 
-fn tag_quotes(text: str) -> str {
+pub fn tag_quotes(text: str) -> str {
     if !text.contains("<") || !text.contains("=\"") { return text.clone() }
     let out = ""
     let done: u64 = 0

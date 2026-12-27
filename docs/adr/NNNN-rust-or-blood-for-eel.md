@@ -35,4 +35,7 @@ the team decides from the table below. Until then eel ships from Rust, and the p
 - Toolchain: Blood 0.0.25, a pre-alpha with no compatibility promise before 1.0.
 - Ecosystem: eel's Rust build takes `resvg`, `ttf-parser`, `serde_json` and `miniz_oxide` from crates.io. The port
   has to write or replace each.
-- Ecosystem: Blood has no WebAssembly target for the `@keonik/eel` package and the playground.
+- Ecosystem: Blood documents `wasm32-wasip1` and `wasm32-unknown-unknown` targets. Building the port for them, which
+  the `@keonik/eel` package and the playground would need, has not been tried.
+- Fidelity: Blood's `std.f32.cos` and `sin` differ from the system libm by one ulp on some inputs, enough to change
+  which ER layout wins a tie, so the port calls libm through FFI. With that, every ER corpus case is byte-identical.

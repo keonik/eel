@@ -1,0 +1,1041 @@
+namespace eel
+
+const T_ACC_TITLE: u8 = 0
+const T_ACC_TITLE_VALUE: u8 = 1
+const T_ACC_DESCR: u8 = 2
+const T_ACC_DESCR_VALUE: u8 = 3
+const T_ACC_DESCR_MULTI: u8 = 4
+const T_DIR_TB: u8 = 5
+const T_DIR_BT: u8 = 6
+const T_DIR_RL: u8 = 7
+const T_DIR_LR: u8 = 8
+const T_NEWLINE: u8 = 9
+const T_ENTITY_NAME: u8 = 10
+const T_WORD: u8 = 11
+const T_ER_DIAGRAM: u8 = 12
+const T_BLOCK_START: u8 = 13
+const T_BLOCK_STOP: u8 = 14
+const T_BRKT: u8 = 15
+const T_COMMA: u8 = 16
+const T_STYLE_SEPARATOR: u8 = 17
+const T_COLON: u8 = 18
+const T_SQS: u8 = 19
+const T_SQE: u8 = 20
+const T_STYLE: u8 = 21
+const T_CLASS_DEF: u8 = 22
+const T_CLASS: u8 = 23
+const T_SUBGRAPH: u8 = 24
+const T_END: u8 = 25
+const T_ZERO_OR_ONE: u8 = 26
+const T_ZERO_OR_MORE: u8 = 27
+const T_ONE_OR_MORE: u8 = 28
+const T_ONLY_ONE: u8 = 29
+const T_MD_PARENT: u8 = 30
+const T_DECIMAL: u8 = 31
+const T_ENTITY_ONE: u8 = 32
+const T_NUM: u8 = 33
+const T_IDENTIFYING: u8 = 34
+const T_NON_IDENTIFYING: u8 = 35
+const T_UNICODE: u8 = 36
+const T_CHAR: u8 = 37
+const T_ATTR_KEY: u8 = 38
+const T_ATTR_WORD: u8 = 39
+const T_ATTR_COMMENT: u8 = 40
+const T_STYLE_TEXT: u8 = 41
+const T_SEMI: u8 = 42
+const T_ERROR: u8 = 43
+const T_EOF: u8 = 44
+const T_STREAM: u8 = 45
+
+const S_INITIAL: u8 = 0
+const S_BLOCK: u8 = 1
+const S_BLOCK_BQ: u8 = 2
+const S_ACC_TITLE: u8 = 3
+const S_ACC_DESCR: u8 = 4
+const S_ACC_MULTI: u8 = 5
+const S_STYLE: u8 = 6
+
+struct ErTok {
+    kind: u8
+    text: str
+    at: u64
+    closed: bool
+}
+
+struct ErLexer {
+    t: Vec<u32>
+    stack: Vec<u8>
+    out: Vec<ErTok>
+}
+
+struct ErAttribute {
+    ty: str
+    name: str
+    keys: Vec<str>
+    comment: str
+}
+
+struct ErEntity {
+    name: str
+    alias: str
+    attributes: Vec<ErAttribute>
+    classes: Vec<str>
+    styles: Vec<str>
+}
+
+struct ErRelation {
+    from: str
+    to: str
+    from_card: u8
+    to_card: u8
+    identifying: bool
+    label: str
+}
+
+struct ErClass {
+    name: str
+    styles: Vec<str>
+}
+
+struct ErParser {
+    text: Vec<u32>
+    toks: Vec<ErTok>
+    pos: u64
+    entities: Vec<ErEntity>
+    entity_index: Map<str, u64>
+    relationships: Vec<ErRelation>
+    classes: Vec<ErClass>
+    class_index: Map<str, u64>
+    subgraphs: u64
+    subgraph_ids: Map<str, u64>
+    direction: str
+    frames: Vec<str>
+}
+
+fn er_is_word(c: u32) -> bool { is_alnum(c) || c == 95 }
+
+fn er_is_line_end(c: u32) -> bool { c == 10 || c == 13 || c == 8232 || c == 8233 }
+
+fn er_lower(c: u32) -> u32 { if c >= 65 && c <= 90 { c + 32 } else { c } }
+
+fn cs_at(t: [u32], i: u64) -> u32 { if i < t.len() { t[i] } else { 0 } }
+
+fn cs_slice(t: [u32], from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to { out.push_scalar(t[i]) }
+    out
+}
+
+fn lex_emit(mut lx: ErLexer, kind: u8, from: u64, to: u64) -> u64 {
+    let text = cs_slice(lx.t, from, to)
+    lx.out.push(ErTok { kind, text, at: from, closed: false })
+    to
+}
+
+fn lex_raw(t: [u32], i: u64, word: str) -> Option<u64> {
+    let n = word.len()
+    if i + n > t.len() { return .None }
+    for k in 0..n {
+        if er_lower(t[i + k]) != word.byte(k).to_u32() { return .None }
+    }
+    .Some(i + n)
+}
+
+fn lex_lit(t: [u32], i: u64, word: str) -> Option<u64> {
+    let .Some(j) = lex_raw(t, i, word) else { return .None }
+    if er_is_word(word.byte(word.len() - 1).to_u32()) && er_is_word(cs_at(t, j)) { return .None }
+    .Some(j)
+}
+
+fn scan_spaces(t: [u32], from: u64) -> u64 {
+    let i = from
+    while i < t.len() && is_js_space(t[i]) { i += 1 }
+    i
+}
+
+fn scan_digits(t: [u32], from: u64) -> u64 {
+    let i = from
+    while i < t.len() && is_digit(t[i]) { i += 1 }
+    i
+}
+
+fn scan_to(t: [u32], from: u64, c: u32) -> u64 {
+    let i = from
+    while i < t.len() && t[i] != c { i += 1 }
+    i
+}
+
+fn lex_opener(t: [u32], i: u64, word: str, mark: u32) -> Option<u64> {
+    let .Some(after) = lex_raw(t, i, word) else { return .None }
+    let j = scan_spaces(t, after)
+    if cs_at(t, j) == mark { .Some(scan_spaces(t, j + 1)) } else { .None }
+}
+
+fn lex_direction(t: [u32], i: u64, d: str) -> Option<u64> {
+    let le = i
+    while le < t.len() && !er_is_line_end(t[le]) { le += 1 }
+    let best: Option<u64> = .None
+    let k = i
+    while k + 9 <= le {
+        if er_lower(t[k]) == 100 && lex_raw(t, k, "direction").is_some() {
+            let w = scan_spaces(t, k + 9)
+            if w > k + 9 {
+                if er_lower(cs_at(t, w)) == d.byte(0).to_u32() && er_lower(cs_at(t, w + 1)) == d.byte(1).to_u32() {
+                    best = .Some(scan_to(t, w + 2, 10))
+                }
+            }
+        }
+        k += 1
+    }
+    best
+}
+
+fn er_entity_name_end(t: [u32], i: u64) -> Option<u64> {
+    let j = i + 1
+    while j < t.len() && !(t[j] == 34 || t[j] == 37 || t[j] == 13 || t[j] == 10 || t[j] == 11 || t[j] == 8 || t[j] == 92) { j += 1 }
+    if j > i + 1 && cs_at(t, j) == 34 { .Some(j + 1) } else { .None }
+}
+
+fn er_quoted_end(t: [u32], i: u64) -> Option<u64> {
+    let j = scan_to(t, i + 1, 34)
+    if j < t.len() { .Some(j + 1) } else { .None }
+}
+
+fn er_decimal_end(t: [u32], i: u64) -> Option<u64> {
+    let j = scan_digits(t, i)
+    if j == i || cs_at(t, j) != 46 || !is_digit(cs_at(t, j + 1)) { return .None }
+    .Some(scan_digits(t, j + 1))
+}
+
+fn er_one_before_word(t: [u32], i: u64) -> bool {
+    let j = scan_spaces(t, i + 1)
+    if j == i + 1 { return false }
+    let c = cs_at(t, j)
+    er_is_word(c) || c == 34 || c == 39
+}
+
+fn er_one_before_link(t: [u32], i: u64) -> bool {
+    let a = cs_at(t, i + 1)
+    let b = cs_at(t, i + 2)
+    (a == 45 || a == 46) && (b == 45 || b == 46)
+}
+
+fn er_generic_end(t: [u32], i: u64) -> Option<u64> {
+    let space = i
+    while space < t.len() && !is_js_space(t[space]) { space += 1 }
+    let first = scan_to(t, i, 126)
+    if first >= t.len() || first >= space { return .None }
+    let line_end = i
+    while line_end < t.len() && !er_is_line_end(t[line_end]) { line_end += 1 }
+    let last = line_end
+    while last > i {
+        last -= 1
+        if t[last] == 126 { break }
+    }
+    if t[last] != 126 || last <= first { return .None }
+    let end = last + 1
+    while end < t.len() && !is_js_space(t[end]) { end += 1 }
+    .Some(end)
+}
+
+fn er_is_unicode_text(c: u32) -> bool { c > 127 || er_is_word(c) || c == 45 || c == 42 || c == 46 }
+
+fn er_is_style_text(c: u32) -> bool { c > 127 || er_is_word(c) || c == 45 || c == 42 }
+
+fn er_is_attr_start(c: u32) -> bool { c >= 192 || is_alpha(c) || c == 42 || c == 95 || c == 181 }
+
+fn er_is_attr_part(c: u32) -> bool {
+    c >= 192 || is_alnum(c) || c == 181 || c == 45 || c == 95 || c == 91 || c == 93 || c == 40 || c == 41 || c == 46 || c == 44 || c == 42
+}
+
+fn er_word(k: u64) -> str {
+    let words: [str; 16] = ["one or zero", "one or more", "one or many", "1+", "|o", "zero or one", "zero or more", "zero or many", "0+", "}o", "many(0)", "many(1)", "many", "}|", "one", "only one"]
+    words[k].clone()
+}
+
+fn er_word_kind(k: u64) -> u8 {
+    let kinds: [u8; 16] = [26, 28, 28, 28, 26, 26, 27, 27, 27, 27, 27, 28, 27, 28, 29, 29]
+    kinds[k]
+}
+
+fn lex_initial(mut lx: ErLexer, i: u64) -> u64 {
+    let c = lx.t[i]
+    if lex_opener(lx.t, i, "acctitle", 58) is .Some(j) {
+        lx.stack.push(S_ACC_TITLE)
+        return lex_emit(mut lx, T_ACC_TITLE, i, j)
+    }
+    if lex_opener(lx.t, i, "accdescr", 58) is .Some(j) {
+        lx.stack.push(S_ACC_DESCR)
+        return lex_emit(mut lx, T_ACC_DESCR, i, j)
+    }
+    if lex_opener(lx.t, i, "accdescr", 123) is .Some(j) {
+        lx.stack.push(S_ACC_MULTI)
+        return j
+    }
+    if lex_direction(lx.t, i, "tb") is .Some(j) { return lex_emit(mut lx, T_DIR_TB, i, j) }
+    if lex_direction(lx.t, i, "bt") is .Some(j) { return lex_emit(mut lx, T_DIR_BT, i, j) }
+    if lex_direction(lx.t, i, "rl") is .Some(j) { return lex_emit(mut lx, T_DIR_RL, i, j) }
+    if lex_direction(lx.t, i, "lr") is .Some(j) { return lex_emit(mut lx, T_DIR_LR, i, j) }
+    if c == 32 || c == 9 || c == 13 {
+        let j = i
+        while j < lx.t.len() && (lx.t[j] == 32 || lx.t[j] == 9 || lx.t[j] == 13) { j += 1 }
+        return j
+    }
+    if c == 10 {
+        let j = i
+        while j < lx.t.len() && lx.t[j] == 10 { j += 1 }
+        return lex_emit(mut lx, T_NEWLINE, i, j)
+    }
+    if c == 34 {
+        if er_entity_name_end(lx.t, i) is .Some(j) { return lex_emit(mut lx, T_ENTITY_NAME, i, j) }
+        if er_quoted_end(lx.t, i) is .Some(j) { return lex_emit(mut lx, T_WORD, i, j) }
+    }
+    if lex_lit(lx.t, i, "erdiagram") is .Some(j) { return lex_emit(mut lx, T_ER_DIAGRAM, i, j) }
+    if c == 123 {
+        lx.stack.push(S_BLOCK)
+        return lex_emit(mut lx, T_BLOCK_START, i, i + 1)
+    }
+    if c == 35 { return lex_emit(mut lx, T_BRKT, i, i + 1) }
+    if c == 44 { return lex_emit(mut lx, T_COMMA, i, i + 1) }
+    if lex_raw(lx.t, i, ":::").is_some() { return lex_emit(mut lx, T_STYLE_SEPARATOR, i, i + 3) }
+    if c == 58 { return lex_emit(mut lx, T_COLON, i, i + 1) }
+    if c == 91 { return lex_emit(mut lx, T_SQS, i, i + 1) }
+    if c == 93 { return lex_emit(mut lx, T_SQE, i, i + 1) }
+    if lex_lit(lx.t, i, "style") is .Some(j) {
+        lx.stack.push(S_STYLE)
+        return lex_emit(mut lx, T_STYLE, i, j)
+    }
+    if lex_lit(lx.t, i, "classdef") is .Some(j) {
+        lx.stack.push(S_STYLE)
+        return lex_emit(mut lx, T_CLASS_DEF, i, j)
+    }
+    if lex_lit(lx.t, i, "class") is .Some(j) { return lex_emit(mut lx, T_CLASS, i, j) }
+    if lex_lit(lx.t, i, "subgraph") is .Some(j) { return lex_emit(mut lx, T_SUBGRAPH, i, j) }
+    if lex_lit(lx.t, i, "end") is .Some(j) {
+        let k = scan_spaces(lx.t, j)
+        return lex_emit(mut lx, T_END, i, k)
+    }
+    for k in 0..16 {
+        let n: u64 = k
+        if lex_lit(lx.t, i, er_word(n)) is .Some(j) { return lex_emit(mut lx, er_word_kind(n), i, j) }
+    }
+    if er_decimal_end(lx.t, i) is .Some(j) { return lex_emit(mut lx, T_DECIMAL, i, j) }
+    if c == 49 {
+        if er_one_before_word(lx.t, i) || er_one_before_link(lx.t, i) { return lex_emit(mut lx, T_ONLY_ONE, i, i + 1) }
+        if lex_lit(lx.t, i, "1") is .Some(j) { return lex_emit(mut lx, T_ENTITY_ONE, i, j) }
+    }
+    if is_digit(c) {
+        let j = scan_digits(lx.t, i)
+        return lex_emit(mut lx, T_NUM, i, j)
+    }
+    if lex_lit(lx.t, i, "||") is .Some(j) { return lex_emit(mut lx, T_ONLY_ONE, i, j) }
+    if lex_lit(lx.t, i, "o|") is .Some(j) { return lex_emit(mut lx, T_ZERO_OR_ONE, i, j) }
+    if lex_lit(lx.t, i, "o{") is .Some(j) { return lex_emit(mut lx, T_ZERO_OR_MORE, i, j) }
+    if lex_lit(lx.t, i, "|{") is .Some(j) { return lex_emit(mut lx, T_ONE_OR_MORE, i, j) }
+    if er_lower(c) == 117 {
+        let d = cs_at(lx.t, i + 1)
+        if d == 46 || d == 45 || d == 124 { return lex_emit(mut lx, T_MD_PARENT, i, i + 1) }
+    }
+    if lex_lit(lx.t, i, "..") is .Some(j) { return lex_emit(mut lx, T_NON_IDENTIFYING, i, j) }
+    if lex_lit(lx.t, i, "--") is .Some(j) { return lex_emit(mut lx, T_IDENTIFYING, i, j) }
+    if lex_lit(lx.t, i, "to") is .Some(j) { return lex_emit(mut lx, T_IDENTIFYING, i, j) }
+    if lex_lit(lx.t, i, "optionally to") is .Some(j) { return lex_emit(mut lx, T_NON_IDENTIFYING, i, j) }
+    if lex_lit(lx.t, i, ".-") is .Some(j) { return lex_emit(mut lx, T_NON_IDENTIFYING, i, j) }
+    if lex_lit(lx.t, i, "-.") is .Some(j) { return lex_emit(mut lx, T_NON_IDENTIFYING, i, j) }
+    let j = i
+    while j < lx.t.len() && er_is_unicode_text(lx.t[j]) { j += 1 }
+    if j > i { return lex_emit(mut lx, T_UNICODE, i, j) }
+    if !er_is_line_end(c) { return lex_emit(mut lx, T_CHAR, i, i + 1) }
+    i + 1
+}
+
+fn lex_block(mut lx: ErLexer, i: u64) -> u64 {
+    let c = lx.t[i]
+    if is_js_space(c) { return scan_spaces(lx.t, i) }
+    let c0 = er_lower(c)
+    if (c0 == 112 || c0 == 102 || c0 == 117) && er_lower(cs_at(lx.t, i + 1)) == 107 && !er_is_word(cs_at(lx.t, i + 2)) {
+        return lex_emit(mut lx, T_ATTR_KEY, i, i + 2)
+    }
+    if er_generic_end(lx.t, i) is .Some(j) { return lex_emit(mut lx, T_ATTR_WORD, i, j) }
+    if er_is_attr_start(c) {
+        let j = i + 1
+        while j < lx.t.len() && er_is_attr_part(lx.t[j]) { j += 1 }
+        return lex_emit(mut lx, T_ATTR_WORD, i, j)
+    }
+    if c == 96 {
+        lx.stack.push(S_BLOCK_BQ)
+        return i + 1
+    }
+    if c == 34 {
+        if er_quoted_end(lx.t, i) is .Some(e) { return lex_emit(mut lx, T_ATTR_COMMENT, i, e) }
+    }
+    if c == 125 {
+        lx.stack.pop() ?? 0
+        return lex_emit(mut lx, T_BLOCK_STOP, i, i + 1)
+    }
+    lex_emit(mut lx, T_CHAR, i, i + 1)
+}
+
+fn lex_style(mut lx: ErLexer, i: u64) -> u64 {
+    let c = lx.t[i]
+    if c == 10 {
+        lx.stack.pop() ?? 0
+        let j = i
+        while j < lx.t.len() && lx.t[j] == 10 { j += 1 }
+        return lex_emit(mut lx, T_NEWLINE, i, j)
+    }
+    if is_js_space(c) { return scan_spaces(lx.t, i) }
+    if c == 58 { return lex_emit(mut lx, T_COLON, i, i + 1) }
+    if c == 44 { return lex_emit(mut lx, T_COMMA, i, i + 1) }
+    if c == 35 { return lex_emit(mut lx, T_BRKT, i, i + 1) }
+    if er_is_style_text(c) {
+        let j = i + 1
+        while j < lx.t.len() && er_is_style_text(lx.t[j]) { j += 1 }
+        return lex_emit(mut lx, T_STYLE_TEXT, i, j)
+    }
+    if c == 59 { return lex_emit(mut lx, T_SEMI, i, i + 1) }
+    lex_emit(mut lx, T_ERROR, i, i + 1)
+}
+
+fn lex_state(lx: ErLexer) -> u8 {
+    if lx.stack.len() == 0 { S_INITIAL } else { lx.stack[lx.stack.len() - 1] }
+}
+
+fn lex_step(mut lx: ErLexer, i: u64) -> u64 {
+    let state = lex_state(lx)
+    if state == S_INITIAL { return lex_initial(mut lx, i) }
+    if state == S_BLOCK { return lex_block(mut lx, i) }
+    if state == S_STYLE { return lex_style(mut lx, i) }
+    if state == S_BLOCK_BQ {
+        if lx.t[i] == 96 {
+            lx.stack.pop() ?? 0
+            return i + 1
+        }
+        let e = scan_to(lx.t, i, 96)
+        return lex_emit(mut lx, T_ATTR_WORD, i, e)
+    }
+    if state == S_ACC_TITLE || state == S_ACC_DESCR {
+        let kind = if state == S_ACC_TITLE { T_ACC_TITLE_VALUE } else { T_ACC_DESCR_VALUE }
+        lx.stack.pop() ?? 0
+        let e = scan_to(lx.t, i, 10)
+        return lex_emit(mut lx, kind, i, e)
+    }
+    if lx.t[i] == 125 {
+        lx.stack.pop() ?? 0
+        if lx.out.len() > 0 {
+            let last = lx.out.len() - 1
+            if lx.out[last].kind == T_ACC_DESCR_MULTI { lx.out[last].closed = true }
+        }
+        return i + 1
+    }
+    let e = scan_to(lx.t, i, 125)
+    lex_emit(mut lx, T_ACC_DESCR_MULTI, i, e)
+}
+
+fn er_lex(t: [u32]) -> Vec<ErTok> {
+    let copy: Vec<u32> = []
+    for c in t { copy.push(c) }
+    let lx = ErLexer { t: move copy, stack: [], out: [] }
+    let i: u64 = 0
+    let n = t.len()
+    while i < n { i = lex_step(mut lx, i) }
+    let state = lex_state(lx)
+    if state == S_INITIAL {
+        lex_emit(mut lx, T_EOF, n, n)
+    } else if state == S_ACC_TITLE {
+        lex_emit(mut lx, T_ACC_TITLE_VALUE, n, n)
+    } else if state == S_ACC_DESCR {
+        lex_emit(mut lx, T_ACC_DESCR_VALUE, n, n)
+    } else if state == S_ACC_MULTI {
+        lex_emit(mut lx, T_ACC_DESCR_MULTI, n, n)
+    }
+    std.mem.replace(mut lx.out, [])
+}
+
+struct ErPrepared {
+    text: Vec<u32>
+    title: Option<str>
+}
+
+struct ErFront {
+    body_line: u64
+    title: Option<str>
+}
+
+fn er_skippable(line: str) -> bool {
+    let from: u64 = 0
+    while from < line.len() {
+        let c = char_at(line, from) ?? 0
+        if c == 10 || !is_js_space(c) { break }
+        from += utf8_width(c)
+    }
+    let t = tail(line, from)
+    if trim_end(t).is_empty() { return true }
+    if !t.starts_with("%%") { return false }
+    if t.starts_with("%%{") {
+        return match find_at(t, "}%%", 3) {
+            .Some(close) => trim(tail(t, close + 3)).is_empty(),
+            .None => false,
+        }
+    }
+    true
+}
+
+fn er_fence(l: str, indent: str) -> bool { trim_end(l) == "${indent}---" }
+
+fn er_front_matter(lines: [str]) -> ErFront {
+    let i: u64 = 0
+    while i + 1 < lines.len() && er_skippable(lines[i]) { i += 1 }
+    let line = lines[i].clone()
+    let width: u64 = 0
+    while width < line.len() {
+        let c = char_at(line, width) ?? 0
+        if !is_unicode_space(c) { break }
+        width += utf8_width(c)
+    }
+    let indent = slice(line, 0, width)
+    if !er_fence(line, indent) { return ErFront { body_line: 0, title: .None } }
+    let yaml_start = i + 1
+    let closer: Option<u64> = .None
+    let unindented: Option<u64> = .None
+    for j in yaml_start..lines.len() {
+        if er_fence(lines[j], indent) {
+            closer = .Some(j)
+            if j != yaml_start { break }
+        } else if unindented.is_none() && !indent.is_empty() && er_fence(lines[j], "") {
+            unindented = .Some(j)
+        }
+    }
+    if closer is .Some(c) {
+        let title: Option<str> = .None
+        for y in yaml_start..c {
+            if strip_prefix(trim_start(lines[y]), "title:") is .Some(rest) {
+                let v = trim(rest)
+                while v.starts_with("\"") { v = tail(v, 1) }
+                while v.ends_with("\"") { v = slice(v, 0, v.len() - 1) }
+                while v.starts_with("'") { v = tail(v, 1) }
+                while v.ends_with("'") { v = slice(v, 0, v.len() - 1) }
+                if !v.is_empty() && v != "null" && v != "~" && v != "false" { title = .Some(v.clone()) }
+            }
+        }
+        return ErFront { body_line: c + 1, title }
+    }
+    if unindented is .Some(u) { return ErFront { body_line: u + 1, title: .None } }
+    ErFront { body_line: lines.len(), title: .None }
+}
+
+fn er_prepare(src: str) -> ErPrepared {
+    let body = strip_prefix(src, "\u{feff}") ?? src.clone()
+    let lines = body.split("\n")
+    let front = er_front_matter(lines)
+    let text = ""
+    let first = std.num.min<u64>(front.body_line, lines.len())
+    for j in first..lines.len() {
+        if j > first { text.push("\n") }
+        text.push(lines[j])
+    }
+    if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
+    text = tag_quotes(text)
+    text = remove_directives(text)
+    text = remove_comments(text)
+    text = drop_style_semicolons(text)
+    text = entities_to_placeholders(text)
+    let chars: Vec<u32> = []
+    let leading = true
+    for c_char in text.chars() {
+        let c: u32 = c_char
+        if leading && is_js_space(c) { continue }
+        leading = false
+        chars.push(c)
+    }
+    chars.push(10)
+    ErPrepared { text: move chars, title: front.title.clone() }
+}
+
+fn er_kind(p: ErParser) -> u8 { if p.pos < p.toks.len() { p.toks[p.pos].kind } else { T_STREAM } }
+
+fn er_text(p: ErParser) -> str {
+    if p.pos < p.toks.len() { decode_placeholders(p.toks[p.pos].text) } else { "" }
+}
+
+fn er_near(p: ErParser) -> str {
+    let n = p.text.len()
+    let at = std.num.min<u64>(if p.pos < p.toks.len() { p.toks[p.pos].at } else { n }, n)
+    let start = at
+    while start > 0 && p.text[start - 1] != 10 { start -= 1 }
+    let end = scan_to(p.text, at, 10)
+    let line = trim(cs_slice(p.text, start, end))
+    if line.is_empty() { return "" }
+    let shown = ""
+    let count: u64 = 0
+    for c_char in line.chars() {
+        let c: u32 = c_char
+        if count == 60 { break }
+        shown.push_scalar(c)
+        count += 1
+    }
+    " (in: $shown)"
+}
+
+fn er_fail(p: ErParser, want: str) -> Fail {
+    let kind = er_kind(p)
+    let found = if kind == T_STREAM || kind == T_EOF { "the end of the text" } else if kind == T_NEWLINE { "a line break" } else { "`${trim(er_text(p))}`" }
+    failure("expected $want, found $found${er_near(p)}")
+}
+
+fn is_entity_name_kind(k: u8) -> bool { k == T_ENTITY_NAME || k == T_UNICODE || k == T_NUM || k == T_DECIMAL || k == T_ENTITY_ONE }
+
+fn is_cardinality_kind(k: u8) -> bool { k >= T_ZERO_OR_ONE && k <= T_MD_PARENT }
+
+fn is_id_kind(k: u8) -> bool { k == T_UNICODE || k == T_STYLE_TEXT }
+
+fn is_style_part_kind(k: u8) -> bool { k == T_STYLE_TEXT || k == T_NUM || k == T_COLON || k == T_BRKT }
+
+fn er_take_if(mut p: ErParser, matches: bool, want: str) -> str fails { Fail } {
+    if !matches { fail er_fail(p, want) }
+    let text = er_text(p)
+    p.pos += 1
+    text
+}
+
+fn er_take(mut p: ErParser, kind: u8, want: str) -> str fails { Fail } {
+    let matches = er_kind(p) == kind
+    er_take_if(mut p, matches, want)?
+}
+
+fn er_separator(mut p: ErParser) fails { Fail } {
+    let k = er_kind(p)
+    let _ = er_take_if(mut p, k == T_SEMI || k == T_NEWLINE || k == T_EOF, "a line break or `;`")?
+}
+
+fn er_ch(mut p: ErParser, c: str) -> bool {
+    if er_kind(p) != T_CHAR || er_text(p) != c { return false }
+    p.pos += 1
+    true
+}
+
+fn er_is_markdown(s: str) -> bool {
+    s.len() >= 4 && s.starts_with("\"`") && s.ends_with("`\"") && !slice(s, 2, s.len() - 2).contains("`")
+}
+
+fn er_add_entity(mut p: ErParser, name: str, alias: str) {
+    match p.entity_index.lookup(name) {
+        .None => {
+            p.entities.push(ErEntity { name: name.clone(), alias: alias.clone(), attributes: [], classes: [], styles: [] })
+            p.entity_index.insert(name.clone(), p.entities.len() - 1)
+        }
+        .Some(i) => {
+            if p.entities[i].alias.is_empty() && !alias.is_empty() { p.entities[i].alias = alias.clone() }
+        }
+    }
+}
+
+fn er_set_class(mut p: ErParser, ids: [str], classes: [str]) {
+    for id in ids {
+        if p.entity_index.lookup(id) is .Some(i) {
+            for c in classes { p.entities[i].classes.push(c.clone()) }
+        }
+    }
+}
+
+fn er_add_css(mut p: ErParser, ids: [str], styles: [str]) {
+    for id in ids {
+        if p.entity_index.lookup(id) is .Some(i) {
+            for s in styles { p.entities[i].styles.push(s.clone()) }
+        }
+    }
+}
+
+fn er_add_class(mut p: ErParser, ids: [str], styles: [str]) {
+    for id in ids {
+        let index: u64 = 0
+        match p.class_index.lookup(id) {
+            .Some(i) => index = i,
+            .None => {
+                p.classes.push(ErClass { name: id.clone(), styles: [] })
+                index = p.classes.len() - 1
+                p.class_index.insert(id.clone(), index)
+            }
+        }
+        for s in styles { p.classes[index].styles.push(s.clone()) }
+    }
+}
+
+struct ErName {
+    name: str
+    markdown: bool
+}
+
+fn er_entity_name(mut p: ErParser) -> ErName fails { Fail } {
+    let kind = er_kind(p)
+    let name = er_take_if(mut p, is_entity_name_kind(kind), "an entity name")?
+    if kind == T_ENTITY_NAME {
+        return ErName { name: name.replace("\"", ""), markdown: er_is_markdown(name) }
+    }
+    ErName { name, markdown: false }
+}
+
+fn er_id(mut p: ErParser) -> str fails { Fail } {
+    let k = er_kind(p)
+    er_take_if(mut p, is_id_kind(k), "a name")?
+}
+
+fn er_id_list(mut p: ErParser) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    out.push(er_id(mut p)?)
+    while er_kind(p) == T_COMMA {
+        p.pos += 1
+        out.push(er_id(mut p)?)
+    }
+    out
+}
+
+fn er_attributes(mut p: ErParser) -> Vec<ErAttribute> fails { Fail } {
+    let _ = er_take(mut p, T_BLOCK_START, "`{`")?
+    let out: Vec<ErAttribute> = []
+    while er_kind(p) != T_BLOCK_STOP {
+        if er_kind(p) != T_ATTR_WORD { fail er_fail(p, "an attribute type or name, or `}`") }
+        let ty = er_take(mut p, T_ATTR_WORD, "an attribute type")?
+        if er_ch(mut p, "?") { ty.push("?") }
+        let name = er_take(mut p, T_ATTR_WORD, "an attribute name")?
+        let keys: Vec<str> = []
+        if er_kind(p) == T_ATTR_KEY {
+            keys.push(er_take(mut p, T_ATTR_KEY, "a key")?)
+            while er_ch(mut p, ",") { keys.push(er_take(mut p, T_ATTR_KEY, "a key such as `PK`")?) }
+        }
+        if keys.len() > 0 && er_kind(p) == T_ATTR_KEY { fail er_fail(p, "`,` between keys") }
+        let comment = ""
+        if er_kind(p) == T_ATTR_COMMENT { comment = er_take(mut p, T_ATTR_COMMENT, "a comment")?.replace("\"", "") }
+        out.push(ErAttribute { ty, name, keys: move keys, comment })
+    }
+    let _ = er_take(mut p, T_BLOCK_STOP, "`}`")?
+    out
+}
+
+fn er_style_piece(mut p: ErParser, want: str) -> str fails { Fail } {
+    let k = er_kind(p)
+    er_take_if(mut p, is_style_part_kind(k), want)?
+}
+
+fn er_style_part(mut p: ErParser) -> str fails { Fail } {
+    let s = er_style_piece(mut p, "a style such as `fill:#f9f`")?
+    while is_style_part_kind(er_kind(p)) {
+        let more = er_style_piece(mut p, "a style")?
+        s.push(more)
+    }
+    s
+}
+
+fn er_style_statement(mut p: ErParser, kind: u8) fails { Fail } {
+    p.pos += 1
+    let ids = er_id_list(mut p)?
+    let styles: Vec<str> = []
+    styles.push(er_style_part(mut p)?)
+    while er_kind(p) == T_COMMA {
+        p.pos += 1
+        styles.push(er_style_part(mut p)?)
+    }
+    er_separator(mut p)?
+    if kind == T_STYLE { er_add_css(mut p, ids, styles) } else { er_add_class(mut p, ids, styles) }
+}
+
+fn er_open_subgraph(mut p: ErParser) fails { Fail } {
+    p.pos += 1
+    let id = er_entity_name(mut p)?
+    let name = trim(id.name)
+    if er_kind(p) == T_SQS {
+        p.pos += 1
+        let _ = er_entity_name(mut p)?
+        while is_entity_name_kind(er_kind(p)) { let _ = er_entity_name(mut p)? }
+        let _ = er_take(mut p, T_SQE, "`]`")?
+    }
+    er_separator(mut p)?
+    p.frames.push(name)
+}
+
+fn er_close_subgraph(mut p: ErParser) {
+    let name = p.frames.pop() catch { NotFound => return }
+    p.subgraph_ids.insert(name.clone(), p.subgraphs)
+    p.subgraphs += 1
+}
+
+fn er_end_entity(mut p: ErParser, name: str, alias: str, move attributes: Vec<ErAttribute>, classes: [str]) {
+    er_add_entity(mut p, name, alias)
+    if p.entity_index.lookup(name) is .Some(i) {
+        for a in attributes {
+            let keys: Vec<str> = []
+            for k in a.keys { keys.push(k.clone()) }
+            p.entities[i].attributes.push(ErAttribute { ty: a.ty.clone(), name: a.name.clone(), keys: move keys, comment: a.comment.clone() })
+        }
+    }
+    if classes.len() > 0 {
+        let ids: Vec<str> = [name.clone()]
+        er_set_class(mut p, ids, classes)
+    }
+}
+
+fn er_entity_statement(mut p: ErParser) fails { Fail } {
+    let a = er_entity_name(mut p)?
+    let classes: Vec<str> = []
+    if er_kind(p) == T_SQS {
+        p.pos += 1
+        let alias = er_entity_name(mut p)?
+        let _ = er_take(mut p, T_SQE, "`]`")?
+        if er_kind(p) == T_STYLE_SEPARATOR {
+            p.pos += 1
+            classes = er_id_list(mut p)?
+        }
+        let attributes: Vec<ErAttribute> = []
+        if er_kind(p) == T_BLOCK_START { attributes = er_attributes(mut p)? }
+        er_end_entity(mut p, a.name, alias.name, move attributes, classes)
+        return
+    }
+    if er_kind(p) == T_STYLE_SEPARATOR {
+        p.pos += 1
+        classes = er_id_list(mut p)?
+    }
+    if is_cardinality_kind(er_kind(p)) {
+        er_relationship(mut p, a, classes)?
+        return
+    }
+    let attributes: Vec<ErAttribute> = []
+    if er_kind(p) == T_BLOCK_START { attributes = er_attributes(mut p)? }
+    er_end_entity(mut p, a.name, "", move attributes, classes)
+}
+
+fn er_cardinality(mut p: ErParser) -> u8 fails { Fail } {
+    let k = er_kind(p)
+    let card = if k == T_ZERO_OR_ONE { CARD_ZERO_ONE } else if k == T_ZERO_OR_MORE { CARD_ZERO_MANY } else if k == T_ONE_OR_MORE { CARD_ONE_MANY } else if k == T_ONLY_ONE || k == T_MD_PARENT { CARD_ONE } else { fail er_fail(p, "a cardinality such as `||` or `o{`") }
+    p.pos += 1
+    card
+}
+
+fn er_relationship(mut p: ErParser, a: ErName, classes_a: [str]) fails { Fail } {
+    let from_card = er_cardinality(mut p)?
+    let identifying = er_kind(p) == T_IDENTIFYING
+    let line_kind = er_kind(p)
+    let _ = er_take_if(mut p, line_kind == T_IDENTIFYING || line_kind == T_NON_IDENTIFYING, "a line such as `--` or `..`")?
+    let to_card = er_cardinality(mut p)?
+    let b = er_entity_name(mut p)?
+    let classes_b: Vec<str> = []
+    if er_kind(p) == T_STYLE_SEPARATOR {
+        p.pos += 1
+        classes_b = er_id_list(mut p)?
+    }
+    let _ = er_take(mut p, T_COLON, "`:` and a label")?
+    let role_kind = er_kind(p)
+    let role = er_take_if(mut p, role_kind == T_WORD || role_kind == T_ENTITY_NAME || role_kind == T_UNICODE, "a label")?
+    let label = if role_kind == T_UNICODE { role.clone() } else { role.replace("\"", "") }
+    er_add_entity(mut p, a.name, "")
+    er_add_entity(mut p, b.name, "")
+    p.relationships.push(ErRelation { from: a.name.clone(), to: b.name.clone(), from_card, to_card, identifying, label })
+    if classes_a.len() > 0 {
+        let ids: Vec<str> = [a.name.clone()]
+        er_set_class(mut p, ids, classes_a)
+    }
+    if classes_b.len() > 0 {
+        let ids: Vec<str> = [b.name.clone()]
+        er_set_class(mut p, ids, classes_b)
+    }
+}
+
+fn er_statement(mut p: ErParser) fails { Fail } {
+    let k = er_kind(p)
+    if is_entity_name_kind(k) {
+        er_entity_statement(mut p)?
+        return
+    }
+    if k == T_ACC_TITLE || k == T_ACC_DESCR {
+        p.pos += 1
+        let value_kind = if k == T_ACC_TITLE { T_ACC_TITLE_VALUE } else { T_ACC_DESCR_VALUE }
+        let _ = er_take(mut p, value_kind, "the text")?
+    } else if k == T_ACC_DESCR_MULTI {
+        if p.toks[p.pos].text.is_empty() && p.pos + 1 == p.toks.len() {
+            p.pos += 1
+            return
+        }
+        if !p.toks[p.pos].closed { fail failure("unclosed `accDescr {`: it has no closing `}`") }
+        p.pos += 1
+    } else if k >= T_DIR_TB && k <= T_DIR_LR {
+        let direction = if k == T_DIR_TB { "TB" } else if k == T_DIR_BT { "BT" } else if k == T_DIR_RL { "RL" } else { "LR" }
+        p.pos += 1
+        if p.frames.len() == 0 { p.direction = direction.clone() }
+    } else if k == T_STYLE || k == T_CLASS_DEF {
+        er_style_statement(mut p, k)?
+    } else if k == T_CLASS {
+        p.pos += 1
+        let ids = er_id_list(mut p)?
+        let classes = er_id_list(mut p)?
+        er_set_class(mut p, ids, classes)
+    } else if k == T_SUBGRAPH {
+        er_open_subgraph(mut p)?
+    } else {
+        fail er_fail(p, "an entity name or a statement")
+    }
+}
+
+fn er_document(mut p: ErParser) fails { Fail } {
+    let _ = er_take(mut p, T_ER_DIAGRAM, "`erDiagram`")?
+    let ended = false
+    loop {
+        let k = er_kind(p)
+        if k == T_STREAM { break }
+        if k == T_NEWLINE {
+            p.pos += 1
+        } else if k == T_EOF {
+            ended = true
+            p.pos += 1
+        } else if k == T_END {
+            if p.frames.len() == 0 { fail failure("`end` without a `subgraph`${er_near(p)}") }
+            er_close_subgraph(mut p)
+            p.pos += 1
+        } else {
+            er_statement(mut p)?
+        }
+    }
+    if p.frames.len() > 0 { fail failure("unclosed subgraph: it has no `end`") }
+    if !ended { fail failure("unexpected end of the text") }
+}
+
+fn er_plain(s: str) -> str {
+    let out = ""
+    let tag = false
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if c == 60 {
+            tag = true
+        } else if c == 62 && tag {
+            tag = false
+        } else if !tag {
+            out.push_scalar(c)
+        }
+    }
+    out.replace("**", "").replace("*", "").replace("`", "")
+}
+
+struct MarksAndComment {
+    marks: str
+    comment: str
+}
+
+fn add_mark(mut marks: Vec<str>, mark: str) {
+    for m in marks {
+        if m == mark { return }
+    }
+    marks.push(mark.clone())
+}
+
+fn er_marks(keys: [str], comment: str) -> MarksAndComment {
+    let marks: Vec<str> = []
+    for k in keys { marks.push(upper(k)) }
+    if comment.contains("\u{1F5DD}") { add_mark(mut marks, "PK") }
+    if comment.contains("\u{1F512}") { add_mark(mut marks, "UK") }
+    if comment.contains("\u{2753}") { add_mark(mut marks, "?") }
+    let text = ""
+    for c_char in comment.chars() {
+        let c: u32 = c_char
+        if c != 128477 && c != 128274 && c != 10067 && c != 65039 && c != 128269 { text.push_scalar(c) }
+    }
+    MarksAndComment { marks: std.text.join(marks, ", "), comment: er_plain(trim(text)) }
+}
+
+fn safe_value(v: str) -> Option<str> {
+    let t = trim(v)
+    if t.is_empty() || t.len() > 40 { return .None }
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        let allowed = is_alnum(b.to_u32()) || b == '#' || b == '(' || b == ')' || b == ',' || b == '.' || b == '%' || b == ' ' || b == '-'
+        if !allowed { return .None }
+    }
+    .Some(t)
+}
+
+pub fn apply_styles(mut style: Style, lines: [str]) -> u64 {
+    let skipped: u64 = 0
+    for line in lines {
+        let .Some(colon) = find(line, ":") else { continue }
+        let key = trim(slice(line, 0, colon))
+        match safe_value(tail(line, colon + 1)) {
+            .Some(v) => {
+                if key == "fill" {
+                    style.fill = .Some(v.clone())
+                } else if key == "stroke" {
+                    style.stroke = .Some(v.clone())
+                } else if key == "stroke-width" {
+                    let width = v.clone()
+                    while width.ends_with("px") { width = slice(width, 0, width.len() - 2) }
+                    style.stroke_width = .Some(width)
+                } else if key == "color" {
+                    style.color = .Some(v.clone())
+                } else {
+                    skipped += 1
+                }
+            }
+            .None => skipped += 1,
+        }
+    }
+    skipped
+}
+
+fn plural(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
+
+pub fn parse_er(src: str) -> Model fails { Fail } {
+    let prepared = er_prepare(src)
+    let toks = er_lex(prepared.text)
+    let text: Vec<u32> = []
+    for c in prepared.text { text.push(c) }
+    let p = ErParser {
+        text: move text,
+        toks: move toks,
+        pos: 0,
+        entities: [],
+        entity_index: Map.new(),
+        relationships: [],
+        classes: [],
+        class_index: Map.new(),
+        subgraphs: 0,
+        subgraph_ids: Map.new(),
+        direction: "TB",
+        frames: [],
+    }
+    er_document(mut p)?
+    let model = Model.empty()
+    let index: Map<str, u64> = Map.new()
+    let skipped: u64 = 0
+    for i in 0..p.entities.len() {
+        if p.subgraph_ids.contains(p.entities[i].name) { continue }
+        let style = Style.plain()
+        for class in p.entities[i].classes {
+            if p.class_index.lookup(class) is .Some(c) { skipped += apply_styles(mut style, p.classes[c].styles) }
+        }
+        skipped += apply_styles(mut style, p.entities[i].styles)
+        let shown = if p.entities[i].alias.is_empty() { p.entities[i].name.clone() } else { er_plain(p.entities[i].alias) }
+        index.insert(p.entities[i].name.clone(), model.entities.len())
+        let attrs: Vec<Attr> = []
+        for a in p.entities[i].attributes {
+            let made = er_marks(a.keys, a.comment)
+            attrs.push(Attr { ty: a.ty.clone(), name: a.name.clone(), marks: made.marks.clone(), comment: made.comment.clone() })
+        }
+        model.entities.push(Entity { name: shown, attrs: move attrs, style: move style })
+    }
+    let dropped: u64 = 0
+    for r in p.relationships {
+        match index.lookup(r.from) {
+            .Some(a) => {
+                match index.lookup(r.to) {
+                    .Some(b) => model.rels.push(Rel { a, b, ca: r.from_card, cb: r.to_card, dashed: !r.identifying, label: er_plain(r.label) }),
+                    .None => dropped += 1,
+                }
+            }
+            .None => dropped += 1,
+        }
+    }
+    if dropped > 0 { model.notes.push("${plural(dropped, "relation", "relations")} to a subgraph are not drawn") }
+    if p.direction != "TB" { model.notes.push("direction ${p.direction} is not applied (the layout has no direction)") }
+    if p.subgraphs > 0 { model.notes.push("${plural(p.subgraphs, "subgraph is", "subgraphs are")} drawn ungrouped") }
+    if skipped > 0 {
+        model.notes.push("${plural(skipped, "property", "properties")} in classDef/style lines are not drawn (fill, stroke, stroke-width and color are)")
+    }
+    if prepared.title is .Some(t) { model.notes.push("title \"$t\" is not drawn") }
+    model
+}

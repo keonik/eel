@@ -1,0 +1,41 @@
+namespace eel
+
+const LABEL_ROOM_MAX_RELS: u64 = 60
+const FULL_ROOM_MAX_RELS: u64 = 30
+
+pub struct ErDrawn {
+    scene: ErScene
+    svg: str
+    doc: Json
+    layout_ms: f64
+}
+
+pub fn lay_er(move model: Model, look: Look, metrics: Metrics, fast: bool) -> ErDrawn needs { Libm, std.sys.Clock } {
+    let timer = std.time.Timer.start()
+    let boxes = size_boxes(model, metrics)
+    let sizes: Vec<Size> = []
+    for i in 0..boxes.len() { sizes.push(boxes[i].size) }
+    let edges: Vec<EdgeEnds> = []
+    for r in model.rels { edges.push(EdgeEnds { a: r.a, b: r.b }) }
+    let extra: Map<u64, Size> = Map.new()
+    if model.rels.len() <= LABEL_ROOM_MAX_RELS {
+        for k in 0..model.rels.len() {
+            if model.rels[k].a == model.rels[k].b { continue }
+            let key = pair_key(model.rels[k].a, model.rels[k].b)
+            let held = extra.lookup(key) ?? Size { w: 0.0, h: 0.0 }
+            let need = pair_room(model, k, metrics, model.rels.len() <= FULL_ROOM_MAX_RELS)
+            extra.insert(key, Size { w: max32(held.w, need.w), h: max32(held.h, need.h) })
+        }
+    }
+    let params = LayoutParams { gap: 70.0, margin: 36.0, stress_iters: 300, seed: 0, fast, pair_extra: move extra }
+    let pos = layout_tables(sizes, edges, mut params)
+    for i in 0..pos.len() {
+        pos[i] = Pt { x: round32(pos[i].x * 10.0) / 10.0, y: round32(pos[i].y * 10.0) / 10.0 }
+    }
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let routed = route_tables(model, pos, boxes)
+    let scene = ErScene { model: move model, boxes: move boxes, pos: move pos, edges: move routed }
+    let doc = layout_json(scene)
+    let svg = er_svg(scene, look, metrics, doc.to_text(false))
+    ErDrawn { scene: move scene, svg, doc: move doc, layout_ms }
+}

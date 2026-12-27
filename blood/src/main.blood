@@ -79,13 +79,35 @@ fn write_output(kind: str, rendered: Rendered, output: str) needs { std.sys.Fs, 
     std.sys.Stdio.eprintln("$kind | parse+build ${fixed(rendered.built_ms, 1)} ms, layout ${fixed(rendered.layout_ms, 1)}, svg ${fixed(rendered.draw_ms, 1)} ms")
 }
 
-fn run(job: Job) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn write_er(job: Job, drawn: ErDrawn, output: str) needs { std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    if job.json_out is .Some(j) { write_text(j, drawn.doc.to_text(true))? }
+    make_parent(output)?
+    if output.ends_with(".png") || output.ends_with(".excalidraw") || output.ends_with(".excalidraw.svg") || output.ends_with(".tldr") || output.ends_with(".drawio") {
+        fail failure("the Blood port does not write this format yet")
+    }
+    write_text(output, drawn.svg)?
+    for note in drawn.scene.model.notes { std.sys.Stdio.eprintln("note: $note") }
+    std.sys.Stdio.eprintln("${drawn.scene.model.entities.len()} entities, ${drawn.scene.model.rels.len()} relations | layout ${fixed(drawn.layout_ms, 1)} ms")
+}
+
+fn run_model(job: Job, move model: Model, src: Option<str>, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    let look = resolve_look(job.theme, src, "paper")?
+    let metrics = Metrics.new()
+    let drawn = lay_er(move model, look, metrics, job.fast)
+    write_er(job, drawn, output)?
+}
+
+fn run(job: Job) -> u8 needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let input = job.input ?? ""
     let output = job.output ?? ""
     let bytes = read_input(input) catch { e => fail failure("$input: ${e.message}") }
     let src = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail failure("$input: stream did not contain valid UTF-8") }
     let kind = detect(src)?
     match kind {
+        .Er => {
+            let model = parse_er(src) catch { e => fail failure("parse error: ${e.message}") }
+            run_model(job, move model, .Some(src.clone()), output)?
+        }
         .Other { name } => {
             let rendered = render_diagram(name, src, job.theme ?? "paper")?
             write_output(name, rendered, output)?
@@ -107,11 +129,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
             return 2
         }
     }
-    let status = run(job) catch {
+    let status: u8 = 0
+    provide { Libm } { status = run(job) catch {
         e => {
             std.sys.Stdio.eprintln(e.message)
             1
         }
-    }
+    } }
     status
 }
