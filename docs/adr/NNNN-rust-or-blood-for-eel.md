@@ -21,10 +21,10 @@ the team decides from the table below. Until then eel ships from Rust, and the p
 | memory across sizes | open | Blood used less on ordinary diagrams and 1.7x more at 1,500 nodes, with another layout |
 | build time | open | Blood built 56-86x faster, but it was a fraction of the code |
 | speed | open | Blood was 14-34% faster, with estimated text widths and another layout |
-| coverage | Rust | the port does not yet match eel; see the scoreboard |
-| output fidelity | Rust | eel is the reference the port is measured against |
-| maintenance | open | |
-| ecosystem and tooling | open | |
+| coverage | Rust, narrowly | the command line is level (every scoreboard case matches); only Rust has the string API and the WebAssembly package |
+| output fidelity | Rust, narrowly | eel is the reference; the port matches it except for anti-aliasing on a few PNGs and three line separator characters |
+| maintenance | Rust | a stable language, and most of what eel needs comes from crates; Blood is pre-alpha and the port carries its own copies |
+| ecosystem and tooling | Rust | SVG drawing, fonts and PNG rasterising are dependencies in Rust and code to own in Blood |
 
 ## Evidence
 
@@ -33,8 +33,15 @@ the team decides from the table below. Until then eel ships from Rust, and the p
 - The port reuses no code from `pkg/mermaid`: its parsers, layout and text measurement differ from eel's, so none of it
   can produce eel's output.
 - Toolchain: Blood 0.0.25, a pre-alpha with no compatibility promise before 1.0.
-- Ecosystem: eel's Rust build takes `resvg`, `ttf-parser`, `serde_json` and `miniz_oxide` from crates.io. The port
-  has to write or replace each.
+- Ecosystem: eel's Rust build takes `resvg`, `ttf-parser`, `serde_json` and `miniz_oxide` from crates.io. For PNG
+  alone the port needed about 2,400 lines of its own (font outlines and kerning, XML, rasteriser, PNG writer), using
+  Blood's standard deflate. Its compressed bytes differ from `miniz_oxide`'s, so PNGs are compared by pixel.
+- Fidelity: PNG edges match only after copying details of `tiny-skia` (edges snapped to quarter pixels, its integer
+  blending). The pictures still outside tolerance are listed in the [parity spec](../../blood/PARITY.md).
+- Size of the code: `blood/src` without the generated font file is about 94,000 lines and `src` about 114,000, counted
+  on 27 December 2026, comments and inline tests included. It is a second copy of eel that every change would have to
+  reach while both exist.
+- Porting effort: pinned layout (`--layout`) matched 297 of 298 cases on its first scored build.
 - Ecosystem: Blood documents `wasm32-wasip1` and `wasm32-unknown-unknown` targets. Building the port for them, which
   the `@keonik/eel` package and the playground would need, has not been tried.
 - Fidelity: Blood's `std.f32.cos` and `sin` differ from the system libm by one ulp on some inputs, enough to change
