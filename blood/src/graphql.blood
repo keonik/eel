@@ -1,0 +1,842 @@
+namespace eel
+
+const GQL_PUNCT: u8 = 0
+const GQL_NAME: u8 = 1
+const GQL_INT: u8 = 2
+const GQL_FLOAT: u8 = 3
+const GQL_STR: u8 = 4
+const GQL_EOF: u8 = 5
+
+const GQL_MAX_DEPTH: u64 = 500
+const GQL_LOCATIONS: str = " QUERY MUTATION SUBSCRIPTION FIELD FRAGMENT_DEFINITION FRAGMENT_SPREAD INLINE_FRAGMENT VARIABLE_DEFINITION FRAGMENT_VARIABLE_DEFINITION SCHEMA SCALAR OBJECT FIELD_DEFINITION ARGUMENT_DEFINITION INTERFACE UNION ENUM ENUM_VALUE INPUT_OBJECT INPUT_FIELD_DEFINITION DIRECTIVE_DEFINITION "
+const GQL_COMMENT_CHARS: u64 = 60
+const GQL_LABEL_CHARS: u64 = 40
+
+struct GqlToken {
+    kind: u8
+    text: str
+    line: u64
+}
+
+struct GqlLexer {
+    chars: Vec<u32>
+    at: u64
+    line: u64
+}
+
+fn gql_peek(l: GqlLexer, ahead: u64) -> u32 { if l.at + ahead < l.chars.len() { l.chars[l.at + ahead] } else { 0 } }
+
+fn gql_lex_fail(l: GqlLexer, why: str) -> Fail { failure("line ${l.line}: $why") }
+
+fn gql_newline(mut l: GqlLexer) {
+    if gql_peek(l, 0) == 13 && gql_peek(l, 1) == 10 { l.at += 1 }
+    l.at += 1
+    l.line += 1
+}
+
+fn gql_name_start(c: u32) -> bool { is_alpha(c) || c == 95 }
+
+fn gql_digits(mut l: GqlLexer) fails { Fail } {
+    if !is_digit(gql_peek(l, 0)) { fail gql_lex_fail(l, "invalid number, expected a digit") }
+    while is_digit(gql_peek(l, 0)) { l.at += 1 }
+}
+
+fn gql_between(l: GqlLexer, from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to { out.push_scalar(l.chars[i]) }
+    out
+}
+
+fn gql_number(mut l: GqlLexer) -> GqlToken fails { Fail } {
+    let start = l.at
+    let float = false
+    if gql_peek(l, 0) == 45 { l.at += 1 }
+    if gql_peek(l, 0) == 48 {
+        l.at += 1
+        if is_digit(gql_peek(l, 0)) { fail gql_lex_fail(l, "invalid number, unexpected digit after 0") }
+    } else {
+        gql_digits(mut l)?
+    }
+    if gql_peek(l, 0) == 46 {
+        float = true
+        l.at += 1
+        gql_digits(mut l)?
+    }
+    if gql_peek(l, 0) == 101 || gql_peek(l, 0) == 69 {
+        float = true
+        l.at += 1
+        if gql_peek(l, 0) == 43 || gql_peek(l, 0) == 45 { l.at += 1 }
+        gql_digits(mut l)?
+    }
+    if gql_peek(l, 0) == 46 || gql_name_start(gql_peek(l, 0)) { fail gql_lex_fail(l, "invalid number, expected a digit") }
+    GqlToken { kind: if float { GQL_FLOAT } else { GQL_INT }, text: gql_between(l, start, l.at), line: l.line }
+}
+
+fn gql_hex_digit(c: u32) -> Option<u32> {
+    if c >= 48 && c <= 57 { return .Some(c - 48) }
+    if c >= 97 && c <= 102 { return .Some(c - 87) }
+    if c >= 65 && c <= 70 { return .Some(c - 55) }
+    .None
+}
+
+fn gql_hex4(l: GqlLexer, ahead: u64) -> Option<u32> {
+    let value: u32 = 0
+    for i in 0..4 {
+        let offset: u64 = i
+        let .Some(d) = gql_hex_digit(gql_peek(l, ahead + offset)) else { return .None }
+        value = value * 16 + d
+    }
+    .Some(value)
+}
+
+fn is_scalar(c: u32) -> bool { c <= 1114111 && !(c >= 55296 && c <= 57343) }
+
+fn gql_unicode_escape(mut l: GqlLexer) -> u32 fails { Fail } {
+    if gql_peek(l, 2) == 123 {
+        let point: u64 = 0
+        for size in 3..12 {
+            let at: u64 = size
+            if gql_peek(l, at) == 125 {
+                if !(point <= 1114111 && is_scalar(point.to_u32()) && at > 3) { break }
+                l.at += at + 1
+                return point.to_u32()
+            }
+            let .Some(digit) = gql_hex_digit(gql_peek(l, at)) else { break }
+            point = point * 16 + digit.to_u64()
+            if point > 2147483647 { break }
+        }
+    } else if gql_hex4(l, 2) is .Some(code) {
+        if is_scalar(code) {
+            l.at += 6
+            return code
+        }
+        if code >= 55296 && code < 56320 && gql_peek(l, 6) == 92 && gql_peek(l, 7) == 117 {
+            if gql_hex4(l, 8) is .Some(low) {
+                if low >= 56320 && low < 57344 {
+                    l.at += 12
+                    return 65536 + (code - 55296) * 1024 + (low - 56320)
+                }
+            }
+        }
+    }
+    fail gql_lex_fail(l, "invalid Unicode escape sequence")
+}
+
+fn gql_string(mut l: GqlLexer) -> GqlToken fails { Fail } {
+    l.at += 1
+    let value = ""
+    while l.at < l.chars.len() {
+        let c = gql_peek(l, 0)
+        if c == 34 {
+            l.at += 1
+            return GqlToken { kind: GQL_STR, text: value, line: l.line }
+        }
+        if c == 92 {
+            let next = gql_peek(l, 1)
+            if next == 117 {
+                value.push_scalar(gql_unicode_escape(mut l)?)
+                continue()
+            }
+            let escaped: u32 = if next == 34 { 34 } else if next == 92 { 92 } else if next == 47 { 47 } else if next == 98 { 8 } else if next == 102 { 12 } else if next == 110 { 10 } else if next == 114 { 13 } else if next == 116 { 9 } else { fail gql_lex_fail(l, "invalid character escape sequence") }
+            value.push_scalar(escaped)
+            l.at += 2
+        } else if c == 10 || c == 13 {
+            break
+        } else {
+            value.push_scalar(c)
+            l.at += 1
+        }
+    }
+    fail gql_lex_fail(l, "unterminated string")
+}
+
+fn gql_indent(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && (line.byte(n) == ' ' || line.byte(n) == '\t') { n += 1 }
+    n
+}
+
+fn gql_dedent(lines: [str]) -> str {
+    let common = std.u64.MAX
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    for i in 0..lines.len() {
+        let spaces = gql_indent(lines[i])
+        if spaces == lines[i].len() { continue }
+        if first.is_none() { first = .Some(i) }
+        last = i
+        if i != 0 { common = std.num.min<u64>(common, spaces) }
+    }
+    let .Some(start) = first else { return "" }
+    let out = ""
+    for i in start..last + 1 {
+        if i > start { out.push("\n") }
+        if i == 0 {
+            out.push(lines[i])
+        } else {
+            let cut = std.num.min<u64>(common, lines[i].len())
+            if cut >= lines[i].len() || (lines[i].byte(cut) & 192) != 128 { out.push(tail(lines[i], cut)) }
+        }
+    }
+    out
+}
+
+fn gql_block_string(mut l: GqlLexer) -> GqlToken fails { Fail } {
+    l.at += 3
+    let lines: Vec<str> = []
+    let line = ""
+    while l.at < l.chars.len() {
+        let c = gql_peek(l, 0)
+        if c == 34 && gql_peek(l, 1) == 34 && gql_peek(l, 2) == 34 {
+            l.at += 3
+            lines.push(line.clone())
+            return GqlToken { kind: GQL_STR, text: gql_dedent(lines), line: l.line }
+        }
+        if c == 92 && gql_peek(l, 1) == 34 && gql_peek(l, 2) == 34 && gql_peek(l, 3) == 34 {
+            line.push("\"\"\"")
+            l.at += 4
+        } else if c == 10 || c == 13 {
+            gql_newline(mut l)
+            lines.push(line.clone())
+            line = ""
+        } else {
+            line.push_scalar(c)
+            l.at += 1
+        }
+    }
+    fail gql_lex_fail(l, "unterminated string")
+}
+
+fn escape_default(c: u32) -> str {
+    if c == 9 { return "\\t" }
+    if c == 13 { return "\\r" }
+    if c == 10 { return "\\n" }
+    let out = ""
+    if c == 39 || c == 34 || c == 92 {
+        out.push("\\")
+        out.push_scalar(c)
+        return out
+    }
+    if c >= 32 && c <= 126 {
+        out.push_scalar(c)
+        return out
+    }
+    let digits = ""
+    let rest = c
+    loop {
+        let d = rest % 16
+        let held = digits.clone()
+        digits = ""
+        digits.push_scalar(if d < 10 { 48 + d } else { 87 + d })
+        digits.push(held)
+        rest = rest / 16
+        if rest == 0 { break }
+    }
+    "\\u{$digits}"
+}
+
+fn gql_token(mut l: GqlLexer) -> GqlToken fails { Fail } {
+    loop {
+        if l.at >= l.chars.len() { return GqlToken { kind: GQL_EOF, text: "", line: l.line } }
+        let c = gql_peek(l, 0)
+        if c == 65279 || c == 9 || c == 32 || c == 44 {
+            l.at += 1
+        } else if c == 10 || c == 13 {
+            gql_newline(mut l)
+        } else if c == 35 {
+            while l.at < l.chars.len() && gql_peek(l, 0) != 10 && gql_peek(l, 0) != 13 { l.at += 1 }
+        } else {
+            break
+        }
+    }
+    let c = gql_peek(l, 0)
+    let punct = ""
+    if c == 33 || c == 36 || c == 38 || c == 40 || c == 41 || c == 58 || c == 61 || c == 64 || c == 91 || c == 93 || c == 123 || c == 124 || c == 125 {
+        punct.push_scalar(c)
+    } else if c == 46 && gql_peek(l, 1) == 46 && gql_peek(l, 2) == 46 {
+        punct.push("...")
+    }
+    if !punct.is_empty() {
+        l.at += punct.len()
+        return GqlToken { kind: GQL_PUNCT, text: punct, line: l.line }
+    }
+    if c == 34 {
+        if gql_peek(l, 1) == 34 && gql_peek(l, 2) == 34 { return gql_block_string(mut l)? }
+        return gql_string(mut l)?
+    }
+    if is_digit(c) || c == 45 { return gql_number(mut l)? }
+    if gql_name_start(c) {
+        let start = l.at
+        while gql_name_start(gql_peek(l, 0)) || is_digit(gql_peek(l, 0)) { l.at += 1 }
+        return GqlToken { kind: GQL_NAME, text: gql_between(l, start, l.at), line: l.line }
+    }
+    fail gql_lex_fail(l, "unexpected character `${escape_default(c)}`")
+}
+
+struct GqlType {
+    printed: str
+    target: str
+    many: bool
+    required: bool
+}
+
+struct GqlField {
+    name: str
+    kind: GqlType
+    description: Option<str>
+}
+
+struct GqlDef {
+    keyword: str
+    operation: bool
+    directive: bool
+    name: str
+    fields: Vec<GqlField>
+    interfaces: Vec<str>
+    members: Vec<str>
+    values: Vec<str>
+}
+
+fn GqlDef.blank() -> GqlDef { GqlDef { keyword: "", operation: false, directive: false, name: "", fields: [], interfaces: [], members: [], values: [] } }
+
+struct GqlParser {
+    tokens: Vec<GqlToken>
+    at: u64
+    depth: u64
+}
+
+fn gql_describe(t: GqlToken) -> str {
+    if t.kind == GQL_PUNCT { return "`${t.text}`" }
+    if t.kind == GQL_NAME {
+        let shown = ""
+        let n: u64 = 0
+        for c_char in t.text.chars() {
+            let c: u32 = c_char
+            if n == 30 { break }
+            shown.push_scalar(c)
+            n += 1
+        }
+        return "`$shown`"
+    }
+    if t.kind == GQL_INT || t.kind == GQL_FLOAT { return "number `${t.text}`" }
+    if t.kind == GQL_STR { return "a string" }
+    "the end of the document"
+}
+
+fn gql_fail(p: GqlParser, wanted: str) -> Fail {
+    failure("line ${p.tokens[p.at].line}: expected $wanted, found ${gql_describe(p.tokens[p.at])}")
+}
+
+fn gql_advance(mut p: GqlParser) {
+    p.at = std.num.min<u64>(p.at + 1, p.tokens.len() - 1)
+}
+
+fn gql_peek_punct(p: GqlParser, punct: str) -> bool { p.tokens[p.at].kind == GQL_PUNCT && p.tokens[p.at].text == punct }
+
+fn gql_is_name(p: GqlParser) -> bool { p.tokens[p.at].kind == GQL_NAME }
+
+fn gql_is_word(p: GqlParser, word: str) -> bool { p.tokens[p.at].kind == GQL_NAME && p.tokens[p.at].text == word }
+
+fn gql_optional(mut p: GqlParser, punct: str) -> bool {
+    let found = gql_peek_punct(p, punct)
+    if found { gql_advance(mut p) }
+    found
+}
+
+fn gql_expect(mut p: GqlParser, punct: str) fails { Fail } {
+    if !gql_optional(mut p, punct) { fail gql_fail(p, "`$punct`") }
+}
+
+fn gql_optional_keyword(mut p: GqlParser, word: str) -> bool {
+    let found = gql_is_word(p, word)
+    if found { gql_advance(mut p) }
+    found
+}
+
+fn gql_keyword(mut p: GqlParser, word: str) fails { Fail } {
+    if !gql_optional_keyword(mut p, word) { fail gql_fail(p, "`$word`") }
+}
+
+fn gql_enter(mut p: GqlParser) fails { Fail } {
+    p.depth += 1
+    if p.depth > GQL_MAX_DEPTH { fail failure("line ${p.tokens[p.at].line}: nested more than 500 deep") }
+}
+
+fn gql_name(mut p: GqlParser) -> str fails { Fail } {
+    if !gql_is_name(p) { fail gql_fail(p, "a name") }
+    let value = p.tokens[p.at].text.clone()
+    gql_advance(mut p)
+    value
+}
+
+fn gql_type_reference(mut p: GqlParser) -> GqlType fails { Fail } {
+    let inner = GqlType { printed: "", target: "", many: false, required: false }
+    if gql_optional(mut p, "[") {
+        gql_enter(mut p)?
+        let item = gql_type_reference(mut p)?
+        p.depth -= 1
+        gql_expect(mut p, "]")?
+        inner = GqlType { printed: "[${item.printed}]", target: item.target.clone(), many: true, required: false }
+    } else {
+        let name = gql_name(mut p)?
+        inner = GqlType { printed: name.clone(), target: name, many: false, required: false }
+    }
+    if gql_optional(mut p, "!") {
+        inner.printed.push("!")
+        inner.required = true
+    }
+    inner
+}
+
+fn gql_description(mut p: GqlParser) -> Option<str> {
+    if p.tokens[p.at].kind != GQL_STR { return .None }
+    let value = p.tokens[p.at].text.clone()
+    gql_advance(mut p)
+    .Some(value)
+}
+
+fn gql_value(mut p: GqlParser, constant: bool) fails { Fail } {
+    if gql_peek_punct(p, "[") {
+        gql_enter(mut p)?
+        gql_expect(mut p, "[")?
+        while !gql_optional(mut p, "]") { gql_value(mut p, constant)? }
+        p.depth -= 1
+        return
+    }
+    if gql_peek_punct(p, "{") {
+        gql_enter(mut p)?
+        gql_expect(mut p, "{")?
+        while !gql_optional(mut p, "}") {
+            let _ = gql_name(mut p)?
+            gql_expect(mut p, ":")?
+            gql_value(mut p, constant)?
+        }
+        p.depth -= 1
+        return
+    }
+    let kind = p.tokens[p.at].kind
+    if kind == GQL_INT || kind == GQL_FLOAT || kind == GQL_STR || kind == GQL_NAME {
+        gql_advance(mut p)
+        return
+    }
+    if gql_peek_punct(p, "$") && !constant {
+        gql_variable(mut p)?
+        return
+    }
+    fail gql_fail(p, "a value")
+}
+
+fn gql_variable(mut p: GqlParser) fails { Fail } {
+    gql_expect(mut p, "$")?
+    let _ = gql_name(mut p)?
+}
+
+fn gql_arguments(mut p: GqlParser, constant: bool) fails { Fail } {
+    if !gql_optional(mut p, "(") { return }
+    loop {
+        let _ = gql_name(mut p)?
+        gql_expect(mut p, ":")?
+        gql_value(mut p, constant)?
+        if gql_optional(mut p, ")") { break }
+    }
+}
+
+fn gql_directives(mut p: GqlParser, constant: bool) -> bool fails { Fail } {
+    let found = false
+    while gql_optional(mut p, "@") {
+        let _ = gql_name(mut p)?
+        gql_arguments(mut p, constant)?
+        found = true
+    }
+    found
+}
+
+fn gql_selection_set(mut p: GqlParser) fails { Fail } {
+    gql_enter(mut p)?
+    gql_expect(mut p, "{")?
+    while !gql_optional(mut p, "}") { gql_selection(mut p)? }
+    p.depth -= 1
+}
+
+fn gql_selection(mut p: GqlParser) fails { Fail } {
+    if gql_optional(mut p, "...") {
+        gql_fragment_use(mut p)?
+        return
+    }
+    let _ = gql_name(mut p)?
+    if gql_optional(mut p, ":") { let _ = gql_name(mut p)? }
+    gql_arguments(mut p, false)?
+    let _ = gql_directives(mut p, false)?
+    if gql_peek_punct(p, "{") { gql_selection_set(mut p)? }
+}
+
+fn gql_fragment_use(mut p: GqlParser) fails { Fail } {
+    let conditional = gql_optional_keyword(mut p, "on")
+    if !conditional && gql_is_name(p) {
+        let _ = gql_name(mut p)?
+        let _ = gql_directives(mut p, false)?
+        return
+    }
+    if conditional { let _ = gql_name(mut p)? }
+    let _ = gql_directives(mut p, false)?
+    gql_selection_set(mut p)?
+}
+
+fn gql_operation_type(mut p: GqlParser) fails { Fail } {
+    if gql_is_word(p, "query") || gql_is_word(p, "mutation") || gql_is_word(p, "subscription") {
+        gql_advance(mut p)
+        return
+    }
+    fail gql_fail(p, "`query`, `mutation` or `subscription`")
+}
+
+fn gql_operation(mut p: GqlParser) fails { Fail } {
+    if gql_peek_punct(p, "{") {
+        gql_selection_set(mut p)?
+        return
+    }
+    let _ = gql_description(mut p)
+    gql_operation_type(mut p)?
+    if gql_is_name(p) { let _ = gql_name(mut p)? }
+    if gql_optional(mut p, "(") {
+        loop {
+            let _ = gql_description(mut p)
+            gql_variable(mut p)?
+            gql_expect(mut p, ":")?
+            let _ = gql_type_reference(mut p)?
+            if gql_optional(mut p, "=") { gql_value(mut p, true)? }
+            let _ = gql_directives(mut p, true)?
+            if gql_optional(mut p, ")") { break }
+        }
+    }
+    let _ = gql_directives(mut p, false)?
+    gql_selection_set(mut p)?
+}
+
+fn gql_fragment_definition(mut p: GqlParser) fails { Fail } {
+    let _ = gql_description(mut p)
+    gql_keyword(mut p, "fragment")?
+    if gql_is_word(p, "on") { fail gql_fail(p, "a fragment name") }
+    let _ = gql_name(mut p)?
+    gql_keyword(mut p, "on")?
+    let _ = gql_name(mut p)?
+    let _ = gql_directives(mut p, false)?
+    gql_selection_set(mut p)?
+}
+
+fn gql_input_value(mut p: GqlParser) -> GqlField fails { Fail } {
+    let description = gql_description(mut p)
+    let name = gql_name(mut p)?
+    gql_expect(mut p, ":")?
+    let kind = gql_type_reference(mut p)?
+    if gql_optional(mut p, "=") { gql_value(mut p, true)? }
+    let _ = gql_directives(mut p, true)?
+    GqlField { name, kind, description }
+}
+
+fn gql_field_definition(mut p: GqlParser) -> GqlField fails { Fail } {
+    let description = gql_description(mut p)
+    let name = gql_name(mut p)?
+    if gql_optional(mut p, "(") {
+        loop {
+            let _ = gql_input_value(mut p)?
+            if gql_optional(mut p, ")") { break }
+        }
+    }
+    gql_expect(mut p, ":")?
+    let kind = gql_type_reference(mut p)?
+    let _ = gql_directives(mut p, true)?
+    GqlField { name, kind, description }
+}
+
+fn gql_operation_types(mut p: GqlParser) fails { Fail } {
+    gql_expect(mut p, "{")?
+    loop {
+        gql_operation_type(mut p)?
+        gql_expect(mut p, ":")?
+        let _ = gql_name(mut p)?
+        if gql_optional(mut p, "}") { break }
+    }
+}
+
+fn gql_delimited(mut p: GqlParser, delimiter: str, mut out: Vec<str>) fails { Fail } {
+    let _ = gql_optional(mut p, delimiter)
+    out.push(gql_name(mut p)?)
+    while gql_optional(mut p, delimiter) { out.push(gql_name(mut p)?) }
+}
+
+fn gql_type_system(mut p: GqlParser, extension: bool) -> GqlDef fails { Fail } {
+    if !extension { let _ = gql_description(mut p) }
+    if extension { gql_keyword(mut p, "extend")? }
+    let at = p.at
+    gql_advance(mut p)
+    if p.tokens[at].kind != GQL_NAME { fail gql_fail(p, "a definition") }
+    let word = p.tokens[at].text.clone()
+    let def = GqlDef.blank()
+    if word == "schema" {
+        let has_directives = gql_directives(mut p, true)?
+        let has_operations = !extension || gql_peek_punct(p, "{")
+        if has_operations { gql_operation_types(mut p)? }
+        if extension && !has_directives && !has_operations { fail gql_fail(p, "a directive or `{`") }
+    } else if word == "scalar" {
+        def.name = gql_name(mut p)?
+        let has_directives = gql_directives(mut p, true)?
+        if extension && !has_directives { fail gql_fail(p, "a directive") }
+    } else if word == "type" || word == "interface" {
+        def.name = gql_name(mut p)?
+        let has_interfaces = gql_optional_keyword(mut p, "implements")
+        if has_interfaces { gql_delimited(mut p, "&", mut def.interfaces)? }
+        let has_directives = gql_directives(mut p, true)?
+        let has_fields = gql_peek_punct(p, "{")
+        if has_fields {
+            gql_expect(mut p, "{")?
+            loop {
+                def.fields.push(gql_field_definition(mut p)?)
+                if gql_optional(mut p, "}") { break }
+            }
+        }
+        if extension && !has_interfaces && !has_directives && !has_fields { fail gql_fail(p, "`implements`, a directive or `{`") }
+        def.keyword = if word == "type" { "type" } else { "interface" }
+    } else if word == "union" {
+        def.name = gql_name(mut p)?
+        let has_directives = gql_directives(mut p, true)?
+        let has_types = gql_optional(mut p, "=")
+        if has_types { gql_delimited(mut p, "|", mut def.members)? }
+        if extension && !has_directives && !has_types { fail gql_fail(p, "a directive or `=`") }
+        def.keyword = "union"
+    } else if word == "enum" {
+        def.name = gql_name(mut p)?
+        let has_directives = gql_directives(mut p, true)?
+        let has_values = gql_peek_punct(p, "{")
+        if has_values {
+            gql_expect(mut p, "{")?
+            loop {
+                let _ = gql_description(mut p)
+                if gql_is_word(p, "true") || gql_is_word(p, "false") || gql_is_word(p, "null") { fail gql_fail(p, "an enum value other than true, false or null") }
+                def.values.push(gql_name(mut p)?)
+                let _ = gql_directives(mut p, true)?
+                if gql_optional(mut p, "}") { break }
+            }
+        }
+        if extension && !has_directives && !has_values { fail gql_fail(p, "a directive or `{`") }
+        def.keyword = "enum"
+    } else if word == "input" {
+        def.name = gql_name(mut p)?
+        let has_directives = gql_directives(mut p, true)?
+        let has_fields = gql_peek_punct(p, "{")
+        if has_fields {
+            gql_expect(mut p, "{")?
+            loop {
+                def.fields.push(gql_input_value(mut p)?)
+                if gql_optional(mut p, "}") { break }
+            }
+        }
+        if extension && !has_directives && !has_fields { fail gql_fail(p, "a directive or `{`") }
+        def.keyword = "input"
+    } else if word == "directive" {
+        gql_expect(mut p, "@")?
+        let _ = gql_name(mut p)?
+        def.directive = true
+        if extension {
+            let found = gql_directives(mut p, true)?
+            if !found { fail gql_fail(p, "a directive") }
+            return def
+        }
+        if gql_optional(mut p, "(") {
+            loop {
+                let _ = gql_input_value(mut p)?
+                if gql_optional(mut p, ")") { break }
+            }
+        }
+        let _ = gql_directives(mut p, true)?
+        let _ = gql_optional_keyword(mut p, "repeatable")
+        gql_keyword(mut p, "on")?
+        let _ = gql_optional(mut p, "|")
+        loop {
+            if !(gql_is_name(p) && GQL_LOCATIONS.contains(" ${p.tokens[p.at].text} ")) { fail gql_fail(p, "a directive location") }
+            gql_advance(mut p)
+            if !gql_optional(mut p, "|") { break }
+        }
+    } else {
+        fail gql_fail(p, "a definition")
+    }
+    def
+}
+
+fn gql_definition(mut p: GqlParser) -> GqlDef fails { Fail } {
+    let def = GqlDef.blank()
+    if gql_peek_punct(p, "{") {
+        gql_operation(mut p)?
+        def.operation = true
+        return def
+    }
+    let described = p.tokens[p.at].kind == GQL_STR
+    let at = if described { std.num.min<u64>(p.at + 1, p.tokens.len() - 1) } else { p.at }
+    if p.tokens[at].kind != GQL_NAME { fail gql_fail(p, "a definition") }
+    let word = p.tokens[at].text.clone()
+    if word == "schema" || word == "scalar" || word == "type" || word == "interface" || word == "union" || word == "enum" || word == "input" || word == "directive" {
+        return gql_type_system(mut p, false)?
+    }
+    if word == "query" || word == "mutation" || word == "subscription" {
+        gql_operation(mut p)?
+    } else if word == "fragment" {
+        gql_fragment_definition(mut p)?
+    } else if word == "extend" && !described {
+        return gql_type_system(mut p, true)?
+    } else {
+        fail gql_fail(p, "a definition")
+    }
+    def.operation = true
+    def
+}
+
+struct GqlDrawn {
+    name: str
+    keyword: str
+    fields: Vec<GqlField>
+    interfaces: Vec<str>
+    members: Vec<str>
+    values: Vec<str>
+}
+
+pub fn shortened(text: str, limit: u64) -> str {
+    let count: u64 = 0
+    for c_char in text.chars() {
+        let c: u32 = c_char
+        count += 1
+    }
+    if count <= limit { return text.clone() }
+    let out = ""
+    let n: u64 = 0
+    for c_char in text.chars() {
+        let c: u32 = c_char
+        if n == limit - 1 { break }
+        out.push_scalar(c)
+        n += 1
+    }
+    out.push("…")
+    out
+}
+
+fn gql_count(n: u64, one: str) -> str { "$n $one${if n == 1 { "" } else { "s" }}" }
+
+fn first_full_line(text: str) -> Option<str> {
+    for line in lines(text) {
+        let cut = trim(line)
+        if !cut.is_empty() { return .Some(cut) }
+    }
+    .None
+}
+
+fn gql_model(definitions: [GqlDef]) -> Model fails { Fail } {
+    let types: Vec<GqlDrawn> = []
+    let by_name: Map<str, u64> = Map.new()
+    let operations: u64 = 0
+    let directives: u64 = 0
+    for i in 0..definitions.len() {
+        if definitions[i].operation {
+            operations += 1
+            continue
+        }
+        if definitions[i].directive {
+            directives += 1
+            continue
+        }
+        if definitions[i].keyword.is_empty() || definitions[i].name.starts_with("__") { continue }
+        let at: u64 = 0
+        match by_name.lookup(definitions[i].name) {
+            .Some(found) => at = found,
+            .None => {
+                types.push(GqlDrawn { name: definitions[i].name.clone(), keyword: "", fields: [], interfaces: [], members: [], values: [] })
+                at = types.len() - 1
+                by_name.insert(definitions[i].name.clone(), at)
+            }
+        }
+        types[at].keyword = definitions[i].keyword.clone()
+        for f in definitions[i].fields {
+            types[at].fields.push(GqlField {
+                name: f.name.clone(),
+                kind: GqlType { printed: f.kind.printed.clone(), target: f.kind.target.clone(), many: f.kind.many, required: f.kind.required },
+                description: f.description.clone(),
+            })
+        }
+        for x in definitions[i].interfaces { types[at].interfaces.push(x.clone()) }
+        for x in definitions[i].members { types[at].members.push(x.clone()) }
+        for x in definitions[i].values { types[at].values.push(x.clone()) }
+    }
+    let drawn: Vec<u64> = []
+    let index: Map<str, u64> = Map.new()
+    for i in 0..types.len() {
+        if types[i].keyword == "enum" { continue }
+        index.insert(types[i].name.clone(), drawn.len())
+        drawn.push(i)
+    }
+    if drawn.len() == 0 { fail failure("the document defines no types to draw (type, interface, input or union)") }
+    let model = Model.empty()
+    for at in 0..drawn.len() {
+        let t: u64 = drawn[at]
+        let attrs: Vec<Attr> = []
+        let link_keys: Vec<u64> = []
+        let link_fields: Map<u64, str> = Map.new()
+        for i in 0..types[t].fields.len() {
+            let target = types[t].fields[i].kind.target.clone()
+            let comment: Option<str> = .None
+            if types[t].fields[i].description.clone() is .Some(d) { comment = first_full_line(d) }
+            if comment.is_none() {
+                if by_name.lookup(target) is .Some(found) {
+                    if types[found].keyword == "enum" { comment = .Some(std.text.join(types[found].values, " | ")) }
+                }
+            }
+            attrs.push(Attr { ty: types[t].fields[i].kind.printed.clone(), name: types[t].fields[i].name.clone(), marks: "", comment: shortened(comment ?? "", GQL_COMMENT_CHARS) })
+            if index.lookup(target) is .Some(to) {
+                let card = if types[t].fields[i].kind.many { CARD_ZERO_MANY } else if types[t].fields[i].kind.required { CARD_ONE } else { CARD_ZERO_ONE }
+                let key = to * 8 + card.to_u64()
+                match link_fields.lookup(key) {
+                    .Some(held) => {
+                        let joined = held.clone()
+                        joined.push(", ")
+                        joined.push(types[t].fields[i].name)
+                        link_fields.insert(key, joined)
+                    }
+                    .None => {
+                        link_keys.push(key)
+                        link_fields.insert(key, types[t].fields[i].name.clone())
+                    }
+                }
+            }
+        }
+        for member in types[t].members { attrs.push(Attr { ty: "member", name: member.clone(), marks: "", comment: "" }) }
+        link_keys.sort()
+        for key in link_keys {
+            let packed: u64 = key
+            model.rels.push(Rel { a: at, b: packed / 8, ca: CARD_NONE, cb: (packed % 8).to_u8(), dashed: false, label: shortened(link_fields.lookup(packed) ?? "", GQL_LABEL_CHARS) })
+        }
+        for other in types[t].interfaces {
+            if index.lookup(other) is .Some(to) { model.rels.push(Rel { a: at, b: to, ca: CARD_NONE, cb: CARD_ARROW, dashed: true, label: "implements" }) }
+        }
+        for other in types[t].members {
+            if index.lookup(other) is .Some(to) { model.rels.push(Rel { a: at, b: to, ca: CARD_NONE, cb: CARD_ARROW, dashed: true, label: "" }) }
+        }
+        let title = if types[t].keyword == "type" { types[t].name.clone() } else { "${types[t].name} «${types[t].keyword}»" }
+        model.entities.push(Entity { name: title, attrs: move attrs, style: Style.plain() })
+    }
+    if operations > 0 { model.notes.push("${gql_count(operations, "operation or fragment")} not drawn") }
+    if directives > 0 { model.notes.push("${gql_count(directives, "directive definition")} not drawn") }
+    model
+}
+
+pub fn parse_graphql(src: str) -> Model fails { Fail } {
+    let lexer = GqlLexer { chars: chars_of(src), at: 0, line: 1 }
+    let tokens: Vec<GqlToken> = []
+    loop {
+        let token = gql_token(mut lexer)?
+        let done = token.kind == GQL_EOF
+        tokens.push(token)
+        if done { break }
+    }
+    let p = GqlParser { tokens: move tokens, at: 0, depth: 0 }
+    let definitions: Vec<GqlDef> = []
+    definitions.push(gql_definition(mut p)?)
+    while p.tokens[p.at].kind != GQL_EOF { definitions.push(gql_definition(mut p)?) }
+    gql_model(definitions)?
+}
