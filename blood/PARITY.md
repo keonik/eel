@@ -140,7 +140,7 @@ A box is ticked when every scoreboard case for it matches.
 - [ ] sankey
 - [ ] zenuml
 - [x] pie
-- [ ] quadrantChart
+- [x] quadrantChart
 - [ ] xychart
 - [x] radar
 - [ ] mindmap

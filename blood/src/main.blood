@@ -70,6 +70,7 @@ fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs
     if name == "c4beta" { return cb_render(src, theme, fast)? }
     if name == "pie" { return pie_render(src, theme)? }
     if name == "radar" { return rd_render(src, theme)? }
+    if name == "quadrant" { return qd_render(src, theme)? }
     fail failure("the Blood port does not draw $name yet")
 }
 

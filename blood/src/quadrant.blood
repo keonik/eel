@@ -1,0 +1,736 @@
+namespace eel
+
+struct QdText {
+    text: str
+    markdown: bool
+}
+
+struct QdStyles {
+    radius: Option<f64>
+    color: Option<str>
+    stroke_color: Option<str>
+    stroke_width: Option<f64>
+}
+
+fn qd_no_styles() -> QdStyles { QdStyles { radius: .None, color: .None, stroke_color: .None, stroke_width: .None } }
+
+struct QdPoint {
+    label: QdText
+    class_name: Option<str>
+    x: str
+    y: str
+    styles: QdStyles
+}
+
+struct QdClass {
+    name: str
+    styles: QdStyles
+}
+
+struct QdDoc {
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+    quadrants: Vec<Option<QdText>>
+    x_axis: QdAxis
+    y_axis: QdAxis
+    points: Vec<QdPoint>
+    classes: Vec<QdClass>
+}
+
+struct QdAxis {
+    start: Option<QdText>
+    end: Option<QdText>
+}
+
+struct QdP {
+    text: str
+    toks: Vec<KitTok>
+    pos: u64
+}
+
+fn qd_is_text_start(k: u8) -> bool {
+    k == QD_PUNCTUATION || k == QD_AMP || k == QD_NUM || k == QD_ALPHA || k == QD_COMMA || k == QD_PLUS || k == QD_EQUALS || k == QD_MULT || k == QD_DOT || k == QD_BRKT || k == QD_UNDERSCORE || k == QD_UNICODE_TEXT
+}
+
+fn qd_is_label_start(k: u8) -> bool { qd_is_text_start(k) || k == QD_STR || k == QD_MD_STR }
+
+fn qd_is_text_more(k: u8) -> bool { qd_is_text_start(k) || k == QD_SPACE || k == QD_MINUS }
+
+fn qd_is_class_name(k: u8) -> bool {
+    k == QD_ALPHA || k == QD_NUM || k == QD_MINUS || k == QD_COMMA || k == QD_COLON || k == QD_AMP || k == QD_BRKT || k == QD_MULT || k == QD_UNICODE_TEXT
+}
+
+fn qd_is_style_part(k: u8) -> bool { k == QD_ALPHA || k == QD_NUM || k == QD_COLON || k == QD_SPACE || k == QD_BRKT || k == QD_MINUS }
+
+fn qd_is_eol(k: u8) -> bool { k == KIT_NEWLINE || k == QD_SEMI || k == QD_T_EOF }
+
+fn qd_is_glue(k: u8) -> bool {
+    k == QD_STRING_START || k == QD_STRING_END || k == QD_MD_STRING_START || k == QD_MD_STRING_END || k == QD_MULTILINE || k == QD_MULTILINE_END || k == QD_CLASS_MARKER || k == QD_POINT_COMMA || k == QD_POINT_END
+}
+
+fn qd_kind(p: QdP) -> u8 { p.toks[p.pos].kind }
+
+fn qd_next(mut p: QdP) {
+    if p.pos + 1 < p.toks.len() { p.pos += 1 }
+    while p.pos + 1 < p.toks.len() && qd_is_glue(p.toks[p.pos].kind) { p.pos += 1 }
+}
+
+fn qd_raw_at(p: QdP, i: u64) -> str {
+    let t = p.toks[i]
+    let last = p.text.len() - 1
+    let te = if t.e < last { t.e } else { last }
+    let ts = if t.s < last { t.s } else { last }
+    let end = if te > ts { te } else { ts }
+    slice(p.text, if t.s < end { t.s } else { end }, end)
+}
+
+fn qd_take(mut p: QdP) -> str {
+    let v = decode_placeholders(qd_raw_at(p, p.pos))
+    qd_next(mut p)
+    v
+}
+
+fn qd_raw(mut p: QdP) -> str {
+    let v = qd_raw_at(p, p.pos)
+    qd_next(mut p)
+    v
+}
+
+fn qd_kind_after(p: QdP, i: u64) -> u8 { if i + 1 < p.toks.len() { p.toks[i + 1].kind } else { KIT_EOF } }
+
+fn qd_line(p: QdP, upto: u64) -> u64 {
+    let line: u64 = 1
+    let end = if upto < p.text.len() { upto } else { p.text.len() }
+    for i in 0..end {
+        if p.text.byte(i) == '\n' { line += 1 }
+    }
+    line
+}
+
+fn qd_fail(p: QdP, what: str) -> Fail {
+    let t = p.toks[p.pos]
+    let found = "the end of the line"
+    if !qd_is_eol(t.kind) {
+        let cs = chars_of(trim(qd_raw_at(p, p.pos)))
+        let shown: Vec<u32> = []
+        for i in 0..cs.len() {
+            if i < 24 { shown.push(cs[i]) }
+        }
+        found = "`${text_of(shown)}`"
+    }
+    failure("Line ${qd_line(p, t.s)}: expected $what, found $found")
+}
+
+fn qd_eol(p: QdP) fails { Fail } {
+    if !qd_is_eol(qd_kind(p)) { fail qd_fail(p, "a line break or `;`") }
+}
+
+fn qd_text(mut p: QdP) -> QdText fails { Fail } {
+    let k = qd_kind(p)
+    if !qd_is_label_start(k) { fail qd_fail(p, "a label") }
+    if k == QD_STR || k == QD_MD_STR {
+        let close = if k == QD_STR { QD_STRING_END } else { QD_MD_STRING_END }
+        if qd_kind_after(p, p.pos) != close { fail failure("Unclosed string at line ${qd_line(p, p.toks[p.pos].s)}") }
+    }
+    let text = qd_raw(mut p)
+    while qd_is_text_more(qd_kind(p)) { text.push(qd_raw(mut p)) }
+    QdText { text: decode_placeholders(text), markdown: k == QD_MD_STR }
+}
+
+fn qd_is_hex(v: str) -> bool {
+    let h = if v.starts_with("#") { tail(v, 1) } else { v.clone() }
+    (h.len() == 6 || h.len() == 3) && cb_all_hex(h)
+}
+
+fn qd_apply_style(style: str, mut out: QdStyles) fails { Fail } {
+    let t = js_trim(style)
+    let key = t.clone()
+    let v = ""
+    if find(t, ":") is .Some(i) {
+        key = trim_matching(slice(t, 0, i), false, true, true)
+        let rest = trim_matching(tail(t, i + 1), true, false, true)
+        match find(rest, ":") {
+            .Some(j) => v = trim_matching(slice(rest, 0, j), false, true, true),
+            .None => v = rest.clone(),
+        }
+    }
+    if key == "radius" || key == "stroke-width" {
+        let digits = ""
+        if key == "radius" {
+            digits = v.clone()
+        } else if v.ends_with("px") {
+            digits = slice(v, 0, v.len() - 2)
+        }
+        let valid = !digits.is_empty()
+        for i in 0..digits.len() {
+            if !(digits.byte(i) >= '0' && digits.byte(i) <= '9') { valid = false }
+        }
+        if !valid { fail failure("`$key` is not valid: `$v`") }
+        let n = std.num.parse_f64(digits) catch { _ => std.f64.INFINITY }
+        if key == "radius" { out.radius = .Some(n) } else { out.stroke_width = .Some(n) }
+    } else if key == "color" || key == "stroke-color" {
+        if !qd_is_hex(v) { fail failure("`$key` takes a hex colour; `$v` is not valid") }
+        if key == "color" { out.color = .Some(v.clone()) } else { out.stroke_color = .Some(v.clone()) }
+    } else {
+        fail failure("`$key` is not a point style")
+    }
+}
+
+fn qd_style(mut p: QdP) -> str fails { Fail } {
+    if !qd_is_style_part(qd_kind(p)) { fail qd_fail(p, "a style such as `radius: 10`") }
+    let raw = qd_take(mut p)
+    while qd_is_style_part(qd_kind(p)) { raw.push(qd_take(mut p)) }
+    let text = js_trim(raw)
+    if qd_kind(p) == QD_COMMA || qd_is_eol(qd_kind(p)) {
+        let scratch = qd_no_styles()
+        qd_apply_style(text, mut scratch)?
+    }
+    text
+}
+
+fn qd_styles(mut p: QdP) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    out.push(qd_style(mut p)?)
+    while qd_kind(p) == QD_COMMA {
+        qd_next(mut p)
+        out.push(qd_style(mut p)?)
+    }
+    out
+}
+
+fn qd_collapse_indent(s: str) -> str {
+    if !s.contains("\n") { return s.clone() }
+    let out = ""
+    let skipping = false
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if skipping && is_js_space(c) { continue }
+        skipping = c == 10
+        out.push_scalar(c)
+    }
+    out
+}
+
+fn qd_trimmed(t: QdText) -> QdText { QdText { text: js_trim(t.text), markdown: t.markdown } }
+
+fn qd_parse(src: str, max_nodes: u64) -> QdDoc fails { Fail } {
+    kit_check_source(src)?
+    let prepared = prepare(src)?
+    if !kit_detect_start(prepared.text).starts_with("quadrantChart") { fail failure("not a quadrant chart") }
+    let p = QdP { text: prepared.text.clone(), toks: qd_lex(prepared.text), pos: 0 }
+    while p.pos + 1 < p.toks.len() && qd_is_glue(p.toks[p.pos].kind) { p.pos += 1 }
+    while qd_kind(p) == QD_SPACE || qd_is_eol(qd_kind(p)) {
+        if qd_kind(p) == KIT_EOF { break }
+        qd_next(mut p)
+    }
+    if qd_kind(p) != QD_HEADER { fail qd_fail(p, "`quadrantChart`") }
+    qd_next(mut p)
+
+    let title: Option<str> = .None
+    let acc_title = ""
+    let acc_descr = ""
+    let quadrants: Vec<Option<QdText>> = []
+    for _i in 0..4 {
+        let none: Option<QdText> = .None
+        quadrants.push(move none)
+    }
+    let x_start: Option<QdText> = .None
+    let x_end: Option<QdText> = .None
+    let y_start: Option<QdText> = .None
+    let y_end: Option<QdText> = .None
+    let points: Vec<QdPoint> = []
+    let classes: Vec<QdClass> = []
+    loop {
+        let k = qd_kind(p)
+        if k == KIT_EOF { break }
+        if k == QD_SPACE || qd_is_eol(k) {
+            qd_next(mut p)
+            continue
+        }
+        if k == QD_TITLE || k == QD_ACC_TITLE || k == QD_ACC_DESCR {
+            qd_next(mut p)
+            let v = js_trim(qd_take(mut p))
+            qd_eol(p)?
+            if k == QD_TITLE {
+                title = .Some(v.clone())
+            } else if k == QD_ACC_TITLE {
+                acc_title = v.clone()
+            } else {
+                acc_descr = qd_collapse_indent(v)
+            }
+        } else if k == QD_MULTILINE_VALUE {
+            let first = p.pos
+            let v = js_trim(qd_take(mut p))
+            if qd_kind_after(p, first) != QD_MULTILINE_END { fail failure("Unclosed description: `accDescr {` has no closing `}`") }
+            qd_eol(p)?
+            acc_descr = qd_collapse_indent(v)
+        } else if k == QD_X_AXIS || k == QD_Y_AXIS {
+            qd_next(mut p)
+            let label = qd_text(mut p)?
+            let end: Option<QdText> = .None
+            let arrow = false
+            if qd_kind(p) == QD_AXIS_DELIM {
+                arrow = true
+                qd_next(mut p)
+                if qd_is_label_start(qd_kind(p)) { end = .Some(qd_text(mut p)?) }
+            }
+            qd_eol(p)?
+            let suffix = if arrow && end.is_none() { " \u{27f6} " } else { "" }
+            let start = QdText { text: js_trim("${label.text}$suffix"), markdown: label.markdown }
+            if k == QD_X_AXIS { x_start = .Some(start.clone()) } else { y_start = .Some(start.clone()) }
+            if end is .Some(e) {
+                if k == QD_X_AXIS { x_end = .Some(qd_trimmed(e)) } else { y_end = .Some(qd_trimmed(e)) }
+            }
+        } else if k >= QD_QUADRANT_1 && k <= QD_QUADRANT_4 {
+            qd_next(mut p)
+            let label = qd_text(mut p)?
+            qd_eol(p)?
+            quadrants[(k - QD_QUADRANT_1).to_u64()] = .Some(qd_trimmed(label))
+        } else if k == QD_CLASSDEF {
+            qd_next(mut p)
+            if qd_kind(p) != QD_SPACE { fail qd_fail(p, "a blank and a class name") }
+            qd_next(mut p)
+            if !qd_is_class_name(qd_kind(p)) { fail qd_fail(p, "a class name") }
+            let name = qd_take(mut p)
+            while qd_is_class_name(qd_kind(p)) { name.push(qd_take(mut p)) }
+            if qd_kind(p) != QD_SPACE { fail qd_fail(p, "a blank and styles") }
+            qd_next(mut p)
+            let styles = qd_no_styles()
+            for s in qd_styles(mut p)? { qd_apply_style(s, mut styles)? }
+            qd_eol(p)?
+            let found = false
+            for i in 0..classes.len() {
+                if classes[i].name == name {
+                    classes[i] = QdClass { name: name.clone(), styles: styles.clone() }
+                    found = true
+                    break
+                }
+            }
+            if !found { classes.push(QdClass { name: name.clone(), styles: styles.clone() }) }
+        } else if qd_is_label_start(k) {
+            let label = qd_text(mut p)?
+            let class_name: Option<str> = .None
+            if qd_kind(p) == QD_CLASS_NAME { class_name = .Some(qd_take(mut p)) }
+            if qd_kind(p) != QD_POINT_START { fail qd_fail(p, "`: [x, y]`") }
+            qd_next(mut p)
+            if qd_kind(p) != QD_POINT_X { fail qd_fail(p, "a coordinate from 0 to 1") }
+            let x = qd_take(mut p)
+            if qd_kind(p) != QD_POINT_Y { fail qd_fail(p, "a coordinate from 0 to 1") }
+            let y = qd_take(mut p)
+            let styles = qd_no_styles()
+            if qd_is_style_part(qd_kind(p)) {
+                for s in qd_styles(mut p)? { qd_apply_style(s, mut styles)? }
+            }
+            qd_eol(p)?
+            if points.len() + 1 > max_nodes { fail failure("The chart has more than $max_nodes points.") }
+            points.push(QdPoint { label: qd_trimmed(label), class_name, x, y, styles })
+        } else {
+            fail qd_fail(p, "a statement such as `title`, `x-axis`, `quadrant-1` or `classDef`")
+        }
+    }
+    if title.is_none() { title = prepared.title.clone() }
+    QdDoc {
+        title,
+        acc_title: acc_title.clone(),
+        acc_descr: acc_descr.clone(),
+        quadrants,
+        x_axis: QdAxis { start: x_start, end: x_end },
+        y_axis: QdAxis { start: y_start, end: y_end },
+        points,
+        classes,
+    }
+}
+
+struct QdCfg {
+    w: f32
+    h: f32
+    title_font: f32
+    title_pad: f32
+    quad_pad: f32
+    x_pad: f32
+    y_pad: f32
+    x_font: f32
+    y_font: f32
+    quad_font: f32
+    quad_top: f32
+    point_pad: f32
+    point_font: f32
+    point_r: f32
+    x_top: bool
+    y_left: bool
+    internal: f32
+    external: f32
+}
+
+fn qd_cfg_size(cfg: Json, key: str, fallback: f32, mut notes: Vec<str>) -> f32 {
+    let .Some(v) = kit_cfg(cfg, "quadrantChart", key) else { return fallback }
+    let found: Option<f64> = .None
+    match v {
+        .Int { v: n } => found = .Some(n.to_f64()),
+        .Float { v: n } => found = .Some(n),
+        .Str { v: s } => {
+            found = cb_finite_number(trim(s))
+        }
+        _ => {}
+    }
+    if found is .Some(x) {
+        if x >= 0.0 && x <= 100000.0 { return x.to_f32() }
+    }
+    notes.push("quadrantChart.$key is not a size; using ${num32(fallback)}")
+    fallback
+}
+
+fn qd_config(cfg: Json, mut notes: Vec<str>) -> QdCfg {
+    let w = qd_cfg_size(cfg, "chartWidth", 500.0, mut notes)
+    let h = qd_cfg_size(cfg, "chartHeight", 500.0, mut notes)
+    let title_font = qd_cfg_size(cfg, "titleFontSize", 20.0, mut notes)
+    let title_pad = qd_cfg_size(cfg, "titlePadding", 10.0, mut notes)
+    let quad_pad = qd_cfg_size(cfg, "quadrantPadding", 5.0, mut notes)
+    let x_pad = qd_cfg_size(cfg, "xAxisLabelPadding", 5.0, mut notes)
+    let y_pad = qd_cfg_size(cfg, "yAxisLabelPadding", 5.0, mut notes)
+    let x_font = qd_cfg_size(cfg, "xAxisLabelFontSize", 16.0, mut notes)
+    let y_font = qd_cfg_size(cfg, "yAxisLabelFontSize", 16.0, mut notes)
+    let quad_font = qd_cfg_size(cfg, "quadrantLabelFontSize", 16.0, mut notes)
+    let quad_top = qd_cfg_size(cfg, "quadrantTextTopPadding", 5.0, mut notes)
+    let point_pad = qd_cfg_size(cfg, "pointTextPadding", 5.0, mut notes)
+    let point_font = qd_cfg_size(cfg, "pointLabelFontSize", 12.0, mut notes)
+    let point_r = qd_cfg_size(cfg, "pointRadius", 5.0, mut notes)
+    let x_top = flow_or(kit_cfg_str(cfg, "quadrantChart", "xAxisPosition"), "") != "bottom"
+    let y_left = flow_or(kit_cfg_str(cfg, "quadrantChart", "yAxisPosition"), "") != "right"
+    let internal = qd_cfg_size(cfg, "quadrantInternalBorderStrokeWidth", 1.0, mut notes)
+    let external = qd_cfg_size(cfg, "quadrantExternalBorderStrokeWidth", 2.0, mut notes)
+    QdCfg { w, h, title_font, title_pad, quad_pad, x_pad, y_pad, x_font, y_font, quad_font, quad_top, point_pad, point_font, point_r, x_top, y_left, internal, external }
+}
+
+fn qd_lines(text: str, tm: KitTm, wrap: f32) -> Vec<str> {
+    let p = kit_plain(text)
+    let out: Vec<str> = []
+    let from: u64 = 0
+    loop {
+        let at = find_at(p, "\n", from) ?? p.len()
+        let l = slice(p, from, at)
+        if std.f32.is_infinite(wrap) || std.f32.is_nan(wrap) || kit_width(tm, l) <= wrap {
+            out.push(l.clone())
+        } else {
+            let cur = ""
+            let start: u64 = 0
+            loop {
+                let space = find_at(l, " ", start) ?? l.len()
+                let word = slice(l, start, space)
+                let t = if cur.is_empty() { word.clone() } else { "$cur $word" }
+                if !cur.is_empty() && kit_width(tm, t) > wrap {
+                    out.push(cur.clone())
+                    cur = word.clone()
+                } else {
+                    cur = t.clone()
+                }
+                if space >= l.len() { break }
+                start = space + 1
+            }
+            out.push(cur.clone())
+        }
+        if at >= p.len() { break }
+        from = at + 1
+    }
+    out
+}
+
+fn qd_widest(lines: [str], tm: KitTm) -> f32 {
+    let w: f32 = 0.0
+    for l in lines { w = max32(w, kit_width(tm, l)) }
+    w
+}
+
+struct QdLabel {
+    x: f32
+    y: f32
+    size: f32
+    middle: bool
+    hanging_top: bool
+    rotate: bool
+    lines: Vec<str>
+    w: f32
+    lift: f32
+    fill: str
+}
+
+fn qd_height(l: QdLabel) -> f32 { l.lines.len().to_f32() * l.size * 1.15 }
+
+struct QdDot {
+    cx: f32
+    cy: f32
+    r: f32
+    fill: str
+    stroke: Option<str>
+    sw: f32
+}
+
+fn qd_shown(t: Option<QdText>) -> bool {
+    let .Some(x) = t else { return false }
+    !x.text.is_empty()
+}
+
+fn qd_coordinate_value(s: str) -> Option<f32> {
+    let t = trim(s)
+    if t.is_empty() { return .None }
+    let v: f64 = 0.0
+    if t.starts_with("0x") || t.starts_with("0X") {
+        let h = tail(t, 2)
+        if h.is_empty() || !cb_all_hex(h) { return .None }
+        for i in 0..h.len() {
+            v = v * 16.0 + cb_hex_value(h.byte(i)).to_f64()
+            if v > 1.0 { return .None }
+        }
+    } else {
+        v = std.num.parse_f64(t) catch { _ => return .None }
+    }
+    if v >= 0.0 && v <= 1.0 { .Some(v.to_f32()) } else { .None }
+}
+
+fn qd_hex(c: str) -> str { if c.starts_with("#") { c.clone() } else { "#$c" } }
+
+fn qd_line_tag(mut o: std.bytes.Bytes, x1: f32, y1: f32, x2: f32, y2: f32, w: f32, col: str) {
+    o.push_str("<line ")
+    o.push_str("x1=\"")
+    kit_num(mut o, x1)
+    o.push_str("\"")
+    kit_attr(mut o, "y1", y1)
+    kit_attr(mut o, "x2", x2)
+    kit_attr(mut o, "y2", y2)
+    o.push_str(" stroke=\"$col\"")
+    kit_attr(mut o, "stroke-width", w)
+    o.push_str("/>")
+}
+
+struct QdBounds {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+}
+
+fn qd_put(mut b: QdBounds, x: f32, y: f32) {
+    b.x0 = min32(b.x0, x)
+    b.y0 = min32(b.y0, y)
+    b.x1 = max32(b.x1, x)
+    b.y1 = max32(b.y1, y)
+}
+
+fn qd_draw(doc: QdDoc, look: Look, cfgm: Json, mut notes: Vec<str>) -> str fails { Fail } {
+    let c = qd_config(cfgm, mut notes)
+    let has_points = doc.points.len() > 0
+    let show_x = qd_shown(doc.x_axis.start.clone()) || qd_shown(doc.x_axis.end.clone())
+    let show_y = qd_shown(doc.y_axis.start.clone()) || qd_shown(doc.y_axis.end.clone())
+    let title = flow_or(doc.title.clone(), "")
+    let show_title = !title.is_empty()
+    let x_top = if has_points { false } else { c.x_top }
+
+    let x_space: f32 = if show_x { c.x_pad * 2.0 + c.x_font } else { 0.0 }
+    let y_space: f32 = if show_y { c.y_pad * 2.0 + c.y_font } else { 0.0 }
+    let title_space: f32 = if show_title { c.title_font + c.title_pad * 2.0 } else { 0.0 }
+    let xt: f32 = if x_top { x_space } else { 0.0 }
+    let xb: f32 = if x_top { 0.0 } else { x_space }
+    let yl: f32 = if c.y_left { y_space } else { 0.0 }
+    let yr: f32 = if c.y_left { 0.0 } else { y_space }
+    let sl = c.quad_pad + yl
+    let st = c.quad_pad + xt + title_space
+    let sw = max32(c.w - c.quad_pad * 2.0 - yl - yr, 0.0)
+    let sh = max32(c.h - c.quad_pad * 2.0 - xt - xb - title_space, 0.0)
+    let hw = sw / 2.0
+    let hh = sh / 2.0
+
+    let labels: Vec<QdLabel> = []
+    let tint: Vec<str> = []
+    for i in 0..4 {
+        let series: u64 = if i == 0 { 2 } else if i == 1 { 0 } else if i == 2 { 1 } else { 3 }
+        tint.push(mix(look.series(series), look.bg, if look.dark { 0.24 } else { 0.18 }))
+    }
+    let quads = std.bytes.Bytes.new()
+    for i in 0..4 {
+        let x = if i == 0 || i == 3 { sl + hw } else { sl }
+        let y = if i >= 2 { st + hh } else { st }
+        quads.push_str("<rect")
+        kit_attr(mut quads, "x", x)
+        kit_attr(mut quads, "y", y)
+        kit_attr(mut quads, "width", hw)
+        kit_attr(mut quads, "height", hh)
+        quads.push_str(" fill=\"${tint[i]}\"/>")
+        if doc.quadrants[i] is .Some(t) {
+            if !t.text.is_empty() {
+                let t16 = kit_tm(c.quad_font)
+                let ls = qd_lines(t.text, t16, hw * 0.9)
+                let w = qd_widest(ls, t16)
+                labels.push(QdLabel { x: x + hw / 2.0, y: if has_points { y + c.quad_top } else { y + hh / 2.0 }, size: c.quad_font, middle: true, hanging_top: has_points, rotate: false, lines: ls, w, lift: 0.0, fill: readable(look.text, tint[i], 4.5) })
+            }
+        }
+    }
+
+    let top_extra: f32 = 0.0
+    if show_x || doc.x_axis.start.is_some() {
+        let two = qd_shown(doc.x_axis.end.clone())
+        let wrap = (if two { hw } else { sw }) * 0.9
+        let y = if x_top { c.x_pad + title_space } else { c.x_pad + st + sh + c.quad_pad }
+        let t = kit_tm(c.x_font)
+        for side in 0..2 {
+            let label = if side == 0 { doc.x_axis.start.clone() } else { doc.x_axis.end.clone() }
+            let from = if side == 0 { sl } else { sl + hw }
+            let .Some(l) = label else { continue }
+            if l.text.is_empty() { continue }
+            let ls = qd_lines(l.text, t, wrap)
+            let w = qd_widest(ls, t)
+            let lift: f32 = if x_top { (ls.len().to_f32() - 1.0) * c.x_font * 1.15 } else { 0.0 }
+            top_extra = max32(top_extra, lift)
+            labels.push(QdLabel { x: from + (if two { hw / 2.0 } else { 0.0 }), y, size: c.x_font, middle: two, hanging_top: true, rotate: false, lines: ls, w, lift, fill: look.text.clone() })
+        }
+    }
+    if show_y || doc.y_axis.start.is_some() {
+        let two = qd_shown(doc.y_axis.end.clone())
+        let wrap = (if two { hh } else { sh }) * 0.9
+        let x = if c.y_left { c.y_pad } else { c.y_pad + sl + sw + c.quad_pad }
+        let t = kit_tm(c.y_font)
+        for side in 0..2 {
+            let label = if side == 0 { doc.y_axis.start.clone() } else { doc.y_axis.end.clone() }
+            let from = if side == 0 { st + sh } else { st + hh }
+            let .Some(l) = label else { continue }
+            if l.text.is_empty() { continue }
+            let ls = qd_lines(l.text, t, wrap)
+            let w = qd_widest(ls, t)
+            let lift: f32 = if c.y_left { (ls.len().to_f32() - 1.0) * c.y_font * 1.15 } else { 0.0 }
+            labels.push(QdLabel { x, y: from - (if two { hh / 2.0 } else { 0.0 }), size: c.y_font, middle: two, hanging_top: true, rotate: true, lines: ls, w, lift, fill: look.text.clone() })
+        }
+    }
+    if show_title {
+        let t = kit_tm(c.title_font)
+        let ls = qd_lines(title, t, std.f32.INFINITY)
+        let w = qd_widest(ls, t)
+        let lift = (ls.len().to_f32() - 1.0) * c.title_font * 1.15 + top_extra
+        labels.push(QdLabel { x: c.w / 2.0, y: c.title_pad, size: c.title_font, middle: true, hanging_top: true, rotate: false, lines: ls, w, lift, fill: look.text.clone() })
+    }
+
+    let dots: Vec<QdDot> = []
+    let skipped: u64 = 0
+    let pt = kit_tm(c.point_font)
+    for i in 0..doc.points.len() {
+        let tx = qd_coordinate_value(doc.points[i].x)
+        let ty = qd_coordinate_value(doc.points[i].y)
+        if tx.is_none() || ty.is_none() {
+            skipped += 1
+            continue
+        }
+        let radius: Option<f64> = doc.points[i].styles.radius
+        let color = doc.points[i].styles.color.clone()
+        let stroke_color = doc.points[i].styles.stroke_color.clone()
+        let width = doc.points[i].styles.stroke_width
+        if doc.points[i].class_name is .Some(name) {
+            for k in 0..doc.classes.len() {
+                if doc.classes[k].name != name { continue }
+                if radius.is_none() { radius = doc.classes[k].styles.radius }
+                if color.is_none() { color = doc.classes[k].styles.color.clone() }
+                if stroke_color.is_none() { stroke_color = doc.classes[k].styles.stroke_color.clone() }
+                if width.is_none() { width = doc.classes[k].styles.stroke_width }
+                break
+            }
+        }
+        let r: f32 = c.point_r
+        if radius is .Some(x) { r = x.to_f32() }
+        let fill = ""
+        if color is .Some(f) { fill = qd_hex(f) } else { fill = look.series(0) }
+        let stroke: Option<str> = .None
+        if stroke_color is .Some(s) { stroke = .Some(qd_hex(s)) }
+        let sw_px: f32 = 0.0
+        if width is .Some(x) { sw_px = x.to_f32() }
+        let cx = sl + (tx ?? 0.0) * sw
+        let cy = st + sh - (ty ?? 0.0) * sh
+        let ls = qd_lines(doc.points[i].label.text, pt, std.f32.INFINITY)
+        let w = qd_widest(ls, pt)
+        labels.push(QdLabel { x: cx, y: cy + c.point_pad, size: c.point_font, middle: true, hanging_top: true, rotate: false, lines: ls, w, lift: 0.0, fill: look.text.clone() })
+        dots.push(QdDot { cx, cy, r, fill, stroke, sw: sw_px })
+    }
+    if skipped > 0 { notes.push("$skipped point(s) left out: their coordinates are not numbers from 0 to 1") }
+
+    let bx = QdBounds { x0: 0.0, y0: 0.0, x1: c.w, y1: c.h }
+    for d in dots {
+        let r = d.r + (if d.stroke.is_some() { d.sw / 2.0 } else { 0.0 })
+        qd_put(mut bx, d.cx - r, d.cy - r)
+        qd_put(mut bx, d.cx + r, d.cy + r)
+    }
+    let hs = c.external / 2.0
+    qd_put(mut bx, sl - hs, st - hs)
+    qd_put(mut bx, sl + sw + hs, st + sh + hs)
+    for l in labels {
+        let x0: f32 = if l.middle { (0.0 - l.w) / 2.0 } else { 0.0 }
+        let y0 = (0.0 - l.lift) - l.size * 0.12 + (if l.hanging_top { 0.0 } else { (0.0 - qd_height(l)) / 2.0 })
+        for corner in 0..4 {
+            let px = if corner % 2 == 1 { x0 + l.w } else { x0 }
+            let py = if corner >= 2 { y0 + qd_height(l) } else { y0 }
+            if l.rotate { qd_put(mut bx, l.x + py, l.y - px) } else { qd_put(mut bx, l.x + px, l.y + py) }
+        }
+    }
+    let vx = std.f32.floor(bx.x0)
+    let vy = std.f32.floor(bx.y0)
+    let vw = max32(std.f32.ceil(bx.x1) - vx, 1.0)
+    let vh = max32(std.f32.ceil(bx.y1) - vy, 1.0)
+
+    let o = std.bytes.Bytes.new()
+    kit_open(mut o, vx, vy, vw, vh, look.font, 16.0, look.bg, doc.acc_title, doc.acc_descr, "quadrantChart")
+    o.push_bytes(quads.view_of())
+    let half = c.external / 2.0
+    let right = sl + sw
+    let bottom = st + sh
+    let mx = sl + sw / 2.0
+    let my = st + sh / 2.0
+    qd_line_tag(mut o, sl - half, st, right + half, st, c.external, look.node_stroke)
+    qd_line_tag(mut o, right, st + half, right, bottom - half, c.external, look.node_stroke)
+    qd_line_tag(mut o, sl - half, bottom, right + half, bottom, c.external, look.node_stroke)
+    qd_line_tag(mut o, sl, st + half, sl, bottom - half, c.external, look.node_stroke)
+    qd_line_tag(mut o, mx, st + half, mx, bottom - half, c.internal, look.node_stroke)
+    qd_line_tag(mut o, sl + half, my, right - half, my, c.internal, look.node_stroke)
+    let di = dots.len()
+    while di > 0 {
+        di -= 1
+        o.push_str("<circle")
+        kit_attr(mut o, "cx", dots[di].cx)
+        kit_attr(mut o, "cy", dots[di].cy)
+        kit_attr(mut o, "r", dots[di].r)
+        o.push_str(" fill=\"${dots[di].fill}\" stroke=\"${flow_or(dots[di].stroke.clone(), look.bg)}\"")
+        kit_attr(mut o, "stroke-width", if dots[di].stroke.is_some() { dots[di].sw } else { 1.5 })
+        o.push_str("/>")
+    }
+    for l in labels {
+        let lh = l.size * 1.15
+        let top = (0.0 - l.lift) + (if l.hanging_top { 0.0 } else { (0.0 - qd_height(l)) / 2.0 })
+        o.push_str("<text fill=\"${l.fill}\"")
+        kit_attr(mut o, "font-size", l.size)
+        if l.middle { o.push_str(" text-anchor=\"middle\"") }
+        o.push_str(" transform=\"translate(")
+        kit_num(mut o, l.x)
+        o.push_str(",")
+        kit_num(mut o, l.y)
+        o.push_str(")")
+        if l.rotate { o.push_str(" rotate(-90)") }
+        o.push_str("\">")
+        for k in 0..l.lines.len() {
+            o.push_str("<tspan x=\"0\"")
+            kit_attr(mut o, "y", top + k.to_f32() * lh + l.size * 0.8)
+            o.push_str(">")
+            kit_esc(l.lines[k], mut o)
+            o.push_str("</tspan>")
+        }
+        o.push_str("</text>")
+    }
+    o.push_str("</svg>")
+    o.to_str() catch { _ => fail failure("the drawing is not UTF-8") }
+}
+
+fn qd_render(src: str, theme: str) -> Rendered needs { std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = qd_parse(src, std.u64.MAX)?
+    let cfg = kit_merged_config(src)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let notes: Vec<str> = []
+    let svg = qd_draw(doc, look, cfg, mut notes)?
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}
