@@ -1,0 +1,668 @@
+namespace eel
+
+const VK_VENN: u8 = 0
+const VK_TITLE: u8 = 1
+const VK_SET: u8 = 2
+const VK_UNION: u8 = 3
+const VK_TEXT: u8 = 4
+const VK_STYLE: u8 = 5
+const VK_INDENT_TEXT: u8 = 6
+const VK_INDENT_KEYWORD: u8 = 7
+const VK_QUOTED_LABEL: u8 = 8
+const VK_LABEL: u8 = 9
+const VK_NUMERIC: u8 = 10
+const VK_HEX: u8 = 11
+const VK_RGBA: u8 = 12
+const VK_RGB: u8 = 13
+const VK_IDENT: u8 = 14
+const VK_STRING: u8 = 15
+const VK_COMMA: u8 = 16
+const VK_COLON: u8 = 17
+const VK_NEWLINE: u8 = 18
+const VK_EOF: u8 = 19
+const VK_ERROR: u8 = 20
+
+@derive(Copy)
+struct VnTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct VnLexer {
+    s: str
+    n: u64
+    p: u64
+    bol: bool
+    indent: bool
+    toks: Vec<VnTok>
+}
+
+fn VnLexer.at(l: VnLexer, i: u64) -> u8 { if i < l.n { l.s.byte(i) } else { 0 } }
+
+fn VnLexer.emit(mut l: VnLexer, k: u8, s: u64, e: u64) {
+    l.toks.push(VnTok { k, s, e })
+    l.p = e
+}
+
+fn VnLexer.line_end(l: VnLexer, q: u64) -> u64 {
+    if q >= l.n { return l.n }
+    find_at(l.s, "\n", q) ?? l.n
+}
+
+fn VnLexer.blanks(l: VnLexer, from: u64) -> u64 {
+    let q = from
+    while l.at(q) == ' ' || l.at(q) == '\t' { q += 1 }
+    q
+}
+
+fn VnLexer.js_spaces(l: VnLexer, from: u64) -> u64 {
+    let q = from
+    while q < l.n {
+        let w = step_at(l.s, q)
+        if !js_trim(slice(l.s, q, q + w)).is_empty() { break }
+        q += w
+    }
+    q
+}
+
+fn VnLexer.literal(l: VnLexer, word: str, q: u64) -> bool {
+    if q + word.len() > l.n { return false }
+    for i in 0..word.len() {
+        let c = l.s.byte(q + i)
+        let folded = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if folded != word.byte(i) { return false }
+    }
+    true
+}
+
+fn VnLexer.keyword(l: VnLexer, word: str, q: u64) -> bool { l.literal(word, q) && !is_word_b(l.at(q + word.len())) }
+
+fn VnLexer.char_end(l: VnLexer, q: u64) -> u64 { if q < l.n { q + step_at(l.s, q) } else { q + 1 } }
+
+fn vn_title_stop(b: u8) -> bool { b == '#' || b == '\n' || b == ';' }
+
+fn VnLexer.step(mut l: VnLexer) {
+    let p = l.p
+    let c = l.s.byte(p)
+    let d = l.at(p + 1)
+    let cl: u64 = if c < 128 { 1 } else { l.char_end(p) - p }
+    if (c == '%' && d == '%' && l.at(p + 2) != '{') || (c != '}' && cl < 4 && l.at(p + cl) == '%' && l.at(p + cl + 1) == '%') {
+        l.p = l.line_end(p + cl)
+        return
+    }
+    if l.bol && l.start_of_line(c) { return }
+    if c == '\n' {
+        let e = p + 1
+        while l.at(e) == '\n' { e += 1 }
+        l.emit(VK_NEWLINE, p, e)
+        l.bol = true
+        return
+    }
+    if c == '%' && d == '%' {
+        l.p = l.line_end(p + 2)
+        return
+    }
+    if c == ' ' || c == '\t' {
+        l.p = l.blanks(p)
+        return
+    }
+    if !l.word(c) && !l.punctuation(c) {
+        let e = l.char_end(p)
+        l.emit(VK_ERROR, p, e)
+    }
+}
+
+fn VnLexer.start_of_line(mut l: VnLexer, c: u8) -> bool {
+    let p = l.p
+    if c == ' ' || c == '\t' {
+        let b = l.blanks(p)
+        if l.indent && l.keyword("text", b) {
+            l.emit(VK_INDENT_TEXT, p, b)
+            l.emit(VK_INDENT_KEYWORD, b, b + 4)
+            l.bol = false
+            return true
+        }
+        l.p = b
+        return true
+    }
+    if c == '\n' { return false }
+    l.indent = false
+    l.bol = false
+    true
+}
+
+fn VnLexer.word(mut l: VnLexer, c: u8) -> bool {
+    let p = l.p
+    if l.keywords(c) { return true }
+    if c == '[' { return l.label() }
+    let num = l.numeric()
+    if num > p {
+        l.emit(VK_NUMERIC, p, num)
+        return true
+    }
+    if c == '#' { return l.hex() }
+    if (c == 'r' || c == 'R') && l.rgb() { return true }
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' {
+        let e = p + 1
+        while is_word_b(l.at(e)) || l.at(e) == '-' { e += 1 }
+        l.emit(VK_IDENT, p, e)
+        return true
+    }
+    false
+}
+
+fn VnLexer.keywords(mut l: VnLexer, c: u8) -> bool {
+    let p = l.p
+    let lc = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    if lc == 't' && l.literal("title", p) && p + 6 < l.n {
+        let after = l.char_end(p + 5)
+        if js_trim(slice(l.s, p + 5, after)).is_empty() && after < l.n && !vn_title_stop(l.at(after)) {
+            let e = after + 1
+            while e < l.n && !vn_title_stop(l.s.byte(e)) { e += 1 }
+            let whole = l.char_end(after)
+            if whole > e { e = whole }
+            l.emit(VK_TITLE, p, e)
+            return true
+        }
+    }
+    if lc == 'v' && l.keyword("venn-beta", p) {
+        l.emit(VK_VENN, p, p + 9)
+        return true
+    }
+    if lc == 's' && l.keyword("set", p) {
+        l.indent = true
+        l.emit(VK_SET, p, p + 3)
+        return true
+    }
+    if lc == 'u' && l.keyword("union", p) {
+        l.indent = true
+        l.emit(VK_UNION, p, p + 5)
+        return true
+    }
+    if lc == 't' && l.keyword("text", p) {
+        l.emit(VK_TEXT, p, p + 4)
+        return true
+    }
+    if lc == 's' && l.keyword("style", p) {
+        l.emit(VK_STYLE, p, p + 5)
+        return true
+    }
+    false
+}
+
+fn VnLexer.label(mut l: VnLexer) -> bool {
+    let p = l.p
+    if l.at(p + 1) == '"' {
+        let .Some(q) = find_at(l.s, "\"", p + 2) else { return false }
+        if l.at(q + 1) != ']' { return false }
+        l.emit(VK_QUOTED_LABEL, p, q + 2)
+        return true
+    }
+    let e = p + 1
+    while e < l.n && l.s.byte(e) != ']' && l.s.byte(e) != '"' { e += 1 }
+    if e == p + 1 || l.at(e) != ']' { return false }
+    l.emit(VK_LABEL, p, e + 1)
+    true
+}
+
+fn vn_is_hex(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+fn VnLexer.hex(mut l: VnLexer) -> bool {
+    let p = l.p
+    let e = p + 1
+    while e < p + 9 && vn_is_hex(l.at(e)) { e += 1 }
+    if e < p + 4 { return false }
+    l.emit(VK_HEX, p, e)
+    true
+}
+
+fn VnLexer.rgb(mut l: VnLexer) -> bool {
+    let p = l.p
+    let four = l.literal("rgba(", p)
+    if !four && !l.literal("rgb(", p) { return false }
+    let e = if four { l.numbers(p + 5, 4) } else { l.numbers(p + 4, 3) }
+    if e == 0 { return false }
+    l.emit(if four { VK_RGBA } else { VK_RGB }, p, e)
+    true
+}
+
+fn vn_rgb_digit(b: u8) -> bool { (b >= '0' && b <= '9') || b == '.' }
+
+fn VnLexer.numbers(l: VnLexer, from: u64, count: u64) -> u64 {
+    let q = from
+    for k in 0..count {
+        q = l.js_spaces(q)
+        if !vn_rgb_digit(l.at(q)) { return 0 }
+        while vn_rgb_digit(l.at(q)) { q += 1 }
+        q = l.js_spaces(q)
+        let want: u8 = if k == count - 1 { ')' } else { ',' }
+        if l.at(q) != want { return 0 }
+        q += 1
+    }
+    q
+}
+
+fn VnLexer.punctuation(mut l: VnLexer, c: u8) -> bool {
+    let p = l.p
+    if c == '"' {
+        let .Some(q) = find_at(l.s, "\"", p + 1) else { return false }
+        l.emit(VK_STRING, p, q + 1)
+        return true
+    }
+    if c == ',' {
+        l.emit(VK_COMMA, p, p + 1)
+        return true
+    }
+    if c == ':' {
+        l.emit(VK_COLON, p, p + 1)
+        return true
+    }
+    false
+}
+
+fn VnLexer.digits(l: VnLexer, from: u64) -> u64 {
+    let q = from
+    while l.at(q) >= '0' && l.at(q) <= '9' { q += 1 }
+    q
+}
+
+fn VnLexer.fraction(l: VnLexer, q: u64) -> u64 {
+    if l.at(q) == '.' && l.at(q + 1) >= '0' && l.at(q + 1) <= '9' { l.digits(q + 2) } else { q }
+}
+
+fn VnLexer.numeric(l: VnLexer) -> u64 {
+    let p = l.p
+    let c = l.at(p)
+    let start = if c == '+' || c == '-' { p + 1 } else { p }
+    if l.at(start) >= '0' && l.at(start) <= '9' { return l.fraction(l.digits(start)) }
+    let e = l.fraction(start)
+    if e > start { e } else { p }
+}
+
+fn vn_lex(text: str) -> Vec<VnTok> {
+    let lx = VnLexer { s: text.clone(), n: text.len(), p: 0, bol: false, indent: false, toks: [] }
+    while lx.p < lx.n { lx.step() }
+    lx.toks.push(VnTok { k: VK_EOF, s: lx.n, e: lx.n })
+    let out: Vec<VnTok> = []
+    for i in 0..lx.toks.len() { out.push(lx.toks[i]) }
+    out
+}
+
+struct VnSubset {
+    sets: Vec<str>
+    size: f64
+    label: Option<str>
+    markdown: bool
+}
+
+struct VnTextNode {
+    sets: Vec<str>
+    id: str
+    label: Option<str>
+    markdown: bool
+}
+
+struct VnProp {
+    key: str
+    value: str
+}
+
+struct VnStyle {
+    targets: Vec<str>
+    properties: Vec<VnProp>
+}
+
+struct VnDoc {
+    subsets: Vec<VnSubset>
+    text_nodes: Vec<VnTextNode>
+    styles: Vec<VnStyle>
+    title: Option<str>
+    title_markdown: bool
+}
+
+struct VnLabel {
+    text: Option<str>
+    markdown: bool
+}
+
+struct VnTail {
+    label: Option<str>
+    markdown: bool
+    size: Option<f64>
+}
+
+struct VnParser {
+    text: str
+    toks: Vec<VnTok>
+    i: u64
+    known: Set<str>
+    current: Option<Vec<str>>
+    title: Option<str>
+    doc: VnDoc
+}
+
+fn vn_quoted(t: str) -> bool { t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") }
+
+fn vn_normalize(s: str) -> str {
+    let t = js_trim(s)
+    if vn_quoted(t) { slice(t, 1, t.len() - 1).clone() } else { t }
+}
+
+fn vn_is_markdown(s: str) -> bool {
+    let n = s.len()
+    n >= 4 && (s.byte(0) == '"' || s.byte(0) == '\'') && s.byte(1) == '`' && s.byte(n - 1) == s.byte(0) && s.byte(n - 2) == '`' && !slice(s, 2, n - 2).contains("`")
+}
+
+fn vn_utf16_key(c: u32) -> u32 { if c >= 57344 && c <= 65535 { c + 2097152 } else { c } }
+
+fn vn_utf16_cmp(a: str, b: str) -> Ordering {
+    let left = chars_of(a)
+    let right = chars_of(b)
+    for i in 0..std.num.min<u64>(left.len(), right.len()) {
+        let x = vn_utf16_key(left[i])
+        let y = vn_utf16_key(right[i])
+        if x < y { return .Less }
+        if x > y { return .Greater }
+    }
+    if left.len() < right.len() { .Less } else if left.len() > right.len() { .Greater } else { .Equal }
+}
+
+fn vn_sorted(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in items { out.push(x.clone()) }
+    out.sort_by { a, b => vn_utf16_cmp(a, b) }
+    out
+}
+
+fn vn_number(text: str) -> f64 {
+    let body = text.clone()
+    let negative = false
+    if body.starts_with("+") {
+        body = tail(body, 1)
+    } else if body.starts_with("-") {
+        negative = true
+        body = tail(body, 1)
+    }
+    if body.starts_with(".") { body = "0$body" }
+    let v = std.num.parse_f64(body) catch { _ => std.f64.INFINITY }
+    if negative { -v } else { v }
+}
+
+fn VnParser.k(p: VnParser) -> u8 { if p.i < p.toks.len() { p.toks[p.i].k } else { VK_EOF } }
+
+fn VnParser.raw_src(p: VnParser, i: u64) -> str { slice(p.text, p.toks[i].s, p.toks[i].e).clone() }
+
+fn VnParser.raw(p: VnParser, i: u64) -> str {
+    let src = decode_placeholders(p.raw_src(i))
+    let k = p.toks[i].k
+    if k == VK_QUOTED_LABEL { return slice(src, 2, src.len() - 2).clone() }
+    if k == VK_LABEL { return js_trim(slice(src, 1, src.len() - 1)) }
+    src
+}
+
+fn VnParser.wanted(p: VnParser, want: str) -> Fail {
+    let found = "the end of the text"
+    if p.i < p.toks.len() {
+        let k = p.toks[p.i].k
+        if k == VK_NEWLINE {
+            found = "a line break"
+        } else if k == VK_ERROR {
+            return failure("Unexpected character `${p.raw_src(p.i)}`.")
+        } else if k != VK_EOF {
+            let s = p.raw_src(p.i)
+            let cut: u64 = 0
+            let count: u64 = 0
+            while cut < s.len() && count < 24 {
+                cut += step_at(s, cut)
+                count += 1
+            }
+            found = "`${slice(s, 0, cut)}`"
+        }
+    }
+    failure("Expected $want, got $found")
+}
+
+fn VnParser.document(mut p: VnParser) fails { Fail } {
+    while p.k() == VK_NEWLINE { p.i += 1 }
+    if p.k() != VK_VENN { fail p.wanted("`venn-beta`") }
+    p.i += 1
+    loop {
+        let k = p.k()
+        if k == VK_EOF { return }
+        if k == VK_NEWLINE {
+            p.i += 1
+        } else if k == VK_TITLE {
+            p.title_statement()
+        } else if k == VK_SET {
+            p.set_statement()?
+        } else if k == VK_UNION {
+            p.union_statement()?
+        } else if k == VK_TEXT {
+            p.text_statement()?
+        } else if k == VK_INDENT_TEXT {
+            p.indented_text()?
+        } else if k == VK_STYLE {
+            p.style_statement()?
+        } else {
+            fail p.wanted("`set`, `union`, `text`, `style` or `title`")
+        }
+    }
+}
+
+fn VnParser.ident(mut p: VnParser, what: str) -> str fails { Fail } {
+    let k = p.k()
+    if k != VK_IDENT && k != VK_STRING { fail p.wanted(what) }
+    let n = vn_normalize(p.raw(p.i))
+    p.i += 1
+    n
+}
+
+fn VnParser.ids(mut p: VnParser, what: str) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    out.push(p.ident(what)?)
+    while p.k() == VK_COMMA {
+        p.i += 1
+        out.push(p.ident(what)?)
+    }
+    out
+}
+
+fn VnParser.label(mut p: VnParser) -> VnLabel {
+    let k = p.k()
+    if k != VK_QUOTED_LABEL && k != VK_LABEL { return VnLabel { text: .None, markdown: false } }
+    let raw = p.raw(p.i)
+    let src = p.raw_src(p.i)
+    let mark = vn_is_markdown(slice(src, 1, src.len() - 1).clone())
+    p.i += 1
+    if raw.is_empty() { return VnLabel { text: .None, markdown: false } }
+    VnLabel { text: .Some(vn_normalize(raw)), markdown: mark }
+}
+
+fn VnParser.tail_part(mut p: VnParser) -> VnTail fails { Fail } {
+    let label = p.label()
+    let size: Option<f64> = .None
+    if p.k() == VK_COLON {
+        p.i += 1
+        if p.k() != VK_NUMERIC { fail p.wanted("a size such as `10`") }
+        size = .Some(vn_number(p.raw(p.i)))
+        p.i += 1
+    }
+    VnTail { label: label.text.clone(), markdown: label.markdown, size }
+}
+
+fn VnParser.title_statement(mut p: VnParser) {
+    let raw = p.raw(p.i)
+    p.i += 1
+    let cut: u64 = 0
+    let count: u64 = 0
+    while cut < raw.len() && count < 6 {
+        cut += step_at(raw, cut)
+        count += 1
+    }
+    p.title = .Some(tail(raw, cut))
+}
+
+fn VnParser.add_subset(mut p: VnParser, move sets: Vec<str>, written: u64, tail_part: VnTail, drawn: bool) {
+    let copy: Vec<str> = []
+    for s in sets { copy.push(s.clone()) }
+    p.current = .Some(move copy)
+    let n = written.to_f64()
+    let size = tail_part.size ?? (10.0 / (n * n))
+    p.doc.subsets.push(VnSubset { sets: move sets, size, label: tail_part.label.clone(), markdown: drawn })
+}
+
+fn VnParser.set_statement(mut p: VnParser) fails { Fail } {
+    p.i += 1
+    let at = p.i
+    let name = p.ident("a set id such as `A` or `\"A b\"`")?
+    let tail_part = p.tail_part()?
+    p.known.insert(name.clone())
+    let drawn = if tail_part.label.is_none() { vn_is_markdown(p.raw_src(at)) } else { tail_part.markdown }
+    let sets: Vec<str> = []
+    sets.push(move name)
+    p.add_subset(move sets, 1, tail_part, drawn)
+}
+
+fn VnParser.union_statement(mut p: VnParser) fails { Fail } {
+    p.i += 1
+    let members = p.ids("a set id such as `A` or `\"A b\"`")?
+    let tail_part = p.tail_part()?
+    let sets = vn_sorted(members)
+    p.current = .None
+    if members.len() < 2 { fail failure("union requires multiple identifiers") }
+    let unknown = ""
+    let missing = false
+    for m in members {
+        if !p.known.contains(m) {
+            if missing { unknown.push(", ") }
+            unknown.push(m)
+            missing = true
+        }
+    }
+    if missing { fail failure("unknown set identifier: $unknown") }
+    let drawn = tail_part.markdown
+    p.add_subset(move sets, members.len(), tail_part, drawn)
+}
+
+fn VnParser.text_statement(mut p: VnParser) fails { Fail } {
+    p.i += 1
+    let sets = p.ids("a set id such as `A` or `\"A b\"`")?
+    p.text_tail(.Some(vn_sorted(sets)))?
+}
+
+fn VnParser.indented_text(mut p: VnParser) fails { Fail } {
+    p.i += 1
+    if p.k() == VK_INDENT_KEYWORD { p.i += 1 }
+    let sets: Option<Vec<str>> = .None
+    if p.current is .Some(c) {
+        let copy: Vec<str> = []
+        for s in c { copy.push(s.clone()) }
+        sets = .Some(move copy)
+    }
+    p.text_tail(move sets)?
+}
+
+fn VnParser.text_tail(mut p: VnParser, move sets: Option<Vec<str>>) fails { Fail } {
+    let number = p.k() == VK_NUMERIC
+    if !number && p.k() != VK_IDENT && p.k() != VK_STRING { fail p.wanted("the id of the text node, such as `t1`, `\"t 1\"` or `12`") }
+    let at = p.i
+    let name = vn_normalize(p.raw(at))
+    p.i += 1
+    let label = VnLabel { text: .None, markdown: false }
+    if !number { label = p.label() }
+    let drawn = if label.text.is_none() { !number && vn_is_markdown(p.raw_src(at)) } else { label.markdown }
+    if sets is .Some(found) {
+        let copy: Vec<str> = []
+        for s in found { copy.push(s.clone()) }
+        p.doc.text_nodes.push(VnTextNode { sets: move copy, id: move name, label: label.text.clone(), markdown: drawn })
+    }
+}
+
+fn VnParser.style_statement(mut p: VnParser) fails { Fail } {
+    p.i += 1
+    let targets = p.ids("a set, overlap or text node id such as `A`")?
+    let props: Vec<VnProp> = []
+    loop {
+        p.field(mut props)?
+        if p.k() != VK_COMMA { break }
+        p.i += 1
+    }
+    p.doc.styles.push(VnStyle { targets: vn_sorted(targets), properties: move props })
+}
+
+fn vn_is_value_token(k: u8) -> bool { k == VK_IDENT || k == VK_NUMERIC || k == VK_HEX || k == VK_RGB || k == VK_RGBA }
+
+fn VnParser.field(mut p: VnParser, mut props: Vec<VnProp>) fails { Fail } {
+    if p.k() != VK_IDENT { fail p.wanted("a style such as `fill: #f00`") }
+    let key = p.raw(p.i)
+    p.i += 1
+    if p.k() != VK_COLON { fail p.wanted("`:`") }
+    p.i += 1
+    let value = ""
+    if p.k() == VK_STRING {
+        value = vn_normalize(p.raw(p.i))
+        p.i += 1
+    } else if vn_is_value_token(p.k()) {
+        let joined = ""
+        let first = true
+        while vn_is_value_token(p.k()) {
+            if !first { joined.push(" ") }
+            first = false
+            joined.push(p.raw(p.i))
+            p.i += 1
+        }
+        value = vn_normalize(joined)
+    } else {
+        fail p.wanted("a value such as `red`, `#f00`, `2px` or `\"…\"`")
+    }
+    if key == "__proto__" { return }
+    for i in 0..props.len() {
+        if props[i].key == key {
+            props[i].value = move value
+            return
+        }
+    }
+    props.push(VnProp { key: move key, value: move value })
+}
+
+fn vn_detected(text: str) -> bool {
+    let i: u64 = 0
+    loop {
+        while i < text.len() {
+            let w = step_at(text, i)
+            if !js_trim(slice(text, i, i + w)).is_empty() { break }
+            i += w
+        }
+        if !text.matches_at(i, "%%") { return text.matches_at(i, "venn-beta") }
+        match find_at(text, "\n", i) {
+            .Some(p) => i = p,
+            .None => return false,
+        }
+    }
+    false
+}
+
+fn parse_venn(src: str) -> VnDoc fails { Fail } {
+    let prepared = prepare(src)?
+    if !vn_detected(prepared.text) { fail failure("No diagram type detected: a venn diagram starts with `venn-beta`") }
+    let toks = vn_lex(prepared.text)
+    let parser = VnParser { text: prepared.text.clone(), toks: move toks, i: 0, known: Set.new(), current: .None, title: .None, doc: VnDoc { subsets: [], text_nodes: [], styles: [], title: .None, title_markdown: false } }
+    parser.document()?
+    let doc = VnDoc { subsets: [], text_nodes: [], styles: [], title: .None, title_markdown: false }
+    std.mem.swap(mut doc, mut parser.doc)
+    let in_text = ""
+    if parser.title is .Some(w) {
+        let t = js_trim(w)
+        in_text = if vn_quoted(t) { slice(t, 1, t.len() - 1).clone() } else { w.clone() }
+        if !in_text.is_empty() {
+            doc.title_markdown = vn_is_markdown(t)
+            doc.title = .Some(move in_text)
+            return doc
+        }
+    }
+    if prepared.title is .Some(f) {
+        if !f.is_empty() { doc.title = .Some(f.clone()) }
+    }
+    doc
+}

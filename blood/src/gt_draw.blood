@@ -1032,8 +1032,8 @@ fn gt_bars(doc: GtDoc, plan: GtPlan, cfg: GtCfg, tm: GtTm, by_start: Vec<u64>, r
                 oy = prow * gap + cfg.top_padding + cfg.bar_height / 2.0
                 pivot = true
                 let a = (45.0 / 180.0) * 3.141592653589793
-                let cs = std.f64.cos(a)
-                let sn = std.f64.sin(a)
+                let cs = Libm.cosine_wide(a)
+                let sn = Libm.sine_wide(a)
                 for corner in 0..4 {
                     let px = if corner % 2 == 0 { rx } else { rx + rw }
                     let py = if corner < 2 { ry } else { ry + rh }
@@ -1100,7 +1100,7 @@ fn gt_axis_bounds(ax: GtAxisLine, ticks: Vec<GtTickMark>, tm: GtTm, mut bounds: 
     }
 }
 
-fn gt_tick_marks(doc: GtDoc, cfg: GtCfg, dom: GtDomain, mut notes: Vec<str>) -> Vec<GtTickMark> {
+fn gt_tick_marks(doc: GtDoc, cfg: GtCfg, dom: GtDomain, mut notes: Vec<str>) -> Vec<GtTickMark> needs { Libm } {
     let start = dom.a
     let end = dom.b
     let weekday = "sunday"

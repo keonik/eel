@@ -5,6 +5,11 @@ extern service Libm {
     fn sine(x: f32) -> f32 = "sinf";
     fn power(x: f64, y: f64) -> f64 = "pow";
     fn log_ten(x: f64) -> f64 = "log10";
+    fn sine_wide(x: f64) -> f64 = "sin";
+    fn cosine_wide(x: f64) -> f64 = "cos";
+    fn arc_cosine(x: f64) -> f64 = "acos";
+    fn arc_tangent(y: f64, x: f64) -> f64 = "atan2";
+    fn hypotenuse(x: f64, y: f64) -> f64 = "hypot";
 }
 
 @derive(Copy)

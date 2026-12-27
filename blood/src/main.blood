@@ -67,6 +67,7 @@ fn read_input(input: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails {
 
 fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
     if name == "agentflow" { return af_render(src, theme, fast)? }
+    if name == "venn" { return vn_render(src, theme)? }
     if name == "info" { return render_info(src, theme)? }
     if name == "gantt" { return gt_render(src, theme)? }
     if name == "c4" { return cg_render(src, theme)? }

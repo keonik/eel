@@ -318,8 +318,8 @@ struct SqPt {
 }
 
 fn sq_placed_point(px: f64, py: f64, rx: f64, ry: f64, scale: f64, ax: f64, ay: f64, angle: f64) -> SqPt needs { Libm } {
-    let cos = std.f64.cos(angle)
-    let sin = std.f64.sin(angle)
+    let cos = Libm.cosine_wide(angle)
+    let sin = Libm.sine_wide(angle)
     let dx = (px - rx) * scale
     let dy = (py - ry) * scale
     SqPt { x: ax + dx * cos - dy * sin, y: ay + dx * sin + dy * cos }
@@ -640,8 +640,8 @@ fn sq_message_el(mut o: std.bytes.Bytes, m: SqMLay, lifeline_x: [f64], cfg: SqCf
             sq_pair(mut o, c2x, c2y)
             o.push_str(" ")
             sq_pair(mut o, x, bottom)
-            end_angle = std.f64.atan2(bottom - c2y, x - c2x)
-            start_angle = std.f64.atan2(c1y - y, c1x - x0) + SQ_PI
+            end_angle = Libm.arc_tangent(bottom - c2y, x - c2x)
+            start_angle = Libm.arc_tangent(c1y - y, c1x - x0) + SQ_PI
         }
         o.push_str("\"/>")
         if end != SQ_H_NONE { sq_head(mut o, end, x, bottom, end_angle, color) }

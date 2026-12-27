@@ -193,10 +193,10 @@ fn gt_range(cal: GtCal, start: i64, stop: i64, limit: u64) -> Option<Vec<i64>> {
     .Some(out)
 }
 
-fn gt_tick_step(start: f64, stop: f64, count: f64) -> f64 {
+fn gt_tick_step(start: f64, stop: f64, count: f64) -> f64 needs { Libm } {
     let step = (stop - start) / std.f64.max(count, 0.0)
-    let power = std.f64.floor(std.f64.log10(step))
-    let error = step / std.f64.pow(10.0, power)
+    let power = std.f64.floor(Libm.log_ten(step))
+    let error = step / Libm.power(10.0, power)
     let factor: f64 = 1.0
     if error >= std.f64.sqrt(50.0) {
         factor = 10.0
@@ -205,7 +205,7 @@ fn gt_tick_step(start: f64, stop: f64, count: f64) -> f64 {
     } else if error >= std.f64.sqrt(2.0) {
         factor = 2.0
     }
-    std.f64.pow(10.0, power) * factor
+    Libm.power(10.0, power) * factor
 }
 
 fn gt_auto_cal(i: u64) -> GtCal {
@@ -254,7 +254,7 @@ fn gt_auto_ms(i: u64) -> f64 {
     (cal.step * unit_size).to_f64()
 }
 
-fn gt_auto_ticks(start: i64, stop: i64, count: u64) -> Vec<i64> {
+fn gt_auto_ticks(start: i64, stop: i64, count: u64) -> Vec<i64> needs { Libm } {
     let target = (stop - start).to_f64() / count.to_f64()
     let i: u64 = 0
     while i < 18 && gt_auto_ms(i) <= target { i += 1 }

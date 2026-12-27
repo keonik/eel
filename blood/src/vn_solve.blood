@@ -1,0 +1,1188 @@
+namespace eel
+
+const VN_SMALL: f64 = 1e-10
+const VN_ITERATIONS: u64 = 500
+const VN_SEED: u32 = 795564573
+
+@derive(Copy)
+struct VnCircle {
+    x: f64
+    y: f64
+    radius: f64
+}
+
+@derive(Copy)
+struct VnPt {
+    x: f64
+    y: f64
+}
+
+struct VnArea {
+    sets: Vec<str>
+    size: f64
+}
+
+struct VnSets {
+    sets: Vec<u64>
+    size: f64
+}
+
+@derive(Copy)
+struct VnArc {
+    circle: VnCircle
+    width: f64
+    p1: VnPt
+    p2: VnPt
+    large: bool
+    sweep: bool
+}
+
+struct VnStats {
+    area: f64
+    arcs: Vec<VnArc>
+}
+
+@derive(Copy)
+struct VnCentre {
+    x: f64
+    y: f64
+    disjoint: bool
+}
+
+struct VnSolved {
+    circles: Vec<VnCircle>
+    index: Map<str, u64>
+    centres: Map<str, VnCentre>
+}
+
+fn vn_key(sets: [str]) -> str {
+    let out = ""
+    for i in 0..sets.len() {
+        if i > 0 { out.push("\u{1}") }
+        out.push(sets[i])
+    }
+    out
+}
+
+fn vn_array_index(k: str) -> Option<u64> {
+    if k.is_empty() || k.len() > 10 || (k.byte(0) == '0' && k.len() > 1) { return .None }
+    let v: u64 = 0
+    for i in 0..k.len() {
+        let c = k.byte(i)
+        if !(c >= '0' && c <= '9') { return .None }
+        v = v * 10 + (c - '0').to_u64()
+    }
+    if v < 4294967295 { .Some(v) } else { .None }
+}
+
+fn vn_js_key_order(keys: [str]) -> Vec<u64> {
+    let numbers: Vec<u64> = []
+    let at: Vec<u64> = []
+    let rest: Vec<u64> = []
+    for i in 0..keys.len() {
+        match vn_array_index(keys[i]) {
+            .Some(n) => {
+                numbers.push(n)
+                at.push(i)
+            }
+            .None => rest.push(i),
+        }
+    }
+    let out: Vec<u64> = []
+    let done: Vec<bool> = []
+    for _i in 0..numbers.len() { done.push(false) }
+    for _i in 0..numbers.len() {
+        let best: u64 = 0
+        let found = false
+        for j in 0..numbers.len() {
+            if done[j] { continue }
+            if !found || numbers[j] < numbers[best] {
+                best = j
+                found = true
+            }
+        }
+        done[best] = true
+        out.push(at[best])
+    }
+    for x in rest { out.push(x) }
+    out
+}
+
+fn vn_merge_sort(keys: [f64], mut items: Vec<u64>) {
+    let n = items.len()
+    if n <= 16 {
+        for i in 1..n {
+            let j = i
+            while j > 0 && keys[items[j - 1]] - keys[items[j]] > 0.0 {
+                let held = items[j - 1]
+                items[j - 1] = items[j]
+                items[j] = held
+                j -= 1
+            }
+        }
+        return
+    }
+    let left: Vec<u64> = []
+    let right: Vec<u64> = []
+    for i in 0..n / 2 { left.push(items[i]) }
+    for i in n / 2..n { right.push(items[i]) }
+    vn_merge_sort(keys, mut left)
+    vn_merge_sort(keys, mut right)
+    let i: u64 = 0
+    let j: u64 = 0
+    let k: u64 = 0
+    while i < left.len() && j < right.len() {
+        if keys[left[i]] - keys[right[j]] > 0.0 {
+            items[k] = right[j]
+            j += 1
+        } else {
+            items[k] = left[i]
+            i += 1
+        }
+        k += 1
+    }
+    while i < left.len() {
+        items[k] = left[i]
+        i += 1
+        k += 1
+    }
+    while j < right.len() {
+        items[k] = right[j]
+        j += 1
+        k += 1
+    }
+}
+
+fn vn_rising(keys: [f64]) -> Vec<u64> {
+    let items: Vec<u64> = []
+    for i in 0..keys.len() { items.push(i) }
+    vn_merge_sort(keys, mut items)
+    items
+}
+
+struct VnRandom {
+    state: u32
+}
+
+@overflow(wrap)
+fn VnRandom.next(mut r: VnRandom) -> f64 {
+    r.state = r.state + 1831565813
+    let t = r.state
+    t = (t ^ (t >> 15)) * (t | 1)
+    t = t ^ (t + (t ^ (t >> 7)) * (t | 61))
+    (t ^ (t >> 14)).to_f64() / 4294967296.0
+}
+
+fn vn_distance(a: VnPt, b: VnPt) -> f64 needs { Libm } { std.f64.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
+
+fn vn_centre_of(c: VnCircle) -> VnPt { VnPt { x: c.x, y: c.y } }
+
+fn vn_circle_area(r: f64, width: f64) -> f64 needs { Libm } {
+    r * r * Libm.arc_cosine(1.0 - width / r) - (r - width) * std.f64.sqrt(width * (2.0 * r - width))
+}
+
+fn vn_circle_overlap(r1: f64, r2: f64, d: f64) -> f64 needs { Libm } {
+    if d >= r1 + r2 { return 0.0 }
+    if d <= std.f64.abs(r1 - r2) { return std.f64.PI * std.f64.min(r1, r2) * std.f64.min(r1, r2) }
+    let w1 = r1 - (d * d - r2 * r2 + r1 * r1) / (2.0 * d)
+    let w2 = r2 - (d * d - r1 * r1 + r2 * r2) / (2.0 * d)
+    vn_circle_area(r1, w1) + vn_circle_area(r2, w2)
+}
+
+fn vn_meet(p1: VnCircle, p2: VnCircle) -> Vec<VnPt> needs { Libm } {
+    let d = vn_distance(vn_centre_of(p1), vn_centre_of(p2))
+    let r1 = p1.radius
+    let r2 = p2.radius
+    let out: Vec<VnPt> = []
+    if d >= r1 + r2 || d <= std.f64.abs(r1 - r2) { return out }
+    let a = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d)
+    let h = std.f64.sqrt(r1 * r1 - a * a)
+    let x0 = p1.x + (a * (p2.x - p1.x)) / d
+    let y0 = p1.y + (a * (p2.y - p1.y)) / d
+    let rx = -(p2.y - p1.y) * (h / d)
+    let ry = -(p2.x - p1.x) * (h / d)
+    out.push(VnPt { x: x0 + rx, y: y0 - ry })
+    out.push(VnPt { x: x0 - rx, y: y0 + ry })
+    out
+}
+
+fn vn_mean(points: [VnPt]) -> VnPt {
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for i in 0..points.len() {
+        x += points[i].x
+        y += points[i].y
+    }
+    let n = points.len().to_f64()
+    VnPt { x: x / n, y: y / n }
+}
+
+struct VnCross {
+    at: VnPt
+    first: u64
+    second: u64
+}
+
+fn vn_intersection_stats(circles: [VnCircle]) -> VnStats needs { Libm } {
+    let points: Vec<VnCross> = []
+    for i in 0..circles.len() {
+        for j in i + 1..circles.len() {
+            let meets = vn_meet(circles[i], circles[j])
+            for m in 0..meets.len() {
+                let p = meets[m]
+                let inside = true
+                for c in 0..circles.len() {
+                    if !(vn_distance(p, vn_centre_of(circles[c])) < circles[c].radius + VN_SMALL) { inside = false }
+                }
+                if inside { points.push(VnCross { at: p, first: i, second: j }) }
+            }
+        }
+    }
+    let arc_area: f64 = 0.0
+    let polygon_area: f64 = 0.0
+    let arcs: Vec<VnArc> = []
+    if points.len() > 1 {
+        let flat: Vec<VnPt> = []
+        for i in 0..points.len() { flat.push(points[i].at) }
+        let c = vn_mean(flat)
+        let angles: Vec<f64> = []
+        for i in 0..points.len() { angles.push(-Libm.arc_tangent(points[i].at.x - c.x, points[i].at.y - c.y)) }
+        let order = vn_rising(angles)
+        let p2 = order[order.len() - 1]
+        for o in 0..order.len() {
+            let p1 = order[o]
+            let a1 = points[p1].at
+            let b1 = points[p2].at
+            polygon_area += (b1.x + a1.x) * (a1.y - b1.y)
+            let mid = VnPt { x: (a1.x + b1.x) / 2.0, y: (a1.y + b1.y) / 2.0 }
+            let found = false
+            let best = VnArc { circle: circles[0], width: 0.0, p1: a1, p2: b1, large: false, sweep: true }
+            for side in 0..2 {
+                let parent = if side == 0 { points[p1].first } else { points[p1].second }
+                if points[p2].first != parent && points[p2].second != parent { continue }
+                let circle = circles[parent]
+                let angle1 = Libm.arc_tangent(a1.x - circle.x, a1.y - circle.y)
+                let angle2 = Libm.arc_tangent(b1.x - circle.x, b1.y - circle.y)
+                let diff = angle2 - angle1
+                if diff < 0.0 { diff += 2.0 * std.f64.PI }
+                let a = angle2 - diff / 2.0
+                let width = vn_distance(mid, VnPt { x: circle.x + circle.radius * Libm.sine_wide(a), y: circle.y + circle.radius * Libm.cosine_wide(a) })
+                if width > circle.radius * 2.0 { width = circle.radius * 2.0 }
+                if !found || best.width > width {
+                    best = VnArc { circle, width, p1: a1, p2: b1, large: width > circle.radius, sweep: true }
+                    found = true
+                }
+            }
+            if found {
+                arc_area += vn_circle_area(best.circle.radius, best.width)
+                arcs.push(best)
+                p2 = p1
+            }
+        }
+    } else {
+        let smallest = circles[0]
+        for i in 1..circles.len() {
+            if circles[i].radius < smallest.radius { smallest = circles[i] }
+        }
+        let disjoint = false
+        for i in 0..circles.len() {
+            if vn_distance(vn_centre_of(circles[i]), vn_centre_of(smallest)) > std.f64.abs(smallest.radius - circles[i].radius) { disjoint = true }
+        }
+        if !disjoint {
+            arc_area = smallest.radius * smallest.radius * std.f64.PI
+            arcs.push(VnArc {
+                circle: smallest,
+                p1: VnPt { x: smallest.x, y: smallest.y + smallest.radius },
+                p2: VnPt { x: smallest.x - VN_SMALL, y: smallest.y + smallest.radius },
+                width: smallest.radius * 2.0,
+                large: true,
+                sweep: true,
+            })
+        }
+    }
+    polygon_area /= 2.0
+    VnStats { area: arc_area + polygon_area, arcs: move arcs }
+}
+
+fn vn_distance_for_area(r1: f64, r2: f64, overlap: f64) -> f64 needs { Libm } fails { Fail } {
+    if std.f64.min(r1, r2) * std.f64.min(r1, r2) * std.f64.PI <= overlap + VN_SMALL { return std.f64.abs(r1 - r2) }
+    let a: f64 = 0.0
+    let b = r1 + r2
+    let fa = vn_circle_overlap(r1, r2, a) - overlap
+    let fb = vn_circle_overlap(r1, r2, b) - overlap
+    let delta = b - a
+    if fa * fb > 0.0 { fail failure("Initial bisect points must have opposite signs") }
+    if fa == 0.0 { return a }
+    if fb == 0.0 { return b }
+    for _i in 0..100 {
+        delta /= 2.0
+        let mid = a + delta
+        let fm = vn_circle_overlap(r1, r2, mid) - overlap
+        if fm * fa >= 0.0 { a = mid }
+        if std.f64.abs(delta) < 1e-10 || fm == 0.0 { return mid }
+    }
+    a + delta
+}
+
+fn vn_dot(a: [f64], b: [f64]) -> f64 {
+    let r: f64 = 0.0
+    for i in 0..a.len() { r += a[i] * b[i] }
+    r
+}
+
+fn vn_weighted(mut ret: Vec<f64>, w1: f64, v1: [f64], w2: f64, v2: [f64]) {
+    for j in 0..ret.len() { ret[j] = w1 * v1[j] + w2 * v2[j] }
+}
+
+fn vn_copy(v: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..v.len() { out.push(v[i]) }
+    out
+}
+
+fn vn_pair_term(circles: [VnCircle], l: u64, r: u64, size: f64) -> f64 needs { Libm } {
+    let overlap = vn_circle_overlap(circles[l].radius, circles[r].radius, vn_distance(vn_centre_of(circles[l]), vn_centre_of(circles[r])))
+    (overlap - size) * (overlap - size)
+}
+
+fn vn_loss(circles: [VnCircle], overlaps: [VnSets]) -> f64 needs { Libm } {
+    let output: f64 = 0.0
+    for k in 0..overlaps.len() {
+        let n = overlaps[k].sets.len()
+        if n == 1 { continue }
+        let overlap: f64 = 0.0
+        if n == 2 {
+            let l = overlaps[k].sets[0]
+            let r = overlaps[k].sets[1]
+            overlap = vn_circle_overlap(circles[l].radius, circles[r].radius, vn_distance(vn_centre_of(circles[l]), vn_centre_of(circles[r])))
+        } else {
+            let cs: Vec<VnCircle> = []
+            for d in overlaps[k].sets { cs.push(circles[d]) }
+            let stats = vn_intersection_stats(cs)
+            overlap = stats.area
+        }
+        output += (overlap - overlaps[k].size) * (overlap - overlaps[k].size)
+    }
+    output
+}
+
+const VNO_FIT: u8 = 0
+const VNO_MARGIN: u8 = 1
+
+struct VnObjective {
+    kind: u8
+    current: Vec<VnCircle>
+    order: Vec<u64>
+    radii: Vec<f64>
+    areas: Vec<VnSets>
+    interior: Vec<VnCircle>
+    exterior: Vec<VnCircle>
+}
+
+fn vn_margin(current: VnPt, interior: [VnCircle], exterior: [VnCircle]) -> f64 needs { Libm } {
+    let margin = interior[0].radius - vn_distance(vn_centre_of(interior[0]), current)
+    for i in 1..interior.len() {
+        let m = interior[i].radius - vn_distance(vn_centre_of(interior[i]), current)
+        if m <= margin { margin = m }
+    }
+    for i in 0..exterior.len() {
+        let m = vn_distance(vn_centre_of(exterior[i]), current) - exterior[i].radius
+        if m <= margin { margin = m }
+    }
+    margin
+}
+
+fn vn_eval(mut o: VnObjective, x: [f64]) -> f64 needs { Libm } {
+    if o.kind == VNO_FIT {
+        for i in 0..o.order.len() {
+            let s = o.order[i]
+            o.current[s] = VnCircle { x: x[2 * i], y: x[2 * i + 1], radius: o.radii[i] }
+        }
+        return vn_loss(o.current, o.areas)
+    }
+    -1.0 * vn_margin(VnPt { x: x[0], y: x[1] }, o.interior, o.exterior)
+}
+
+fn vn_nelder_mead(mut f: VnObjective, x0: [f64], max_iterations: u64, error_delta: f64, tolerance: f64) -> Vec<f64> needs { Libm } {
+    let n = x0.len()
+    let points: Vec<Vec<f64>> = []
+    let values: Vec<f64> = []
+    points.push(vn_copy(x0))
+    values.push(vn_eval(mut f, x0))
+    for i in 0..n {
+        let p = vn_copy(x0)
+        p[i] = if p[i] != 0.0 { p[i] * 1.05 } else { 0.001 }
+        values.push(vn_eval(mut f, p))
+        points.push(move p)
+    }
+    let centroid = vn_copy(x0)
+    let reflected = vn_copy(x0)
+    let contracted = vn_copy(x0)
+    let expanded = vn_copy(x0)
+    let rank = vn_rising(values)
+    let ranked = false
+    for _step in 0..max_iterations {
+        rank = vn_rank(rank, values)
+        let max_diff: f64 = 0.0
+        for i in 0..n { max_diff = std.f64.max(max_diff, std.f64.abs(points[rank[0]][i] - points[rank[1]][i])) }
+        if std.f64.abs(values[rank[0]] - values[rank[n]]) < error_delta && max_diff < tolerance { break }
+        for i in 0..n {
+            centroid[i] = 0.0
+            for j in 0..n { centroid[i] += points[rank[j]][i] }
+            centroid[i] /= n.to_f64()
+        }
+        let worst = rank[n]
+        let worst_fx = values[worst]
+        vn_weighted(mut reflected, 2.0, centroid, -1.0, points[worst])
+        let reflected_fx = vn_eval(mut f, reflected)
+        if reflected_fx < values[rank[0]] {
+            vn_weighted(mut expanded, 3.0, centroid, -2.0, points[worst])
+            let expanded_fx = vn_eval(mut f, expanded)
+            if expanded_fx < reflected_fx {
+                points[worst] = vn_copy(expanded)
+                values[worst] = expanded_fx
+            } else {
+                points[worst] = vn_copy(reflected)
+                values[worst] = reflected_fx
+            }
+        } else if reflected_fx >= values[rank[n - 1]] {
+            let reduce = false
+            if reflected_fx > worst_fx {
+                vn_weighted(mut contracted, 0.5, centroid, 0.5, points[worst])
+                let cfx = vn_eval(mut f, contracted)
+                if cfx < worst_fx {
+                    points[worst] = vn_copy(contracted)
+                    values[worst] = cfx
+                } else {
+                    reduce = true
+                }
+            } else {
+                vn_weighted(mut contracted, 1.5, centroid, -0.5, points[worst])
+                let cfx = vn_eval(mut f, contracted)
+                if cfx < reflected_fx {
+                    points[worst] = vn_copy(contracted)
+                    values[worst] = cfx
+                } else {
+                    reduce = true
+                }
+            }
+            if reduce {
+                for i in 1..n + 1 {
+                    let at = rank[i]
+                    let p = vn_copy(points[at])
+                    vn_weighted(mut p, 0.5, points[rank[0]], 0.5, points[at])
+                    values[at] = vn_eval(mut f, p)
+                    points[at] = move p
+                }
+            }
+        } else {
+            points[worst] = vn_copy(reflected)
+            values[worst] = reflected_fx
+        }
+    }
+    rank = vn_rank(rank, values)
+    vn_copy(points[rank[0]])
+}
+
+fn vn_rank(previous: [u64], values: [f64]) -> Vec<u64> {
+    let held: Vec<f64> = []
+    for i in 0..previous.len() { held.push(values[previous[i]]) }
+    let order = vn_rising(held)
+    let out: Vec<u64> = []
+    for i in 0..order.len() { out.push(previous[order[i]]) }
+    out
+}
+
+struct VnMds {
+    distances: Vec<Vec<f64>>
+    constraints: Vec<Vec<f64>>
+}
+
+fn vn_gradient(f: VnMds, x: [f64], mut slope: Vec<f64>) -> f64 needs { Libm } {
+    for i in 0..slope.len() { slope[i] = 0.0 }
+    let loss: f64 = 0.0
+    for i in 0..f.distances.len() {
+        let xi = x[2 * i]
+        let yi = x[2 * i + 1]
+        for j in i + 1..f.distances.len() {
+            let xj = x[2 * j]
+            let yj = x[2 * j + 1]
+            let dij = f.distances[i][j]
+            let constraint = f.constraints[i][j]
+            let sq = (xj - xi) * (xj - xi) + (yj - yi) * (yj - yi)
+            let d = std.f64.sqrt(sq)
+            let delta = sq - dij * dij
+            if (constraint > 0.0 && d <= dij) || (constraint < 0.0 && d >= dij) { continue }
+            loss += 2.0 * delta * delta
+            slope[2 * i] += 4.0 * delta * (xi - xj)
+            slope[2 * i + 1] += 4.0 * delta * (yi - yj)
+            slope[2 * j] += 4.0 * delta * (xj - xi)
+            slope[2 * j + 1] += 4.0 * delta * (yj - yi)
+        }
+    }
+    loss
+}
+
+struct VnGp {
+    x: Vec<f64>
+    fx: f64
+    slope: Vec<f64>
+}
+
+fn vn_probe(f: VnMds, pk: [f64], current: VnGp, mut next: VnGp, a: f64) -> f64 needs { Libm } {
+    vn_weighted(mut next.x, 1.0, current.x, a, pk)
+    let point = vn_copy(next.x)
+    let phi = vn_gradient(f, point, mut next.slope)
+    next.fx = phi
+    phi
+}
+
+fn vn_zoom(f: VnMds, pk: [f64], current: VnGp, mut next: VnGp, lo: f64, high: f64, phi_at_lo: f64, phi0: f64, prime0: f64) -> f64 needs { Libm } {
+    let a_lo = lo
+    let a_high = high
+    let phi_lo = phi_at_lo
+    for _i in 0..16 {
+        let a = (a_lo + a_high) / 2.0
+        let phi = vn_probe(f, pk, current, mut next, a)
+        let prime = vn_dot(next.slope, pk)
+        if phi > phi0 + 1e-6 * a * prime0 || phi >= phi_lo {
+            a_high = a
+        } else {
+            if std.f64.abs(prime) <= -0.1 * prime0 { return a }
+            if prime * (a_high - a_lo) >= 0.0 { a_high = a_lo }
+            a_lo = a
+            phi_lo = phi
+        }
+    }
+    0.0
+}
+
+fn vn_line_search(f: VnMds, pk: [f64], current: VnGp, mut next: VnGp, a0: f64) -> f64 needs { Libm } {
+    let phi0 = current.fx
+    let prime0 = vn_dot(current.slope, pk)
+    let phi_old = phi0
+    let a_prev: f64 = 0.0
+    let a: f64 = if a0 != 0.0 { a0 } else { 1.0 }
+    for iteration in 0..10 {
+        let phi = vn_probe(f, pk, current, mut next, a)
+        let prime = vn_dot(next.slope, pk)
+        if phi > phi0 + 1e-6 * a * prime0 || (iteration > 0 && phi >= phi_old) { return vn_zoom(f, pk, current, mut next, a_prev, a, phi_old, phi0, prime0) }
+        if std.f64.abs(prime) <= -0.1 * prime0 { return a }
+        if prime >= 0.0 { return vn_zoom(f, pk, current, mut next, a, a_prev, phi, phi0, prime0) }
+        phi_old = phi
+        a_prev = a
+        a *= 2.0
+    }
+    a
+}
+
+fn vn_conjugate_gradient(f: VnMds, initial: [f64], max_iterations: u64) -> VnGp needs { Libm } {
+    let current = VnGp { x: vn_copy(initial), fx: 0.0, slope: vn_copy(initial) }
+    let next = VnGp { x: vn_copy(initial), fx: 0.0, slope: vn_copy(initial) }
+    let yk = vn_copy(initial)
+    let a: f64 = 1.0
+    current.fx = vn_gradient(f, initial, mut current.slope)
+    let pk: Vec<f64> = []
+    for i in 0..current.slope.len() { pk.push(current.slope[i] * -1.0) }
+    for _step in 0..max_iterations {
+        a = vn_line_search(f, pk, current, mut next, a)
+        if a == 0.0 {
+            for i in 0..pk.len() { pk[i] = current.slope[i] * -1.0 }
+        } else {
+            vn_weighted(mut yk, 1.0, next.slope, -1.0, current.slope)
+            let delta = vn_dot(current.slope, current.slope)
+            let beta = std.f64.max(vn_dot(yk, next.slope) / delta, 0.0)
+            let old = vn_copy(pk)
+            vn_weighted(mut pk, beta, old, -1.0, next.slope)
+            std.mem.swap(mut current, mut next)
+        }
+        if std.f64.sqrt(vn_dot(current.slope, current.slope)) <= 1e-5 { break }
+    }
+    current
+}
+
+fn vn_with_missing(areas: [VnArea], mut index: Map<str, u64>) -> Vec<VnSets> {
+    let out: Vec<VnSets> = []
+    let ids: Vec<str> = []
+    let pairs: Set<str> = Set.new()
+    for i in 0..areas.len() {
+        let sets: Vec<u64> = []
+        for s in areas[i].sets { sets.push(index.lookup(s) ?? 0) }
+        out.push(VnSets { sets: move sets, size: areas[i].size })
+        if areas[i].sets.len() == 1 {
+            ids.push(areas[i].sets[0].clone())
+        } else if areas[i].sets.len() == 2 {
+            let a = areas[i].sets[0].clone()
+            let b = areas[i].sets[1].clone()
+            pairs.insert("$a\u{1}$b")
+            pairs.insert("$b\u{1}$a")
+        }
+    }
+    ids.sort_by { a, b => vn_utf16_cmp(a, b) }
+    for i in 0..ids.len() {
+        for j in i + 1..ids.len() {
+            if !pairs.contains("${ids[i]}\u{1}${ids[j]}") {
+                let sets: Vec<u64> = []
+                sets.push(index.lookup(ids[i]) ?? 0)
+                sets.push(index.lookup(ids[j]) ?? 0)
+                out.push(VnSets { sets: move sets, size: 0.0 })
+            }
+        }
+    }
+    out
+}
+
+struct VnOverlap {
+    set: u64
+    size: f64
+    weight: f64
+}
+
+fn vn_greedy(order: [u64], areas: [VnSets]) -> Vec<VnCircle> needs { Libm } fails { Fail } {
+    let n = order.len()
+    let circles: Vec<VnCircle> = []
+    let sizes: Vec<f64> = []
+    let overlaps: Vec<Vec<VnOverlap>> = []
+    for _i in 0..n {
+        circles.push(VnCircle { x: 10000000000.0, y: 10000000000.0, radius: 0.0 })
+        sizes.push(0.0)
+        let none: Vec<VnOverlap> = []
+        overlaps.push(move none)
+    }
+    for k in 0..areas.len() {
+        if areas[k].sets.len() == 1 {
+            let s = areas[k].sets[0]
+            circles[s] = VnCircle { x: 10000000000.0, y: 10000000000.0, radius: std.f64.sqrt(areas[k].size / std.f64.PI) }
+            sizes[s] = areas[k].size
+            let none: Vec<VnOverlap> = []
+            overlaps[s] = move none
+        }
+    }
+    let lefts: Vec<u64> = []
+    let rights: Vec<u64> = []
+    let wanted: Vec<f64> = []
+    for k in 0..areas.len() {
+        if areas[k].sets.len() != 2 { continue }
+        let l = areas[k].sets[0]
+        let r = areas[k].sets[1]
+        let weight: f64 = 1.0
+        if areas[k].size + VN_SMALL >= std.f64.min(sizes[l], sizes[r]) { weight = 0.0 }
+        overlaps[l].push(VnOverlap { set: r, size: areas[k].size, weight })
+        overlaps[r].push(VnOverlap { set: l, size: areas[k].size, weight })
+        lefts.push(l)
+        rights.push(r)
+        wanted.push(areas[k].size)
+    }
+    let totals: Vec<f64> = []
+    for i in 0..order.len() {
+        let s = order[i]
+        let size: f64 = 0.0
+        for j in 0..overlaps[s].len() { size += overlaps[s][j].size * overlaps[s][j].weight }
+        totals.push(-size)
+    }
+    let ranked = vn_rising(totals)
+    let positioned: Vec<bool> = []
+    let involving: Vec<Vec<u64>> = []
+    for _i in 0..n {
+        positioned.push(false)
+        let none: Vec<u64> = []
+        involving.push(move none)
+    }
+    for k in 0..lefts.len() {
+        involving[lefts[k]].push(k)
+        if rights[k] != lefts[k] { involving[rights[k]].push(k) }
+    }
+    let terms: Vec<f64> = []
+    for k in 0..lefts.len() { terms.push(vn_pair_term(circles, lefts[k], rights[k], wanted[k])) }
+    let first = order[ranked[0]]
+    circles[first] = VnCircle { x: 0.0, y: 0.0, radius: circles[first].radius }
+    for k in involving[first] { terms[k] = vn_pair_term(circles, lefts[k], rights[k], wanted[k]) }
+    positioned[first] = true
+    for at in 1..ranked.len() {
+        let index = order[ranked[at]]
+        let partners: Vec<u64> = []
+        let shares: Vec<f64> = []
+        let keys: Vec<f64> = []
+        for j in 0..overlaps[index].len() {
+            if positioned[overlaps[index][j].set] {
+                partners.push(overlaps[index][j].set)
+                shares.push(overlaps[index][j].size)
+                keys.push(-overlaps[index][j].size)
+            }
+        }
+        let radius = circles[index].radius
+        let by_size = vn_rising(keys)
+        if by_size.is_empty() { fail failure("missing pairwise overlap information") }
+        let points: Vec<VnPt> = []
+        for j in 0..by_size.len() {
+            let p1 = circles[partners[by_size[j]]]
+            let d1 = vn_distance_for_area(radius, p1.radius, shares[by_size[j]])?
+            points.push(VnPt { x: p1.x + d1, y: p1.y })
+            points.push(VnPt { x: p1.x - d1, y: p1.y })
+            points.push(VnPt { x: p1.x, y: p1.y + d1 })
+            points.push(VnPt { x: p1.x, y: p1.y - d1 })
+            for k in j + 1..by_size.len() {
+                let p2 = circles[partners[by_size[k]]]
+                let d2 = vn_distance_for_area(radius, p2.radius, shares[by_size[k]])?
+                let meets = vn_meet(VnCircle { x: p1.x, y: p1.y, radius: d1 }, VnCircle { x: p2.x, y: p2.y, radius: d2 })
+                for m in 0..meets.len() { points.push(meets[m]) }
+            }
+        }
+        let best_loss: f64 = 100000000000000000000000000000000000000000000000000.0
+        let best = points[0]
+        for q in 0..points.len() {
+            let point = points[q]
+            circles[index] = VnCircle { x: point.x, y: point.y, radius }
+            for k in involving[index] { terms[k] = vn_pair_term(circles, lefts[k], rights[k], wanted[k]) }
+            let local: f64 = 0.0
+            for t in 0..terms.len() { local += terms[t] }
+            if local < best_loss {
+                best_loss = local
+                best = point
+            }
+        }
+        circles[index] = VnCircle { x: best.x, y: best.y, radius }
+        for k in involving[index] { terms[k] = vn_pair_term(circles, lefts[k], rights[k], wanted[k]) }
+        positioned[index] = true
+    }
+    circles
+}
+
+fn vn_mds(count: u64, areas: [VnSets], mut rng: VnRandom) -> Vec<VnCircle> needs { Libm } fails { Fail } {
+    let chosen: Vec<u64> = []
+    let set_of: Vec<u64> = []
+    for _i in 0..count { set_of.push(0) }
+    for k in 0..areas.len() {
+        if areas[k].sets.len() == 1 {
+            set_of[areas[k].sets[0]] = chosen.len()
+            chosen.push(k)
+        }
+    }
+    let m = chosen.len()
+    let dists: Vec<Vec<f64>> = []
+    let constraints: Vec<Vec<f64>> = []
+    for _i in 0..m {
+        let row: Vec<f64> = []
+        let other: Vec<f64> = []
+        for _j in 0..m {
+            row.push(0.0)
+            other.push(0.0)
+        }
+        dists.push(move row)
+        constraints.push(move other)
+    }
+    for k in 0..areas.len() {
+        if areas[k].sets.len() != 2 { continue }
+        let l = set_of[areas[k].sets[0]]
+        let r = set_of[areas[k].sets[1]]
+        let r1 = std.f64.sqrt(areas[chosen[l]].size / std.f64.PI)
+        let r2 = std.f64.sqrt(areas[chosen[r]].size / std.f64.PI)
+        let d = vn_distance_for_area(r1, r2, areas[k].size)?
+        dists[l][r] = d
+        dists[r][l] = d
+        let c: f64 = 0.0
+        if areas[k].size + 1e-10 >= std.f64.min(areas[chosen[l]].size, areas[chosen[r]].size) {
+            c = 1.0
+        } else if areas[k].size <= 1e-10 {
+            c = -1.0
+        }
+        constraints[l][r] = c
+        constraints[r][l] = c
+    }
+    let norms: Vec<f64> = []
+    for i in 0..m { norms.push(std.f64.sqrt(vn_dot(dists[i], dists[i]))) }
+    let norm = std.f64.sqrt(vn_dot(norms, norms)) / m.to_f64()
+    for i in 0..m {
+        for j in 0..m { dists[i][j] = dists[i][j] / norm }
+    }
+    let objective = VnMds { distances: move dists, constraints: move constraints }
+    let best: Vec<f64> = []
+    let best_fx: f64 = 0.0
+    let found = false
+    for _restart in 0..10 {
+        let initial: Vec<f64> = []
+        for _i in 0..m * 2 { initial.push(rng.next()) }
+        let cur = vn_conjugate_gradient(objective, initial, VN_ITERATIONS)
+        if !found || cur.fx < best_fx {
+            best = vn_copy(cur.x)
+            best_fx = cur.fx
+            found = true
+        }
+    }
+    let circles: Vec<VnCircle> = []
+    for _i in 0..count { circles.push(VnCircle { x: 0.0, y: 0.0, radius: 0.0 }) }
+    for i in 0..m {
+        circles[areas[chosen[i]].sets[0]] = VnCircle { x: best[2 * i] * norm, y: best[2 * i + 1] * norm, radius: std.f64.sqrt(areas[chosen[i]].size / std.f64.PI) }
+    }
+    circles
+}
+
+fn vn_objective(kind: u8) -> VnObjective {
+    VnObjective { kind, current: [], order: [], radii: [], areas: [], interior: [], exterior: [] }
+}
+
+fn vn_fit(order: [u64], areas: [VnArea], mut index: Map<str, u64>, mut rng: VnRandom) -> Vec<VnCircle> needs { Libm } fails { Fail } {
+    let all = vn_with_missing(areas, mut index)
+    let circles = vn_greedy(order, all)?
+    if all.len() >= 8 {
+        let constrained = vn_mds(order.len(), all, mut rng)?
+        let cl = vn_loss(constrained, all)
+        let gl = vn_loss(circles, all)
+        if cl + 1e-8 < gl { circles = move constrained }
+    }
+    let initial: Vec<f64> = []
+    let f = vn_objective(VNO_FIT)
+    for i in 0..order.len() {
+        let s = order[i]
+        initial.push(circles[s].x)
+        initial.push(circles[s].y)
+        f.radii.push(circles[s].radius)
+        f.order.push(s)
+    }
+    for i in 0..circles.len() { f.current.push(circles[i]) }
+    f.areas = move all
+    let positions = vn_nelder_mead(mut f, initial, VN_ITERATIONS, 1e-6, 1e-5)
+    for i in 0..order.len() {
+        let s = order[i]
+        circles[s] = VnCircle { x: positions[2 * i], y: positions[2 * i + 1], radius: circles[s].radius }
+    }
+    circles
+}
+
+struct VnPlaced {
+    ids: Vec<u64>
+    circles: Vec<VnCircle>
+}
+
+@derive(Copy)
+struct VnBounds {
+    x_min: f64
+    x_max: f64
+    y_min: f64
+    y_max: f64
+}
+
+fn vn_bounds(circles: [VnCircle]) -> VnBounds {
+    let b = VnBounds { x_min: std.f64.INFINITY, x_max: std.f64.NEG_INFINITY, y_min: std.f64.INFINITY, y_max: std.f64.NEG_INFINITY }
+    for i in 0..circles.len() {
+        let c = circles[i]
+        b.x_max = std.f64.max(b.x_max, c.x + c.radius)
+        b.x_min = std.f64.min(b.x_min, c.x - c.radius)
+        b.y_max = std.f64.max(b.y_max, c.y + c.radius)
+        b.y_min = std.f64.min(b.y_min, c.y - c.radius)
+    }
+    b
+}
+
+fn vn_orientate(group: VnPlaced, orientation: f64) -> VnPlaced needs { Libm } {
+    let keys: Vec<f64> = []
+    for i in 0..group.circles.len() { keys.push(-group.circles[i].radius) }
+    let order = vn_rising(keys)
+    let ids: Vec<u64> = []
+    let c: Vec<VnCircle> = []
+    for i in 0..order.len() {
+        ids.push(group.ids[order[i]])
+        c.push(group.circles[order[i]])
+    }
+    let n = c.len()
+    if n > 0 {
+        let lx = c[0].x
+        let ly0 = c[0].y
+        for i in 0..n { c[i] = VnCircle { x: c[i].x - lx, y: c[i].y - ly0, radius: c[i].radius } }
+    }
+    if n == 2 {
+        let d = vn_distance(vn_centre_of(c[0]), vn_centre_of(c[1]))
+        if d < std.f64.abs(c[1].radius - c[0].radius) {
+            c[1] = VnCircle { x: c[0].x + c[0].radius - c[1].radius - 1e-10, y: c[0].y, radius: c[1].radius }
+        }
+    }
+    if n > 1 {
+        let rotation = Libm.arc_tangent(c[1].x, c[1].y) - orientation
+        let cosine = Libm.cosine_wide(rotation)
+        let sine = Libm.sine_wide(rotation)
+        for i in 0..n {
+            let x = c[i].x
+            let y = c[i].y
+            c[i] = VnCircle { x: cosine * x - sine * y, y: sine * x + cosine * y, radius: c[i].radius }
+        }
+    }
+    if n > 2 {
+        let angle = Libm.arc_tangent(c[2].x, c[2].y) - orientation
+        while angle < 0.0 { angle += 2.0 * std.f64.PI }
+        while angle > 2.0 * std.f64.PI { angle -= 2.0 * std.f64.PI }
+        if angle > std.f64.PI {
+            let slope = c[1].y / (1e-10 + c[1].x)
+            for i in 0..n {
+                let d = (c[i].x + slope * c[i].y) / (1.0 + slope * slope)
+                c[i] = VnCircle { x: 2.0 * d - c[i].x, y: 2.0 * d * slope - c[i].y, radius: c[i].radius }
+            }
+        }
+    }
+    VnPlaced { ids: move ids, circles: move c }
+}
+
+fn vn_find(mut parent: Vec<u64>, x: u64) -> u64 {
+    let root = x
+    while parent[root] != root { root = parent[root] }
+    let c = x
+    while parent[c] != root {
+        let next = parent[c]
+        parent[c] = root
+        c = next
+    }
+    root
+}
+
+fn vn_clusters(all: VnPlaced) -> Vec<VnPlaced> needs { Libm } {
+    let n = all.circles.len()
+    let parent: Vec<u64> = []
+    for i in 0..n { parent.push(i) }
+    for i in 0..n {
+        for j in i + 1..n {
+            let reach = all.circles[i].radius + all.circles[j].radius
+            if vn_distance(vn_centre_of(all.circles[i]), vn_centre_of(all.circles[j])) + 1e-10 < reach {
+                let a = vn_find(mut parent, j)
+                let b = vn_find(mut parent, i)
+                parent[a] = b
+            }
+        }
+    }
+    let keyed: Vec<VnPlaced> = []
+    let slot_of: Vec<u64> = []
+    for _i in 0..n { slot_of.push(n) }
+    for i in 0..n {
+        let root = vn_find(mut parent, i)
+        if slot_of[root] == n {
+            slot_of[root] = keyed.len()
+            keyed.push(VnPlaced { ids: [], circles: [] })
+        }
+        let slot = slot_of[root]
+        keyed[slot].ids.push(all.ids[i])
+        keyed[slot].circles.push(all.circles[i])
+    }
+    keyed
+}
+
+fn vn_add_cluster(clusters: [VnPlaced], at: u64, right: bool, bottom: bool, rb: VnBounds, spacing: f64, mut out: VnPlaced) {
+    if at >= clusters.len() { return }
+    let b = vn_bounds(clusters[at].circles)
+    let x_offset: f64 = 0.0
+    let y_offset: f64 = 0.0
+    if right {
+        x_offset = rb.x_max - b.x_min + spacing
+    } else {
+        let xo = rb.x_max - b.x_max
+        let centreing = (b.x_max - b.x_min) / 2.0 - (rb.x_max - rb.x_min) / 2.0
+        if centreing < 0.0 { xo += centreing }
+        x_offset = xo
+    }
+    if bottom {
+        y_offset = rb.y_max - b.y_min + spacing
+    } else {
+        let yo = rb.y_max - b.y_max
+        let centreing = (b.y_max - b.y_min) / 2.0 - (rb.y_max - rb.y_min) / 2.0
+        if centreing < 0.0 { yo += centreing }
+        y_offset = yo
+    }
+    for i in 0..clusters[at].circles.len() {
+        let c = clusters[at].circles[i]
+        out.ids.push(clusters[at].ids[i])
+        out.circles.push(VnCircle { x: c.x + x_offset, y: c.y + y_offset, radius: c.radius })
+    }
+}
+
+fn vn_normalize_solution(all: VnPlaced) -> VnPlaced needs { Libm } {
+    let orientation = std.f64.PI / 2.0
+    let raw = vn_clusters(all)
+    let turned: Vec<VnPlaced> = []
+    let keys: Vec<f64> = []
+    for i in 0..raw.len() {
+        let group = vn_orientate(raw[i], orientation)
+        let b = vn_bounds(group.circles)
+        keys.push(-((b.x_max - b.x_min) * (b.y_max - b.y_min)))
+        turned.push(move group)
+    }
+    let order = vn_rising(keys)
+    let clusters: Vec<VnPlaced> = []
+    for i in 0..order.len() {
+        let ids: Vec<u64> = []
+        let circles: Vec<VnCircle> = []
+        for j in 0..turned[order[i]].circles.len() {
+            ids.push(turned[order[i]].ids[j])
+            circles.push(turned[order[i]].circles[j])
+        }
+        clusters.push(VnPlaced { ids: move ids, circles: move circles })
+    }
+    let out = VnPlaced { ids: [], circles: [] }
+    for j in 0..clusters[0].circles.len() {
+        out.ids.push(clusters[0].ids[j])
+        out.circles.push(clusters[0].circles[j])
+    }
+    let rb = vn_bounds(out.circles)
+    let spacing = (rb.x_max - rb.x_min) / 50.0
+    let index: u64 = 1
+    while index < clusters.len() {
+        vn_add_cluster(clusters, index, true, false, rb, spacing, mut out)
+        vn_add_cluster(clusters, index + 1, false, true, rb, spacing, mut out)
+        vn_add_cluster(clusters, index + 2, true, true, rb, spacing, mut out)
+        index += 3
+        rb = vn_bounds(out.circles)
+    }
+    out
+}
+
+fn vn_in_key_order(placed: VnPlaced, ids: [str]) -> VnPlaced {
+    let keys: Vec<str> = []
+    for i in 0..placed.ids.len() { keys.push(ids[placed.ids[i]].clone()) }
+    let order = vn_js_key_order(keys)
+    let out = VnPlaced { ids: [], circles: [] }
+    for i in 0..order.len() {
+        out.ids.push(placed.ids[order[i]])
+        out.circles.push(placed.circles[order[i]])
+    }
+    out
+}
+
+fn vn_scale(placed: VnPlaced, box_w: f64, box_h: f64, padding: f64) -> VnPlaced {
+    let width = box_w - 2.0 * padding
+    let height = box_h - 2.0 * padding
+    let b = vn_bounds(placed.circles)
+    let flat = b.x_max == b.x_min || b.y_max == b.y_min
+    let xs = width / (b.x_max - b.x_min)
+    let ys = height / (b.y_max - b.y_min)
+    let scaling = std.f64.min(ys, xs)
+    let x_offset = (width - (b.x_max - b.x_min) * scaling) / 2.0
+    let y_offset = (height - (b.y_max - b.y_min) * scaling) / 2.0
+    let out = VnPlaced { ids: [], circles: [] }
+    for i in 0..placed.circles.len() {
+        let c = placed.circles[i]
+        out.ids.push(placed.ids[i])
+        out.circles.push(if flat { c } else { VnCircle { radius: scaling * c.radius, x: padding + x_offset + (c.x - b.x_min) * scaling, y: padding + y_offset + (c.y - b.y_min) * scaling } })
+    }
+    out
+}
+
+fn vn_text_centre(interior: [VnCircle], exterior: [VnCircle]) -> VnCentre needs { Libm } {
+    let points: Vec<VnPt> = []
+    for i in 0..interior.len() {
+        let c = interior[i]
+        points.push(VnPt { x: c.x, y: c.y })
+        points.push(VnPt { x: c.x + c.radius / 2.0, y: c.y })
+        points.push(VnPt { x: c.x - c.radius / 2.0, y: c.y })
+        points.push(VnPt { x: c.x, y: c.y + c.radius / 2.0 })
+        points.push(VnPt { x: c.x, y: c.y - c.radius / 2.0 })
+    }
+    let initial = points[0]
+    let margin = vn_margin(points[0], interior, exterior)
+    for i in 1..points.len() {
+        let m = vn_margin(points[i], interior, exterior)
+        if m >= margin {
+            initial = points[i]
+            margin = m
+        }
+    }
+    let f = vn_objective(VNO_MARGIN)
+    for i in 0..interior.len() { f.interior.push(interior[i]) }
+    for i in 0..exterior.len() { f.exterior.push(exterior[i]) }
+    let start: Vec<f64> = []
+    start.push(initial.x)
+    start.push(initial.y)
+    let sol = vn_nelder_mead(mut f, start, 500, 1e-10, 1e-10)
+    let ret = VnPt { x: sol[0], y: sol[1] }
+    let valid = true
+    for i in 0..interior.len() {
+        if vn_distance(ret, vn_centre_of(interior[i])) > interior[i].radius { valid = false }
+    }
+    for i in 0..exterior.len() {
+        if vn_distance(ret, vn_centre_of(exterior[i])) < exterior[i].radius { valid = false }
+    }
+    if valid { return VnCentre { x: ret.x, y: ret.y, disjoint: false } }
+    if interior.len() == 1 { return VnCentre { x: interior[0].x, y: interior[0].y, disjoint: false } }
+    let stats = vn_intersection_stats(interior)
+    if stats.arcs.is_empty() { return VnCentre { x: 0.0, y: -1000.0, disjoint: true } }
+    if stats.arcs.len() == 1 { return VnCentre { x: stats.arcs[0].circle.x, y: stats.arcs[0].circle.y, disjoint: false } }
+    if !exterior.is_empty() {
+        let none: Vec<VnCircle> = []
+        return vn_text_centre(interior, none)
+    }
+    let ends: Vec<VnPt> = []
+    for i in 0..stats.arcs.len() { ends.push(stats.arcs[i].p1) }
+    let c = vn_mean(ends)
+    VnCentre { x: c.x, y: c.y, disjoint: false }
+}
+
+fn vn_solve(areas: [VnArea], width: f64, height: f64, padding: f64) -> VnSolved needs { Libm } fails { Fail } {
+    let ids: Vec<str> = []
+    let index: Map<str, u64> = Map.new()
+    for i in 0..areas.len() {
+        if areas[i].sets.len() == 1 && !index.contains(areas[i].sets[0]) {
+            index.insert(areas[i].sets[0].clone(), ids.len())
+            ids.push(areas[i].sets[0].clone())
+        }
+    }
+    let solved = VnSolved { circles: [], index: Map.new(), centres: Map.new() }
+    if areas.is_empty() || ids.is_empty() { return solved }
+    let order = vn_js_key_order(ids)
+    let rng = VnRandom { state: VN_SEED }
+    let fit = vn_fit(order, areas, mut index, mut rng)?
+    let listed = VnPlaced { ids: [], circles: [] }
+    for i in 0..order.len() {
+        listed.ids.push(order[i])
+        listed.circles.push(fit[order[i]])
+    }
+    let normalized = vn_normalize_solution(listed)
+    let ordered = vn_in_key_order(normalized, ids)
+    let scaled = vn_scale(ordered, width, height, padding)
+    let finals = vn_in_key_order(scaled, ids)
+    let out_ids: Vec<str> = []
+    for i in 0..finals.ids.len() {
+        out_ids.push(ids[finals.ids[i]].clone())
+        solved.circles.push(finals.circles[i])
+        solved.index.insert(ids[finals.ids[i]].clone(), i)
+    }
+    let n = out_ids.len()
+    let overlapped: Vec<Vec<u64>> = []
+    for _i in 0..n {
+        let none: Vec<u64> = []
+        overlapped.push(move none)
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            let a = solved.circles[i]
+            let b = solved.circles[j]
+            let d = vn_distance(vn_centre_of(a), vn_centre_of(b))
+            if d + b.radius <= a.radius + 1e-10 {
+                overlapped[j].push(i)
+            } else if d + a.radius <= b.radius + 1e-10 {
+                overlapped[i].push(j)
+            }
+        }
+    }
+    for k in 0..areas.len() {
+        let key = vn_key(areas[k].sets)
+        if solved.centres.contains(key) { continue }
+        let in_area: Vec<bool> = []
+        let exclude: Vec<bool> = []
+        for _i in 0..n {
+            in_area.push(false)
+            exclude.push(false)
+        }
+        for id in areas[k].sets {
+            let i = solved.index.lookup(id) ?? 0
+            in_area[i] = true
+            for o in overlapped[i] { exclude[o] = true }
+        }
+        let interior: Vec<VnCircle> = []
+        let exterior: Vec<VnCircle> = []
+        for i in 0..n {
+            if in_area[i] {
+                interior.push(solved.circles[i])
+            } else if !exclude[i] {
+                exterior.push(solved.circles[i])
+            }
+        }
+        let centre = vn_text_centre(interior, exterior)
+        solved.centres.insert(move key, centre)
+    }
+    solved
+}

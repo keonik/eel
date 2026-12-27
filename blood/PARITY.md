@@ -78,12 +78,12 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | treemap | 319 | 319 | 319 | 319 | 100.0% |
 | treeview | 413 | 413 | 413 | 413 | 100.0% |
 | usecase | 421 | 180 | 2 | 2 | 0.5% |
-| venn | 370 | 149 | 5 | 5 | 1.4% |
+| venn | 370 | 370 | 370 | 370 | 100.0% |
 | wardley | 292 | 130 | 1 | 1 | 0.3% |
 | xychart | 304 | 304 | 304 | 304 | 100.0% |
 | yaml | 1374 | 1374 | 1374 | 1374 | 100.0% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 15801 | 15190 | 15190 | 91.0% |
+| **total** | 16686 | 16022 | 15555 | 15555 | 93.2% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -148,7 +148,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] treeView
 - [x] ishikawa
 - [ ] wardley
-- [ ] venn
+- [x] venn
 - [x] cynefin
 - [x] railroad (four dialects)
 - [x] info

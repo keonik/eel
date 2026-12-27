@@ -1,0 +1,962 @@
+namespace eel
+
+const VN_REFERENCE_WIDTH: f64 = 1600.0
+
+struct VnCfg {
+    width: f64
+    height: f64
+    padding: f64
+    debug: bool
+}
+
+@derive(Copy)
+struct VnRect {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+struct VnText {
+    lines: Vec<str>
+    width: f64
+    height: f64
+    line_height: f64
+    baseline: f64
+}
+
+struct VnLabelled {
+    r: VnRect
+    text: VnText
+}
+
+struct VnDatum {
+    sets: Vec<str>
+    size: f64
+    label: Option<str>
+    markdown: bool
+}
+
+struct VnRegion {
+    path: str
+}
+
+struct VnShape {
+    set_index: Option<u64>
+    sets: Vec<str>
+    path: str
+    label: Option<VnLabelled>
+    style: Vec<VnProp>
+    stroke_width: f64
+}
+
+struct VnNode {
+    id: str
+    cell: VnRect
+    label: VnLabelled
+    style: Vec<VnProp>
+}
+
+struct VnTextArea {
+    inner: VnCircle
+    nodes: Vec<VnNode>
+}
+
+struct VnLayout {
+    scale: f64
+    offset_y: f64
+    areas: Vec<VnShape>
+    text_areas: Vec<VnTextArea>
+    title: Option<VnLabelled>
+    debug: bool
+    label_font: f64
+    text_font: f64
+    bounds: VnRect
+    notes: Vec<str>
+    set_circles: Vec<VnCircle>
+}
+
+fn vn_number_option(section: Json, key: str, min: f64, fallback: f64) -> f64 {
+    let value: Option<f64> = .None
+    if section.get(key) is .Some(found) {
+        match found {
+            .Int { v } => value = .Some(v.to_f64()),
+            .Float { v } => value = .Some(v),
+            .Str { v: s } => {
+                let t = trim(s)
+                value = .Some(std.num.parse_f64(t) catch { _ => std.f64.NAN })
+            }
+            _ => {}
+        }
+    }
+    if value is .Some(n) {
+        if std.f64.is_finite(n) && n >= min { return n }
+    }
+    fallback
+}
+
+fn vn_config(src: str) -> VnCfg {
+    let c = VnCfg { width: 800.0, height: 450.0, padding: 15.0, debug: false }
+    if !(src.contains("venn") && (src.contains("config") || src.contains("%%{"))) { return c }
+    for v in configs(src) {
+        let .Some(section) = v.get("venn") else { continue }
+        if !section.is_object() { continue }
+        c.width = vn_number_option(section, "width", 1.0, 800.0)
+        c.height = vn_number_option(section, "height", 1.0, 450.0)
+        c.padding = vn_number_option(section, "padding", 0.0, 15.0)
+        if section.get("useDebugLayout") is .Some(b) {
+            match b {
+                .Bool { v: on } => c.debug = on,
+                _ => {}
+            }
+        }
+    }
+    c
+}
+
+fn vn_overlaps(a: VnRect, b: VnRect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+fn vn_width(m: Metrics, s: str, size: f64) -> f64 { m.width(s, size.to_f32()).to_f64() }
+
+fn vn_measure(m: Metrics, text: str, size: f64, max_width: f64, markdown: bool) -> VnText {
+    let lh = size * 1.15
+    let read = ik_read_lines(text, markdown)
+    let lines: Vec<str> = []
+    let blank = true
+    for line in read {
+        if !line.is_empty() { blank = false }
+    }
+    if !blank {
+        for line in read {
+            if line.is_empty() {
+                lines.push("")
+                continue
+            }
+            if std.f64.is_infinite(max_width) || vn_width(m, line, size) <= max_width {
+                lines.push(line.clone())
+                continue
+            }
+            let space = vn_width(m, " ", size)
+            let start: u64 = 0
+            let cur_w: f64 = 0.0
+            let end: u64 = 0
+            let at: u64 = 0
+            for word in line.split(" ") {
+                let ww = vn_width(m, word, size)
+                if at == start {
+                    cur_w = ww
+                } else if cur_w + space + ww <= max_width {
+                    cur_w += space + ww
+                } else {
+                    lines.push(slice(line, start, end).clone())
+                    start = at
+                    cur_w = ww
+                }
+                end = at + word.len()
+                at = end + 1
+            }
+            lines.push(slice(line, start, end).clone())
+        }
+    }
+    let width: f64 = 0.0
+    for line in lines { width = std.f64.max(width, vn_width(m, line, size)) }
+    VnText { height: lines.len().to_f64() * lh, width, line_height: lh, baseline: size * 0.905, lines: move lines }
+}
+
+fn vn_break_length(text: str, i: u64) -> u64 {
+    let c = text.byte(i)
+    let next = byte_at(text, i + 1)
+    if c == '\\' && (next == 'n' || next == 'N') { return 2 }
+    if c == '\r' && next == '\n' { return 2 }
+    if c == '\r' || c == '\n' { return 1 }
+    let third = byte_at(text, i + 2)
+    if c == '<' && text.len() - i >= 3 && (next == 'b' || next == 'B') && (third == 'r' || third == 'R') {
+        let j = i + 3
+        while byte_at(text, j) == ' ' || byte_at(text, j) == '\t' || byte_at(text, j) == '\n' || byte_at(text, j) == 12 || byte_at(text, j) == '\r' { j += 1 }
+        if byte_at(text, j) == '/' { j += 1 }
+        if byte_at(text, j) == '>' { return j + 1 - i }
+    }
+    0
+}
+
+fn vn_split_breaks(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let n = vn_break_length(text, i)
+        if n > 0 {
+            out.push(slice(text, start, i).clone())
+            i += n
+            start = i
+        } else {
+            i += step_at(text, i)
+        }
+    }
+    out.push(tail(text, start))
+    out
+}
+
+fn vn_capped(m: Metrics, text: str, size: f64, max_width: f64, markdown: bool) -> VnText {
+    let parts = vn_split_breaks(text)
+    let source = text.clone()
+    if parts.len() > 3 {
+        source = "${parts[0]}<br>${parts[1]}<br>${parts[2]}"
+        for i in 3..parts.len() {
+            source.push(" ")
+            source.push(parts[i])
+        }
+    }
+    let first = vn_measure(m, source, size, max_width, markdown)
+    if first.lines.len() <= 3 { return first }
+    let natural = vn_measure(m, source, size, std.f64.INFINITY, markdown)
+    if natural.lines.len() >= 3 { return natural }
+    let lo = max_width
+    let hi = natural.width
+    let best = move natural
+    for _i in 0..24 {
+        let mid = (lo + hi) / 2.0
+        let at = vn_measure(m, source, size, mid, markdown)
+        if at.lines.len() <= 3 {
+            hi = mid
+            best = move at
+        } else {
+            lo = mid
+        }
+    }
+    best
+}
+
+fn vn_place(move text: VnText, x: f64, y: f64) -> VnLabelled {
+    let r = VnRect { x: x - text.width / 2.0, y: y - text.height / 2.0, w: text.width, h: text.height }
+    VnLabelled { r, text: move text }
+}
+
+fn vn_copy_text(t: VnText) -> VnText {
+    let lines: Vec<str> = []
+    for line in t.lines { lines.push(line.clone()) }
+    VnText { lines: move lines, width: t.width, height: t.height, line_height: t.line_height, baseline: t.baseline }
+}
+
+fn vn_laid_out_size(size: f64) -> f64 { if size < 0.0 || !std.f64.is_finite(size * size) { 0.0 } else { size } }
+
+fn vn_datum(sets: [str], size: f64, label: Option<str>, markdown: bool) -> VnDatum {
+    let copy: Vec<str> = []
+    for s in sets { copy.push(s.clone()) }
+    VnDatum { sets: move copy, size, label: label.clone(), markdown }
+}
+
+fn vn_drawn_areas(doc: VnDoc, mut notes: Vec<str>) -> Vec<VnDatum> {
+    let data: Vec<VnDatum> = []
+    let sizes: Map<str, f64> = Map.new()
+    let existing: Set<str> = Set.new()
+    for i in 0..doc.subsets.len() {
+        data.push(vn_datum(doc.subsets[i].sets, vn_laid_out_size(doc.subsets[i].size), doc.subsets[i].label, doc.subsets[i].markdown))
+        existing.insert(vn_key(doc.subsets[i].sets))
+        if doc.subsets[i].sets.len() == 1 { sizes.insert(doc.subsets[i].sets[0].clone(), vn_laid_out_size(doc.subsets[i].size)) }
+    }
+    for i in 0..doc.subsets.len() {
+        if doc.subsets[i].sets.len() < 3 { continue }
+        let members = vn_sorted(doc.subsets[i].sets)
+        for a in 0..members.len() - 1 {
+            for b in a + 1..members.len() {
+                let pair: Vec<str> = []
+                pair.push(members[a].clone())
+                pair.push(members[b].clone())
+                if existing.insert(vn_key(pair)) {
+                    let size = std.f64.min(sizes.lookup(pair[0]) ?? 0.0, sizes.lookup(pair[1]) ?? 0.0) / 4.0
+                    data.push(VnDatum { sets: move pair, size, label: .None, markdown: false })
+                }
+            }
+        }
+    }
+    let dropped: Set<str> = Set.new()
+    let declared: Set<str> = Set.new()
+    for i in 0..data.len() {
+        if data[i].sets.len() == 1 {
+            declared.insert(data[i].sets[0].clone())
+            if data[i].size == 0.0 { dropped.insert(data[i].sets[0].clone()) }
+        }
+    }
+    let zero: Vec<str> = []
+    for i in 0..doc.subsets.len() {
+        if doc.subsets[i].sets.len() == 1 && doc.subsets[i].size == 0.0 && !zero.contains(doc.subsets[i].sets[0]) { zero.push(doc.subsets[i].sets[0].clone()) }
+    }
+    if !zero.is_empty() {
+        let names = std.text.join(zero, ", ")
+        let one = zero.len() == 1
+        notes.push("not drawn: set${if one { "" } else { "s" }} $names of size 0, and every overlap with ${if one { "it" } else { "them" }}")
+    }
+    for i in 0..doc.subsets.len() {
+        let size = doc.subsets[i].size
+        if size < 0.0 || !std.f64.is_finite(size * size) {
+            notes.push("a negative or too large size (${display_form("$size")}) is laid out as 0")
+            break
+        }
+    }
+    let kept: Vec<VnDatum> = []
+    for i in 0..data.len() {
+        let fine = true
+        for id in data[i].sets {
+            if !declared.contains(id) || dropped.contains(id) { fine = false }
+        }
+        if fine { kept.push(vn_datum(data[i].sets, data[i].size, data[i].label, data[i].markdown)) }
+    }
+    kept
+}
+
+fn vn_props_for(doc: VnDoc, key: str) -> Vec<VnProp> {
+    let out: Vec<VnProp> = []
+    for i in 0..doc.styles.len() {
+        if vn_key(doc.styles[i].targets) != key { continue }
+        for j in 0..doc.styles[i].properties.len() {
+            let name = doc.styles[i].properties[j].key.clone()
+            let value = doc.styles[i].properties[j].value.clone()
+            let replaced = false
+            for k in 0..out.len() {
+                if out[k].key == name {
+                    out[k].value = value.clone()
+                    replaced = true
+                }
+            }
+            if !replaced { out.push(VnProp { key: move name, value: move value }) }
+        }
+    }
+    out
+}
+
+fn vn_prop(props: [VnProp], key: str) -> Option<str> {
+    for i in 0..props.len() {
+        if props[i].key == key { return .Some(props[i].value.clone()) }
+    }
+    .None
+}
+
+fn vn_parse_float(s: str) -> Option<f64> {
+    let t = trim_matching(s, true, false, false)
+    let i: u64 = 0
+    if byte_at(t, i) == '+' || byte_at(t, i) == '-' { i += 1 }
+    let ds = i
+    while byte_at(t, i) >= '0' && byte_at(t, i) <= '9' { i += 1 }
+    let whole = i - ds
+    let part: u64 = 0
+    if byte_at(t, i) == '.' {
+        let j = i + 1
+        while byte_at(t, j) >= '0' && byte_at(t, j) <= '9' { j += 1 }
+        part = j - i - 1
+        if part > 0 || whole > 0 { i = j }
+    }
+    if whole == 0 && part == 0 { return .None }
+    let number = slice(t, 0, i).clone()
+    if number.ends_with(".") { number = slice(number, 0, number.len() - 1).clone() }
+    .Some(vn_number(number))
+}
+
+fn vn_stroke_of(value: Option<str>, fallback: f64) -> f64 {
+    if value is .Some(v) {
+        if vn_parse_float(v) is .Some(n) {
+            if std.f64.is_finite(n) && n >= 0.0 { return n }
+        }
+    }
+    fallback
+}
+
+fn vn_num(v: f64) -> str {
+    if !std.f64.is_finite(v) { return "0" }
+    let r = std.f64.round(v * 100.0) / 100.0
+    if r == 0.0 { return "0" }
+    let out = fixed(r, 2)
+    if out.contains(".") {
+        while out.ends_with("0") { out = slice(out, 0, out.len() - 1).clone() }
+        if out.ends_with(".") { out = slice(out, 0, out.len() - 1).clone() }
+    }
+    out
+}
+
+fn vn_region(members: [VnCircle]) -> str needs { Libm } {
+    if members.is_empty() { return "" }
+    let stats = vn_intersection_stats(members)
+    if stats.arcs.is_empty() { return "" }
+    if stats.arcs.len() == 1 {
+        let c = stats.arcs[0].circle
+        let r = c.radius
+        let rt = vn_num(r)
+        return "M${vn_num(c.x - r)},${vn_num(c.y)}A$rt,$rt 0 1,0 ${vn_num(c.x - r + r * 2.0)},${vn_num(c.y)}A$rt,$rt 0 1,0 ${vn_num(c.x - r)},${vn_num(c.y)}"
+    }
+    let out = "M${vn_num(stats.arcs[0].p2.x)},${vn_num(stats.arcs[0].p2.y)}"
+    for i in 0..stats.arcs.len() {
+        let a = stats.arcs[i]
+        let rt = vn_num(a.circle.radius)
+        out.push("A$rt,$rt 0 ${if a.large { "1" } else { "0" }},${if a.sweep { "1" } else { "0" }} ${vn_num(a.p1.x)},${vn_num(a.p1.y)}")
+    }
+    out
+}
+
+fn vn_circle_of(solved: VnSolved, id: str) -> VnCircle {
+    let i = solved.index.lookup(id) ?? 0
+    solved.circles[i]
+}
+
+struct VnCells {
+    inner: VnCircle
+    v12: VnRect
+    texts: Vec<str>
+    ids: Vec<str>
+    marks: Vec<bool>
+    cols: u64
+    rows: u64
+}
+
+fn vn_place_nodes(m: Metrics, doc: VnDoc, cells: VnCells, grid: VnRect, size: f64) -> Vec<VnNode> {
+    let cw = grid.w / cells.cols.to_f64()
+    let ch = grid.h / cells.rows.to_f64()
+    let out: Vec<VnNode> = []
+    for i in 0..cells.ids.len() {
+        let col = i % cells.cols
+        let row = i / cells.cols
+        let x = grid.x + cw * (col.to_f64() + 0.5)
+        let y = grid.y + ch * (row.to_f64() + 0.5)
+        let box_w = cw * 0.9
+        let text = vn_measure(m, cells.texts[i], size, box_w, cells.marks[i])
+        let key: Vec<str> = []
+        key.push(cells.ids[i].clone())
+        out.push(VnNode {
+            id: cells.ids[i].clone(),
+            cell: VnRect { x: grid.x + cw * col.to_f64(), y: grid.y + ch * row.to_f64(), w: cw, h: ch },
+            label: vn_place(move text, x, y),
+            style: vn_props_for(doc, vn_key(key)),
+        })
+    }
+    out
+}
+
+fn vn_node_boxes(cells: VnCells, grid: VnRect) -> Vec<VnRect> {
+    let cw = grid.w / cells.cols.to_f64()
+    let ch = grid.h / cells.rows.to_f64()
+    let out: Vec<VnRect> = []
+    for i in 0..cells.ids.len() {
+        let col = i % cells.cols
+        let row = i / cells.cols
+        let x = grid.x + cw * (col.to_f64() + 0.5)
+        let y = grid.y + ch * (row.to_f64() + 0.5)
+        out.push(VnRect { x: x - cw * 0.9 / 2.0, y: y - ch * 0.9 / 2.0, w: cw * 0.9, h: ch * 0.9 })
+    }
+    out
+}
+
+struct VnFit {
+    height: f64
+    fits: bool
+}
+
+fn vn_fit_width(m: Metrics, cells: VnCells, width: f64, size: f64, scale: f64) -> VnFit {
+    let box_w = (width / cells.cols.to_f64()) * 0.9
+    let fits = true
+    let tallest: f64 = std.f64.NEG_INFINITY
+    for i in 0..cells.ids.len() {
+        let t = vn_measure(m, cells.texts[i], size, box_w, cells.marks[i])
+        if !(t.width <= box_w) { fits = false }
+        tallest = std.f64.max(tallest, t.height)
+    }
+    VnFit { height: std.f64.max(60.0 * scale, (cells.rows.to_f64() * tallest) / 0.9), fits }
+}
+
+fn vn_chord(inner: VnCircle, top: f64, height: f64) -> f64 needs { Libm } {
+    let r = inner.radius
+    let d0 = top - inner.y
+    let d1 = d0 + height
+    let far = if d1 <= r { std.f64.max(std.f64.abs(d0), d1) } else { std.f64.abs(d0) }
+    2.0 * std.f64.sqrt(std.f64.max(r * r - far * far, 0.0))
+}
+
+fn vn_fitted(m: Metrics, cells: VnCells, top: f64, size: f64, scale: f64) -> VnRect needs { Libm } {
+    let least_w = 80.0 * scale
+    let width = cells.v12.w
+    let start = vn_fit_width(m, cells, width, size, scale)
+    let height = start.height
+    for _i in 0..8 {
+        let next = std.f64.max(least_w, std.f64.min(width, vn_chord(cells.inner, top, height)))
+        if next >= width { break }
+        let fit = vn_fit_width(m, cells, next, size, scale)
+        if !fit.fits || top + fit.height > cells.inner.y + cells.inner.radius { break }
+        width = next
+        height = fit.height
+    }
+    VnRect { x: cells.inner.x - width / 2.0, y: top, w: width, h: height }
+}
+
+fn vn_fewer_columns(m: Metrics, mut cells: VnCells, size: f64) {
+    let word: f64 = std.f64.NEG_INFINITY
+    for i in 0..cells.ids.len() {
+        let t = vn_measure(m, cells.texts[i], size, 0.0, cells.marks[i])
+        word = std.f64.max(word, t.width)
+    }
+    let room = std.f64.floor((cells.v12.w * 0.9) / word)
+    let cols = cells.cols
+    if std.f64.is_finite(room) {
+        let wanted = std.f64.max(room, 1.0)
+        if wanted < cells.cols.to_f64() { cols = std.f64.to_i64(wanted).to_u64() }
+    }
+    if cols == cells.cols { return }
+    cells.cols = cols
+    cells.rows = (cells.ids.len() + cols - 1) / cols
+}
+
+fn vn_below(met: [VnRect], gap: f64) -> f64 {
+    let y: f64 = std.f64.NEG_INFINITY
+    for i in 0..met.len() { y = std.f64.max(y, met[i].y + met[i].h + gap) }
+    y
+}
+
+fn vn_layout(doc: VnDoc, cfg: VnCfg, m: Metrics) -> VnLayout needs { Libm } fails { Fail } {
+    let notes: Vec<str> = []
+    let scale = cfg.width / VN_REFERENCE_WIDTH
+    let label_font = 48.0 * scale
+    let text_font = 40.0 * scale
+    let title_text: Option<VnText> = .None
+    if doc.title is .Some(t) { title_text = .Some(vn_measure(m, t, 32.0, std.f64.INFINITY, doc.title_markdown)) }
+    let title_height: f64 = if title_text.is_some() { 48.0 * scale } else { 0.0 }
+    let chart_height = std.f64.max(cfg.height - title_height, 0.0)
+    let padding: f64 = if 2.0 * cfg.padding < std.f64.min(cfg.width, chart_height) { cfg.padding } else { 0.0 }
+
+    let drawn = vn_drawn_areas(doc, mut notes)
+    let solve_areas: Vec<VnArea> = []
+    for i in 0..drawn.len() {
+        let sets: Vec<str> = []
+        for s in drawn[i].sets { sets.push(s.clone()) }
+        solve_areas.push(VnArea { sets: move sets, size: drawn[i].size })
+    }
+    let solved = vn_solve(solve_areas, cfg.width, chart_height, padding)?
+
+    let texts: Map<str, u64> = Map.new()
+    let by_key: Map<str, u64> = Map.new()
+    for i in 0..drawn.len() {
+        by_key.insert(vn_key(drawn[i].sets), i)
+        if drawn[i].label is .Some(l) {
+            if !l.is_empty() { texts.insert(vn_key(drawn[i].sets), i) }
+        }
+    }
+    let label_of: Map<str, u64> = Map.new()
+    let seen: Set<str> = Set.new()
+    let taken: Vec<VnRect> = []
+    let labels: Vec<VnLabelled> = []
+    for i in 0..drawn.len() {
+        let key = vn_key(drawn[i].sets)
+        if !seen.insert(key.clone()) { continue }
+        let .Some(at) = solved.centres.lookup(key) else { continue }
+        if at.disjoint { continue }
+        let source = i
+        let text = ""
+        let has = false
+        if texts.lookup(key) is .Some(l) {
+            source = l
+            if drawn[l].label is .Some(found) {
+                text = found.clone()
+                has = true
+            }
+        }
+        if !has && drawn[i].sets.len() == 1 {
+            text = drawn[i].sets[0].clone()
+            has = true
+        }
+        if !has || text.is_empty() { continue }
+        let markdown = drawn[source].markdown
+        let first = vn_circle_of(solved, drawn[i].sets[0])
+        let wrapped = vn_capped(m, text, label_font, first.radius, markdown)
+        let label = vn_place(move wrapped, std.f64.floor(at.x), std.f64.floor(at.y))
+        loop {
+            let y = label.r.y
+            let on = false
+            for t in 0..taken.len() {
+                if vn_overlaps(label.r, taken[t]) {
+                    on = true
+                    y = std.f64.max(y, taken[t].y + taken[t].h)
+                }
+            }
+            if !on { break }
+            label.r = VnRect { x: label.r.x, y, w: label.r.w, h: label.r.h }
+        }
+        taken.push(label.r)
+        label_of.insert(move key, labels.len())
+        labels.push(move label)
+    }
+
+    let areas: Vec<VnShape> = []
+    let set_circles: Vec<VnCircle> = []
+    let set_index: u64 = 0
+    for i in 0..drawn.len() {
+        let key = vn_key(drawn[i].sets)
+        let members: Vec<VnCircle> = []
+        for id in drawn[i].sets { members.push(vn_circle_of(solved, id)) }
+        let path = vn_region(members)
+        let style = vn_props_for(doc, key)
+        let stroke_width = vn_stroke_of(vn_prop(style, "stroke-width"), 5.0 * scale)
+        let idx: Option<u64> = .None
+        if drawn[i].sets.len() == 1 {
+            idx = .Some(set_index)
+            set_index += 1
+        }
+        set_circles.push(members[0])
+        let label: Option<VnLabelled> = .None
+        if label_of.lookup(key) is .Some(l) { label = .Some(VnLabelled { r: labels[l].r, text: vn_copy_text(labels[l].text) }) }
+        let sets: Vec<str> = []
+        for s in drawn[i].sets { sets.push(s.clone()) }
+        areas.push(VnShape { set_index: idx, sets: move sets, path: move path, label: move label, style: move style, stroke_width })
+    }
+
+    let group_keys: Vec<str> = []
+    let groups: Vec<Vec<u64>> = []
+    let group_of: Map<str, u64> = Map.new()
+    for i in 0..doc.text_nodes.len() {
+        let key = vn_key(doc.text_nodes[i].sets)
+        if !group_of.contains(key) {
+            group_of.insert(key.clone(), groups.len())
+            group_keys.push(key.clone())
+            let none: Vec<u64> = []
+            groups.push(move none)
+        }
+        let at = group_of.lookup(key) ?? 0
+        groups[at].push(i)
+    }
+    let text_areas: Vec<VnTextArea> = []
+    for g in 0..groups.len() {
+        let key = group_keys[g].clone()
+        let .Some(area) = by_key.lookup(key) else { continue }
+        let .Some(centre) = solved.centres.lookup(key) else { continue }
+        if centre.disjoint { continue }
+        let min_r: f64 = std.f64.INFINITY
+        let inner_raw: f64 = std.f64.INFINITY
+        for id in drawn[area].sets {
+            let c = vn_circle_of(solved, id)
+            min_r = std.f64.min(min_r, c.radius)
+            inner_raw = std.f64.min(inner_raw, c.radius - Libm.hypotenuse(centre.x - c.x, centre.y - c.y))
+        }
+        let inner_radius: f64 = 0.0
+        if std.f64.is_finite(inner_raw) { inner_radius = std.f64.max(inner_raw, 0.0) }
+        if inner_radius == 0.0 && std.f64.is_finite(min_r) { inner_radius = min_r * 0.6 }
+        let inner_w = std.f64.max(80.0 * scale, inner_radius * 1.9)
+        let inner_h = std.f64.max(60.0 * scale, inner_radius * 1.9)
+        let has_label = false
+        if drawn[area].label is .Some(l) { has_label = !l.is_empty() }
+        let label_offset: f64 = 0.0
+        if has_label { label_offset = std.f64.min(32.0 * scale, inner_radius * 0.25) }
+        let n = groups[g].len()
+        let few: f64 = 0.0
+        if n <= 2 { few = 30.0 * scale }
+        let inner = VnCircle { x: centre.x, y: centre.y, radius: inner_radius }
+        let v12 = VnRect { x: centre.x - inner_w / 2.0, y: centre.y - inner_h / 2.0 + label_offset + few, w: inner_w, h: inner_h }
+        let cols = std.num.max<u64>(std.f64.to_i64(std.f64.ceil(std.f64.sqrt(n.to_f64()))).to_u64(), 1)
+        let rows = std.num.max<u64>((n + cols - 1) / cols, 1)
+        let cells = VnCells { inner, v12, texts: [], ids: [], marks: [], cols, rows }
+        for at in groups[g] {
+            let shown = doc.text_nodes[at].id.clone()
+            if doc.text_nodes[at].label is .Some(l) { shown = l.clone() }
+            cells.texts.push(move shown)
+            cells.ids.push(doc.text_nodes[at].id.clone())
+            cells.marks.push(doc.text_nodes[at].markdown)
+        }
+        let nodes = vn_place_nodes(m, doc, cells, v12, text_font)
+
+        let gap = 10.0 * scale
+        let first: Vec<VnRect> = []
+        if label_of.lookup(key) is .Some(own) {
+            first.push(labels[own].r)
+        } else {
+            for l in 0..labels.len() {
+                let met = false
+                for k in 0..nodes.len() {
+                    if vn_overlaps(nodes[k].label.r, labels[l].r) { met = true }
+                }
+                if met { first.push(labels[l].r) }
+            }
+        }
+        if !first.is_empty() {
+            vn_fewer_columns(m, mut cells, text_font)
+            let grid = vn_fitted(m, cells, std.f64.max(cells.v12.y, vn_below(first, gap)), text_font, scale)
+            for _pass in 0..labels.len() + 2 {
+                let boxes = vn_node_boxes(cells, grid)
+                let met: Vec<VnRect> = []
+                for l in 0..labels.len() {
+                    let hit = false
+                    for k in 0..boxes.len() {
+                        if vn_overlaps(boxes[k], labels[l].r) { hit = true }
+                    }
+                    if hit { met.push(labels[l].r) }
+                }
+                if met.is_empty() { break }
+                grid = vn_fitted(m, cells, vn_below(met, gap), text_font, scale)
+            }
+            nodes = vn_place_nodes(m, doc, cells, grid, text_font)
+        }
+        text_areas.push(VnTextArea { inner, nodes: move nodes })
+    }
+
+    let title: Option<VnLabelled> = .None
+    if title_text is .Some(t) { title = .Some(vn_place(vn_copy_text(t), cfg.width / 2.0, 32.0 * scale)) }
+
+    let bounds = VnBounds { x_min: std.f64.INFINITY, y_min: std.f64.INFINITY, x_max: std.f64.NEG_INFINITY, y_max: std.f64.NEG_INFINITY }
+    vn_cover(mut bounds, VnRect { x: 0.0, y: 0.0, w: cfg.width, h: cfg.height })
+    if title is .Some(t) { vn_cover(mut bounds, t.r) }
+    for i in 0..areas.len() {
+        if areas[i].set_index.is_some() {
+            let c = set_circles[i]
+            let r = c.radius + areas[i].stroke_width / 2.0
+            vn_cover(mut bounds, VnRect { x: c.x - r, y: c.y - r + title_height, w: 2.0 * r, h: 2.0 * r })
+        }
+        if areas[i].label is .Some(l) { vn_cover(mut bounds, VnRect { x: l.r.x, y: l.r.y + title_height, w: l.r.w, h: l.r.h }) }
+    }
+    for i in 0..text_areas.len() {
+        for j in 0..text_areas[i].nodes.len() {
+            let r = text_areas[i].nodes[j].label.r
+            vn_cover(mut bounds, VnRect { x: r.x, y: r.y + title_height, w: r.w, h: r.h })
+        }
+        if cfg.debug {
+            let inner = text_areas[i].inner
+            let r = inner.radius + 1.5 * scale / 2.0
+            vn_cover(mut bounds, VnRect { x: inner.x - r, y: inner.y - r + title_height, w: 2.0 * r, h: 2.0 * r })
+            for j in 0..text_areas[i].nodes.len() {
+                let cell = text_areas[i].nodes[j].cell
+                let d = 1.0 * scale / 2.0
+                vn_cover(mut bounds, VnRect { x: cell.x - d, y: cell.y - d + title_height, w: cell.w + 2.0 * d, h: cell.h + 2.0 * d })
+            }
+        }
+    }
+    VnLayout {
+        scale,
+        offset_y: title_height,
+        areas: move areas,
+        text_areas: move text_areas,
+        title: move title,
+        debug: cfg.debug,
+        label_font,
+        text_font,
+        bounds: VnRect { x: bounds.x_min, y: bounds.y_min, w: bounds.x_max - bounds.x_min, h: bounds.y_max - bounds.y_min },
+        notes: move notes,
+        set_circles: move set_circles,
+    }
+}
+
+fn vn_cover(mut b: VnBounds, r: VnRect) {
+    b.x_min = std.f64.min(b.x_min, r.x)
+    b.y_min = std.f64.min(b.y_min, r.y)
+    b.x_max = std.f64.max(b.x_max, r.x + r.w)
+    b.y_max = std.f64.max(b.y_max, r.y + r.h)
+}
+
+fn vn_esc(s: str, mut o: str) {
+    let i: u64 = 0
+    while i < s.len() {
+        let w = step_at(s, i)
+        let c = s.byte(i)
+        let piece = slice(s, i, i + w)
+        i += w
+        if c == '&' {
+            o.push("&amp;")
+        } else if c == '<' {
+            o.push("&lt;")
+        } else if c == '>' {
+            o.push("&gt;")
+        } else if c == '"' {
+            o.push("&quot;")
+        } else if c < 32 && c != '\t' && c != '\n' && c != '\r' {
+            continue
+        } else if piece == "\u{fffe}" || piece == "\u{ffff}" {
+            continue
+        } else {
+            o.push(piece)
+        }
+    }
+}
+
+fn vn_safe_paint(v: str) -> Option<str> {
+    let t = trim(v)
+    if t.is_empty() { return .None }
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        let fine = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '#' || c == '(' || c == ')' || c == ',' || c == '.' || c == '%' || c == ' ' || c == '-' || c == '/'
+        if !fine { return .None }
+    }
+    let low = lower(t)
+    if low == "none" || low == "transparent" || low == "currentcolor" || low.starts_with("rgba(") || low.starts_with("hsla(") || parse_color(t).is_some() { return .Some(t.clone()) }
+    .None
+}
+
+fn vn_channel(h: str, i: u64) -> f64 {
+    let v: u32 = 0
+    if i * 2 + 2 <= h.len() {
+        for j in 0..2 {
+            let d = hex_digit(h.byte(i * 2 + j))
+            if d > 15 { return 0.0 }
+            v = v * 16 + d
+        }
+    }
+    v.to_f64() / 255.0
+}
+
+fn vn_shift_lightness(c: str, dl: f64) -> str needs { Libm } {
+    let h = c.clone()
+    while h.starts_with("#") { h = tail(h, 1) }
+    let r = vn_channel(h, 0)
+    let g = vn_channel(h, 1)
+    let b = vn_channel(h, 2)
+    let mx = std.f64.max(std.f64.max(r, g), b)
+    let mn = std.f64.min(std.f64.min(r, g), b)
+    let l = (mx + mn) / 2.0
+    let d = mx - mn
+    let hue: f64 = 0.0
+    let s: f64 = 0.0
+    if !(d < 1e-9) {
+        s = if l > 0.5 { d / (2.0 - mx - mn) } else { d / (mx + mn) }
+        let wrap: f64 = if g < b { 6.0 } else { 0.0 }
+        let sector = if mx == r { (g - b) / d + wrap } else if mx == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 }
+        hue = sector * 60.0
+    }
+    let l2 = std.f64.clamp(l + dl, 0.0, 1.0)
+    let cc = (1.0 - std.f64.abs(2.0 * l2 - 1.0)) * s
+    let hp = std.f64.rem_euclid(hue, 360.0) / 60.0
+    let half = hp - std.f64.trunc(hp / 2.0) * 2.0
+    let x = cc * (1.0 - std.f64.abs(half - 1.0))
+    let sextant = std.f64.to_i64(hp)
+    let r1 = if sextant == 0 || sextant >= 5 { cc } else if sextant == 1 || sextant == 4 { x } else { 0.0 }
+    let g1 = if sextant == 1 || sextant == 2 { cc } else if sextant == 0 || sextant == 3 { x } else { 0.0 }
+    let b1 = if sextant == 3 || sextant == 4 { cc } else if sextant == 2 || sextant >= 5 { x } else { 0.0 }
+    let m = l2 - cc / 2.0
+    let out = "#"
+    hex_byte(mut out, std.f64.to_i64(std.f64.clamp(std.f64.round((r1 + m) * 255.0), 0.0, 255.0)).to_u64().to_u32())
+    hex_byte(mut out, std.f64.to_i64(std.f64.clamp(std.f64.round((g1 + m) * 255.0), 0.0, 255.0)).to_u64().to_u32())
+    hex_byte(mut out, std.f64.to_i64(std.f64.clamp(std.f64.round((b1 + m) * 255.0), 0.0, 255.0)).to_u64().to_u32())
+    out
+}
+
+fn vn_label(mut o: str, p: VnLabelled, class: str, id: str, fill: str, font: Option<f64>) {
+    if p.text.lines.is_empty() { return }
+    o.push("<text class=\"$class\" data-id=\"")
+    vn_esc(id, mut o)
+    o.push("\"")
+    if font is .Some(f) { o.push(" font-size=\"${vn_num(f)}\"") }
+    o.push(" fill=\"$fill\" text-anchor=\"middle\">")
+    let cx = p.r.x + p.r.w / 2.0
+    for i in 0..p.text.lines.len() {
+        let y = p.r.y + p.text.baseline + i.to_f64() * p.text.line_height
+        if p.text.lines[i].is_empty() { continue }
+        o.push("<tspan x=\"${vn_num(cx)}\" y=\"${vn_num(y)}\">")
+        vn_esc(p.text.lines[i], mut o)
+        o.push("</tspan>")
+    }
+    o.push("</text>")
+}
+
+fn vn_svg(lay: VnLayout, look: Look) -> str needs { Libm } {
+    let bw = std.f64.ceil(lay.bounds.w)
+    let bh = std.f64.ceil(lay.bounds.h)
+    let bx = vn_num(lay.bounds.x)
+    let by = vn_num(lay.bounds.y)
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"$bx $by ${vn_num(bw)} ${vn_num(bh)}\" width=\"${vn_num(bw)}\" height=\"${vn_num(bh)}\" font-family=\"${look.font}\" role=\"img\" aria-roledescription=\"venn\">"
+    if lay.title is .Some(t) {
+        o.push("<title>")
+        vn_esc(std.text.join(t.text.lines, " "), mut o)
+        o.push("</title>")
+    }
+    o.push("<rect x=\"$bx\" y=\"$by\" width=\"${vn_num(bw)}\" height=\"${vn_num(bh)}\" fill=\"${look.bg}\"/>")
+    if lay.title is .Some(t) { vn_label(mut o, t, "venn-title", "title", look.text, .Some(32.0)) }
+    o.push("<g transform=\"translate(0,${vn_num(lay.offset_y)})\">")
+    for i in 0..lay.areas.len() {
+        if lay.areas[i].path.is_empty() { continue }
+        let id = std.text.join(lay.areas[i].sets, "_")
+        match lay.areas[i].set_index {
+            .Some(n) => o.push("<g class=\"venn-area venn-circle venn-set-${n % 8}\" data-venn-sets=\""),
+            .None => o.push("<g class=\"venn-area venn-intersection\" data-venn-sets=\""),
+        }
+        vn_esc(id, mut o)
+        o.push("\">")
+        let ink = look.text.clone()
+        let fill: Option<str> = .None
+        if vn_prop(lay.areas[i].style, "fill") is .Some(v) { fill = vn_safe_paint(v) }
+        let color: Option<str> = .None
+        if vn_prop(lay.areas[i].style, "color") is .Some(v) { color = vn_safe_paint(v) }
+        if lay.areas[i].set_index is .Some(n) {
+            let base = fill ?? look.series(n)
+            let opacity: f64 = 0.1
+            if vn_prop(lay.areas[i].style, "fill-opacity") is .Some(v) {
+                if vn_parse_float(v) is .Some(f) {
+                    if std.f64.is_finite(f) && f >= 0.0 { opacity = std.f64.min(f, 1.0) }
+                }
+            }
+            let stroke = base.clone()
+            if vn_prop(lay.areas[i].style, "stroke") is .Some(v) {
+                if vn_safe_paint(v) is .Some(s) { stroke = s.clone() }
+            }
+            o.push("<path d=\"${lay.areas[i].path}\" fill=\"$base\" fill-opacity=\"${vn_num(opacity)}\" stroke=\"$stroke\" stroke-width=\"${vn_num(lay.areas[i].stroke_width)}\" stroke-opacity=\"0.95\"/>")
+            match color {
+                .Some(c) => ink = c.clone(),
+                .None => {
+                    if parse_color(base) is .Some(c) {
+                        let dl: f64 = if look.dark { 0.3 } else { -0.3 }
+                        ink = readable(vn_shift_lightness(c, dl), look.bg, 4.5)
+                    }
+                }
+            }
+        } else {
+            o.push("<path d=\"${lay.areas[i].path}")
+            match fill {
+                .Some(f) => o.push("\" fill=\"$f\" fill-opacity=\"1\"/>"),
+                .None => o.push("\" fill=\"transparent\" fill-opacity=\"0\"/>"),
+            }
+            if color is .Some(c) { ink = c.clone() }
+        }
+        if lay.areas[i].label is .Some(l) { vn_label(mut o, l, "label", id, ink, .Some(lay.label_font)) }
+        o.push("</g>")
+    }
+    let any = false
+    for i in 0..lay.text_areas.len() {
+        if !lay.text_areas[i].nodes.is_empty() { any = true }
+    }
+    if any {
+        o.push("<g class=\"venn-text-nodes\">")
+        for i in 0..lay.text_areas.len() {
+            o.push("<g class=\"venn-text-area\" font-size=\"${vn_num(lay.text_font)}\">")
+            if lay.debug {
+                let inner = lay.text_areas[i].inner
+                let sw = 1.5 * lay.scale
+                let d1 = 6.0 * lay.scale
+                let d2 = 4.0 * lay.scale
+                o.push("<circle class=\"venn-text-debug-circle\" cx=\"${vn_num(inner.x)}\" cy=\"${vn_num(inner.y)}\" r=\"${vn_num(inner.radius)}\" fill=\"none\" stroke=\"purple\" stroke-width=\"${display_form("$sw")}\" stroke-dasharray=\"${display_form("$d1")} ${display_form("$d2")}\"/>")
+            }
+            for j in 0..lay.text_areas[i].nodes.len() {
+                if lay.debug {
+                    let cell = lay.text_areas[i].nodes[j].cell
+                    let sw = lay.scale
+                    let d1 = 4.0 * lay.scale
+                    let d2 = 3.0 * lay.scale
+                    o.push("<rect class=\"venn-text-debug-cell\" x=\"${vn_num(cell.x)}\" y=\"${vn_num(cell.y)}\" width=\"${vn_num(cell.w)}\" height=\"${vn_num(cell.h)}\" fill=\"none\" stroke=\"teal\" stroke-width=\"${display_form("$sw")}\" stroke-dasharray=\"${display_form("$d1")} ${display_form("$d2")}\"/>")
+                }
+                let ink = look.text.clone()
+                if vn_prop(lay.text_areas[i].nodes[j].style, "color") is .Some(v) {
+                    if vn_safe_paint(v) is .Some(c) { ink = c.clone() }
+                }
+                vn_label(mut o, lay.text_areas[i].nodes[j].label, "venn-text-node", lay.text_areas[i].nodes[j].id, ink, .None)
+            }
+            o.push("</g>")
+        }
+        o.push("</g>")
+    }
+    o.push("</g></svg>")
+    o
+}
+
+fn vn_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = parse_venn(src)?
+    let cfg = vn_config(src)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let metrics = Metrics.new()
+    let lay = vn_layout(doc, cfg, metrics)?
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let svg = vn_svg(lay, look)
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+    let notes: Vec<str> = []
+    for n in lay.notes { notes.push(n.clone()) }
+    if doc.subsets.is_empty() { notes.push("no `set` or `union`: only the title is drawn") }
+    Rendered { svg: move svg, notes: move notes, built_ms, layout_ms, draw_ms }
+}

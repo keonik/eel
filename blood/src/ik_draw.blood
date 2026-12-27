@@ -225,8 +225,8 @@ fn ik_cover(mut b: IkBounds, r: IkRect) {
     ik_point(mut b, r.x + r.w, r.y + r.h)
 }
 
-fn ik_arrow(s: IkSeg, stroke: f64) -> Vec<f64> {
-    let len = std.f64.hypot(s.x2 - s.x1, s.y2 - s.y1)
+fn ik_arrow(s: IkSeg, stroke: f64) -> Vec<f64> needs { Libm } {
+    let len = Libm.hypotenuse(s.x2 - s.x1, s.y2 - s.y1)
     if len == 0.0 { return [] }
     let size = 6.0 * stroke
     let ux = (s.x2 - s.x1) / len
@@ -238,7 +238,7 @@ fn ik_arrow(s: IkSeg, stroke: f64) -> Vec<f64> {
     [s.x1, s.y1, bx + px, by + py, bx - px, by - py]
 }
 
-fn ik_bone_box(mut b: IkBounds, s: IkSeg, stroke: f64) {
+fn ik_bone_box(mut b: IkBounds, s: IkSeg, stroke: f64) needs { Libm } {
     let r = IkRect { x: std.f64.min(s.x1, s.x2), y: std.f64.min(s.y1, s.y2), w: std.f64.abs(s.x2 - s.x1), h: std.f64.abs(s.y2 - s.y1) }
     ik_cover(mut b, ik_grow(r, stroke / 2.0))
     let a = ik_arrow(s, stroke)
@@ -249,7 +249,7 @@ fn ik_bone_box(mut b: IkBounds, s: IkSeg, stroke: f64) {
     }
 }
 
-fn ik_layout(doc: IkDoc, padding: f64, fs: f64, f: IkFonts) -> IkLayout {
+fn ik_layout(doc: IkDoc, padding: f64, fs: f64, f: IkFonts) -> IkLayout needs { Libm } {
     let none: Vec<IkCause> = []
     let .Some(effect) = doc.effect else {
         return IkLayout { spine_y: 250.0, spine: .None, head: .None, causes: none, bounds: ik_grow(IkRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, padding) }
@@ -447,7 +447,7 @@ fn ik_line_el(mut o: std.bytes.Bytes, class: str, id: str, s: IkSeg, stroke: str
     o.push_str(" fill=\"none\" stroke=\"$color\" stroke-width=\"$stroke\"/>")
 }
 
-fn ik_bone_el(mut o: std.bytes.Bytes, class: str, id: str, s: IkSeg, stroke: f64, color: str) {
+fn ik_bone_el(mut o: std.bytes.Bytes, class: str, id: str, s: IkSeg, stroke: f64, color: str) needs { Libm } {
     ik_line_el(mut o, class, id, s, if stroke == 2.0 { "2" } else { "1" }, color)
     let a = ik_arrow(s, stroke)
     if a.len() != 6 { return }
@@ -489,7 +489,7 @@ fn ik_text_el(mut o: std.bytes.Bytes, l: IkLabel, class: str, id: str, fill: str
     o.push_str("</text>")
 }
 
-fn ik_write(lay: IkLayout, look: Look, fs: f64, title: str) -> std.bytes.Bytes {
+fn ik_write(lay: IkLayout, look: Look, fs: f64, title: str) -> std.bytes.Bytes needs { Libm } {
     let o = std.bytes.Bytes.new()
     let x = lay.bounds.x
     let y = lay.bounds.y

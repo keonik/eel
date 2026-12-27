@@ -841,7 +841,7 @@ fn cg_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.
             if staggered && !moved {
                 let dx = p1x - p0x
                 let dy = p1y - p0y
-                let len = std.f64.hypot(dx, dy)
+                let len = Libm.hypotenuse(dx, dy)
                 let t = (CG_TAG_END_CLEAR + (std.f64.abs(dx) * lw + std.f64.abs(dy) * lh) / len / 2.0) / len
                 if t <= 0.5 { ats.push(if stagger_start { t } else { 1.0 - t }) }
             }

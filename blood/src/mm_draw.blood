@@ -336,11 +336,11 @@ fn mm_bang(w: f64, h: f64, arc_w: f64) -> MmOutline {
     o
 }
 
-fn mm_angle(ux: f64, uy: f64, vx: f64, vy: f64) -> f64 {
-    std.f64.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+fn mm_angle(ux: f64, uy: f64, vx: f64, vy: f64) -> f64 needs { Libm } {
+    Libm.arc_tangent(ux * vy - uy * vx, ux * vx + uy * vy)
 }
 
-fn mm_arc_box(fx: f64, fy: f64, a: MmArc, mut bx: IkBounds) {
+fn mm_arc_box(fx: f64, fy: f64, a: MmArc, mut bx: IkBounds) needs { Libm } {
     ik_point(mut bx, a.x, a.y)
     let rx = std.f64.abs(a.rx)
     let ry = std.f64.abs(a.ry)
@@ -348,8 +348,8 @@ fn mm_arc_box(fx: f64, fy: f64, a: MmArc, mut bx: IkBounds) {
     let pi: f64 = 3.141592653589793
     let tau: f64 = 6.283185307179586
     let phi = a.rot * pi / 180.0
-    let cs = std.f64.cos(phi)
-    let sn = std.f64.sin(phi)
+    let cs = Libm.cosine_wide(phi)
+    let sn = Libm.sine_wide(phi)
     let hx = (fx - a.x) / 2.0
     let hy = (fy - a.y) / 2.0
     let x1 = cs * hx + sn * hy
@@ -373,15 +373,15 @@ fn mm_arc_box(fx: f64, fy: f64, a: MmArc, mut bx: IkBounds) {
     let dt = mm_angle((x1 - cx1) / rx, (y1 - cy1) / ry, (0.0 - x1 - cx1) / rx, (0.0 - y1 - cy1) / ry)
     if !a.sweep && dt > 0.0 { dt -= tau }
     if a.sweep && dt < 0.0 { dt += tau }
-    let tx = std.f64.atan2((0.0 - ry) * sn, rx * cs)
-    let ty = std.f64.atan2(ry * cs, rx * sn)
+    let tx = Libm.arc_tangent((0.0 - ry) * sn, rx * cs)
+    let ty = Libm.arc_tangent(ry * cs, rx * sn)
     let ts: Vec<f64> = [tx, tx + pi, ty, ty + pi]
     let signum: f64 = if dt < 0.0 { -1.0 } else { 1.0 }
     for t in ts {
         let along = (((t - t1) * signum) % tau + tau) % tau
         if !(along <= std.f64.abs(dt)) { continue }
-        let px = cx + rx * cs * std.f64.cos(t) - ry * sn * std.f64.sin(t)
-        let py = cy + rx * sn * std.f64.cos(t) + ry * cs * std.f64.sin(t)
+        let px = cx + rx * cs * Libm.cosine_wide(t) - ry * sn * Libm.sine_wide(t)
+        let py = cy + rx * sn * Libm.cosine_wide(t) + ry * cs * Libm.sine_wide(t)
         ik_point(mut bx, px, py)
     }
 }
@@ -424,7 +424,7 @@ fn mm_config(src: str) -> MmCfg {
     c
 }
 
-fn mm_measure(node: MmNode, tm: KitTm, cfg: MmCfg) -> MmView {
+fn mm_measure(node: MmNode, tm: KitTm, cfg: MmCfg) -> MmView needs { Libm } {
     let t: str = trim(node.label).clone()
     let whole = node.id == node.label && node.shape == MM_SHAPE_DEFAULT && t.len() >= 4 && t.starts_with("\"`") && t.ends_with("`\"")
     let hard = if whole { mm_label_lines(slice(t, 2, t.len() - 2), true, tm) } else { mm_label_lines(node.label, node.markdown, tm) }
@@ -455,7 +455,7 @@ fn mm_measure(node: MmNode, tm: KitTm, cfg: MmCfg) -> MmView {
     let ix: f64 = 0.0
     let iy: f64 = 0.0
     if shape == MM_SHAPE_CIRCLE {
-        let d = std.f64.hypot(label.w, label.h) + 2.0 * 16.0
+        let d = Libm.hypotenuse(label.w, label.h) + 2.0 * 16.0
         w = d
         h = d
         arc_w = d

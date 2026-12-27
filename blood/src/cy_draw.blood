@@ -324,7 +324,7 @@ struct CyLayout {
     vh: f64
 }
 
-fn cy_layout(doc: CyDoc, o: CyOpts, f: IkFonts) -> CyLayout {
+fn cy_layout(doc: CyDoc, o: CyOpts, f: IkFonts) -> CyLayout needs { Libm } {
     let hw = o.width / 2.0
     let hh = o.height / 2.0
     let declared: Vec<bool> = [false, false, false, false, false]
@@ -429,14 +429,14 @@ fn cy_layout(doc: CyDoc, o: CyOpts, f: IkFonts) -> CyLayout {
         let e = centres[doc.transitions[i].to]
         let dx = e.x - s.x
         let dy = e.y - s.y
-        let len = std.f64.hypot(dx, dy)
+        let len = Libm.hypotenuse(dx, dy)
         let bend = len * 0.15
         let nx: f64 = if len == 0.0 { 0.0 } else { (0.0 - dy) / len }
         let ny: f64 = if len == 0.0 { 0.0 } else { dx / len }
         let ctl = CyPt { x: (s.x + e.x) / 2.0 + nx * bend, y: (s.y + e.y) / 2.0 + ny * bend }
         let ux0 = e.x - ctl.x
         let uy0 = e.y - ctl.y
-        let l = std.f64.hypot(ux0, uy0)
+        let l = Libm.hypotenuse(ux0, uy0)
         let ux: f64 = if l == 0.0 { 1.0 } else { ux0 / l }
         let uy: f64 = if l == 0.0 { 0.0 } else { uy0 / l }
         let unit: f64 = 6.0 * 2.0 / 10.0

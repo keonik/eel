@@ -358,7 +358,7 @@ struct BlNatural {
 
 fn bl_size(w: f64, h: f64) -> BlNatural { BlNatural { w, h, dy: 0.0, band: 0.0 } }
 
-fn bl_natural(shape: u8, tw: f64, th: f64, pad: f64, dirs: [str]) -> BlNatural {
+fn bl_natural(shape: u8, tw: f64, th: f64, pad: f64, dirs: [str]) -> BlNatural needs { Libm } {
     if shape == BLH_COMPOSITE {
         if th == 0.0 && tw == 0.0 { return bl_size(0.0, 0.0) }
         let band = pad + th
@@ -371,11 +371,11 @@ fn bl_natural(shape: u8, tw: f64, th: f64, pad: f64, dirs: [str]) -> BlNatural {
     if shape == BLH_SUBROUTINE { return bl_size(tw + 36.0, th + 12.0) }
     if shape == BLH_CYLINDER { return BlNatural { w: tw + 16.0, h: th + 42.0, dy: 3.0, band: 0.0 } }
     if shape == BLH_CIRCLE {
-        let d = std.f64.hypot(tw, th + 8.0) + 5.1
+        let d = Libm.hypotenuse(tw, th + 8.0) + 5.1
         return bl_size(d, d)
     }
     if shape == BLH_DOUBLE {
-        let d = std.f64.hypot(tw, th + 8.0) + 45.1
+        let d = Libm.hypotenuse(tw, th + 8.0) + 45.1
         return bl_size(d, d)
     }
     if shape == BLH_DIAMOND {
@@ -464,8 +464,8 @@ fn bl_outline(mut it: BlItem, doc: BlDoc, cw: f64, ch: f64, pad: f64) {
     }
 }
 
-fn bl_clip(o: BlOutline, dx: f64, dy: f64) -> BlPt {
-    let size = std.f64.hypot(dx, dy)
+fn bl_clip(o: BlOutline, dx: f64, dy: f64) -> BlPt needs { Libm } {
+    let size = Libm.hypotenuse(dx, dy)
     if size == 0.0 { return bl_pt(0.0, 0.0) }
     let ux = dx / size
     let uy = dy / size
@@ -527,10 +527,10 @@ fn bl_put(mut o: std.bytes.Bytes, before: str, v: f64) {
     sk_n2(mut o, v)
 }
 
-fn bl_shorten(from: BlPt, to: BlPt, by: f64) -> BlPt {
+fn bl_shorten(from: BlPt, to: BlPt, by: f64) -> BlPt needs { Libm } {
     let dx = to.x - from.x
     let dy = to.y - from.y
-    let size = std.f64.hypot(dx, dy)
+    let size = Libm.hypotenuse(dx, dy)
     if size < 0.000000001 || size <= by { return to }
     bl_pt(to.x - dx / size * by, to.y - dy / size * by)
 }
@@ -541,8 +541,8 @@ fn bl_head_length(kind: str) -> f64 {
     0.0
 }
 
-fn bl_head(mut o: std.bytes.Bytes, kind: str, tip: BlPt, dx: f64, dy: f64, look: Look) {
-    let size = std.f64.hypot(dx, dy)
+fn bl_head(mut o: std.bytes.Bytes, kind: str, tip: BlPt, dx: f64, dy: f64, look: Look) needs { Libm } {
+    let size = Libm.hypotenuse(dx, dy)
     if size < 0.000000001 { return }
     let ux = dx / size
     let uy = dy / size

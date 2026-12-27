@@ -307,7 +307,7 @@ struct CgSeg {
 }
 
 fn cg_unit_normal(l: CgSeg) -> CgXY needs { Libm } {
-    let len = std.f64.hypot(l.x1 - l.x0, l.y1 - l.y0)
+    let len = Libm.hypotenuse(l.x1 - l.x0, l.y1 - l.y0)
     if len == 0.0 { len = 1.0 }
     CgXY { x: (0.0 - (l.y1 - l.y0)) / len, y: (l.x1 - l.x0) / len }
 }
@@ -354,7 +354,7 @@ fn cg_apart_line(a: CgOutline, b: CgOutline, shift: f64) -> CgSeg needs { Libm }
     let py = base.y0
     let qx = base.x1
     let qy = base.y1
-    let len = std.f64.hypot(qx - px, qy - py)
+    let len = Libm.hypotenuse(qx - px, qy - py)
     if len == 0.0 { len = 1.0 }
     let nx = (0.0 - (qy - py)) / len * shift
     let ny = (qx - px) / len * shift
@@ -806,7 +806,7 @@ fn cg_route(a: CgOutline, b: CgOutline, shift: f64, same: bool, nth: u64, count:
     if same { return cg_loop_route(a, nth, count) }
     let l = cg_connect(a, b, shift)
     if cg_around(a, b, others, mut lanes, l) is .Some(r) { return r.clone() }
-    let len = std.f64.hypot(l.x1 - l.x0, l.y1 - l.y0)
+    let len = Libm.hypotenuse(l.x1 - l.x0, l.y1 - l.y0)
     if len == 0.0 { len = 1.0 }
     let dx = (l.x1 - l.x0) / len
     let dy = (l.y1 - l.y0) / len
@@ -835,7 +835,7 @@ fn cg_loop_route(a: CgOutline, nth: u64, count: u64) -> CgRoute needs { Libm } {
     let cx = cg_cx(a)
     let sx = far + (cx - far) * std.f64.min(cg_hit(a, far, y - spread, cx, y - spread), 1.0)
     let ex = far + (cx - far) * std.f64.min(cg_hit(a, far, y + spread, cx, y + spread), 1.0)
-    let len = std.f64.hypot(CG_LOOP, spread)
+    let len = Libm.hypotenuse(CG_LOOP, spread)
     let ux = CG_LOOP / len
     let uy = spread / len
     let points: Vec<f64> = []

@@ -506,13 +506,13 @@ fn cb_point(mut o: std.bytes.Bytes, x: f64, y: f64) {
 
 fn cb_sign(v: f64) -> f64 { if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }
 
-fn cb_unit(a: CbPt, b: CbPt) -> CbPt {
-    let d = std.f64.hypot(b.x - a.x, b.y - a.y)
+fn cb_unit(a: CbPt, b: CbPt) -> CbPt needs { Libm } {
+    let d = Libm.hypotenuse(b.x - a.x, b.y - a.y)
     if d == 0.0 { return CbPt { x: 0.0, y: 0.0 } }
     CbPt { x: (b.x - a.x) / d, y: (b.y - a.y) / d }
 }
 
-fn cb_draw_relation(mut o: std.bytes.Bytes, rel: CbRelation, r: CbRel, ox: f64, oy: f64, s: CbSaid, look: Look) {
+fn cb_draw_relation(mut o: std.bytes.Bytes, rel: CbRelation, r: CbRel, ox: f64, oy: f64, s: CbSaid, look: Look) needs { Libm } {
     let stroke = flow_or(s.stroke.clone(), look.text)
     let pts: Vec<CbPt> = []
     for p in r.route { pts.push(CbPt { x: p.x + ox, y: p.y + oy }) }
@@ -538,7 +538,7 @@ fn cb_draw_relation(mut o: std.bytes.Bytes, rel: CbRelation, r: CbRel, ox: f64, 
         let iy = cb_sign(at.y - prev.y)
         let jx = cb_sign(next.x - at.x)
         let jy = cb_sign(next.y - at.y)
-        let rr = std.f64.min(std.f64.min(CB_CORNER, std.f64.hypot(at.x - prev.x, at.y - prev.y) / 2.0), std.f64.hypot(next.x - at.x, next.y - at.y) / 2.0)
+        let rr = std.f64.min(std.f64.min(CB_CORNER, Libm.hypotenuse(at.x - prev.x, at.y - prev.y) / 2.0), Libm.hypotenuse(next.x - at.x, next.y - at.y) / 2.0)
         let straight = (ix == jx && iy == jy) || rr <= 0.0
         o.push_str("L")
         if straight {
@@ -611,7 +611,7 @@ fn cb_ink(s: CbSaid, look: Look, otherwise: str) -> str {
     otherwise.clone()
 }
 
-fn cb_render(src: str, theme: str, fast: bool) -> Rendered needs { std.sys.Clock, std.sys.Fs } fails { Fail } {
+fn cb_render(src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
     let timer = std.time.Timer.start()
     let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
     let doc = cb_parse(src)?
