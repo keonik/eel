@@ -1,0 +1,982 @@
+namespace eel
+
+const STK_SD: u8 = 1
+const STK_END: u8 = 2
+const STK_NEWLINE: u8 = 3
+const STK_CLICK: u8 = 4
+const STK_HREF: u8 = 5
+const STK_STR: u8 = 6
+const STK_DEFAULT: u8 = 7
+const STK_DIR_TB: u8 = 8
+const STK_DIR_BT: u8 = 9
+const STK_DIR_RL: u8 = 10
+const STK_DIR_LR: u8 = 11
+const STK_SCALE: u8 = 12
+const STK_WIDTH: u8 = 13
+const STK_ACC_TITLE: u8 = 14
+const STK_ACC_TITLE_VALUE: u8 = 15
+const STK_ACC_DESCR: u8 = 16
+const STK_ACC_DESCR_VALUE: u8 = 17
+const STK_ACC_DESCR_MULTI: u8 = 18
+const STK_CLASS_DEF: u8 = 19
+const STK_DEFAULT_CLASS_DEF_ID: u8 = 20
+const STK_CLASS_DEF_ID: u8 = 21
+const STK_CLASS_DEF_STYLES: u8 = 22
+const STK_CLASS: u8 = 23
+const STK_CLASS_ENTITY_IDS: u8 = 24
+const STK_STYLE_CLASS: u8 = 25
+const STK_STYLE: u8 = 26
+const STK_STYLE_IDS: u8 = 27
+const STK_STYLE_STYLES: u8 = 28
+const STK_FORK: u8 = 29
+const STK_JOIN: u8 = 30
+const STK_CHOICE: u8 = 31
+const STK_AS: u8 = 32
+const STK_ID: u8 = 33
+const STK_STATE_DESCR: u8 = 34
+const STK_COMPOSITE: u8 = 35
+const STK_MULTI_WORD: u8 = 36
+const STK_STRUCT_START: u8 = 37
+const STK_STRUCT_STOP: u8 = 38
+const STK_NOTE: u8 = 39
+const STK_LEFT_OF: u8 = 40
+const STK_RIGHT_OF: u8 = 41
+const STK_NOTE_TEXT: u8 = 42
+const STK_HIDE_EMPTY: u8 = 43
+const STK_EDGE_STATE: u8 = 44
+const STK_DESCR: u8 = 45
+const STK_ARROW: u8 = 46
+const STK_CONCURRENT: u8 = 47
+const STK_STYLE_SEPARATOR: u8 = 48
+const STK_EMBED: u8 = 49
+const STK_EMBED_ID: u8 = 50
+const STK_EMBED_TITLE: u8 = 51
+const STK_EMBED_OPEN: u8 = 52
+const STK_EMBED_BODY: u8 = 53
+const STK_EMBED_END: u8 = 54
+const STK_EMBED_FOLD: u8 = 55
+
+const STS_INITIAL: u8 = 0
+const STS_STRUCT: u8 = 1
+const STS_STATE: u8 = 2
+const STS_STATE_STRING: u8 = 3
+const STS_STATE_ID: u8 = 4
+const STS_SCALE: u8 = 5
+const STS_ACC_TITLE: u8 = 6
+const STS_ACC_DESCR: u8 = 7
+const STS_ACC_DESCR_ML: u8 = 8
+const STS_CLASS_DEF: u8 = 9
+const STS_CLASS_DEF_ID: u8 = 10
+const STS_CLASS: u8 = 11
+const STS_CLASS_STYLE: u8 = 12
+const STS_STYLE: u8 = 13
+const STS_STYLE_STYLES: u8 = 14
+const STS_NOTE: u8 = 15
+const STS_NOTE_ID: u8 = 16
+const STS_NOTE_TEXT: u8 = 17
+const STS_FLOATING_NOTE: u8 = 18
+const STS_FLOATING_NOTE_ID: u8 = 19
+
+const ST_UNSET: u64 = 18446744073709551615
+
+@derive(Copy)
+pub struct StTok {
+    k: u8
+    a: u64
+    b: u64
+}
+
+@derive(Copy)
+struct StMemo {
+    at: u64
+    set: bool
+}
+
+struct StLexer {
+    t: str
+    lower: str
+    n: u64
+    toks: Vec<StTok>
+    stack: Vec<u8>
+    state: u8
+    p: u64
+    le_at: u64
+    le_set: bool
+    direction_at: Vec<StMemo>
+    marker_at: Vec<StMemo>
+    end_note_none_from: u64
+    brace_at: StMemo
+    quote_at: StMemo
+    percent_at: StMemo
+}
+
+fn st_memo() -> StMemo { StMemo { at: ST_UNSET, set: false } }
+
+fn st_memo_hit(m: StMemo, from: u64) -> bool {
+    m.set && (m.at == ST_UNSET || m.at >= from)
+}
+
+fn st_find(hay: str, needle: str, from: u64) -> u64 {
+    find_at(hay, needle, from) ?? ST_UNSET
+}
+
+fn st_kind_name(k: u8) -> str {
+    let names = "? Sd EndOfInput Newline Click Href Str Default DirTB DirBT DirRL DirLR Scale Width AccTitle AccTitleValue AccDescr AccDescrValue AccDescrMultilineValue ClassDef DefaultClassDefId ClassDefId ClassDefStyleOpts Class ClassEntityIds StyleClass Style StyleIds StyleDefStyleOpts Fork Join Choice As Id StateDescr CompositeState MultiWordState StructStart StructStop Note LeftOf RightOf NoteText HideEmpty EdgeState Descr Arrow Concurrent StyleSeparator Embed EmbedId EmbedTitle EmbedOpen EmbedBody EmbedEnd EmbedFold".split(" ")
+    names[k.to_u64()].clone()
+}
+
+fn st_emit(mut l: StLexer, k: u8, a: u64, b: u64) {
+    l.toks.push(StTok { k, a, b })
+}
+
+fn st_token(mut l: StLexer, k: u8, end: u64) {
+    st_emit(mut l, k, l.p, end)
+    l.p = end
+}
+
+fn st_sp(l: StLexer, i: u64) -> u64 {
+    if i >= l.n { return 0 }
+    cls_space_len(l.t, i)
+}
+
+fn st_spaces(l: StLexer, from: u64) -> u64 {
+    let i = from
+    while true {
+        let s = st_sp(l, i)
+        if s == 0 { break }
+        i += s
+    }
+    i
+}
+
+fn st_prev_char(t: str, end: u64) -> u64 {
+    let i = end - 1
+    while i > 0 && (t.byte(i) & 192) == 128 { i -= 1 }
+    i
+}
+
+fn st_emit_trimmed(mut l: StLexer, k: u8, from: u64, to: u64) {
+    let a = from
+    let b = to
+    while true {
+        let s = st_sp(l, a)
+        if a < b && s > 0 {
+            a += s
+        } else {
+            break
+        }
+    }
+    while b > a {
+        let at = st_prev_char(l.t, b)
+        let c = char_at(l.t, at) ?? 0
+        if !is_js_space(c) { break }
+        b = at
+    }
+    st_emit(mut l, k, a, b)
+}
+
+fn st_push(mut l: StLexer, s: u8) {
+    l.stack.push(s)
+    l.state = s
+}
+
+fn st_pop(mut l: StLexer) {
+    if l.stack.len() > 1 { cls_pop(mut l.stack) }
+    l.state = l.stack[l.stack.len() - 1]
+}
+
+fn st_code(l: StLexer, i: u64) -> u8 {
+    if i < l.n { l.t.byte(i) } else { 0 }
+}
+
+fn st_is_line_end(l: StLexer, i: u64) -> bool {
+    if i >= l.n { return false }
+    let c = l.t.byte(i)
+    if c == '\n' || c == '\r' { return true }
+    c == 0xE2 && st_code(l, i + 1) == 0x80 && (st_code(l, i + 2) == 0xA8 || st_code(l, i + 2) == 0xA9)
+}
+
+fn st_line_end(mut l: StLexer, from: u64) -> u64 {
+    if l.le_set && l.le_at >= from { return l.le_at }
+    let i = from
+    while i < l.n && !st_is_line_end(l, i) { i += 1 }
+    l.le_at = i
+    l.le_set = true
+    i
+}
+
+fn st_next_lf(l: StLexer, i: u64) -> u64 {
+    let k = i
+    while k < l.n && l.t.byte(k) != '\n' { k += 1 }
+    if k >= l.n { l.n } else { k }
+}
+
+fn st_entity_end(l: StLexer, i: u64) -> Option<u64> {
+    if st_code(l, i) != '#' { return .None }
+    let j = i + 1
+    while is_word_b(st_code(l, j)) { j += 1 }
+    if j > i + 1 && st_code(l, j) == ';' { .Some(j + 1) } else { .None }
+}
+
+fn st_text_unit(l: StLexer, i: u64) -> Option<u64> {
+    if i >= l.n { return .None }
+    let c = l.t.byte(i)
+    if c == ':' || c == '\n' || c == ';' { return .None }
+    .Some(st_entity_end(l, i) ?? (i + 1))
+}
+
+fn st_comment(l: StLexer) -> Option<u64> {
+    let c = st_code(l, l.p)
+    let is_hash = c == '#' && st_entity_end(l, l.p).is_none()
+    let is_pct = c == '%' && st_code(l, l.p + 1) == '%' && st_code(l, l.p + 2) != '{'
+    if is_hash || is_pct { .Some(st_next_lf(l, l.p)) } else { .None }
+}
+
+fn st_blanks(l: StLexer) -> Option<u64> {
+    let i = l.p
+    while i < l.n && st_code(l, i) != '\n' {
+        let s = st_sp(l, i)
+        if s == 0 { break }
+        i += s
+    }
+    if i > l.p { .Some(i) } else { .None }
+}
+
+fn st_process_id(mut l: StLexer, k: u8, a: u64, b: u64) -> bool {
+    if !st_memo_hit(l.percent_at, a) { l.percent_at = StMemo { at: st_find(l.t, "%%", a), set: true } }
+    let at = l.percent_at.at
+    if at == a && b > a {
+        l.p = b
+        return false
+    }
+    let end = if at != ST_UNSET && at < b { at } else { b }
+    st_emit(mut l, k, a, end)
+    l.p = end
+    true
+}
+
+fn st_next_direction(mut l: StLexer, d: u64, from: u64) -> u64 {
+    if st_memo_hit(l.direction_at[d], from) { return l.direction_at[d].at }
+    let xx = if d == 0 { "tb" } else if d == 1 { "bt" } else if d == 2 { "rl" } else { "lr" }
+    let k = st_find(l.lower, "direction", from)
+    while k != ST_UNSET {
+        let i = k + 9
+        if st_sp(l, i) > 0 {
+            let j = st_spaces(l, i)
+            if l.lower.matches_at(j, xx) {
+                l.direction_at[d] = StMemo { at: k, set: true }
+                return k
+            }
+        }
+        k = st_find(l.lower, "direction", k + 1)
+    }
+    l.direction_at[d] = StMemo { at: ST_UNSET, set: true }
+    ST_UNSET
+}
+
+fn st_direction(mut l: StLexer) -> bool {
+    let le = st_line_end(mut l, l.p)
+    for d in 0..4 {
+        let q = st_next_direction(mut l, d, l.p)
+        if q == ST_UNSET || q >= le { continue }
+        let r = st_next_direction(mut l, d, q + 1)
+        while r != ST_UNSET {
+            if r >= le { break }
+            q = r
+            r = st_next_direction(mut l, d, r + 1)
+        }
+        let i = st_spaces(l, q + 9)
+        let e = st_next_lf(l, i + 2)
+        st_token(mut l, STK_DIR_TB + d.to_u8(), e)
+        return true
+    }
+    false
+}
+
+fn st_marker(m: u64) -> str {
+    if m == 0 { "<<fork>>" } else if m == 1 { "<<join>>" } else if m == 2 { "<<choice>>" } else if m == 3 { "[[fork]]" } else if m == 4 { "[[join]]" } else { "[[choice]]" }
+}
+
+fn st_marker_kind(m: u64) -> u8 {
+    let k = m % 3
+    if k == 0 { STK_FORK } else if k == 1 { STK_JOIN } else { STK_CHOICE }
+}
+
+fn st_next_marker(mut l: StLexer, m: u64, from: u64) -> u64 {
+    if st_memo_hit(l.marker_at[m], from) { return l.marker_at[m].at }
+    let r = st_find(l.lower, st_marker(m), from)
+    l.marker_at[m] = StMemo { at: r, set: true }
+    r
+}
+
+fn st_lit(l: StLexer, word: str, boundary: bool) -> Option<u64> {
+    let e = l.p + word.len()
+    if e > l.n || !l.lower.matches_at(l.p, word) { return .None }
+    if boundary && is_word_b(st_code(l, e)) { return .None }
+    .Some(e)
+}
+
+fn st_lit_space(l: StLexer, word: str) -> Option<u64> {
+    let .Some(e) = st_lit(l, word, false) else { return .None }
+    let s = st_spaces(l, e)
+    if s > e { .Some(s) } else { .None }
+}
+
+fn st_error(l: StLexer, what: str) -> Fail { failure("Unexpected text at offset ${l.p} ($what).") }
+
+fn st_statements(mut l: StLexer) -> bool {
+    if st_lit_space(l, "classdef") is .Some(e) {
+        st_token(mut l, STK_CLASS_DEF, e)
+        st_push(mut l, STS_CLASS_DEF)
+    } else if st_lit_space(l, "class") is .Some(e) {
+        st_token(mut l, STK_CLASS, e)
+        st_push(mut l, STS_CLASS)
+    } else if st_lit_space(l, "style") is .Some(e) {
+        st_token(mut l, STK_STYLE, e)
+        st_push(mut l, STS_STYLE)
+    } else {
+        return false
+    }
+    true
+}
+
+fn st_state_keyword(mut l: StLexer) -> bool {
+    let .Some(e) = st_lit_space(l, "state") else { return false }
+    l.p = e
+    st_push(mut l, STS_STATE)
+    true
+}
+
+fn st_note_keyword(mut l: StLexer) -> bool {
+    let .Some(e) = st_lit_space(l, "note") else { return false }
+    st_token(mut l, STK_NOTE, e)
+    st_push(mut l, STS_NOTE)
+    true
+}
+
+fn st_descr(l: StLexer) -> Option<u64> {
+    let i = st_spaces(l, l.p)
+    if st_code(l, i) != ':' { return .None }
+    i += 1
+    let units: u64 = 0
+    while true {
+        let e = st_text_unit(l, i)
+        if e.is_none() && st_code(l, i) == ':' { e = st_text_unit(l, i + 1) }
+        let .Some(next) = e else { break }
+        i = next
+        units += 1
+    }
+    if units > 0 { .Some(i) } else { .None }
+}
+
+fn st_edges(mut l: StLexer, in_struct: bool) -> bool {
+    let p = l.p
+    let c = st_code(l, p)
+    if l.t.matches_at(p, "[*]") {
+        st_token(mut l, STK_EDGE_STATE, p + 3)
+        return true
+    }
+    let i = p
+    while i < l.n {
+        let x = l.t.byte(i)
+        if x == ':' || x == '\n' || x == '-' || x == '{' || st_sp(l, i) > 0 { break }
+        if x == '@' && st_code(l, i + 1) == '{' { break }
+        i += 1
+    }
+    if i > p {
+        let _ = st_process_id(mut l, STK_ID, p, i)
+        return true
+    }
+    if st_descr(l) is .Some(e) {
+        st_emit_trimmed(mut l, STK_DESCR, p, e)
+        l.p = e
+        return true
+    }
+    if c == '-' && l.t.matches_at(p, "-->") {
+        st_token(mut l, STK_ARROW, p + 3)
+    } else if in_struct && c == '-' && st_code(l, p + 1) == '-' {
+        st_token(mut l, STK_CONCURRENT, p + 2)
+    } else if l.t.matches_at(p, ":::") {
+        st_token(mut l, STK_STYLE_SEPARATOR, p + 3)
+    } else if l.t.matches_at(p, "@{") {
+        let e = p + 2
+        while e < l.n && l.t.byte(e) != '}' && l.t.byte(e) != '\n' { e += 1 }
+        if st_code(l, e) == '}' { e += 1 }
+        st_token(mut l, STK_EMBED_FOLD, e)
+    } else {
+        return false
+    }
+    true
+}
+
+fn st_string(mut l: StLexer) -> Option<u64> {
+    let p = l.p
+    if st_code(l, p) != '"' { return .None }
+    if !st_memo_hit(l.quote_at, p + 1) { l.quote_at = StMemo { at: st_find(l.t, "\"", p + 1), set: true } }
+    if l.quote_at.at == ST_UNSET { .None } else { .Some(l.quote_at.at + 1) }
+}
+
+fn st_initial_head(mut l: StLexer) -> bool {
+    let p = l.p
+    if st_lit(l, "click", true) is .Some(e) {
+        st_token(mut l, STK_CLICK, e)
+    } else if st_lit(l, "href", true) is .Some(e) {
+        st_token(mut l, STK_HREF, e)
+    } else if st_string(mut l) is .Some(e) {
+        st_token(mut l, STK_STR, e)
+    } else if st_lit(l, "default", true) is .Some(e) {
+        st_token(mut l, STK_DEFAULT, e)
+    } else if !st_direction(mut l) {
+        return false
+    }
+    l.p > p
+}
+
+fn st_initial(mut l: StLexer) fails { Fail } {
+    let p = l.p
+    let c = st_code(l, p)
+    if c == 'm' && st_embed(mut l)? { return }
+    if st_initial_head(mut l) { return }
+    if c == '\n' {
+        let i = p
+        while st_code(l, i) == '\n' { i += 1 }
+        st_token(mut l, STK_NEWLINE, i)
+        return
+    }
+    if st_sp(l, p) > 0 {
+        l.p = st_spaces(l, p)
+        return
+    }
+    if st_comment(l) is .Some(e) {
+        l.p = e
+        return
+    }
+    if st_lit_space(l, "scale") is .Some(e) {
+        st_token(mut l, STK_SCALE, e)
+        st_push(mut l, STS_SCALE)
+        return
+    }
+    if st_lit(l, "acctitle", false) is .Some(e) {
+        let j = st_spaces(l, e)
+        if st_code(l, j) == ':' {
+            let end = st_spaces(l, j + 1)
+            st_token(mut l, STK_ACC_TITLE, end)
+            st_push(mut l, STS_ACC_TITLE)
+            return
+        }
+    }
+    if st_lit(l, "accdescr", false) is .Some(e) {
+        let j = st_spaces(l, e)
+        if st_code(l, j) == ':' {
+            let end = st_spaces(l, j + 1)
+            st_token(mut l, STK_ACC_DESCR, end)
+            st_push(mut l, STS_ACC_DESCR)
+            return
+        }
+        if st_code(l, j) == '{' {
+            l.p = st_spaces(l, j + 1)
+            st_push(mut l, STS_ACC_DESCR_ML)
+            return
+        }
+    }
+    if st_statements(mut l) || st_state_keyword(mut l) { return }
+    if c == '{' {
+        st_token(mut l, STK_STRUCT_START, p + 1)
+        st_pop(mut l)
+        st_push(mut l, STS_STRUCT)
+        return
+    }
+    if st_note_keyword(mut l) { return }
+    if st_lit(l, "statediagram", false) is .Some(e) {
+        let s = st_spaces(l, e)
+        if s > e {
+            st_token(mut l, STK_SD, s)
+            return
+        }
+        if l.lower.matches_at(e, "-v2") {
+            let after = st_spaces(l, e + 3)
+            if after > e + 3 {
+                st_token(mut l, STK_SD, after)
+                return
+            }
+        }
+    }
+    if st_lit(l, "hide empty description", true) is .Some(e) {
+        st_token(mut l, STK_HIDE_EMPTY, e)
+        return
+    }
+    if st_edges(mut l, false) { return }
+    fail st_error(l, "unexpected character")
+}
+
+fn st_struct(mut l: StLexer) fails { Fail } {
+    let p = l.p
+    let c = st_code(l, p)
+    if st_blanks(l) is .Some(e) {
+        l.p = e
+        return
+    }
+    if st_comment(l) is .Some(e) {
+        l.p = e
+        return
+    }
+    if c == 'm' && st_embed(mut l)? { return }
+    if st_statements(mut l) || st_state_keyword(mut l) { return }
+    if st_direction(mut l) { return }
+    if c == '}' {
+        st_token(mut l, STK_STRUCT_STOP, p + 1)
+        st_pop(mut l)
+        return
+    }
+    if c == '\n' {
+        l.p += 1
+        return
+    }
+    if st_note_keyword(mut l) || st_edges(mut l, true) { return }
+    fail st_error(l, "unexpected character")
+}
+
+fn st_is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+fn st_embed(mut l: StLexer) -> bool fails { Fail } {
+    let p = l.p
+    let i = p
+    while i > 0 && st_is_blank(l.t.byte(i - 1)) { i -= 1 }
+    if i > 0 && l.t.byte(i - 1) != '\n' { return false }
+    let le = st_next_lf(l, p)
+    if !l.t.matches_at(p, "mermaid") || !st_is_blank(st_code(l, p + 7)) { return false }
+    let last = le - 1
+    while last > p + 7 && st_is_blank(l.t.byte(last)) { last -= 1 }
+    if l.t.byte(last) != '{' { return false }
+    let id = p + 7
+    while id < last && st_is_blank(l.t.byte(id)) { id += 1 }
+    if id == last { return false }
+    st_emit(mut l, STK_EMBED, p, p + 7)
+    let from = p + 7
+    while st_is_blank(st_code(l, from)) { from += 1 }
+    let at = from
+    while at < last && l.t.byte(at) != '[' && !st_is_blank(l.t.byte(at)) { at += 1 }
+    if at > from { st_emit(mut l, STK_EMBED_ID, from, at) }
+    if st_code(l, at) == '[' {
+        let k = at + 1
+        if st_code(l, k) == '"' {
+            k += 1
+            while k < last && l.t.byte(k) != '"' { k += 1 }
+            k += 1
+        }
+        while k < last && l.t.byte(k) != ']' { k += 1 }
+        if k < last {
+            st_emit(mut l, STK_EMBED_TITLE, at, k + 1)
+            at = k + 1
+        }
+    }
+    while at < last && st_is_blank(l.t.byte(at)) { at += 1 }
+    if at < last {
+        l.p = at
+        fail st_error(l, "block opener")
+    }
+    st_emit(mut l, STK_EMBED_OPEN, last, last + 1)
+    st_embed_body(mut l, le + 1)
+    true
+}
+
+fn st_ends_in_brace(l: StLexer, a: u64, e: u64) -> bool {
+    let quoted = false
+    let last: u8 = 0
+    let last_quoted = false
+    let j = a
+    while j < e {
+        let c = l.t.byte(j)
+        if c == '"' { quoted = !quoted }
+        let s = st_sp(l, j)
+        if s == 0 {
+            if (c & 192) != 128 {
+                last = c
+                last_quoted = quoted
+            } else {
+                last = 255
+            }
+            j += 1
+        } else {
+            j += s
+        }
+    }
+    last == '{' && !last_quoted
+}
+
+fn st_closing_line(l: StLexer, s: u64) -> Option<u64> {
+    let depth: i64 = 1
+    let line = s
+    while line < l.n {
+        let e = line
+        while e < l.n && l.t.byte(e) != '\n' && l.t.byte(e) != '\r' { e += 1 }
+        let a = line
+        while a < e && st_is_blank(l.t.byte(a)) { a += 1 }
+        if st_code(l, a) == '}' {
+            depth -= 1
+            if depth == 0 { return .Some(line) }
+        }
+        if st_ends_in_brace(l, a, e) { depth += 1 }
+        line = e + (if st_code(l, e) == '\r' && st_code(l, e + 1) == '\n' { 2 } else { 1 })
+    }
+    .None
+}
+
+fn st_embed_body(mut l: StLexer, s: u64) {
+    if st_closing_line(l, s) is .Some(line) {
+        let a = line
+        while st_is_blank(st_code(l, a)) { a += 1 }
+        st_emit(mut l, STK_EMBED_BODY, s, line)
+        st_emit(mut l, STK_EMBED_END, a, a + 1)
+        l.p = a + 1
+    } else {
+        st_emit(mut l, STK_EMBED_BODY, std.num.min(s, l.n), l.n)
+        l.p = l.n
+    }
+}
+
+fn st_state_rules(mut l: StLexer) fails { Fail } {
+    let p = l.p
+    let c = st_code(l, p)
+    if st_blanks(l) is .Some(e) {
+        l.p = e
+        return
+    }
+    if st_comment(l) is .Some(e) {
+        l.p = e
+        return
+    }
+    let le = st_line_end(mut l, p)
+    for m in 0..6 {
+        let q = st_next_marker(mut l, m, p)
+        if q == ST_UNSET || q >= le { continue }
+        let r = st_next_marker(mut l, m, q + 1)
+        while r != ST_UNSET {
+            if r >= le { break }
+            q = r
+            r = st_next_marker(mut l, m, r + 1)
+        }
+        let end = q + st_marker(m).len()
+        st_emit_trimmed(mut l, st_marker_kind(m), p, q)
+        l.p = end
+        st_pop(mut l)
+        return
+    }
+    if c == '"' {
+        l.p = p + 1
+        st_push(mut l, STS_STATE_STRING)
+        return
+    }
+    let s = st_spaces(l, p)
+    if l.lower.matches_at(s, "as") {
+        let e = st_spaces(l, s + 2)
+        if e > s + 2 {
+            st_token(mut l, STK_AS, e)
+            st_push(mut l, STS_STATE_ID)
+            return
+        }
+    }
+    if st_multi_word(mut l) is .Some(e) {
+        st_token(mut l, STK_MULTI_WORD, e)
+        return
+    }
+    let i = p
+    while i < l.n && l.t.byte(i) != '{' && st_sp(l, i) == 0 { i += 1 }
+    if i > p {
+        st_token(mut l, STK_COMPOSITE, i)
+        return
+    }
+    if c == '\n' {
+        l.p += 1
+        st_pop(mut l)
+        return
+    }
+    if c == '{' {
+        st_token(mut l, STK_STRUCT_START, p + 1)
+        st_pop(mut l)
+        st_push(mut l, STS_STRUCT)
+        return
+    }
+    fail st_error(l, "state")
+}
+
+fn st_multi_word(mut l: StLexer) -> Option<u64> {
+    let i = l.p
+    while is_word_b(st_code(l, i)) { i += 1 }
+    if i == l.p || st_sp(l, i) == 0 { return .None }
+    i = st_spaces(l, i)
+    if !is_word_b(st_code(l, i)) { return .None }
+    if !st_memo_hit(l.brace_at, i + 1) { l.brace_at = StMemo { at: st_find(l.t, "{", i + 1), set: true } }
+    let k = l.brace_at.at
+    if k == ST_UNSET { return .None }
+    if k < st_line_end(mut l, i) { .Some(k) } else { .None }
+}
+
+fn st_leaf(mut l: StLexer) fails { Fail } {
+    let state = l.state
+    let value: u8 = if state == STS_ACC_TITLE {
+        STK_ACC_TITLE_VALUE
+    } else if state == STS_ACC_DESCR {
+        STK_ACC_DESCR_VALUE
+    } else if state == STS_CLASS_DEF_ID {
+        STK_CLASS_DEF_STYLES
+    } else if state == STS_CLASS_STYLE {
+        STK_STYLE_CLASS
+    } else if state == STS_STYLE_STYLES {
+        STK_STYLE_STYLES
+    } else {
+        0
+    }
+    if value != 0 {
+        let e = st_next_lf(l, l.p)
+        st_token(mut l, value, e)
+        st_pop(mut l)
+        return
+    }
+    let p = l.p
+    let c = st_code(l, p)
+    if state == STS_STATE_ID {
+        let i = p
+        while i < l.n && l.t.byte(i) != '\n' && l.t.byte(i) != '{' { i += 1 }
+        if st_process_id(mut l, STK_ID, p, i) { st_pop(mut l) }
+    } else if state == STS_STATE_STRING {
+        if c == '"' {
+            l.p = p + 1
+            st_pop(mut l)
+        } else {
+            let e = st_up_to(l, "\"")
+            st_token(mut l, STK_STATE_DESCR, e)
+        }
+    } else if state == STS_SCALE {
+        st_scale(mut l)?
+    } else if state == STS_ACC_DESCR_ML {
+        if c == '}' {
+            l.p = p + 1
+            st_pop(mut l)
+        } else {
+            let e = st_up_to(l, "}")
+            st_token(mut l, STK_ACC_DESCR_MULTI, e)
+        }
+    } else if state == STS_CLASS_DEF || state == STS_CLASS || state == STS_STYLE {
+        st_style_names(mut l)?
+    } else if state == STS_NOTE {
+        st_note_side(mut l)?
+    } else if state == STS_NOTE_ID {
+        st_note_id(mut l)?
+    } else if state == STS_NOTE_TEXT {
+        st_note_text(mut l)?
+    } else if state == STS_FLOATING_NOTE {
+        let s = st_spaces(l, p)
+        if l.lower.matches_at(s, "as") {
+            let e = st_spaces(l, s + 2)
+            st_token(mut l, STK_AS, e)
+            st_pop(mut l)
+            st_push(mut l, STS_FLOATING_NOTE_ID)
+        } else if c == '"' {
+            l.p = p + 1
+        } else {
+            let e = st_up_to(l, "\"")
+            st_token(mut l, STK_NOTE_TEXT, e)
+        }
+    } else if state == STS_FLOATING_NOTE_ID {
+        let e = st_next_lf(l, p)
+        if st_process_id(mut l, STK_ID, p, e) { st_pop(mut l) }
+    } else {
+        fail st_error(l, "state")
+    }
+}
+
+fn st_scale(mut l: StLexer) fails { Fail } {
+    let p = l.p
+    if fc_is_digit(st_code(l, p)) {
+        let i = p
+        while fc_is_digit(st_code(l, i)) { i += 1 }
+        st_token(mut l, STK_WIDTH, i)
+        return
+    }
+    let s = st_spaces(l, p)
+    if s > p && l.lower.matches_at(s, "width") && !is_word_b(st_code(l, s + 5)) {
+        l.p = s + 5
+        st_pop(mut l)
+        return
+    }
+    fail st_error(l, "scale")
+}
+
+fn st_style_names(mut l: StLexer) fails { Fail } {
+    let next: u8 = STS_CLASS_DEF_ID
+    if l.state == STS_CLASS_DEF {
+        if st_lit_space(l, "default") is .Some(e) {
+            st_token(mut l, STK_DEFAULT_CLASS_DEF_ID, e)
+        } else {
+            let i = l.p
+            while is_word_b(st_code(l, i)) { i += 1 }
+            let e = st_spaces(l, i)
+            if i == l.p || e == i { fail st_error(l, "classDef") }
+            st_token(mut l, STK_CLASS_DEF_ID, e)
+        }
+    } else if l.state == STS_CLASS {
+        next = STS_CLASS_STYLE
+        let .Some(e) = st_class_ids(l) else { fail st_error(l, "class") }
+        st_token(mut l, STK_CLASS_ENTITY_IDS, e)
+    } else {
+        next = STS_STYLE_STYLES
+        let i = l.p
+        while is_word_b(st_code(l, i)) || st_code(l, i) == ',' { i += 1 }
+        let e = st_spaces(l, i)
+        if i == l.p || e == i { fail st_error(l, "style") }
+        st_token(mut l, STK_STYLE_IDS, e)
+    }
+    st_pop(mut l)
+    st_push(mut l, next)
+}
+
+fn st_up_to(l: StLexer, x: str) -> u64 {
+    find_at(l.t, x, l.p) ?? l.n
+}
+
+fn st_class_ids(l: StLexer) -> Option<u64> {
+    let i = l.p
+    while is_word_b(st_code(l, i)) { i += 1 }
+    if i == l.p { return .None }
+    while true {
+        if st_code(l, i) != ',' { break }
+        let j = st_spaces(l, i + 1)
+        if !is_word_b(st_code(l, j)) { break }
+        while is_word_b(st_code(l, j)) { j += 1 }
+        i = j
+    }
+    .Some(i)
+}
+
+fn st_note_side(mut l: StLexer) fails { Fail } {
+    let p = l.p
+    if st_lit(l, "left of", true) is .Some(e) {
+        st_token(mut l, STK_LEFT_OF, e)
+    } else if st_lit(l, "right of", true) is .Some(e) {
+        st_token(mut l, STK_RIGHT_OF, e)
+    } else if st_code(l, p) == '"' {
+        l.p = p + 1
+        st_pop(mut l)
+        st_push(mut l, STS_FLOATING_NOTE)
+        return
+    } else {
+        fail st_error(l, "note")
+    }
+    st_pop(mut l)
+    st_push(mut l, STS_NOTE_ID)
+}
+
+fn st_skip_units(l: StLexer, p: u64, units: u64) -> u64 {
+    let i = p
+    let done: u64 = 0
+    while done < units && i < l.n {
+        let c = char_at(l.t, i) ?? 0
+        i += utf8_width(c)
+        done += if c >= 65536 { 2 } else { 1 }
+    }
+    i
+}
+
+fn st_note_id(mut l: StLexer) fails { Fail } {
+    let p = l.p
+    let s = st_spaces(l, p)
+    let i = s
+    while i < l.n {
+        let x = l.t.byte(i)
+        if x == ':' || x == '\n' || x == '-' || st_sp(l, i) > 0 { break }
+        i += 1
+    }
+    if i == s { fail st_error(l, "note") }
+    if !st_process_id(mut l, STK_ID, p, i) { return }
+    st_pop(mut l)
+    st_push(mut l, STS_NOTE_TEXT)
+}
+
+fn st_note_text(mut l: StLexer) fails { Fail } {
+    let p = l.p
+    let i = st_spaces(l, p)
+    if st_code(l, i) == ':' {
+        let j = i + 1
+        while st_text_unit(l, j) is .Some(e) { j = e }
+        if j > i + 1 {
+            let from = std.num.min(st_skip_units(l, p, 2), j)
+            st_emit_trimmed(mut l, STK_NOTE_TEXT, from, j)
+            l.p = j
+            st_pop(mut l)
+            return
+        }
+    }
+    let .Some(k) = st_end_note(mut l) else { fail st_error(l, "note") }
+    st_emit_trimmed(mut l, STK_NOTE_TEXT, p, k)
+    l.p = k + 8
+    st_pop(mut l)
+}
+
+fn st_end_note(mut l: StLexer) -> Option<u64> {
+    let p = l.p
+    if l.end_note_none_from != ST_UNSET && l.end_note_none_from <= p { return .None }
+    let k = st_find(l.lower, "end note", p)
+    while k != ST_UNSET {
+        if !is_word_b(st_code(l, k + 8)) {
+            let j = k
+            while j > p {
+                let before = st_prev_char(l.t, j)
+                let c = char_at(l.t, before) ?? 0
+                if !is_js_space(c) { break }
+                j = before
+                if l.t.byte(j) == '\n' { return .Some(k) }
+            }
+        }
+        k = st_find(l.lower, "end note", k + 1)
+    }
+    l.end_note_none_from = p
+    .None
+}
+
+fn st_at_end(mut l: StLexer) {
+    let s = l.state
+    let k: u8 = if s == STS_ACC_TITLE {
+        STK_ACC_TITLE_VALUE
+    } else if s == STS_ACC_DESCR {
+        STK_ACC_DESCR_VALUE
+    } else if s == STS_CLASS_DEF_ID {
+        STK_CLASS_DEF_STYLES
+    } else if s == STS_CLASS_STYLE {
+        STK_STYLE_CLASS
+    } else if s == STS_STYLE_STYLES {
+        STK_STYLE_STYLES
+    } else if s == STS_INITIAL {
+        STK_END
+    } else if s == STS_STATE_ID || s == STS_FLOATING_NOTE_ID {
+        STK_ID
+    } else if s == STS_STATE_STRING {
+        STK_STATE_DESCR
+    } else if s == STS_ACC_DESCR_ML {
+        STK_ACC_DESCR_MULTI
+    } else if s == STS_FLOATING_NOTE {
+        STK_NOTE_TEXT
+    } else {
+        0
+    }
+    if k != 0 { st_emit(mut l, k, l.n, l.n) }
+}
+
+fn st_lex(text: str) -> Vec<StTok> fails { Fail } {
+    let direction_at: Vec<StMemo> = [st_memo(), st_memo(), st_memo(), st_memo()]
+    let marker_at: Vec<StMemo> = [st_memo(), st_memo(), st_memo(), st_memo(), st_memo(), st_memo()]
+    let l = StLexer { t: text.clone(), lower: std.text.ascii_lower_str(text), n: text.len(), toks: [], stack: [0], state: 0, p: 0, le_at: 0, le_set: false, direction_at: move direction_at, marker_at: move marker_at, end_note_none_from: ST_UNSET, brace_at: st_memo(), quote_at: st_memo(), percent_at: st_memo() }
+    while l.p < l.n {
+        if l.state == STS_INITIAL {
+            st_initial(mut l)?
+        } else if l.state == STS_STRUCT {
+            st_struct(mut l)?
+        } else if l.state == STS_STATE {
+            st_state_rules(mut l)?
+        } else {
+            st_leaf(mut l)?
+        }
+    }
+    st_at_end(mut l)
+    std.mem.replace(mut l.toks, [])
+}

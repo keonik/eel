@@ -50,7 +50,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | dot | 96 | 96 | 96 | 96 | 100.0% |
 | er | 861 | 861 | 861 | 861 | 100.0% |
 | eventmodeling | 316 | 126 | 1 | 1 | 0.3% |
-| flags | 42 | 24 | 20 | 20 | 47.6% |
+| flags | 42 | 26 | 21 | 21 | 50.0% |
 | flowchart | 1209 | 1209 | 1209 | 1209 | 100.0% |
 | gantt | 505 | 125 | 0 | 0 | 0.0% |
 | gitgraph | 367 | 61 | 9 | 9 | 2.5% |
@@ -62,7 +62,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | kanban | 239 | 62 | 0 | 0 | 0.0% |
 | migrations | 6 | 6 | 6 | 6 | 100.0% |
 | mindmap | 256 | 42 | 0 | 0 | 0.0% |
-| outputs | 48 | 10 | 3 | 3 | 6.2% |
+| outputs | 48 | 11 | 3 | 3 | 6.2% |
 | packet | 219 | 80 | 2 | 2 | 0.9% |
 | pie | 234 | 55 | 2 | 2 | 0.9% |
 | quadrant | 228 | 93 | 14 | 14 | 6.1% |
@@ -72,8 +72,8 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | sankey | 283 | 65 | 0 | 0 | 0.0% |
 | sequence | 511 | 26 | 1 | 1 | 0.2% |
 | sql | 3 | 3 | 3 | 3 | 100.0% |
-| state | 445 | 49 | 3 | 3 | 0.7% |
-| themes | 89 | 69 | 67 | 67 | 75.3% |
+| state | 445 | 445 | 445 | 445 | 100.0% |
+| themes | 89 | 79 | 78 | 78 | 87.6% |
 | timeline | 197 | 29 | 1 | 1 | 0.5% |
 | treemap | 319 | 97 | 1 | 1 | 0.3% |
 | treeview | 413 | 94 | 2 | 2 | 0.5% |
@@ -83,7 +83,7 @@ python3 blood/scoreboard/score.py --write          # --group flowchart --show 10
 | xychart | 304 | 134 | 3 | 3 | 1.0% |
 | yaml | 1374 | 711 | 1 | 1 | 0.1% |
 | zenuml | 97 | 40 | 26 | 26 | 26.8% |
-| **total** | 16686 | 8859 | 4792 | 4792 | 28.7% |
+| **total** | 16686 | 9268 | 5246 | 5246 | 31.4% |
 <!-- /scoreboard -->
 
 ## Inventory and checklist
@@ -119,7 +119,7 @@ A box is ticked when every scoreboard case for it matches.
 - [x] erDiagram
 - [x] flowchart / graph / flowchart-elk / swimlane-beta
 - [x] classDiagram
-- [ ] stateDiagram
+- [x] stateDiagram
 - [ ] sequenceDiagram
 - [ ] gantt
 - [ ] gitGraph
