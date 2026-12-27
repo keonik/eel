@@ -132,6 +132,7 @@ fn markdown_refusal(from: str) -> Option<str> {
 fn parse_model(from: str, src: str) -> Model fails { Fail } {
     if from == "json" { return parse_graph(src)? }
     if from == "graphql" { return parse_graphql(src)? }
+    if from == "dbml" { return parse_dbml(src)? }
     if from == "mermaid" { return parse_er(src)? }
     fail failure("the Blood port does not read $from input yet")
 }

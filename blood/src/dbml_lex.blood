@@ -1,0 +1,310 @@
+namespace eel
+
+const DK_IDENT: u8 = 0
+const DK_QUOTED: u8 = 1
+const DK_STR: u8 = 2
+const DK_FUNC: u8 = 3
+const DK_COLOR: u8 = 4
+const DK_NUM: u8 = 5
+const DK_OP: u8 = 6
+const DK_COMMA: u8 = 7
+const DK_LPAREN: u8 = 8
+const DK_RPAREN: u8 = 9
+const DK_LBRACKET: u8 = 10
+const DK_RBRACKET: u8 = 11
+const DK_LBRACE: u8 = 12
+const DK_RBRACE: u8 = 13
+const DK_SEMI: u8 = 14
+const DK_COLON: u8 = 15
+const DK_WILDCARD: u8 = 16
+const DK_EOF: u8 = 17
+
+struct DbmlToken {
+    kind: u8
+    text: str
+    line: u64
+    space_after: bool
+    newline_after: bool
+}
+
+struct DbmlLexer {
+    src: Vec<u32>
+    at: u64
+    line: u64
+    tokens: Vec<DbmlToken>
+}
+
+fn is_unicode_alphabetic(c: u32) -> bool {
+    if c < 128 { return is_alpha(c) }
+    let .Some(scalar) = std.text.Char.check(c) else { return false }
+    std.text.is_alphabetic(scalar)
+}
+
+fn db_word_start(c: u32) -> bool { is_unicode_alphabetic(c) || c == 95 || (c >= 768 && c <= 879) }
+
+fn db_word(c: u32) -> bool { db_word_start(c) || is_digit(c) }
+
+fn db_peek(l: DbmlLexer, ahead: u64) -> u32 { if l.at + ahead < l.src.len() { l.src[l.at + ahead] } else { 0 } }
+
+fn db_has(l: DbmlLexer, ahead: u64) -> bool { l.at + ahead < l.src.len() }
+
+fn db_starts(l: DbmlLexer, s: str) -> bool {
+    let n = s.len()
+    if l.at + n > l.src.len() { return false }
+    for i in 0..n {
+        if l.src[l.at + i] != s.byte(i).to_u32() { return false }
+    }
+    true
+}
+
+fn db_bump(mut l: DbmlLexer) -> u32 {
+    if l.at >= l.src.len() { return 0 }
+    let c = l.src[l.at]
+    l.at += 1
+    if c == 10 { l.line += 1 }
+    c
+}
+
+fn db_push(mut l: DbmlLexer, kind: u8, text: str, line: u64) {
+    l.tokens.push(DbmlToken { kind, text: text.clone(), line, space_after: false, newline_after: false })
+}
+
+fn db_error(l: DbmlLexer, what: str) -> Fail { failure("$what (line ${l.line})") }
+
+fn db_between(l: DbmlLexer, from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to { out.push_scalar(l.src[i]) }
+    out
+}
+
+fn db_take_word(mut l: DbmlLexer, mut out: str) {
+    while db_has(l, 0) && db_word(db_peek(l, 0)) {
+        out.push_scalar(l.src[l.at])
+        l.at += 1
+    }
+}
+
+fn db_escape(mut l: DbmlLexer, mut out: str) fails { Fail } {
+    if !db_has(l, 0) {
+        out.push("\\")
+        return
+    }
+    let c = db_bump(mut l)
+    if c == 13 {
+        if db_peek(l, 0) == 10 { let _ = db_bump(mut l) }
+    } else if c == 10 {
+        return
+    } else if c == 116 {
+        out.push_scalar(9)
+    } else if c == 110 {
+        out.push_scalar(10)
+    } else if c == 114 {
+        out.push_scalar(13)
+    } else if c == 48 {
+        out.push_scalar(0)
+    } else if c == 98 {
+        out.push_scalar(8)
+    } else if c == 118 {
+        out.push_scalar(11)
+    } else if c == 102 {
+        out.push_scalar(12)
+    } else if c == 32 {
+        out.push("\\ ")
+    } else if c == 117 {
+        let code: u32 = 0
+        let valid = true
+        for _i in 0..4 {
+            if !(db_has(l, 0) && db_word(db_peek(l, 0))) { fail db_error(l, "invalid unicode escape") }
+            match gql_hex_digit(db_peek(l, 0)) {
+                .Some(d) => code = code * 16 + d,
+                .None => valid = false,
+            }
+            l.at += 1
+        }
+        if !valid { code = 0 }
+        out.push_scalar(if is_scalar(code) { code } else { 65533 })
+    } else {
+        out.push_scalar(c)
+    }
+}
+
+fn db_quoted(mut l: DbmlLexer, kind: u8, stop: str, multiline: bool, raw: bool) fails { Fail } {
+    let line = l.line
+    let text = ""
+    loop {
+        if db_starts(l, stop) {
+            l.at += stop.len()
+            db_push(mut l, kind, text, line)
+            return
+        }
+        if !db_has(l, 0) { fail db_error(l, "unterminated string") }
+        let c = db_peek(l, 0)
+        if c == 10 && !multiline { fail db_error(l, "newline inside a string") }
+        if c == 92 && !raw {
+            l.at += 1
+            db_escape(mut l, mut text)?
+        } else {
+            text.push_scalar(db_bump(mut l))
+        }
+    }
+}
+
+fn db_number_or_word(mut l: DbmlLexer) fails { Fail } {
+    let line = l.line
+    let start = l.at - 1
+    let dots: u64 = 0
+    let is_number = true
+    loop {
+        if !db_has(l, 0) { break }
+        let c = db_peek(l, 0)
+        let dot = c == 46
+        if dot { dots += 1 }
+        if dots > 1 {
+            is_number = false
+            break
+        }
+        if c == 101 || c == 69 {
+            let signed = db_peek(l, 1) == 43 || db_peek(l, 1) == 45
+            let digit_at: u64 = if signed { 2 } else { 1 }
+            if !is_digit(db_peek(l, digit_at)) {
+                is_number = false
+                break
+            }
+            l.at += digit_at
+            while is_digit(db_peek(l, 0)) { l.at += 1 }
+            is_number = !(db_has(l, 0) && db_word(db_peek(l, 0)))
+            break
+        }
+        if !dot && !db_word(c) { break }
+        if !dot && !is_digit(c) {
+            is_number = false
+            break
+        }
+        l.at += 1
+    }
+    if !is_number {
+        if dots > 0 { fail db_error(l, "invalid number") }
+        while db_has(l, 0) && db_word(db_peek(l, 0)) { l.at += 1 }
+    }
+    let text = db_between(l, start, l.at)
+    db_push(mut l, if is_number { DK_NUM } else { DK_IDENT }, text, line)
+}
+
+fn db_trivia(mut l: DbmlLexer, newline: bool) {
+    if l.tokens.len() == 0 { return }
+    let last = l.tokens.len() - 1
+    if newline {
+        l.tokens[last].newline_after = true
+    } else if !l.tokens[last].newline_after {
+        l.tokens[last].space_after = true
+    }
+}
+
+fn db_skip_front_matter(mut l: DbmlLexer) {
+    if !(db_starts(l, "---\n") || db_starts(l, "---\r")) { return }
+    let n = l.src.len()
+    let closing: u64 = 3
+    loop {
+        if closing + 4 > n { return }
+        if l.src[closing] == 10 && l.src[closing + 1] == 45 && l.src[closing + 2] == 45 && l.src[closing + 3] == 45 { break }
+        closing += 1
+    }
+    let end = closing + 1
+    while end < n && l.src[end] != 10 { end += 1 }
+    while l.at < end { let _ = db_bump(mut l) }
+}
+
+fn db_punct(c: u32) -> Option<u8> {
+    if c == 44 { return .Some(DK_COMMA) }
+    if c == 40 { return .Some(DK_LPAREN) }
+    if c == 41 { return .Some(DK_RPAREN) }
+    if c == 91 { return .Some(DK_LBRACKET) }
+    if c == 93 { return .Some(DK_RBRACKET) }
+    if c == 123 { return .Some(DK_LBRACE) }
+    if c == 125 { return .Some(DK_RBRACE) }
+    if c == 59 { return .Some(DK_SEMI) }
+    if c == 58 { return .Some(DK_COLON) }
+    if c == 42 { return .Some(DK_WILDCARD) }
+    .None
+}
+
+const DBML_OPERATORS: str = "?<>? ?<> ?<? ?>? ?-? <>? <= <> <? <- >= >? -> -? ?- ?< ?> == != < > - ? = ! + % . /"
+
+fn dbml_lex(src: str) -> Vec<DbmlToken> fails { Fail } {
+    let l = DbmlLexer { src: chars_of(src), at: 0, line: 1, tokens: [] }
+    let operators = DBML_OPERATORS.split(" ")
+    db_skip_front_matter(mut l)
+    while db_has(l, 0) {
+        let c = db_peek(l, 0)
+        let line = l.line
+        if db_punct(c) is .Some(kind) {
+            l.at += 1
+            let text = ""
+            text.push_scalar(c)
+            db_push(mut l, kind, text, line)
+            continue
+        }
+        if db_starts(l, "//") {
+            while db_has(l, 0) && db_peek(l, 0) != 10 { l.at += 1 }
+            continue
+        }
+        if db_starts(l, "/*") {
+            l.at += 2
+            while !db_starts(l, "*/") {
+                if !db_has(l, 0) { fail db_error(l, "unterminated comment") }
+                let _ = db_bump(mut l)
+            }
+            l.at += 2
+            continue
+        }
+        let matched = false
+        for i in 0..operators.len() {
+            if db_starts(l, operators[i]) {
+                l.at += operators[i].len()
+                db_push(mut l, DK_OP, operators[i], line)
+                matched = true
+                break
+            }
+        }
+        if matched { continue }
+        let _ = db_bump(mut l)
+        if c == 32 || c == 9 {
+            db_trivia(mut l, false)
+        } else if c == 10 {
+            db_trivia(mut l, true)
+        } else if c == 13 {
+            continue
+        } else if c == 39 && db_starts(l, "''") {
+            l.at += 2
+            db_quoted(mut l, DK_STR, "'''", true, false)?
+        } else if c == 39 {
+            db_quoted(mut l, DK_STR, "'", false, false)?
+        } else if c == 34 {
+            db_quoted(mut l, DK_QUOTED, "\"", false, false)?
+        } else if c == 96 {
+            db_quoted(mut l, DK_FUNC, "`", true, true)?
+        } else if c == 35 {
+            let text = "#"
+            db_take_word(mut l, mut text)
+            db_push(mut l, DK_COLOR, text, line)
+        } else if c == 38 || c == 124 || c == 126 {
+            let text = ""
+            text.push_scalar(c)
+            db_push(mut l, DK_OP, text, line)
+        } else if is_digit(c) {
+            db_number_or_word(mut l)?
+        } else if db_word_start(c) {
+            let text = ""
+            text.push_scalar(c)
+            db_take_word(mut l, mut text)
+            db_push(mut l, DK_IDENT, text, line)
+        } else {
+            let shown = ""
+            shown.push_scalar(c)
+            fail db_error(l, "unexpected character `$shown`")
+        }
+    }
+    let line = l.line
+    db_push(mut l, DK_EOF, "", line)
+    std.mem.replace(mut l.tokens, [])
+}

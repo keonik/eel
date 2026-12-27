@@ -1,0 +1,447 @@
+namespace eel
+
+const DN_IDENT: u8 = 0
+const DN_QUOTED: u8 = 1
+const DN_STR: u8 = 2
+const DN_NUM: u8 = 3
+const DN_COLOR: u8 = 4
+const DN_FUNC: u8 = 5
+const DN_WILDCARD: u8 = 6
+const DN_EMPTY: u8 = 7
+const DN_PREFIX: u8 = 8
+const DN_INFIX: u8 = 9
+const DN_CALL: u8 = 10
+const DN_INDEX: u8 = 11
+const DN_TUPLE: u8 = 12
+const DN_LIST: u8 = 13
+const DN_BLOCK: u8 = 14
+const DN_COMMA: u8 = 15
+const DN_WORDS: u8 = 16
+
+const DC_BLOCK: u8 = 0
+const DC_GROUP: u8 = 1
+const DC_LIST: u8 = 2
+
+const DBML_MAX_DEPTH: u64 = 64
+
+struct DNode {
+    kind: u8
+    text: str
+    kids: Vec<u64>
+}
+
+struct DAttr {
+    name: u64
+    value: Option<u64>
+    line: u64
+}
+
+struct DStmt {
+    is_element: bool
+    index: u64
+}
+
+struct DLine {
+    callee: u64
+    args: Vec<u64>
+    line: u64
+}
+
+struct DElement {
+    kind: str
+    target: Option<str>
+    name: Option<u64>
+    alias: Option<u64>
+    settings: Option<Vec<u64>>
+    line_body: Option<u64>
+    body: Vec<DStmt>
+    line: u64
+}
+
+struct Ast {
+    nodes: Vec<DNode>
+    attrs: Vec<DAttr>
+    lines: Vec<DLine>
+    elements: Vec<DElement>
+}
+
+struct DbmlParser {
+    tokens: Vec<DbmlToken>
+    at: u64
+    contexts: Vec<u8>
+    depth: u64
+    ast: Ast
+}
+
+fn db_node(mut p: DbmlParser, kind: u8, text: str, move kids: Vec<u64>) -> u64 {
+    p.ast.nodes.push(DNode { kind, text: text.clone(), kids: move kids })
+    p.ast.nodes.len() - 1
+}
+
+fn db_leaf(mut p: DbmlParser, kind: u8, text: str) -> u64 {
+    let kids: Vec<u64> = []
+    db_node(mut p, kind, text, move kids)
+}
+
+fn db_kind(p: DbmlParser) -> u8 { p.tokens[p.at].kind }
+
+fn db_kind_at(p: DbmlParser, ahead: u64) -> u8 { if p.at + ahead < p.tokens.len() { p.tokens[p.at + ahead].kind } else { DK_EOF } }
+
+fn db_advance(mut p: DbmlParser) -> str {
+    let text = p.tokens[p.at].text.clone()
+    if p.tokens[p.at].kind != DK_EOF { p.at += 1 }
+    text
+}
+
+fn db_newline_before(p: DbmlParser) -> bool { p.at > 0 && p.tokens[p.at - 1].newline_after }
+
+fn db_space_before(p: DbmlParser) -> bool { p.at > 0 && p.tokens[p.at - 1].space_after }
+
+fn db_eat(mut p: DbmlParser, kind: u8) -> bool {
+    let found = db_kind(p) == kind
+    if found { let _ = db_advance(mut p) }
+    found
+}
+
+fn db_parse_error(p: DbmlParser, what: str) -> Fail {
+    let found = if p.tokens[p.at].kind == DK_EOF { "the end of the file" } else { "`${p.tokens[p.at].text}`" }
+    failure("$what, found $found (line ${p.tokens[p.at].line})")
+}
+
+fn db_expect(mut p: DbmlParser, kind: u8, what: str) -> str fails { Fail } {
+    if db_kind(p) != kind { fail db_parse_error(p, "expected $what") }
+    db_advance(mut p)
+}
+
+fn db_is_word(p: DbmlParser, word: str) -> bool { db_kind(p) == DK_IDENT && lower(p.tokens[p.at].text) == word }
+
+fn db_header_ends(p: DbmlParser) -> bool {
+    let k = db_kind(p)
+    k == DK_COLON || k == DK_LBRACE || k == DK_LBRACKET
+}
+
+fn db_element(mut p: DbmlParser) -> u64 fails { Fail } {
+    let line = p.tokens[p.at].line
+    let kind = db_expect(mut p, DK_IDENT, "an element such as `Table`")?
+    let target: Option<str> = .None
+    if lower(kind) == "metadata" { target = .Some(lower(db_expect(mut p, DK_IDENT, "a metadata target kind")?)) }
+    let name: Option<u64> = .None
+    if !db_header_ends(p) { name = .Some(db_expression(mut p, 0)?) }
+    let alias: Option<u64> = .None
+    if db_is_word(p, "as") {
+        let _ = db_advance(mut p)
+        if db_header_ends(p) { fail db_parse_error(p, "expected an alias") }
+        alias = .Some(db_expression(mut p, 0)?)
+    }
+    let settings: Option<Vec<u64>> = .None
+    if db_kind(p) == DK_LBRACKET { settings = .Some(db_list(mut p)?) }
+    let line_body: Option<u64> = .None
+    let body: Vec<DStmt> = []
+    if db_eat(mut p, DK_COLON) {
+        let stmt = db_statement(mut p)?
+        if stmt.is_element { fail failure("a `:` body cannot be an element (line $line)") }
+        line_body = .Some(stmt.index)
+    } else if db_kind(p) == DK_LBRACE {
+        body = db_block(mut p)?
+    } else {
+        fail db_parse_error(p, "expected `{` or `:`")
+    }
+    p.ast.elements.push(DElement { kind: lower(kind), target, name, alias, settings, line_body, body: move body, line })
+    p.ast.elements.len() - 1
+}
+
+fn db_block(mut p: DbmlParser) -> Vec<DStmt> fails { Fail } {
+    let _ = db_expect(mut p, DK_LBRACE, "`{`")?
+    p.contexts.push(DC_BLOCK)
+    let body: Vec<DStmt> = []
+    while db_kind(p) != DK_EOF && db_kind(p) != DK_RBRACE {
+        if db_kind(p) == DK_IDENT && db_kind_at(p, 1) == DK_COLON {
+            body.push(DStmt { is_element: true, index: db_field(mut p)? })
+        } else {
+            body.push(db_statement(mut p)?)
+        }
+    }
+    p.contexts.pop() catch { NotFound => fail failure("unbalanced") }
+    let _ = db_expect(mut p, DK_RBRACE, "`}`")?
+    body
+}
+
+fn db_field(mut p: DbmlParser) -> u64 fails { Fail } {
+    let line = p.tokens[p.at].line
+    let kind = lower(db_advance(mut p))
+    let _ = db_expect(mut p, DK_COLON, "`:`")?
+    let stmt = db_statement(mut p)?
+    if stmt.is_element { fail failure("a `:` body cannot be an element (line $line)") }
+    let body: Vec<DStmt> = []
+    p.ast.elements.push(DElement { kind, target: .None, name: .None, alias: .None, settings: .None, line_body: .Some(stmt.index), body: move body, line })
+    p.ast.elements.len() - 1
+}
+
+fn db_statement_ends(p: DbmlParser) -> bool {
+    let k = db_kind(p)
+    k == DK_EOF || db_newline_before(p) || k == DK_RBRACE || k == DK_RBRACKET || k == DK_RPAREN || k == DK_COMMA || k == DK_COLON
+}
+
+fn db_statement(mut p: DbmlParser) -> DStmt fails { Fail } {
+    let line = p.tokens[p.at].line
+    let callee = db_comma_expression(mut p)?
+    let args: Vec<u64> = []
+    while !db_statement_ends(p) {
+        if !db_space_before(p) { fail db_parse_error(p, "expected a space") }
+        args.push(db_comma_expression(mut p)?)
+    }
+    db_as_element(mut p, callee, move args, line)
+}
+
+fn db_comma_stops(p: DbmlParser) -> bool {
+    let k = db_kind(p)
+    k == DK_EOF || db_newline_before(p) || k == DK_RBRACE || k == DK_LBRACE || k == DK_RBRACKET || k == DK_LBRACKET || k == DK_RPAREN || k == DK_LPAREN || k == DK_COLON
+}
+
+fn db_comma_expression(mut p: DbmlParser) -> u64 fails { Fail } {
+    let first: u64 = 0
+    if db_kind(p) == DK_COMMA { first = db_leaf(mut p, DN_EMPTY, "") } else { first = db_expression(mut p, 0)? }
+    if db_kind(p) != DK_COMMA { return first }
+    let items: Vec<u64> = [first]
+    loop {
+        let _ = db_advance(mut p)
+        if db_comma_stops(p) {
+            items.push(db_leaf(mut p, DN_EMPTY, ""))
+            break
+        }
+        if db_kind(p) == DK_COMMA {
+            items.push(db_leaf(mut p, DN_EMPTY, ""))
+        } else {
+            items.push(db_expression(mut p, 0)?)
+        }
+        if db_comma_stops(p) || db_kind(p) != DK_COMMA { break }
+    }
+    db_node(mut p, DN_COMMA, "", move items)
+}
+
+fn db_expression(mut p: DbmlParser, min_power: u64) -> u64 fails { Fail } {
+    p.depth += 1
+    if p.depth > DBML_MAX_DEPTH { fail db_parse_error(p, "nested too deeply") }
+    let result = db_operators(mut p, min_power)?
+    p.depth -= 1
+    result
+}
+
+fn db_infix_power(op: str) -> u64 {
+    if op == "." { return 16 }
+    if op == "/" || op == "%" { return 11 }
+    if op == "+" || op == "-" || op == "-?" || op == "?-" || op == "?-?" { return 9 }
+    if op == "=" { return 2 }
+    if op == "==" || op == "!=" { return 4 }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" || op == "<>" || op == "?>" || op == ">?" || op == "?<" || op == "<?" || op == "?>?" || op == "?<?" || op == "?<>" || op == "<>?" || op == "?<>?" || op == "->" || op == "<-" { return 7 }
+    0
+}
+
+fn db_is_prefix(op: str) -> bool {
+    !(op == "." || op == "/" || op == "%" || op == "=" || op == "==" || op == "!=" || op == "<=" || op == ">=" || op == "&" || op == "|" || op == "?")
+}
+
+fn db_grouped(p: DbmlParser) -> bool {
+    for c in p.contexts {
+        if c == DC_GROUP || c == DC_LIST { return true }
+    }
+    false
+}
+
+fn db_last_context(p: DbmlParser) -> Option<u8> {
+    if p.contexts.len() == 0 { .None } else { .Some(p.contexts[p.contexts.len() - 1]) }
+}
+
+fn db_operators(mut p: DbmlParser, min_power: u64) -> u64 fails { Fail } {
+    let left: u64 = 0
+    if db_kind(p) == DK_OP {
+        let op = p.tokens[p.at].text.clone()
+        if !db_is_prefix(op) { fail db_parse_error(p, "unexpected operator") }
+        let _ = db_advance(mut p)
+        let inner: Vec<u64> = []
+        inner.push(db_expression(mut p, 15)?)
+        left = db_node(mut p, DN_PREFIX, op, move inner)
+    } else {
+        left = db_operand(mut p)?
+    }
+    let links: u64 = 0
+    loop {
+        if links > DBML_MAX_DEPTH * 4 { fail db_parse_error(p, "expression is too long") }
+        links += 1
+        let kind = db_kind(p)
+        if kind == DK_LPAREN {
+            if 14 < min_power || (db_newline_before(p) && !db_grouped(p)) { break }
+            let kids: Vec<u64> = [left]
+            kids.push(db_tuple(mut p)?)
+            left = db_node(mut p, DN_CALL, "", move kids)
+        } else if kind == DK_LBRACKET {
+            let inside = match db_last_context(p) {
+                .Some(c) => c == DC_GROUP || c == DC_LIST,
+                .None => false,
+            }
+            if db_space_before(p) && !inside { break }
+            let kids: Vec<u64> = [left]
+            let items = db_list(mut p)?
+            for item in items { kids.push(item) }
+            left = db_node(mut p, DN_INDEX, "", move kids)
+        } else if kind == DK_OP {
+            let op = p.tokens[p.at].text.clone()
+            let power = db_infix_power(op)
+            if power == 0 || power <= min_power { break }
+            let in_block = match db_last_context(p) {
+                .Some(c) => c == DC_BLOCK,
+                .None => false,
+            }
+            if db_is_prefix(op) && db_newline_before(p) && in_block { break }
+            let _ = db_advance(mut p)
+            let right: u64 = 0
+            if op == "." { right = db_operand(mut p)? } else { right = db_expression(mut p, power + 1)? }
+            let kids: Vec<u64> = [left, right]
+            left = db_node(mut p, DN_INFIX, op, move kids)
+        } else {
+            break
+        }
+    }
+    left
+}
+
+fn db_operand(mut p: DbmlParser) -> u64 fails { Fail } {
+    let k = db_kind(p)
+    if k == DK_WILDCARD {
+        let _ = db_advance(mut p)
+        return db_leaf(mut p, DN_WILDCARD, "")
+    }
+    if k == DK_LBRACKET {
+        let items = db_list(mut p)?
+        return db_node(mut p, DN_LIST, "", move items)
+    }
+    if k == DK_LBRACE {
+        let body = db_block(mut p)?
+        let kids: Vec<u64> = []
+        for s in body { kids.push(s.index * 2 + (if s.is_element { 1 } else { 0 })) }
+        return db_node(mut p, DN_BLOCK, "", move kids)
+    }
+    if k == DK_LPAREN { return db_tuple(mut p)? }
+    let node = if k == DK_IDENT { DN_IDENT } else if k == DK_QUOTED { DN_QUOTED } else if k == DK_STR { DN_STR } else if k == DK_NUM { DN_NUM } else if k == DK_COLOR { DN_COLOR } else if k == DK_FUNC { DN_FUNC } else { fail db_parse_error(p, "expected a value") }
+    let text = db_advance(mut p)
+    db_leaf(mut p, node, text)
+}
+
+fn db_tuple(mut p: DbmlParser) -> u64 fails { Fail } {
+    let _ = db_expect(mut p, DK_LPAREN, "`(`")?
+    p.contexts.push(DC_GROUP)
+    let items: Vec<u64> = []
+    if db_kind(p) != DK_EOF && db_kind(p) != DK_RPAREN { items.push(db_expression(mut p, 0)?) }
+    while db_kind(p) != DK_EOF && db_kind(p) != DK_RPAREN {
+        let _ = db_expect(mut p, DK_COMMA, "`,`")?
+        items.push(db_expression(mut p, 0)?)
+    }
+    p.contexts.pop() catch { NotFound => fail failure("unbalanced") }
+    let _ = db_expect(mut p, DK_RPAREN, "`)`")?
+    db_node(mut p, DN_TUPLE, "", move items)
+}
+
+fn db_list(mut p: DbmlParser) -> Vec<u64> fails { Fail } {
+    let _ = db_expect(mut p, DK_LBRACKET, "`[`")?
+    p.contexts.push(DC_LIST)
+    let items: Vec<u64> = []
+    if db_kind(p) != DK_EOF && db_kind(p) != DK_RBRACKET { items.push(db_attribute(mut p)?) }
+    while db_kind(p) != DK_EOF && db_kind(p) != DK_RBRACKET {
+        let _ = db_expect(mut p, DK_COMMA, "`,`")?
+        items.push(db_attribute(mut p)?)
+    }
+    p.contexts.pop() catch { NotFound => fail failure("unbalanced") }
+    let _ = db_expect(mut p, DK_RBRACKET, "`]`")?
+    items
+}
+
+fn db_attribute(mut p: DbmlParser) -> u64 fails { Fail } {
+    let line = p.tokens[p.at].line
+    let k = db_kind(p)
+    if k == DK_COLON || k == DK_RBRACKET || k == DK_COMMA { fail db_parse_error(p, "expected a setting name") }
+    let name: u64 = 0
+    if k == DK_IDENT { name = db_words(mut p)? } else { name = db_operand(mut p)? }
+    let value: Option<u64> = .None
+    if db_eat(mut p, DK_COLON) {
+        if db_kind(p) == DK_IDENT && db_kind_at(p, 1) == DK_IDENT {
+            value = .Some(db_words(mut p)?)
+        } else {
+            value = .Some(db_expression(mut p, 0)?)
+        }
+    }
+    p.ast.attrs.push(DAttr { name, value, line })
+    p.ast.attrs.len() - 1
+}
+
+fn db_words(mut p: DbmlParser) -> u64 fails { Fail } {
+    let words = ""
+    let first = true
+    while db_kind(p) != DK_EOF && db_kind(p) != DK_COLON && db_kind(p) != DK_COMMA && db_kind(p) != DK_RBRACKET {
+        let word = db_expect(mut p, DK_IDENT, "a word")?
+        if !first { words.push(" ") }
+        words.push(word)
+        first = false
+    }
+    db_leaf(mut p, DN_WORDS, words)
+}
+
+fn db_line_statement(mut p: DbmlParser, callee: u64, move args: Vec<u64>, line: u64) -> DStmt {
+    p.ast.lines.push(DLine { callee, args: move args, line })
+    DStmt { is_element: false, index: p.ast.lines.len() - 1 }
+}
+
+fn db_as_element(mut p: DbmlParser, callee: u64, move args: Vec<u64>, line: u64) -> DStmt {
+    let kind = ""
+    let parts: Vec<u64> = []
+    if p.ast.nodes[callee].kind == DN_CALL {
+        let inner = p.ast.nodes[callee].kids[0]
+        if p.ast.nodes[inner].kind != DN_IDENT { return db_line_statement(mut p, callee, move args, line) }
+        kind = p.ast.nodes[inner].text.clone()
+        parts.push(p.ast.nodes[callee].kids[1])
+    } else if p.ast.nodes[callee].kind == DN_IDENT {
+        kind = p.ast.nodes[callee].text.clone()
+    } else {
+        return db_line_statement(mut p, callee, move args, line)
+    }
+    for a in args { parts.push(a) }
+    if parts.len() == 0 || p.ast.nodes[parts[parts.len() - 1]].kind != DN_BLOCK { return db_line_statement(mut p, callee, move args, line) }
+    let block = parts[parts.len() - 1]
+    let count = parts.len() - 1
+    let settings: Option<Vec<u64>> = .None
+    if count > 0 && p.ast.nodes[parts[count - 1]].kind == DN_LIST {
+        let held: Vec<u64> = []
+        for k in p.ast.nodes[parts[count - 1]].kids { held.push(k) }
+        settings = .Some(move held)
+        count -= 1
+    }
+    let name: Option<u64> = .None
+    let alias: Option<u64> = .None
+    if count == 1 {
+        name = .Some(parts[0])
+    } else if count == 3 && p.ast.nodes[parts[1]].kind == DN_IDENT && lower(p.ast.nodes[parts[1]].text) == "as" {
+        name = .Some(parts[0])
+        alias = .Some(parts[2])
+    } else if count != 0 {
+        return db_line_statement(mut p, callee, move args, line)
+    }
+    let body: Vec<DStmt> = []
+    for packed in p.ast.nodes[block].kids { body.push(DStmt { is_element: packed % 2 == 1, index: packed / 2 }) }
+    p.ast.elements.push(DElement { kind: lower(kind), target: .None, name, alias, settings, line_body: .None, body: move body, line })
+    DStmt { is_element: true, index: p.ast.elements.len() - 1 }
+}
+
+struct DbmlProgram {
+    ast: Ast
+    top: Vec<u64>
+}
+
+fn dbml_parse_tokens(move tokens: Vec<DbmlToken>) -> DbmlProgram fails { Fail } {
+    let p = DbmlParser { tokens: move tokens, at: 0, contexts: [], depth: 0, ast: Ast { nodes: [], attrs: [], lines: [], elements: [] } }
+    let top: Vec<u64> = []
+    while db_kind(p) != DK_EOF {
+        if db_is_word(p, "use") || db_is_word(p, "reuse") { fail failure("`use` imports are not supported (line ${p.tokens[p.at].line})") }
+        top.push(db_element(mut p)?)
+    }
+    let ast = std.mem.replace(mut p.ast, Ast { nodes: [], attrs: [], lines: [], elements: [] })
+    DbmlProgram { ast: move ast, top: move top }
+}

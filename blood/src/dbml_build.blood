@@ -1,0 +1,1852 @@
+namespace eel
+
+const DBML_ENUM_COMMENT_CHARS: u64 = 60
+
+struct DColumn {
+    name: str
+    type_schema: Option<str>
+    ty: str
+    pk: bool
+    unique: bool
+    not_null: bool
+    increment: bool
+    note: Option<str>
+    ref_ops: Vec<str>
+    ref_targets: Vec<u64>
+    ref_lines: Vec<u64>
+    dep_targets: Vec<u64>
+    dep_lines: Vec<u64>
+    default_path: Option<Vec<str>>
+    line: u64
+}
+
+struct DIndex {
+    exprs: Vec<bool>
+    values: Vec<str>
+    pk: bool
+    unique: bool
+    line: u64
+}
+
+struct DDraft {
+    schema: Option<str>
+    name: str
+    alias: Option<str>
+    note: Option<str>
+    header_color: Option<str>
+    columns: Vec<u64>
+    injection_at: Vec<u64>
+    injection_names: Vec<str>
+    injection_lines: Vec<u64>
+    indexes: Vec<DIndex>
+    dep_targets: Vec<u64>
+    dep_lines: Vec<u64>
+    line: u64
+}
+
+struct DEnum {
+    schema: Option<str>
+    name: str
+    values: Vec<str>
+    line: u64
+}
+
+struct DEndpoint {
+    schema: Option<str>
+    table: str
+    fields: Vec<str>
+    relation: str
+}
+
+struct DRef {
+    name: Option<str>
+    first: DEndpoint
+    second: DEndpoint
+}
+
+struct DRefSource {
+    standalone: bool
+    index: u64
+}
+
+struct DRecords {
+    element: u64
+    inside: Option<u64>
+}
+
+struct DGroup {
+    name: str
+    note: Option<str>
+}
+
+struct DCollected {
+    columns: Vec<DColumn>
+    tables: Vec<DDraft>
+    partials: Vec<DDraft>
+    enums: Vec<DEnum>
+    enum_aliases: Map<str, u64>
+    refs: Vec<u64>
+    deps: Vec<u64>
+    metadata: Vec<u64>
+    views: Vec<u64>
+    groups: Vec<u64>
+    records: Vec<DRecords>
+    notes: Vec<str>
+    has_project: bool
+    ref_order: Vec<DRefSource>
+}
+
+struct DNames {
+    tables: Map<str, u64>
+    schemas: Set<str>
+    columns: Vec<Map<str, u64>>
+}
+
+struct DSetting {
+    name: str
+    attrs: Vec<u64>
+}
+
+struct DItem {
+    name: str
+    attr: u64
+    count: u64
+}
+
+fn db_fail(line: u64, what: str) -> Fail { failure("$what (line $line)") }
+
+fn db_variable(ast: Ast, n: u64) -> Option<str> {
+    let k = ast.nodes[n].kind
+    if k == DN_IDENT || k == DN_QUOTED { .Some(ast.nodes[n].text.clone()) } else { .None }
+}
+
+fn db_members(ast: Ast, n: u64, mut out: Vec<u64>) {
+    if ast.nodes[n].kind == DN_INFIX && ast.nodes[n].text == "." {
+        db_members(ast, ast.nodes[n].kids[0], mut out)
+        out.push(ast.nodes[n].kids[1])
+    } else {
+        out.push(n)
+    }
+}
+
+fn db_path(ast: Ast, n: u64) -> Option<Vec<str>> {
+    let parts: Vec<u64> = []
+    db_members(ast, n, mut parts)
+    let out: Vec<str> = []
+    for part in parts {
+        let .Some(name) = db_variable(ast, part) else { return .None }
+        out.push(name.clone())
+    }
+    .Some(move out)
+}
+
+struct DbSplit {
+    schema: Option<str>
+    name: str
+}
+
+fn db_split_name(parts: [str]) -> DbSplit {
+    if parts.len() == 0 { return DbSplit { schema: .None, name: "" } }
+    let schema = ""
+    for i in 0..parts.len() - 1 {
+        if i > 0 { schema.push(".") }
+        schema.push(parts[i])
+    }
+    let kept: Option<str> = if !schema.is_empty() && schema != "public" { .Some(schema.clone()) } else { .None }
+    DbSplit { schema: kept, name: parts[parts.len() - 1].clone() }
+}
+
+fn db_key(schema: Option<str>, name: str) -> str {
+    match schema {
+        .Some(s) => "s$s\u{1}$name",
+        .None => "n\u{1}$name",
+    }
+}
+
+fn db_quoted_text(ast: Ast, n: Option<u64>) -> Option<str> {
+    let .Some(node) = n else { return .None }
+    let k = ast.nodes[node].kind
+    if k == DN_STR || k == DN_QUOTED { .Some(ast.nodes[node].text.clone()) } else { .None }
+}
+
+fn db_js_number(text: str) -> str {
+    let v = std.num.parse_f64(text) catch { _ => return text.clone() }
+    if std.f64.is_infinite(v) || std.f64.is_nan(v) { return text.clone() }
+    num(v)
+}
+
+fn db_signed_number(ast: Ast, n: u64) -> Option<str> {
+    if ast.nodes[n].kind == DN_NUM { return .Some(db_js_number(ast.nodes[n].text)) }
+    if ast.nodes[n].kind == DN_PREFIX && ast.nodes[n].text == "+" { return db_signed_number(ast, ast.nodes[n].kids[0]) }
+    if ast.nodes[n].kind == DN_PREFIX && ast.nodes[n].text == "-" {
+        let .Some(v) = db_signed_number(ast, ast.nodes[n].kids[0]) else { return .None }
+        if v.starts_with("-") { return .Some(tail(v, 1)) }
+        if v == "0" { return .Some(v.clone()) }
+        return .Some("-$v")
+    }
+    .None
+}
+
+fn db_hex_color(ast: Ast, n: Option<u64>) -> Option<str> {
+    let .Some(node) = n else { return .None }
+    if ast.nodes[node].kind != DN_COLOR { return .None }
+    let c = ast.nodes[node].text.clone()
+    if !(c.len() == 4 || c.len() == 7) { return .None }
+    for i in 1..c.len() {
+        if gql_hex_digit(c.byte(i).to_u32()).is_none() { return .None }
+    }
+    .Some(c)
+}
+
+fn db_keyword(ast: Ast, n: u64) -> Option<str> {
+    if ast.nodes[n].kind == DN_IDENT { .Some(lower(ast.nodes[n].text)) } else { .None }
+}
+
+fn db_is_metadata_value(ast: Ast, n: Option<u64>) -> bool {
+    let .Some(node) = n else { return false }
+    let number = if ast.nodes[node].kind == DN_PREFIX {
+        (ast.nodes[node].text == "+" || ast.nodes[node].text == "-") && ast.nodes[ast.nodes[node].kids[0]].kind == DN_NUM
+    } else {
+        ast.nodes[node].kind == DN_NUM
+    }
+    let word = db_keyword(ast, node) ?? ""
+    word == "true" || word == "false" || word == "none" || number || db_quoted_text(ast, n).is_some() || db_hex_color(ast, n).is_some()
+}
+
+fn db_normalize_note(text: str) -> str {
+    let parts = text.split("\n")
+    let start: u64 = if parts.len() > 0 { parts.len() - 1 } else { 0 }
+    for i in 0..parts.len() {
+        if !trim_start(parts[i]).is_empty() {
+            start = i
+            break
+        }
+    }
+    let common: Option<u64> = .None
+    for i in start..parts.len() {
+        let cut = trim_start(parts[i])
+        if cut.is_empty() { continue }
+        let indent = db_char_count(parts[i]) - db_char_count(cut)
+        match common {
+            .Some(c) => if indent < c { common = .Some(indent) },
+            .None => common = .Some(indent),
+        }
+    }
+    let skip = common ?? 0
+    let out = ""
+    for i in start..parts.len() {
+        if i > start { out.push("\n") }
+        let n: u64 = 0
+        for c_char in parts[i].chars() {
+            let c: u32 = c_char
+            if n >= skip { out.push_scalar(c) }
+            n += 1
+        }
+    }
+    out
+}
+
+fn db_char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        n += 1
+    }
+    n
+}
+
+fn db_settings(ast: Ast, list: [u64]) -> Vec<DSetting> fails { Fail } {
+    let out: Vec<DSetting> = []
+    let index: Map<str, u64> = Map.new()
+    for a in list {
+        let attr: u64 = a
+        let node = ast.attrs[attr].name
+        if ast.nodes[node].kind != DN_WORDS { fail db_fail(ast.attrs[attr].line, "a setting name must be a word") }
+        let name = lower(ast.nodes[node].text)
+        let at: u64 = 0
+        match index.lookup(name) {
+            .Some(found) => at = found,
+            .None => {
+                out.push(DSetting { name: name.clone(), attrs: [] })
+                at = out.len() - 1
+                index.insert(name, at)
+            }
+        }
+        out[at].attrs.push(attr)
+    }
+    out
+}
+
+fn db_element_settings(ast: Ast, element: u64) -> Vec<DSetting> fails { Fail } {
+    let list: Vec<u64> = []
+    if ast.elements[element].settings.clone() is .Some(found) {
+        for a in found { list.push(a) }
+    }
+    db_settings(ast, list)?
+}
+
+fn db_items(settings: [DSetting]) -> Vec<DItem> {
+    let out: Vec<DItem> = []
+    for i in 0..settings.len() {
+        for a in settings[i].attrs { out.push(DItem { name: settings[i].name.clone(), attr: a, count: settings[i].attrs.len() }) }
+    }
+    out
+}
+
+fn db_setting_count(settings: [DSetting], name: str) -> u64 {
+    for i in 0..settings.len() {
+        if settings[i].name == name { return settings[i].attrs.len() }
+    }
+    0
+}
+
+fn db_value_of(ast: Ast, attr: u64) -> Option<u64> { ast.attrs[attr].value.clone() }
+
+fn db_once(ast: Ast, name: str, attr: u64, count: u64) fails { Fail } {
+    if count > 1 { fail db_fail(ast.attrs[attr].line, "`$name` can only appear once") }
+}
+
+fn db_custom(ast: Ast, name: str, attr: u64, count: u64) fails { Fail } {
+    db_once(ast, name, attr, count)?
+    if !db_is_metadata_value(ast, db_value_of(ast, attr)) { fail db_fail(ast.attrs[attr].line, "setting `$name` needs a string, number, boolean or colour") }
+}
+
+fn db_no_value(ast: Ast, name: str, attr: u64) fails { Fail } {
+    if db_value_of(ast, attr).is_some() { fail db_fail(ast.attrs[attr].line, "`$name` must not have a value") }
+}
+
+fn db_multiplicity_own(op: str) -> Option<str> {
+    if op == "-" || op == "-?" { return .Some("1") }
+    if op == "<>" || op == ">" || op == ">?" || op == "<>?" { return .Some("*") }
+    if op == "<" || op == "<?" { return .Some("1") }
+    if op == "?-" || op == "?-?" || op == "?<" || op == "?<?" { return .Some("0..1") }
+    if op == "?>" || op == "?>?" || op == "?<>" || op == "?<>?" { return .Some("0..*") }
+    .None
+}
+
+fn db_multiplicity_other(op: str) -> str {
+    if op == "-" || op == "?-" || op == ">" || op == "?>" { return "1" }
+    if op == "<>" || op == "<" || op == "?<" || op == "?<>" { return "*" }
+    if op == "-?" || op == "?-?" || op == ">?" || op == "?>?" { return "0..1" }
+    "0..*"
+}
+
+fn db_column_type(ast: Ast, n: u64, line: u64, mut schema: Option<str>) -> str fails { Fail } {
+    let invalid = "invalid column type"
+    let k = ast.nodes[n].kind
+    let dotted = k == DN_INFIX && ast.nodes[n].text == "."
+    if !(k == DN_CALL || k == DN_INDEX || k == DN_IDENT || k == DN_QUOTED || k == DN_STR || k == DN_NUM || k == DN_COLOR) && !dotted { fail db_fail(line, invalid) }
+    let suffix = ""
+    let at = n
+    loop {
+        if ast.nodes[at].kind == DN_CALL {
+            let tuple = ast.nodes[at].kids[1]
+            if ast.nodes[tuple].kind != DN_TUPLE { fail db_fail(line, invalid) }
+            let words: Vec<str> = []
+            for item in ast.nodes[tuple].kids {
+                let i: u64 = item
+                if db_signed_number(ast, i).is_some() {
+                    words.push(db_number_text(ast, i))
+                } else if db_quoted_text(ast, .Some(i)) is .Some(q) {
+                    words.push(q.clone())
+                } else if db_variable(ast, i) is .Some(v) {
+                    words.push(v.clone())
+                } else {
+                    fail db_fail(line, invalid)
+                }
+            }
+            suffix = "(${std.text.join(words, ",")})$suffix"
+            at = ast.nodes[at].kids[0]
+        } else if ast.nodes[at].kind == DN_INDEX {
+            let sizes: Vec<str> = []
+            for i in 1..ast.nodes[at].kids.len() {
+                let attr = ast.nodes[at].kids[i]
+                let name = ast.attrs[attr].name
+                if ast.nodes[name].kind != DN_NUM || db_value_of(ast, attr).is_some() || db_signed_number(ast, name).is_none() { fail db_fail(line, invalid) }
+                sizes.push(ast.nodes[name].text.clone())
+            }
+            suffix = "[${std.text.join(sizes, ",")}]$suffix"
+            at = ast.nodes[at].kids[0]
+        } else {
+            break
+        }
+    }
+    let .Some(found) = db_path(ast, at) else { fail db_fail(line, invalid) }
+    let parts: Vec<str> = []
+    for p in found { parts.push(p.clone()) }
+    if parts.len() == 0 { fail db_fail(line, invalid) }
+    let name = parts[parts.len() - 1].clone()
+    if parts.len() > 2 { fail db_fail(line, "nested schemas are not supported") }
+    schema = if parts.len() == 2 { .Some(parts[0].clone()) } else { .None }
+    "$name$suffix"
+}
+
+fn db_number_text(ast: Ast, n: u64) -> str {
+    if ast.nodes[n].kind == DN_NUM { return ast.nodes[n].text.clone() }
+    if ast.nodes[n].kind == DN_PREFIX { return "${ast.nodes[n].text}${db_number_text(ast, ast.nodes[n].kids[0])}" }
+    ""
+}
+
+fn db_default_value(ast: Ast, n: u64, mut path: Option<Vec<str>>) -> bool {
+    if db_quoted_text(ast, .Some(n)).is_some() { return true }
+    if db_signed_number(ast, n).is_some() { return true }
+    let k = ast.nodes[n].kind
+    if k == DN_IDENT {
+        let word = lower(ast.nodes[n].text)
+        return word == "true" || word == "false" || word == "null"
+    }
+    if k == DN_FUNC { return true }
+    if k == DN_INFIX && ast.nodes[n].text == "." {
+        let .Some(parts) = db_path(ast, n) else { return false }
+        if !(parts.len() == 2 || parts.len() == 3) { return false }
+        let held: Vec<str> = []
+        for p in parts { held.push(p.clone()) }
+        path = .Some(move held)
+        return true
+    }
+    false
+}
+
+fn db_is_dep_prefix(ast: Ast, n: u64) -> bool {
+    ast.nodes[n].kind == DN_PREFIX && (ast.nodes[n].text == "->" || ast.nodes[n].text == "<-") && db_path(ast, ast.nodes[n].kids[0]).is_some()
+}
+
+fn DColumn.blank() -> DColumn {
+    DColumn { name: "", type_schema: .None, ty: "", pk: false, unique: false, not_null: false, increment: false, note: .None, ref_ops: [], ref_targets: [], ref_lines: [], dep_targets: [], dep_lines: [], default_path: .None, line: 0 }
+}
+
+fn db_column(ast: Ast, line: u64) -> DColumn fails { Fail } {
+    let at = ast.lines[line].line
+    let column = DColumn.blank()
+    column.line = at
+    let .Some(name) = db_variable(ast, ast.lines[line].callee) else { fail db_fail(at, "a column name must be an identifier") }
+    column.name = name.clone()
+    let count = ast.lines[line].args.len()
+    if count == 0 { fail db_fail(at, "a column must have a type") }
+    column.ty = db_column_type(ast, ast.lines[line].args[0], at, mut column.type_schema)?
+    let list: Vec<u64> = []
+    let inline_end = count
+    if count > 1 {
+        let last = ast.lines[line].args[count - 1]
+        if ast.nodes[last].kind == DN_LIST {
+            for k in ast.nodes[last].kids { list.push(k) }
+            inline_end = count - 1
+        }
+    }
+    let settings = db_settings(ast, list)?
+    let inline_pk: u64 = 0
+    let inline_unique: u64 = 0
+    for i in 1..inline_end {
+        let word = db_keyword(ast, ast.lines[line].args[i]) ?? ""
+        if word == "pk" {
+            inline_pk += 1
+        } else if word == "unique" {
+            inline_unique += 1
+        } else {
+            fail db_fail(at, "inline column settings can only be `pk` or `unique`")
+        }
+    }
+    let pk = db_setting_count(settings, "pk") + inline_pk
+    let primary = db_setting_count(settings, "primary key")
+    let unique = db_setting_count(settings, "unique") + inline_unique
+    let not_null = db_setting_count(settings, "not null")
+    if pk > 0 && primary > 0 { fail db_fail(at, "use either `pk` or `primary key`") }
+    if not_null > 0 && db_setting_count(settings, "null") > 0 { fail db_fail(at, "`null` and `not null` conflict") }
+    if pk > 1 { fail db_fail(at, "`pk` can only appear once") }
+    if unique > 1 { fail db_fail(at, "`unique` can only appear once") }
+    column.pk = pk + primary > 0
+    column.unique = unique > 0
+    column.not_null = not_null > 0
+    column.increment = db_setting_count(settings, "increment") > 0
+    for item in db_items(settings) {
+        let name = item.name.clone()
+        let attr = item.attr
+        let attr_line = ast.attrs[attr].line
+        let value = db_value_of(ast, attr)
+        if name == "pk" || name == "unique" {
+            db_no_value(ast, name, attr)?
+        } else if name == "primary key" || name == "not null" || name == "null" || name == "increment" {
+            db_once(ast, name, attr, item.count)?
+            db_no_value(ast, name, attr)?
+        } else if name == "note" {
+            db_once(ast, name, attr, item.count)?
+            let .Some(s) = db_quoted_text(ast, value) else { fail db_fail(attr_line, "`note` must be a string") }
+            column.note = .Some(db_normalize_note(s))
+        } else if name == "default" {
+            db_once(ast, name, attr, item.count)?
+            let ok = false
+            if value is .Some(v) { ok = db_default_value(ast, v, mut column.default_path) }
+            if !ok { fail db_fail(attr_line, "invalid `default` value") }
+        } else if name == "check" {
+            let ok = false
+            if value is .Some(v) { ok = ast.nodes[v].kind == DN_FUNC }
+            if !ok { fail db_fail(attr_line, "`check` must be a `backtick` expression") }
+        } else if name == "ref" {
+            let ok = false
+            if value is .Some(v) {
+                if ast.nodes[v].kind == DN_PREFIX && db_multiplicity_own(ast.nodes[v].text).is_some() && db_path(ast, ast.nodes[v].kids[0]).is_some() {
+                    column.ref_ops.push(ast.nodes[v].text.clone())
+                    column.ref_targets.push(ast.nodes[v].kids[0])
+                    column.ref_lines.push(attr_line)
+                    ok = true
+                }
+            }
+            if !ok { fail db_fail(attr_line, "invalid inline `ref`") }
+        } else if name == "dep" {
+            let ok = false
+            if value is .Some(v) {
+                if db_is_dep_prefix(ast, v) {
+                    column.dep_targets.push(ast.nodes[v].kids[0])
+                    column.dep_lines.push(attr_line)
+                    ok = true
+                }
+            }
+            if !ok { fail db_fail(attr_line, "invalid inline `dep`") }
+        } else {
+            db_custom(ast, name, attr, item.count)?
+        }
+    }
+    column
+}
+
+fn db_is_sortable(ast: Ast, n: u64) -> bool {
+    let k = ast.nodes[n].kind
+    k == DN_IDENT || k == DN_QUOTED || k == DN_FUNC
+}
+
+fn db_index_line(ast: Ast, line: u64) -> DIndex fails { Fail } {
+    let at = ast.lines[line].line
+    let args: Vec<u64> = [ast.lines[line].callee]
+    for a in ast.lines[line].args { args.push(a) }
+    let list: Vec<u64> = []
+    let last = args[args.len() - 1]
+    if ast.nodes[last].kind == DN_LIST {
+        let _ = args.pop() catch { NotFound => 0 }
+        for k in ast.nodes[last].kids { list.push(k) }
+    }
+    let settings = db_settings(ast, list)?
+    let index = DIndex { exprs: [], values: [], pk: db_setting_count(settings, "pk") > 0, unique: db_setting_count(settings, "unique") > 0, line: at }
+    for item in db_items(settings) {
+        let name = item.name.clone()
+        let attr = item.attr
+        db_once(ast, name, attr, item.count)?
+        let value = db_value_of(ast, attr)
+        let attr_line = ast.attrs[attr].line
+        if name == "pk" || name == "unique" {
+            db_no_value(ast, name, attr)?
+        } else if name == "name" || name == "note" {
+            if db_quoted_text(ast, value).is_none() { fail db_fail(attr_line, "`$name` must be a string") }
+        } else if name == "type" {
+            let ok = false
+            if value is .Some(v) { ok = db_variable(ast, v).is_some() }
+            if !ok { fail db_fail(attr_line, "`type` must be a word") }
+        } else {
+            fail db_fail(attr_line, "unknown index setting `$name`")
+        }
+    }
+    for a in args {
+        let arg: u64 = a
+        let pieces: Vec<u64> = []
+        let node = arg
+        while ast.nodes[node].kind == DN_CALL {
+            pieces.push(ast.nodes[node].kids[1])
+            node = ast.nodes[node].kids[0]
+        }
+        pieces.push(node)
+        for piece in pieces {
+            let p: u64 = piece
+            let items: Vec<u64> = []
+            if ast.nodes[p].kind == DN_TUPLE {
+                for k in ast.nodes[p].kids { items.push(k) }
+            } else {
+                items.push(p)
+            }
+            let found: Vec<u64> = []
+            let descending: Vec<bool> = []
+            for x in items {
+                let it: u64 = x
+                let target = it
+                let desc = false
+                if ast.nodes[it].kind == DN_INDEX {
+                    if ast.nodes[it].kids.len() != 2 { fail db_fail(at, "invalid index field") }
+                    let attr = ast.nodes[it].kids[1]
+                    let order = ast.attrs[attr].name
+                    if ast.nodes[order].kind != DN_WORDS || db_value_of(ast, attr).is_some() { fail db_fail(at, "invalid index field") }
+                    let word = lower(ast.nodes[order].text)
+                    if word == "desc" {
+                        desc = true
+                    } else if word != "asc" {
+                        fail db_fail(at, "invalid index field")
+                    }
+                    target = ast.nodes[it].kids[0]
+                }
+                if !db_is_sortable(ast, target) { fail db_fail(at, "invalid index field") }
+                found.push(target)
+                descending.push(desc)
+            }
+            for i in 0..found.len() {
+                if descending[i] && index.pk { fail db_fail(at, "a primary key column cannot be descending") }
+                let n = found[i]
+                index.exprs.push(ast.nodes[n].kind == DN_FUNC)
+                index.values.push(ast.nodes[n].text.clone())
+            }
+        }
+    }
+    index
+}
+
+fn db_field_lines(ast: Ast, element: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if ast.elements[element].line_body.clone() is .Some(l) {
+        out.push(l)
+        return out
+    }
+    for s in ast.elements[element].body {
+        if !s.is_element { out.push(s.index) }
+    }
+    out
+}
+
+fn db_children(ast: Ast, element: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if ast.elements[element].line_body.is_some() { return out }
+    for s in ast.elements[element].body {
+        if s.is_element { out.push(s.index) }
+    }
+    out
+}
+
+fn db_need_block(ast: Ast, element: u64) fails { Fail } {
+    if ast.elements[element].line_body.is_some() { fail db_fail(ast.elements[element].line, "`${ast.elements[element].kind}` needs a `{ }` body") }
+}
+
+fn db_no_name(ast: Ast, element: u64) fails { Fail } {
+    if ast.elements[element].name.is_some() || ast.elements[element].alias.is_some() { fail db_fail(ast.elements[element].line, "`${ast.elements[element].kind}` takes no name") }
+}
+
+fn db_no_settings(ast: Ast, element: u64) fails { Fail } {
+    if ast.elements[element].settings.is_some() { fail db_fail(ast.elements[element].line, "`${ast.elements[element].kind}` takes no settings") }
+}
+
+fn db_no_alias(ast: Ast, element: u64) fails { Fail } {
+    if ast.elements[element].alias.is_some() { fail db_fail(ast.elements[element].line, "`${ast.elements[element].kind}` takes no alias") }
+}
+
+fn db_no_children(ast: Ast, element: u64) fails { Fail } {
+    let children = db_children(ast, element)
+    if children.len() > 0 {
+        let c = children[0]
+        fail db_fail(ast.elements[c].line, "`${ast.elements[c].kind}` cannot be inside `${ast.elements[element].kind}`")
+    }
+}
+
+fn db_simple_name(ast: Ast, element: u64) -> Option<str> fails { Fail } {
+    let .Some(n) = ast.elements[element].name.clone() else { return .None }
+    let .Some(s) = db_variable(ast, n) else { fail db_fail(ast.elements[element].line, "a `${ast.elements[element].kind}` name must be a single identifier") }
+    .Some(s.clone())
+}
+
+fn db_variable_name(ast: Ast, element: u64) -> Option<str> {
+    let .Some(n) = ast.elements[element].name.clone() else { return .None }
+    db_variable(ast, n)
+}
+
+fn db_dotted_name(ast: Ast, element: u64) -> DbSplit fails { Fail } {
+    let .Some(n) = ast.elements[element].name.clone() else { fail db_fail(ast.elements[element].line, "`${ast.elements[element].kind}` needs a name") }
+    let .Some(parts) = db_path(ast, n) else { fail db_fail(ast.elements[element].line, "invalid `${ast.elements[element].kind}` name") }
+    db_split_name(parts)
+}
+
+fn db_alias_name(ast: Ast, element: u64) -> Option<str> fails { Fail } {
+    let .Some(a) = ast.elements[element].alias.clone() else { return .None }
+    let .Some(s) = db_variable(ast, a) else { fail db_fail(ast.elements[element].line, "an alias must be a single identifier") }
+    .Some(s.clone())
+}
+
+fn db_note_text(ast: Ast, note: u64) -> str fails { Fail } {
+    let fields = db_field_lines(ast, note)
+    db_no_children(ast, note)?
+    if fields.len() != 1 { fail db_fail(ast.elements[note].line, "a note holds exactly one string") }
+    let field = fields[0]
+    if db_quoted_text(ast, .Some(ast.lines[field].callee)) is .Some(text) {
+        if ast.lines[field].args.len() == 0 { return db_normalize_note(text) }
+    }
+    fail db_fail(ast.lines[field].line, "a note holds exactly one quoted string")
+}
+
+fn db_inner_note(ast: Ast, note: u64) -> str fails { Fail } {
+    db_no_name(ast, note)?
+    db_no_settings(ast, note)?
+    db_note_text(ast, note)?
+}
+
+fn db_single_note(ast: Ast, children: [u64]) -> Option<str> fails { Fail } {
+    let notes: Vec<u64> = []
+    for c in children {
+        if ast.elements[c].kind == "note" { notes.push(c) }
+    }
+    if notes.len() == 0 { return .None }
+    if notes.len() > 1 { fail db_fail(ast.elements[notes[1]].line, "duplicate note") }
+    .Some(db_inner_note(ast, notes[0])?)
+}
+
+fn db_checks(ast: Ast, element: u64) fails { Fail } {
+    db_no_name(ast, element)?
+    db_no_settings(ast, element)?
+    db_need_block(ast, element)?
+    db_no_children(ast, element)?
+    for l in db_field_lines(ast, element) {
+        let line: u64 = l
+        let args: Vec<u64> = [ast.lines[line].callee]
+        for a in ast.lines[line].args { args.push(a) }
+        let last = args[args.len() - 1]
+        if ast.nodes[last].kind == DN_LIST {
+            let list: Vec<u64> = []
+            for k in ast.nodes[last].kids { list.push(k) }
+            let settings = db_settings(ast, list)?
+            for item in db_items(settings) {
+                db_once(ast, item.name, item.attr, item.count)?
+                if !(item.name == "name" && db_quoted_text(ast, db_value_of(ast, item.attr)).is_some()) { fail db_fail(ast.attrs[item.attr].line, "a check only takes `name: '…'`") }
+            }
+            let _ = args.pop() catch { NotFound => 0 }
+        }
+        if args.len() != 1 || ast.nodes[args[0]].kind != DN_FUNC { fail db_fail(ast.lines[line].line, "a check must be a `backtick` expression") }
+    }
+}
+
+fn DDraft.blank(line: u64) -> DDraft {
+    DDraft { schema: .None, name: "", alias: .None, note: .None, header_color: .None, columns: [], injection_at: [], injection_names: [], injection_lines: [], indexes: [], dep_targets: [], dep_lines: [], line }
+}
+
+fn db_table_like(ast: Ast, element: u64, partial: bool, mut columns: Vec<DColumn>) -> DDraft fails { Fail } {
+    let line = ast.elements[element].line
+    let draft = DDraft.blank(line)
+    if partial {
+        db_no_alias(ast, element)?
+        let .Some(name) = db_simple_name(ast, element)? else { fail db_fail(line, "a TablePartial needs a name") }
+        draft.name = name.clone()
+    } else {
+        let split = db_dotted_name(ast, element)?
+        draft.schema = split.schema.clone()
+        draft.name = split.name.clone()
+        draft.alias = db_alias_name(ast, element)?
+    }
+    let settings = db_element_settings(ast, element)?
+    for item in db_items(settings) {
+        let name = item.name.clone()
+        let attr = item.attr
+        let value = db_value_of(ast, attr)
+        let attr_line = ast.attrs[attr].line
+        if name == "headercolor" {
+            db_once(ast, name, attr, item.count)?
+            let .Some(c) = db_hex_color(ast, value) else { fail db_fail(attr_line, "`headercolor` must be a colour") }
+            draft.header_color = .Some(c.clone())
+        } else if name == "note" {
+            db_once(ast, name, attr, item.count)?
+            let .Some(s) = db_quoted_text(ast, value) else { fail db_fail(attr_line, "`note` must be a string") }
+            draft.note = .Some(db_normalize_note(s))
+        } else if partial {
+            fail db_fail(attr_line, "unknown TablePartial setting `$name`")
+        } else if name == "dep" {
+            let ok = false
+            if value is .Some(v) {
+                if db_is_dep_prefix(ast, v) {
+                    draft.dep_targets.push(ast.nodes[v].kids[0])
+                    draft.dep_lines.push(attr_line)
+                    ok = true
+                }
+            }
+            if !ok { fail db_fail(attr_line, "invalid `dep`") }
+        } else {
+            db_custom(ast, name, attr, item.count)?
+        }
+    }
+    db_need_block(ast, element)?
+    for l in db_field_lines(ast, element) {
+        let field: u64 = l
+        let callee = ast.lines[field].callee
+        if ast.nodes[callee].kind == DN_PREFIX && ast.nodes[callee].text == "~" && !partial {
+            let found = db_variable(ast, ast.nodes[callee].kids[0])
+            let .Some(name) = found else { fail db_fail(ast.lines[field].line, "a partial injection is `~name`") }
+            if ast.lines[field].args.len() != 0 { fail db_fail(ast.lines[field].line, "a partial injection is `~name`") }
+            draft.injection_at.push(draft.columns.len())
+            draft.injection_names.push(name.clone())
+            draft.injection_lines.push(ast.lines[field].line)
+        } else {
+            columns.push(db_column(ast, field)?)
+            draft.columns.push(columns.len() - 1)
+        }
+    }
+    let children = db_children(ast, element)
+    if db_single_note(ast, children)? is .Some(note) { draft.note = .Some(note.clone()) }
+    for c in children {
+        let child: u64 = c
+        let kind = ast.elements[child].kind.clone()
+        if kind == "note" {
+            continue
+        }
+        if kind == "indexes" {
+            db_no_name(ast, child)?
+            db_no_settings(ast, child)?
+            db_need_block(ast, child)?
+            db_no_children(ast, child)?
+            for l in db_field_lines(ast, child) { draft.indexes.push(db_index_line(ast, l)?) }
+        } else if kind == "checks" {
+            db_checks(ast, child)?
+        } else if !(kind == "records" && !partial) {
+            fail db_fail(ast.elements[child].line, "`$kind` cannot be inside a table")
+        }
+    }
+    draft
+}
+
+fn db_enumeration(ast: Ast, element: u64, mut alias: Option<str>) -> DEnum fails { Fail } {
+    let split = db_dotted_name(ast, element)?
+    alias = db_alias_name(ast, element)?
+    db_no_settings(ast, element)?
+    let fields = db_field_lines(ast, element)
+    db_no_children(ast, element)?
+    if fields.len() == 0 { fail db_fail(ast.elements[element].line, "an enum needs at least one value") }
+    let values: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for l in fields {
+        let line: u64 = l
+        let at = ast.lines[line].line
+        let .Some(value) = db_variable(ast, ast.lines[line].callee) else { fail db_fail(at, "an enum value must be an identifier") }
+        let list: Vec<u64> = []
+        if ast.lines[line].args.len() > 0 {
+            let first = ast.lines[line].args[0]
+            if ast.lines[line].args.len() != 1 || ast.nodes[first].kind != DN_LIST { fail db_fail(at, "an enum value takes only a setting list") }
+            for k in ast.nodes[first].kids { list.push(k) }
+        }
+        let settings = db_settings(ast, list)?
+        for item in db_items(settings) {
+            db_once(ast, item.name, item.attr, item.count)?
+            if !(item.name == "note" && db_quoted_text(ast, db_value_of(ast, item.attr)).is_some()) { fail db_fail(ast.attrs[item.attr].line, "an enum value only takes `note: '…'`") }
+        }
+        if !seen.insert(value.clone()) { fail db_fail(at, "duplicate enum value `$value`") }
+        values.push(value.clone())
+    }
+    DEnum { schema: split.schema.clone(), name: split.name.clone(), values: move values, line: ast.elements[element].line }
+}
+
+fn db_custom_element(ast: Ast, element: u64, must_be_string: bool) fails { Fail } {
+    db_no_name(ast, element)?
+    db_no_settings(ast, element)?
+    let line = ast.elements[element].line
+    let .Some(body) = ast.elements[element].line_body.clone() else { fail db_fail(line, "a custom element takes `name: value`") }
+    if ast.lines[body].args.len() != 0 || (must_be_string && db_quoted_text(ast, .Some(ast.lines[body].callee)).is_none()) { fail db_fail(line, "a custom element value must be one string") }
+}
+
+fn db_is_reserved_in_project(kind: str) -> bool {
+    kind == "table" || kind == "enum" || kind == "ref" || kind == "tablegroup" || kind == "tablepartial" || kind == "project" || kind == "indexes" || kind == "checks" || kind == "records" || kind == "dep"
+}
+
+fn db_project(ast: Ast, element: u64) fails { Fail } {
+    let _ = db_simple_name(ast, element)?
+    db_no_alias(ast, element)?
+    db_no_settings(ast, element)?
+    db_need_block(ast, element)?
+    let fields = db_field_lines(ast, element)
+    if fields.len() > 0 { fail db_fail(ast.lines[fields[0]].line, "a Project has no inline fields") }
+    let children = db_children(ast, element)
+    let _ = db_single_note(ast, children)?
+    for c in children {
+        let child: u64 = c
+        let kind = ast.elements[child].kind.clone()
+        if kind == "note" { continue }
+        if db_is_reserved_in_project(kind) { fail db_fail(ast.elements[child].line, "`$kind` cannot be inside a Project") }
+        db_custom_element(ast, child, true)?
+    }
+}
+
+fn db_sticky_note(ast: Ast, element: u64) -> str fails { Fail } {
+    let split = db_dotted_name(ast, element)?
+    db_no_alias(ast, element)?
+    let settings = db_element_settings(ast, element)?
+    for item in db_items(settings) {
+        if item.name == "color" {
+            db_once(ast, item.name, item.attr, item.count)?
+            let value = db_value_of(ast, item.attr)
+            let none = false
+            if value is .Some(v) { none = (db_keyword(ast, v) ?? "") == "none" }
+            if db_hex_color(ast, value).is_none() && !none { fail db_fail(ast.attrs[item.attr].line, "`color` must be a colour") }
+        } else {
+            db_custom(ast, item.name, item.attr, item.count)?
+        }
+    }
+    let _ = db_note_text(ast, element)?
+    split.name.clone()
+}
+
+fn db_collect(program: DbmlProgram) -> DCollected fails { Fail } {
+    let c = DCollected { columns: [], tables: [], partials: [], enums: [], enum_aliases: Map.new(), refs: [], deps: [], metadata: [], views: [], groups: [], records: [], notes: [], has_project: false, ref_order: [] }
+    let note_names: Set<str> = Set.new()
+    for e in program.top {
+        let element: u64 = e
+        let kind = program.ast.elements[element].kind.clone()
+        let line = program.ast.elements[element].line
+        if kind == "table" {
+            let draft = db_table_like(program.ast, element, false, mut c.columns)?
+            c.ref_order.push(DRefSource { standalone: false, index: c.tables.len() })
+            for child in db_children(program.ast, element) {
+                if program.ast.elements[child].kind == "records" { c.records.push(DRecords { element: child, inside: .Some(c.tables.len()) }) }
+            }
+            c.tables.push(draft)
+        } else if kind == "tablepartial" {
+            let draft = db_table_like(program.ast, element, true, mut c.columns)?
+            c.partials.push(draft)
+        } else if kind == "enum" {
+            let alias: Option<str> = .None
+            let found = db_enumeration(program.ast, element, mut alias)?
+            if alias is .Some(a) {
+                if c.enum_aliases.contains(a) { fail db_fail(line, "enum `$a` already exists") }
+                c.enum_aliases.insert(a.clone(), c.enums.len())
+            }
+            c.enums.push(found)
+        } else if kind == "ref" {
+            let _ = db_simple_name(program.ast, element)?
+            db_no_alias(program.ast, element)?
+            db_no_settings(program.ast, element)?
+            c.ref_order.push(DRefSource { standalone: true, index: element })
+            c.refs.push(element)
+        } else if kind == "dep" {
+            let _ = db_simple_name(program.ast, element)?
+            db_no_alias(program.ast, element)?
+            c.deps.push(element)
+        } else if kind == "tablegroup" {
+            c.groups.push(element)
+        } else if kind == "note" {
+            let name = db_sticky_note(program.ast, element)?
+            if !note_names.insert(name.clone()) { fail db_fail(line, "duplicate note `$name`") }
+            c.notes.push(name)
+        } else if kind == "project" {
+            if c.has_project { fail db_fail(line, "only one Project is allowed") }
+            db_project(program.ast, element)?
+            c.has_project = true
+        } else if kind == "records" {
+            c.records.push(DRecords { element, inside: .None })
+        } else if kind == "diagramview" {
+            if program.ast.elements[element].name.is_none() { fail db_fail(line, "a DiagramView needs a name") }
+            db_need_block(program.ast, element)?
+            for l in db_field_lines(program.ast, element) {
+                if program.ast.nodes[program.ast.lines[l].callee].kind != DN_WILDCARD { fail db_fail(program.ast.lines[l].line, "a DiagramView takes only `Tables`, `Notes`, `TableGroups` and `Schemas` blocks") }
+            }
+            c.views.push(element)
+        } else if kind == "metadata" {
+            c.metadata.push(element)
+        } else if kind == "indexes" || kind == "checks" {
+            fail db_fail(line, "`$kind` must be inside a table")
+        } else {
+            fail db_fail(line, "unknown element `$kind`")
+        }
+    }
+    c
+}
+
+fn db_find_table(names: DNames, parts: [str], line: u64) -> u64 fails { Fail } {
+    let split = db_split_name(parts)
+    if names.tables.lookup(db_key(split.schema.clone(), split.name)) is .Some(i) { return i }
+    if split.schema.clone() is .Some(s) {
+        if !names.schemas.contains(s) { fail db_fail(line, "schema `$s` does not exist") }
+    }
+    fail db_fail(line, "table `${split.name}` does not exist")
+}
+
+fn db_find_column(names: DNames, table: u64, name: str, line: u64) -> u64 fails { Fail } {
+    let .Some(i) = names.columns[table].lookup(name) else { fail db_fail(line, "column `$name` does not exist") }
+    i
+}
+
+struct DbEnd {
+    table: u64
+    columns: Vec<u64>
+}
+
+fn db_endpoint(ast: Ast, names: DNames, node: u64, own: Option<u64>, line: u64) -> DbEnd fails { Fail } {
+    let invalid = "invalid column reference"
+    let parts: Vec<u64> = []
+    db_members(ast, node, mut parts)
+    let last = parts[parts.len() - 1]
+    let column_names: Vec<str> = []
+    if ast.nodes[last].kind == DN_TUPLE {
+        for k in ast.nodes[last].kids {
+            let .Some(name) = db_variable(ast, k) else { fail db_fail(line, invalid) }
+            column_names.push(name.clone())
+        }
+    } else {
+        let .Some(name) = db_variable(ast, last) else { fail db_fail(line, invalid) }
+        column_names.push(name.clone())
+    }
+    let table_path: Vec<str> = []
+    for i in 0..parts.len() - 1 {
+        let .Some(name) = db_variable(ast, parts[i]) else { fail db_fail(line, invalid) }
+        table_path.push(name.clone())
+    }
+    let table: u64 = 0
+    if table_path.len() == 0 {
+        let .Some(t) = own else { fail db_fail(line, invalid) }
+        table = t
+    } else {
+        table = db_find_table(names, table_path, line)?
+    }
+    let columns: Vec<u64> = []
+    for i in 0..column_names.len() { columns.push(db_find_column(names, table, column_names[i], line)?) }
+    DbEnd { table, columns: move columns }
+}
+
+fn db_merge_partials(mut c: DCollected) -> Vec<Vec<u64>> fails { Fail } {
+    let by_name: Map<str, u64> = Map.new()
+    for i in 0..c.partials.len() { by_name.insert(c.partials[i].name.clone(), i) }
+    let injected_all: Vec<Vec<u64>> = []
+    for t in 0..c.tables.len() {
+        let chosen_at: Vec<u64> = []
+        let chosen: Vec<u64> = []
+        let seen: Set<str> = Set.new()
+        for i in 0..c.tables[t].injection_names.len() {
+            let name = c.tables[t].injection_names[i].clone()
+            let line = c.tables[t].injection_lines[i]
+            let .Some(p) = by_name.lookup(name) else { fail db_fail(line, "TablePartial `$name` does not exist") }
+            if !seen.insert(name.clone()) { fail db_fail(line, "duplicate partial `$name`") }
+            chosen_at.push(c.tables[t].injection_at[i])
+            chosen.push(p)
+        }
+        let taken: Set<str> = Set.new()
+        for id in c.tables[t].columns { taken.insert(c.columns[id].name.clone()) }
+        let inserted: Vec<Vec<u64>> = []
+        for _i in 0..chosen.len() { inserted.push([]) }
+        let slot = chosen.len()
+        while slot > 0 {
+            slot -= 1
+            let p = chosen[slot]
+            for id in c.partials[p].columns {
+                if taken.insert(c.columns[id].name.clone()) { inserted[slot].push(id) }
+            }
+            if c.tables[t].note.is_none() { c.tables[t].note = c.partials[p].note.clone() }
+            if c.tables[t].header_color.is_none() { c.tables[t].header_color = c.partials[p].header_color.clone() }
+        }
+        let indexes: Vec<DIndex> = []
+        let back = chosen.len()
+        while back > 0 {
+            back -= 1
+            let p = chosen[back]
+            for i in 0..c.partials[p].indexes.len() { indexes.push(db_copy_index(c.partials[p].indexes[i])) }
+        }
+        for i in 0..c.tables[t].indexes.len() { indexes.push(db_copy_index(c.tables[t].indexes[i])) }
+        c.tables[t].indexes = move indexes
+        let injected: Vec<u64> = []
+        let merged: Vec<u64> = []
+        let own: Vec<u64> = []
+        for id in c.tables[t].columns { own.push(id) }
+        let next: u64 = 0
+        for i in 0..own.len() + 1 {
+            while next < chosen.len() && chosen_at[next] == i {
+                for id in inserted[next] {
+                    injected.push(id)
+                    merged.push(id)
+                }
+                next += 1
+            }
+            if i < own.len() { merged.push(own[i]) }
+        }
+        c.tables[t].columns = move merged
+        injected_all.push(move injected)
+    }
+    injected_all
+}
+
+fn db_copy_index(i: DIndex) -> DIndex {
+    let exprs: Vec<bool> = []
+    let values: Vec<str> = []
+    for x in i.exprs { exprs.push(x) }
+    for x in i.values { values.push(x.clone()) }
+    DIndex { exprs: move exprs, values: move values, pk: i.pk, unique: i.unique, line: i.line }
+}
+
+struct DbRefs {
+    list: Vec<DRef>
+    pairs: Set<str>
+}
+
+fn db_side(table: u64, columns: [u64]) -> str {
+    let sorted: Vec<u64> = []
+    for c in columns { sorted.push(c) }
+    sorted.sort()
+    let out = ""
+    for c in sorted { out.push("$table:$c,") }
+    out
+}
+
+fn db_pair_key(a: str, b: str) -> str {
+    if std.text.cmp(a, b) == .Greater { "$b|$a" } else { "$a|$b" }
+}
+
+fn db_end_of(c: DCollected, table: u64, columns: [u64], relation: str) -> DEndpoint {
+    let fields: Vec<str> = []
+    for i in columns {
+        let id = c.tables[table].columns[i]
+        fields.push(c.columns[id].name.clone())
+    }
+    DEndpoint { schema: c.tables[table].schema.clone(), table: c.tables[table].name.clone(), fields: move fields, relation: relation.clone() }
+}
+
+fn db_is_ref_action(p: str) -> bool {
+    let w = lower(p)
+    w == "cascade" || w == "no action" || w == "set null" || w == "set default" || w == "restrict"
+}
+
+fn db_standalone_ref(ast: Ast, element: u64, c: DCollected, names: DNames, mut refs: DbRefs) fails { Fail } {
+    let fields = db_field_lines(ast, element)
+    db_no_children(ast, element)?
+    if fields.len() != 1 { fail db_fail(ast.elements[element].line, "a Ref holds exactly one relationship") }
+    let line = fields[0]
+    let at = ast.lines[line].line
+    let callee = ast.lines[line].callee
+    if ast.nodes[callee].kind != DN_INFIX { fail db_fail(at, "a Ref must join two columns") }
+    let op = ast.nodes[callee].text.clone()
+    let .Some(left_relation) = db_multiplicity_own(op) else { fail db_fail(at, "a Ref must join two columns") }
+    let left = db_endpoint(ast, names, ast.nodes[callee].kids[0], .None, at)?
+    let right = db_endpoint(ast, names, ast.nodes[callee].kids[1], .None, at)?
+    if left.columns.len() != right.columns.len() { fail db_fail(at, "the two ends have a different number of columns") }
+    let name = db_variable_name(ast, element)
+    let list: Vec<u64> = []
+    if ast.lines[line].args.len() > 0 {
+        let first = ast.lines[line].args[0]
+        if ast.lines[line].args.len() != 1 || ast.nodes[first].kind != DN_LIST { fail db_fail(at, "unexpected text after a Ref") }
+        for k in ast.nodes[first].kids { list.push(k) }
+    }
+    let settings = db_settings(ast, list)?
+    for item in db_items(settings) {
+        let key = item.name.clone()
+        let attr = item.attr
+        let value = db_value_of(ast, attr)
+        let attr_line = ast.attrs[attr].line
+        if key == "delete" || key == "update" {
+            db_once(ast, key, attr, item.count)?
+            let ok = false
+            if value is .Some(v) {
+                if ast.nodes[v].kind == DN_WORDS || ast.nodes[v].kind == DN_IDENT { ok = db_is_ref_action(ast.nodes[v].text) }
+            }
+            if !ok { fail db_fail(attr_line, "invalid `$key` action") }
+        } else if key == "color" {
+            db_once(ast, key, attr, item.count)?
+            if db_hex_color(ast, value).is_none() { fail db_fail(attr_line, "`color` must be a colour") }
+        } else if key == "note" {
+            db_once(ast, key, attr, item.count)?
+            if db_quoted_text(ast, value).is_none() { fail db_fail(attr_line, "`note` must be a string") }
+        } else if key == "inactive" {
+            db_once(ast, key, attr, item.count)?
+            db_no_value(ast, key, attr)?
+        } else {
+            db_custom(ast, key, attr, item.count)?
+        }
+    }
+    let a = db_side(left.table, left.columns)
+    let b = db_side(right.table, right.columns)
+    if a == b { fail db_fail(at, "both ends of a ref are the same") }
+    if !refs.pairs.insert(db_pair_key(a, b)) { fail db_fail(at, "a ref with the same ends already exists") }
+    refs.list.push(DRef { name, first: db_end_of(c, left.table, left.columns, left_relation), second: db_end_of(c, right.table, right.columns, db_multiplicity_other(op)) })
+}
+
+fn db_inline_ref(ast: Ast, c: DCollected, names: DNames, mut refs: DbRefs, table: u64, column: u64, id: u64, r: u64, injected: bool) fails { Fail } {
+    let line = c.columns[id].ref_lines[r]
+    let target = db_endpoint(ast, names, c.columns[id].ref_targets[r], .Some(table), line)?
+    if target.columns.len() != 1 { fail db_fail(line, "an inline ref points at one column") }
+    let op = c.columns[id].ref_ops[r].clone()
+    let .Some(own) = db_multiplicity_own(op) else { return }
+    let own_columns: Vec<u64> = [column]
+    let a = db_side(table, own_columns)
+    let b = db_side(target.table, target.columns)
+    if a == b { fail db_fail(line, "both ends of a ref are the same") }
+    if injected {
+        if !refs.pairs.insert(db_pair_key(a, b)) { return }
+        refs.list.push(DRef { name: .None, first: db_end_of(c, table, own_columns, own), second: db_end_of(c, target.table, target.columns, db_multiplicity_other(op)) })
+    } else {
+        if !refs.pairs.insert(db_pair_key(a, b)) { fail db_fail(line, "a ref with the same ends already exists") }
+        refs.list.push(DRef { name: .None, first: db_end_of(c, target.table, target.columns, db_multiplicity_other(op)), second: db_end_of(c, table, own_columns, own) })
+    }
+}
+
+fn db_group(ast: Ast, element: u64, names: DNames, mut owned: Set<u64>) -> DGroup fails { Fail } {
+    let line = ast.elements[element].line
+    let .Some(name) = db_simple_name(ast, element)? else { fail db_fail(line, "a TableGroup needs a name") }
+    db_no_alias(ast, element)?
+    let out = DGroup { name: name.clone(), note: .None }
+    let settings = db_element_settings(ast, element)?
+    for item in db_items(settings) {
+        let key = item.name.clone()
+        let attr = item.attr
+        let value = db_value_of(ast, attr)
+        let attr_line = ast.attrs[attr].line
+        if key == "note" {
+            db_once(ast, key, attr, item.count)?
+            let .Some(s) = db_quoted_text(ast, value) else { fail db_fail(attr_line, "`note` must be a string") }
+            out.note = .Some(db_normalize_note(s))
+        } else if key == "color" {
+            db_once(ast, key, attr, item.count)?
+            if db_hex_color(ast, value).is_none() { fail db_fail(attr_line, "`color` must be a colour") }
+        } else {
+            db_custom(ast, key, attr, item.count)?
+        }
+    }
+    db_need_block(ast, element)?
+    let children = db_children(ast, element)
+    if db_single_note(ast, children)? is .Some(note) { out.note = .Some(note.clone()) }
+    for c in children {
+        if ast.elements[c].kind != "note" { fail db_fail(ast.elements[c].line, "`${ast.elements[c].kind}` cannot be inside a TableGroup") }
+    }
+    for l in db_field_lines(ast, element) {
+        let at = ast.lines[l].line
+        if ast.lines[l].args.len() != 0 { fail db_fail(at, "one table per line in a TableGroup") }
+        let .Some(parts) = db_path(ast, ast.lines[l].callee) else { fail db_fail(at, "invalid table name in a TableGroup") }
+        let table = db_find_table(names, parts, at)?
+        if !owned.insert(table) { fail db_fail(at, "a table can be in one TableGroup only, once") }
+    }
+    out
+}
+
+fn db_enum_value_exists(enums: [DEnum], parts: [str], line: u64) fails { Fail } {
+    let n = parts.len()
+    if n < 2 { return }
+    let name = parts[n - 2].clone()
+    let value = parts[n - 1].clone()
+    let schema: Option<str> = .None
+    if n > 2 && parts[0] != "public" { schema = .Some(parts[0].clone()) }
+    for i in 0..enums.len() {
+        if enums[i].name == name && db_key(enums[i].schema.clone(), "") == db_key(schema.clone(), "") {
+            for v in enums[i].values {
+                if v == value { return }
+            }
+            fail db_fail(line, "enum `$name` has no value `$value`")
+        }
+    }
+    fail db_fail(line, "enum `$name` does not exist")
+}
+
+fn db_record_value(ast: Ast, n: u64, enums: [DEnum], line: u64) fails { Fail } {
+    let k = ast.nodes[n].kind
+    let simple = false
+    if k == DN_EMPTY || k == DN_STR || k == DN_QUOTED || k == DN_FUNC {
+        simple = true
+    } else if k == DN_IDENT {
+        let word = lower(ast.nodes[n].text)
+        simple = word == "true" || word == "false" || word == "null"
+    } else if k == DN_INFIX && ast.nodes[n].text == "." {
+        if db_path(ast, n) is .Some(parts) {
+            db_enum_value_exists(enums, parts, line)?
+            return
+        }
+    } else {
+        simple = db_signed_number(ast, n).is_some()
+    }
+    if !simple { fail db_fail(line, "records hold only simple values") }
+}
+
+fn db_variables(ast: Ast, n: u64) -> Option<Vec<str>> {
+    if ast.nodes[n].kind != DN_TUPLE { return .None }
+    let out: Vec<str> = []
+    for k in ast.nodes[n].kids {
+        let .Some(v) = db_variable(ast, k) else { return .None }
+        out.push(v.clone())
+    }
+    .Some(move out)
+}
+
+fn db_records(ast: Ast, element: u64, inside: Option<u64>, c: DCollected, names: DNames) -> u64 fails { Fail } {
+    db_no_alias(ast, element)?
+    let settings = db_element_settings(ast, element)?
+    for item in db_items(settings) {
+        if item.name != "example" { fail db_fail(ast.attrs[item.attr].line, "unknown records setting `${item.name}`") }
+        db_once(ast, item.name, item.attr, item.count)?
+        db_no_value(ast, item.name, item.attr)?
+    }
+    let line = ast.elements[element].line
+    let table: u64 = 0
+    let columns: Vec<str> = []
+    let named = ast.elements[element].name.clone()
+    if inside is .Some(t) {
+        table = t
+        if named is .Some(n) {
+            let .Some(found) = db_variables(ast, n) else { fail db_fail(line, "records in a table take only a column list") }
+            for x in found { columns.push(x.clone()) }
+        }
+    } else {
+        let ok = false
+        if named is .Some(n) {
+            if ast.nodes[n].kind == DN_CALL {
+                if db_path(ast, ast.nodes[n].kids[0]) is .Some(parts) {
+                    if db_variables(ast, ast.nodes[n].kids[1]) is .Some(found) {
+                        table = db_find_table(names, parts, line)?
+                        for x in found { columns.push(x.clone()) }
+                        ok = true
+                    }
+                }
+            }
+        }
+        if !ok { fail db_fail(line, "top-level records are `table(columns)`") }
+    }
+    let seen: Set<u64> = Set.new()
+    for i in 0..columns.len() {
+        let found = db_find_column(names, table, columns[i], line)?
+        if inside.is_none() && !seen.insert(found) { fail db_fail(line, "a column is listed twice in records") }
+    }
+    let rows = db_field_lines(ast, element)
+    db_no_children(ast, element)?
+    let width = if named.is_none() || columns.len() == 0 { c.tables[table].columns.len() } else { columns.len() }
+    for r in rows {
+        let row: u64 = r
+        let at = ast.lines[row].line
+        let callee = ast.lines[row].callee
+        let comma = ast.nodes[callee].kind == DN_COMMA
+        let found: u64 = if comma { ast.nodes[callee].kids.len() } else { 1 }
+        if found != width { fail db_fail(at, "expected $width values but got $found") }
+        if ast.lines[row].args.len() != 0 { fail db_fail(at, "invalid record row") }
+        if comma {
+            for v in ast.nodes[callee].kids { db_record_value(ast, v, c.enums, at)? }
+        } else {
+            db_record_value(ast, callee, c.enums, at)?
+        }
+    }
+    table
+}
+
+fn db_dep_resolve(ast: Ast, names: DNames, node: u64, line: u64, mut table: u64) -> str fails { Fail } {
+    if db_path(ast, node) is .Some(parts) {
+        let found = db_find_table(names, parts, line) catch { _ => std.u64.MAX }
+        if found != std.u64.MAX {
+            table = found
+            return ""
+        }
+    }
+    let end = db_endpoint(ast, names, node, .None, line)?
+    table = end.table
+    let out = "["
+    for c in end.columns { out.push("$c,") }
+    out
+}
+
+fn db_dep(ast: Ast, element: u64, names: DNames, mut seen: Set<str>) fails { Fail } {
+    let header = db_element_settings(ast, element)?
+    let fields = db_field_lines(ast, element)
+    let children = db_children(ast, element)
+    let keys: Set<str> = Set.new()
+    for i in 0..header.len() { keys.insert(header[i].name.clone()) }
+    for l in fields {
+        let line: u64 = l
+        let list: Vec<u64> = []
+        for a in ast.lines[line].args {
+            if ast.nodes[a].kind == DN_LIST {
+                for k in ast.nodes[a].kids { list.push(k) }
+                break
+            }
+        }
+        let settings = db_settings(ast, list)?
+        for i in 0..settings.len() {
+            if !keys.insert(settings[i].name.clone()) { fail db_fail(ast.lines[line].line, "a Dep setting can only appear once") }
+        }
+    }
+    for c in children {
+        let child: u64 = c
+        if !keys.insert(ast.elements[child].kind.clone()) { fail db_fail(ast.elements[child].line, "a Dep setting can only appear once") }
+        if ast.elements[child].kind == "note" {
+            let _ = db_inner_note(ast, child)?
+        } else {
+            db_custom_element(ast, child, false)?
+        }
+    }
+    let shape = ""
+    for l in fields {
+        let line: u64 = l
+        let at = ast.lines[line].line
+        let callee = ast.lines[line].callee
+        if ast.nodes[callee].kind != DN_INFIX { fail db_fail(at, "a Dep must join two ends") }
+        let op = ast.nodes[callee].text.clone()
+        if !(op == "->" || op == "<-") { fail db_fail(at, "a Dep uses `->` or `<-`") }
+        let from_table: u64 = 0
+        let to_table: u64 = 0
+        let from = db_dep_resolve(ast, names, ast.nodes[callee].kids[0], at, mut from_table)?
+        let to = db_dep_resolve(ast, names, ast.nodes[callee].kids[1], at, mut to_table)?
+        if op == "<-" {
+            let held = from.clone()
+            from = to.clone()
+            to = held
+            let held_table = from_table
+            from_table = to_table
+            to_table = held_table
+        }
+        if from_table == to_table && from == to && !from.is_empty() { fail db_fail(at, "a column cannot depend on itself") }
+        let this = "${from.is_empty()}:$to_table"
+        if shape.is_empty() { shape = this.clone() }
+        if shape != this { fail db_fail(at, "the edges of a Dep block are at one level and lead to one table") }
+        if !seen.insert("$from_table$from>$to_table$to") { fail db_fail(at, "a Dep with the same ends already exists") }
+    }
+}
+
+fn db_is_named(ast: Ast, list: [u64], parts: [str]) -> bool {
+    if parts.len() != 1 { return false }
+    for d in list {
+        if db_variable_name(ast, d) is .Some(n) {
+            if n == parts[0] { return true }
+        }
+    }
+    false
+}
+
+fn db_metadata(ast: Ast, element: u64, mut c: DCollected, names: DNames, mut groups: Vec<DGroup>) fails { Fail } {
+    let line = ast.elements[element].line
+    let .Some(kind) = ast.elements[element].target.clone() else { fail db_fail(line, "Metadata needs a target kind and name") }
+    let .Some(name) = ast.elements[element].name.clone() else { fail db_fail(line, "Metadata needs a target kind and name") }
+    let .Some(found) = db_path(ast, name) else { fail db_fail(line, "invalid Metadata target") }
+    let parts: Vec<str> = []
+    for p in found { parts.push(p.clone()) }
+    let fields = db_field_lines(ast, element)
+    let children = db_children(ast, element)
+    if fields.len() != 0 { fail db_fail(line, "Metadata takes `key: value` lines") }
+    let note: Option<str> = .None
+    let header_color: Option<str> = .None
+    let keys: Set<str> = Set.new()
+    for ch in children {
+        let child: u64 = ch
+        let key = ast.elements[child].kind.clone()
+        let at = ast.elements[child].line
+        if !keys.insert(key.clone()) { fail db_fail(at, "duplicate Metadata field") }
+        if ast.elements[child].line_body.clone() is .Some(body) {
+            let value: Option<u64> = if ast.lines[body].args.len() == 0 { .Some(ast.lines[body].callee) } else { .None }
+            if key == "note" {
+                let .Some(s) = db_quoted_text(ast, value) else { fail db_fail(at, "`note` must be a string") }
+                note = .Some(db_normalize_note(s))
+            } else if key == "headercolor" || key == "color" {
+                let .Some(colour) = db_hex_color(ast, value) else { fail db_fail(at, "`color` must be a colour") }
+                if key == "headercolor" { header_color = .Some(colour.clone()) }
+            } else if !db_is_metadata_value(ast, value) {
+                fail db_fail(at, "a metadata value is a string, number, boolean or colour")
+            }
+        } else {
+            if key != "note" { fail db_fail(at, "Metadata takes `key: value` lines") }
+            note = .Some(db_inner_note(ast, child)?)
+        }
+    }
+    let missing = "the Metadata target does not exist"
+    if kind == "table" {
+        let t = db_find_table(names, parts, line)?
+        if note.is_some() { c.tables[t].note = note.clone() }
+        if header_color.is_some() { c.tables[t].header_color = header_color.clone() }
+    } else if kind == "column" {
+        if parts.len() == 0 { fail db_fail(line, missing) }
+        let table_parts: Vec<str> = []
+        for i in 0..parts.len() - 1 { table_parts.push(parts[i].clone()) }
+        let t = db_find_table(names, table_parts, line)?
+        let j = db_find_column(names, t, parts[parts.len() - 1], line)?
+        if note.is_some() {
+            let id = c.tables[t].columns[j]
+            let copy = db_copy_column(c.columns[id])
+            copy.note = note.clone()
+            c.columns.push(copy)
+            c.tables[t].columns[j] = c.columns.len() - 1
+        }
+    } else if kind == "tablegroup" {
+        let hit: Option<u64> = .None
+        for i in 0..groups.len() {
+            if parts.len() == 1 && parts[0] == groups[i].name {
+                hit = .Some(i)
+                break
+            }
+        }
+        let .Some(g) = hit else { fail db_fail(line, missing) }
+        if note.is_some() { groups[g].note = note.clone() }
+    } else if kind == "note" {
+        let hit = false
+        for i in 0..c.notes.len() {
+            if parts.len() == 1 && parts[0] == c.notes[i] { hit = true }
+        }
+        if !hit { fail db_fail(line, missing) }
+    } else if kind == "ref" {
+        if !db_is_named(ast, c.refs, parts) { fail db_fail(line, missing) }
+    } else if kind == "dep" {
+        if !db_is_named(ast, c.deps, parts) { fail db_fail(line, missing) }
+    } else {
+        fail db_fail(line, "unknown Metadata target kind")
+    }
+}
+
+fn db_copy_column(c: DColumn) -> DColumn {
+    let out = DColumn.blank()
+    out.name = c.name.clone()
+    out.type_schema = c.type_schema.clone()
+    out.ty = c.ty.clone()
+    out.pk = c.pk
+    out.unique = c.unique
+    out.note = c.note.clone()
+    for x in c.dep_targets { out.dep_targets.push(x) }
+    for x in c.dep_lines { out.dep_lines.push(x) }
+    out.line = c.line
+    out
+}
+
+fn db_diagram_views(ast: Ast, c: DCollected, names: DNames, groups: [DGroup]) fails { Fail } {
+    let view_names: Set<str> = Set.new()
+    for v in c.views {
+        let view: u64 = v
+        let line = ast.elements[view].line
+        let .Some(view_name) = db_variable_name(ast, view) else { fail db_fail(line, "a DiagramView name must be a single identifier") }
+        if !view_names.insert(view_name.clone()) { fail db_fail(line, "a DiagramView with this name already exists") }
+        let seen: Set<str> = Set.new()
+        for ch in db_children(ast, view) {
+            let child: u64 = ch
+            let kind = ast.elements[child].kind.clone()
+            if !(kind == "tables" || kind == "notes" || kind == "tablegroups" || kind == "schemas") { fail db_fail(ast.elements[child].line, "unknown DiagramView block `$kind`") }
+            db_need_block(ast, child)?
+            for l in db_field_lines(ast, child) {
+                let row: u64 = l
+                let at = ast.lines[row].line
+                let callee = ast.lines[row].callee
+                let named = callee
+                while ast.nodes[named].kind == DN_PREFIX { named = ast.nodes[named].kids[0] }
+                let parts = db_path(ast, named)
+                let wildcard = ast.nodes[callee].kind == DN_WILDCARD
+                if parts.is_some() || wildcard {
+                    let key = "$kind\u{2}"
+                    if parts.clone() is .Some(p) { key.push(std.text.join(p, "\u{3}")) } else { key.push("\u{4}") }
+                    if !seen.insert(key) { fail db_fail(at, "listed twice in a DiagramView") }
+                }
+                if wildcard || ast.nodes[callee].kind == DN_COMMA { continue }
+                let listing = "a DiagramView lists one name per line"
+                let .Some(p) = parts else { fail db_fail(at, listing) }
+                if ast.lines[row].args.len() != 0 { fail db_fail(at, listing) }
+                let name = std.text.join(p, ".")
+                let found = false
+                if kind == "tables" {
+                    let hit = db_find_table(names, p, at) catch { _ => std.u64.MAX }
+                    found = hit != std.u64.MAX
+                } else if kind == "notes" {
+                    for i in 0..c.notes.len() {
+                        if c.notes[i] == name { found = true }
+                    }
+                } else if kind == "tablegroups" {
+                    for i in 0..groups.len() {
+                        if groups[i].name == name { found = true }
+                    }
+                } else {
+                    found = name == "public" || names.schemas.contains(name)
+                }
+                if !found { fail db_fail(at, "`$name` does not exist") }
+            }
+        }
+    }
+}
+
+fn db_check_index_columns(index: DIndex, exists: Set<str>) fails { Fail } {
+    let seen: Set<str> = Set.new()
+    for i in 0..index.values.len() {
+        if index.exprs[i] { continue }
+        let value = index.values[i].clone()
+        if !exists.contains(value) { fail db_fail(index.line, "no column named `$value` for the index") }
+        if !seen.insert(value.clone()) { fail db_fail(index.line, "column `$value` appears twice in the index") }
+    }
+}
+
+struct DDocument {
+    collected: DCollected
+    refs: Vec<DRef>
+    group_count: u64
+}
+
+fn db_apply_aliases(mut c: DCollected, list: [u64]) {
+    for i in list {
+        let id: u64 = i
+        let ty = c.columns[id].ty.clone()
+        let split = ty.len()
+        for k in 0..ty.len() {
+            if ty.byte(k) == '[' || ty.byte(k) == '(' {
+                split = k
+                break
+            }
+        }
+        let base = slice(ty, 0, split)
+        if c.columns[id].type_schema.is_some() { continue }
+        if c.enum_aliases.lookup(base) is .Some(e) {
+            c.columns[id].type_schema = c.enums[e].schema.clone()
+            c.columns[id].ty = "${c.enums[e].name}${tail(ty, split)}"
+        }
+    }
+}
+
+fn db_document(program: DbmlProgram) -> DDocument fails { Fail } {
+    let c = db_collect(program)?
+    let all: Vec<u64> = []
+    for i in 0..c.tables.len() {
+        for id in c.tables[i].columns { all.push(id) }
+    }
+    for i in 0..c.partials.len() {
+        for id in c.partials[i].columns { all.push(id) }
+    }
+    db_apply_aliases(mut c, all)
+    let injected = db_merge_partials(mut c)?
+
+    let names = DNames { tables: Map.new(), schemas: Set.new(), columns: [] }
+    for i in 0..c.tables.len() {
+        if c.tables[i].schema.clone() is .Some(s) { names.schemas.insert(s.clone()) }
+        let keys: Vec<str> = [db_key(c.tables[i].schema.clone(), c.tables[i].name)]
+        let shown: Vec<str> = [c.tables[i].name.clone()]
+        if c.tables[i].alias.clone() is .Some(a) {
+            keys.push(db_key(.None, a))
+            shown.push(a.clone())
+        }
+        for k in 0..keys.len() {
+            if names.tables.lookup(keys[k]) is .Some(other) {
+                if other != i { fail db_fail(c.tables[i].line, "table `${shown[k]}` already exists") }
+            }
+            names.tables.insert(keys[k].clone(), i)
+        }
+        let columns: Map<str, u64> = Map.new()
+        for j in 0..c.tables[i].columns.len() {
+            let id = c.tables[i].columns[j]
+            if columns.contains(c.columns[id].name) { fail db_fail(c.columns[id].line, "duplicate column `${c.columns[id].name}`") }
+            columns.insert(c.columns[id].name.clone(), j)
+        }
+        if columns.len() == 0 { fail db_fail(c.tables[i].line, "a table must have at least one column") }
+        names.columns.push(move columns)
+    }
+    let enum_keys: Set<str> = Set.new()
+    for a in c.enum_aliases.keys_view() { enum_keys.insert(db_key(.None, a)) }
+    for i in 0..c.enums.len() {
+        if c.enums[i].schema.clone() is .Some(s) { names.schemas.insert(s.clone()) }
+        if !enum_keys.insert(db_key(c.enums[i].schema.clone(), c.enums[i].name)) { fail db_fail(c.enums[i].line, "enum `${c.enums[i].name}` already exists") }
+    }
+    let partial_names: Set<str> = Set.new()
+    for i in 0..c.partials.len() {
+        if !partial_names.insert(c.partials[i].name.clone()) { fail db_fail(c.partials[i].line, "TablePartial `${c.partials[i].name}` already exists") }
+        let columns: Set<str> = Set.new()
+        for id in c.partials[i].columns {
+            let name = c.columns[id].name.clone()
+            if !columns.insert(name.clone()) { fail db_fail(c.columns[id].line, "duplicate column `$name`") }
+            for r in 0..c.columns[id].ref_targets.len() {
+                if db_variable(program.ast, c.columns[id].ref_targets[r]) is .Some(v) {
+                    if v == name { fail db_fail(c.columns[id].ref_lines[r], "both ends of a ref are the same") }
+                }
+            }
+        }
+        for k in 0..c.partials[i].indexes.len() { db_check_index_columns(c.partials[i].indexes[k], columns)? }
+    }
+    for i in 0..c.tables.len() {
+        let columns: Set<str> = Set.new()
+        for id in c.tables[i].columns { columns.insert(c.columns[id].name.clone()) }
+        for k in 0..c.tables[i].indexes.len() { db_check_index_columns(c.tables[i].indexes[k], columns)? }
+        for id in c.tables[i].columns {
+            if c.columns[id].default_path.clone() is .Some(parts) { db_enum_value_exists(c.enums, parts, c.columns[id].line)? }
+        }
+    }
+
+    let refs = DbRefs { list: [], pairs: Set.new() }
+    for source in c.ref_order {
+        if source.standalone {
+            db_standalone_ref(program.ast, source.index, c, names, mut refs)?
+        } else {
+            let t = source.index
+            for j in 0..c.tables[t].columns.len() {
+                let id = c.tables[t].columns[j]
+                if injected[t].contains(id) { continue }
+                for r in 0..c.columns[id].ref_ops.len() { db_inline_ref(program.ast, c, names, mut refs, t, j, id, r, false)? }
+            }
+        }
+    }
+    for t in 0..injected.len() {
+        for x in injected[t] {
+            let id: u64 = x
+            let j = names.columns[t].lookup(c.columns[id].name) ?? 0
+            for r in 0..c.columns[id].ref_ops.len() { db_inline_ref(program.ast, c, names, mut refs, t, j, id, r, true)? }
+        }
+    }
+
+    for t in 0..c.tables.len() {
+        let targets: Vec<u64> = []
+        let at_lines: Vec<u64> = []
+        for k in 0..c.tables[t].dep_targets.len() {
+            targets.push(c.tables[t].dep_targets[k])
+            at_lines.push(c.tables[t].dep_lines[k])
+        }
+        for id in c.tables[t].columns {
+            for k in 0..c.columns[id].dep_targets.len() {
+                targets.push(c.columns[id].dep_targets[k])
+                at_lines.push(c.columns[id].dep_lines[k])
+            }
+        }
+        for k in 0..targets.len() {
+            let .Some(parts) = db_path(program.ast, targets[k]) else { continue }
+            let hit = db_find_table(names, parts, at_lines[k]) catch { _ => std.u64.MAX }
+            if hit == std.u64.MAX { let _ = db_endpoint(program.ast, names, targets[k], .None, at_lines[k])? }
+        }
+    }
+    let seen_deps: Set<str> = Set.new()
+    for element in c.deps { db_dep(program.ast, element, names, mut seen_deps)? }
+
+    let owned: Set<u64> = Set.new()
+    let group_names: Set<str> = Set.new()
+    let groups: Vec<DGroup> = []
+    for e in c.groups {
+        let element: u64 = e
+        let g = db_group(program.ast, element, names, mut owned)?
+        if !group_names.insert(g.name.clone()) { fail db_fail(program.ast.elements[element].line, "TableGroup `${g.name}` already exists") }
+        groups.push(g)
+    }
+
+    let metadata: Vec<u64> = []
+    for element in c.metadata { metadata.push(element) }
+    for element in metadata { db_metadata(program.ast, element, mut c, names, mut groups)? }
+
+    db_diagram_views(program.ast, c, names, groups)?
+
+    let recorded: Set<u64> = Set.new()
+    for r in c.records {
+        let table = db_records(program.ast, r.element, r.inside.clone(), c, names)?
+        if !recorded.insert(table) { fail db_fail(program.ast.elements[r.element].line, "a table can only have one Records block") }
+    }
+
+    DDocument { collected: move c, refs: std.mem.replace(mut refs.list, []), group_count: groups.len() }
+}
+
+fn db_card(relation: str) -> u8 {
+    if relation == "1" { CARD_ONE } else if relation == "0..1" { CARD_ZERO_ONE } else if relation == "0..*" { CARD_ZERO_MANY } else { CARD_ONE_MANY }
+}
+
+fn db_qualified(schema: Option<str>, name: str) -> str {
+    match schema {
+        .Some(s) => "$s.$name",
+        .None => name.clone(),
+    }
+}
+
+fn db_is_key(c: DCollected, index: Map<str, u64>, e: DEndpoint) -> bool {
+    let .Some(t) = index.lookup(db_key(e.schema.clone(), e.table)) else { return false }
+    for f in e.fields {
+        let found = false
+        for id in c.tables[t].columns {
+            if c.columns[id].name == f && c.columns[id].pk { found = true }
+        }
+        let keys: u64 = 0
+        for id in c.tables[t].columns {
+            if c.columns[id].pk { keys += 1 }
+        }
+        for i in 0..c.tables[t].indexes.len() {
+            if !c.tables[t].indexes[i].pk { continue }
+            for v in c.tables[t].indexes[i].values {
+                if v == f { found = true }
+            }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+fn db_model(doc: DDocument) -> Model {
+    let index: Map<str, u64> = Map.new()
+    for i in 0..doc.collected.tables.len() { index.insert(db_key(doc.collected.tables[i].schema.clone(), doc.collected.tables[i].name), i) }
+    let enums: Map<str, str> = Map.new()
+    for i in 0..doc.collected.enums.len() { enums.insert(db_key(doc.collected.enums[i].schema.clone(), doc.collected.enums[i].name), std.text.join(doc.collected.enums[i].values, " | ")) }
+
+    let foreign: Set<str> = Set.new()
+    let model = Model.empty()
+    for r in 0..doc.refs.len() {
+        let .Some(first_table) = index.lookup(db_key(doc.refs[r].first.schema.clone(), doc.refs[r].first.table)) else { continue }
+        let .Some(second_table) = index.lookup(db_key(doc.refs[r].second.schema.clone(), doc.refs[r].second.table)) else { continue }
+        let first_many = doc.refs[r].first.relation.ends_with("*")
+        let second_many = doc.refs[r].second.relation.ends_with("*")
+        let child: Option<u64> = .None
+        if first_many && !second_many {
+            child = .Some(0)
+        } else if !first_many && second_many {
+            child = .Some(1)
+        } else if !first_many && !second_many {
+            let pick = db_is_key(doc.collected, index, doc.refs[r].first) && !db_is_key(doc.collected, index, doc.refs[r].second)
+            child = .Some(if pick { 1 } else { 0 })
+        }
+        if child is .Some(side) {
+            if side == 0 {
+                for f in doc.refs[r].first.fields { foreign.insert("$first_table\u{1}$f") }
+            } else {
+                for f in doc.refs[r].second.fields { foreign.insert("$second_table\u{1}$f") }
+            }
+        }
+        let swapped = (child ?? 1) == 0
+        let a = if swapped { second_table } else { first_table }
+        let b = if swapped { first_table } else { second_table }
+        let parent_relation = if swapped { doc.refs[r].second.relation.clone() } else { doc.refs[r].first.relation.clone() }
+        let kid_relation = if swapped { doc.refs[r].first.relation.clone() } else { doc.refs[r].second.relation.clone() }
+        let kid_fields = if swapped { std.text.join(doc.refs[r].first.fields, ", ") } else { std.text.join(doc.refs[r].second.fields, ", ") }
+        let label = doc.refs[r].name.clone() ?? kid_fields
+        model.rels.push(Rel { a, b, ca: db_card(parent_relation), cb: db_card(kid_relation), dashed: false, label })
+    }
+
+    let table_notes: u64 = 0
+    for t in 0..doc.collected.tables.len() {
+        if doc.collected.tables[t].note.is_some() || doc.collected.tables[t].header_color.is_some() { table_notes += 1 }
+        let pk_count: u64 = 0
+        for id in doc.collected.tables[t].columns {
+            if doc.collected.columns[id].pk { pk_count += 1 }
+        }
+        let attrs: Vec<Attr> = []
+        for id in doc.collected.tables[t].columns {
+            let name = doc.collected.columns[id].name.clone()
+            let in_pk = false
+            let in_unique = false
+            for i in 0..doc.collected.tables[t].indexes.len() {
+                let is_pk = doc.collected.tables[t].indexes[i].pk
+                let is_single_unique = doc.collected.tables[t].indexes[i].unique && doc.collected.tables[t].indexes[i].values.len() == 1
+                for v in doc.collected.tables[t].indexes[i].values {
+                    if v == name {
+                        if is_pk { in_pk = true }
+                        if is_single_unique { in_unique = true }
+                    }
+                }
+            }
+            let composite = pk_count >= 2 && doc.collected.columns[id].pk
+            let marks: Vec<str> = []
+            if doc.collected.columns[id].pk || in_pk || composite { marks.push("PK") }
+            if foreign.contains("$t\u{1}$name") { marks.push("FK") }
+            if doc.collected.columns[id].unique || in_unique { marks.push("UK") }
+            let ty = doc.collected.columns[id].ty.clone()
+            let schema = doc.collected.columns[id].type_schema.clone()
+            let shown_schema: Option<str> = .None
+            if schema.clone() is .Some(s) {
+                let own: Option<str> = if s == "public" { .None } else { .Some(s.clone()) }
+                if !enums.contains(db_key(own.clone(), ty)) { ty = "$s.$ty" }
+                shown_schema = own.clone()
+            }
+            let values = enums.lookup(db_key(shown_schema.clone(), ty))
+            let comment: Option<str> = .None
+            if doc.collected.columns[id].note.clone() is .Some(n) { comment = first_full_line(n) }
+            if comment.is_none() {
+                if values.clone() is .Some(v) { comment = .Some(v.clone()) }
+            }
+            let shown = if shown_schema.is_some() && values.is_some() { db_qualified(shown_schema.clone(), ty) } else { ty.clone() }
+            attrs.push(Attr { ty: shown, name, marks: std.text.join(marks, ", "), comment: shortened(comment ?? "", DBML_ENUM_COMMENT_CHARS) })
+        }
+        model.entities.push(Entity { name: db_qualified(doc.collected.tables[t].schema.clone(), doc.collected.tables[t].name), attrs: move attrs, style: Style.plain() })
+    }
+
+    if doc.group_count > 0 { model.notes.push("${plural(doc.group_count, "table group is", "table groups are")} drawn ungrouped") }
+    if doc.collected.notes.len() > 0 { model.notes.push("${plural(doc.collected.notes.len(), "sticky note is", "sticky notes are")} not drawn") }
+    if table_notes > 0 { model.notes.push("table notes and header colours are not drawn (${plural(table_notes, "table", "tables")})") }
+    model
+}
+
+fn db_is_architecture(src: str) -> bool {
+    let all = lines(src)
+    if all.len() == 0 || trim_end(all[0]) != "---" { return false }
+    for i in 1..all.len() {
+        let line = trim_end(all[i])
+        if line == "---" { break }
+        if find(line, ":") is .Some(at) {
+            if trim(slice(line, 0, at)) == "diagram_type" && trim(tail(line, at + 1)) == "arch" { return true }
+        }
+    }
+    false
+}
+
+pub fn parse_dbml(src: str) -> Model fails { Fail } {
+    if db_is_architecture(src) { fail failure("DBML architecture diagrams (`diagram_type: arch`) are not supported") }
+    let tokens = dbml_lex(src)?
+    let program = dbml_parse_tokens(move tokens)?
+    let doc = db_document(program)?
+    db_model(doc)
+}
