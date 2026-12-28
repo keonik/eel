@@ -1,0 +1,28 @@
+erDiagram
+    Product ||--o{ Variant : "has"
+    Variant ||--o| InventoryItem : "tracked by"
+    Product }o--|| Shop : "belongs to"
+    Product }o--o| Item : "maps by SystemId"
+    Variant }o--o| Item : "can map directly"
+    Variant }o--o| ItemVariant : "maps to"
+
+    Product {
+        bigint Id
+        enum Status
+        guid Item_SystemId
+        datetime Last_Updated_by_BC
+    }
+    Variant {
+        bigint Id
+        guid Item_SystemId
+        guid Item_Variant_SystemId
+        code Tariff_No
+        code Country_Region_of_Origin_Code
+        decimal Compare_at_Price
+    }
+    InventoryItem {
+        bigint Id
+        bigint Variant_Id
+        text Country_Region_of_Origin
+        datetime Updated_At
+    }

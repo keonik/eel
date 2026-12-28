@@ -1,0 +1,13 @@
+gitGraph
+  commit tag: "v1.0"
+  branch dev
+  commit
+  branch features/new-feature
+  checkout features/new-feature
+  commit
+  commit
+  checkout dev
+  merge features/new-feature
+  commit
+  checkout main
+  merge dev tag: "v2.0"

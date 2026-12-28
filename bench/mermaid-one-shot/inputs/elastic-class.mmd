@@ -1,0 +1,42 @@
+classDiagram
+    class BufferedChannelBase~TOptions,TEvent,TResponse~ {
+        +TryWrite(TEvent) bool
+        +WaitToWriteAsync(TEvent, CancellationToken) Task~bool~
+        +TryWriteMany(IEnumerable~TEvent~) bool
+        +WaitForDrainAsync(TimeSpan?, CancellationToken) Task
+        #ExportAsync(ArraySegment~TEvent~, CancellationToken) Task~TResponse~
+        #RetryBuffer(TResponse, list, buffer) list
+    }
+
+    class ResponseItemsBufferedChannelBase~...,TBulkResponseItem~ {
+        #Retry(TResponse) bool
+        #RetryAllItems(TResponse) bool
+        #RetryEvent(TEvent, TBulkResponseItem) bool
+        #RejectEvent(TEvent, TBulkResponseItem) bool
+        #Zip(TResponse, list) IEnumerable
+    }
+
+    class TransportChannelBase~...,TBulkResponseItem~ {
+        #ExportAsync(ITransport, ArraySegment~TEvent~, CancellationToken) Task~TResponse~
+    }
+
+    class IngestChannelBase~TDocument,TOptions~ {
+        #ExportAsync(ITransport, ArraySegment, CancellationToken) Task~BulkResponse~
+        #Retry(BulkResponse) bool
+        #RetryAllItems(BulkResponse) bool
+        #RetryEvent(TDocument, BulkResponseItem) bool
+        #RejectEvent(TDocument, BulkResponseItem) bool
+    }
+
+    class IngestChannel~TEvent~ {
+        +BootstrapElasticsearchAsync() Task~bool~
+        +ApplyAliasesAsync(string, CancellationToken) Task~bool~
+        +RolloverAsync(string?, string?, long?, CancellationToken) Task~bool~
+        +TemplateName string
+        +TemplateWildcard string
+    }
+
+    BufferedChannelBase <|-- ResponseItemsBufferedChannelBase
+    ResponseItemsBufferedChannelBase <|-- TransportChannelBase
+    TransportChannelBase <|-- IngestChannelBase
+    IngestChannelBase <|-- IngestChannel
