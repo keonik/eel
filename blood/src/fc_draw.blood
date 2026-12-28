@@ -510,7 +510,7 @@ fn flow_label_size(m: Metrics, text: str) -> Size {
     Size { w: w + 10.0, h: wrapped.len().to_f32() * (FLOW_LINE_H - 2.0) + 6.0 }
 }
 
-fn layout_flow(built: Built, sized: [FlowSized], m: Metrics, fast: bool) -> LyLayout {
+fn layout_flow(built: Built, sized: [FlowSized], m: Metrics, fast: bool) -> LyLayout needs { std.tasks.Tasks } {
     let nodes: Vec<LyNode> = []
     for i in 0..sized.len() { nodes.push(LyNode { w: sized[i].w, h: sized[i].h }) }
     let edges: Vec<LyEdge> = []

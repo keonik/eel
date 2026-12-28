@@ -56,7 +56,37 @@ fn ly_place_point(dir: u8, ih: f32, x: f32, y: f32) -> Pt {
     Pt { x: ih - y, y: x }
 }
 
-pub fn ly_layout(nodes: [LyNode], edges: [LyEdge], clusters: [LyCluster], p: LyParams) -> LyLayout {
+fn ly_comp_input(k: u64, cn: LyBuckets, ce: LyBuckets, cc_s: [u32], cc_l: [u32], ncl: [u32], loc_node: [u32], loc_cl: [u32], sizes: [Pt], cinfo: [LyCInfo], edges: [LyEdge], swap: bool) -> LyCompIn {
+    let na = ly(cn.start[k])
+    let nb = ly(cn.start[k + 1])
+    let ea = ly(ce.start[k])
+    let eb = ly(ce.start[k + 1])
+    let ca = ly(cc_s[k])
+    let cb = ly(cc_s[k + 1])
+    let inp = LyCompIn { sizes: [], node_cl: [], from: [], to: [], elabel: [], emin: [], cl: [] }
+    for i in na..nb {
+        let v = ly(cn.list[i])
+        inp.sizes.push(sizes[v])
+        inp.node_cl.push(if ncl[v] == LY_NONE { LY_NONE } else { loc_cl[ly(ncl[v])] })
+    }
+    for i in ea..eb {
+        let e = ly(ce.list[i])
+        inp.from.push(loc_node[edges[e].from])
+        inp.to.push(loc_node[edges[e].to])
+        let label: Option<Pt> = .None
+        if edges[e].label is .Some(l) { label = .Some(ly_swapped(Size { w: ly_san(l.w), h: ly_san(l.h) }, swap)) }
+        inp.elabel.push(label)
+        inp.emin.push(edges[e].min_len)
+    }
+    for i in ca..cb {
+        let ci = cinfo[ly(cc_l[i])]
+        if ci.parent != LY_NONE { ci.parent = loc_cl[ly(ci.parent)] }
+        inp.cl.push(ci)
+    }
+    inp
+}
+
+pub fn ly_layout(nodes: [LyNode], edges: [LyEdge], clusters: [LyCluster], p: LyParams) -> LyLayout needs { std.tasks.Tasks } {
     let n_user = nodes.len()
     let nc = clusters.len()
     let swap = p.direction == LY_LR || p.direction == LY_RL
@@ -199,41 +229,42 @@ pub fn ly_layout(nodes: [LyNode], edges: [LyEdge], clusters: [LyCluster], p: LyP
         for i in a..ly(cc_s[k + 1]) { loc_cl[ly(cc_l[i])] = (i - a).to_u32() }
     }
 
+    let big: Vec<u64> = []
+    for k in 0..ncomp {
+        if cn.start[k + 1] - cn.start[k] >= 1500 { big.push(k) }
+    }
+    big.sort_by { a, b =>
+        let na = cn.start[a + 1] - cn.start[a]
+        let nb = cn.start[b + 1] - cn.start[b]
+        if na > nb { .Less } else if na < nb { .Greater } else if a < b { .Less } else if a > b { .Greater } else { .Equal }
+    }
+    let early: Vec<Option<LyCompOut>> = []
+    for _k in 0..ncomp { early.push(.None) }
+    if big.len() >= 2 {
+        let results: Vec<LyCompOut> = []
+        if std.tasks.Tasks.width() >= 2 {
+            results = std.tasks.par_map_dynamic(big, 1) { k => ly_layout_comp(ly_comp_input(k, cn, ce, cc_s, cc_l, ncl, loc_node, loc_cl, sizes, cinfo, edges, swap), p) }
+        }
+        for i in 0..results.len() {
+            let taken = LyCompOut { pos: std.mem.take(mut results[i].pos), routes: std.mem.take(mut results[i].routes), labels: std.mem.take(mut results[i].labels), clusters: std.mem.take(mut results[i].clusters), w: results[i].w, h: results[i].h }
+            early[big[i]] = .Some(move taken)
+        }
+    }
+
     let outs: Vec<LyCompOut> = []
     for k in 0..ncomp {
+        if std.mem.replace(mut early[k], .None) is .Some(done) {
+            outs.push(move done)
+            continue
+        }
         let na = ly(cn.start[k])
-        let nb = ly(cn.start[k + 1])
-        let ea = ly(ce.start[k])
-        let eb = ly(ce.start[k + 1])
-        let ca = ly(cc_s[k])
-        let cb = ly(cc_s[k + 1])
-        if nb - na == 1 && eb == ea && cb == ca {
+        if ly(cn.start[k + 1]) - na == 1 && ce.start[k + 1] == ce.start[k] && cc_s[k + 1] == cc_s[k] {
             let v = ly(cn.list[na])
             let single: Vec<Pt> = [Pt { x: 0.0, y: 0.0 }]
             outs.push(LyCompOut { pos: move single, routes: [], labels: [], clusters: [], w: sizes[v].x, h: sizes[v].y })
             continue
         }
-        let inp = LyCompIn { sizes: [], node_cl: [], from: [], to: [], elabel: [], emin: [], cl: [] }
-        for i in na..nb {
-            let v = ly(cn.list[i])
-            inp.sizes.push(sizes[v])
-            inp.node_cl.push(if ncl[v] == LY_NONE { LY_NONE } else { loc_cl[ly(ncl[v])] })
-        }
-        for i in ea..eb {
-            let e = ly(ce.list[i])
-            inp.from.push(loc_node[edges[e].from])
-            inp.to.push(loc_node[edges[e].to])
-            let label: Option<Pt> = .None
-            if edges[e].label is .Some(l) { label = .Some(ly_swapped(Size { w: ly_san(l.w), h: ly_san(l.h) }, swap)) }
-            inp.elabel.push(label)
-            inp.emin.push(edges[e].min_len)
-        }
-        for i in ca..cb {
-            let ci = cinfo[ly(cc_l[i])]
-            if ci.parent != LY_NONE { ci.parent = loc_cl[ly(ci.parent)] }
-            inp.cl.push(ci)
-        }
-        outs.push(ly_layout_comp(inp, p))
+        outs.push(ly_layout_comp(ly_comp_input(k, cn, ce, cc_s, cc_l, ncl, loc_node, loc_cl, sizes, cinfo, edges, swap), p))
     }
 
     let gap = max32(p.node_gap, 0.0)

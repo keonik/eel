@@ -57,8 +57,12 @@ rows are measured in [`bench/rust-or-blood`](../../bench/rust-or-blood/README.md
 - Porting effort: parsers and the layered layout engine translated to Blood function by function and mostly
   type-checked and matched on the first scored build. Blood has no crates to lean on, so standard-library behaviour
   eel depends on (that sort, Unicode tables) is rewritten in the port.
-- Parallelism: eel runs parts of the layout on threads with the same result; the port is single-threaded, which the
-  speed row has to be read with.
+- Parallelism: the port runs the same five parts of the layout on threads as eel, on Blood's `std.tasks` pool, with the
+  same output at every thread count. The measurements in `bench/rust-or-blood` were taken before this, with the port on
+  one thread and writing files with `fsync`, so its speed and memory rows are to be measured again.
+- Ecosystem: Blood's threads cover what eel needs, but the needed `Tasks` access has to be declared by every function
+  down to `main`, the libm binding has to be marked `shareable`, and there is no splitting of one array into uneven
+  mutable parts, so relabelling and edge routing return per-thread pieces that are joined afterwards.
 - Porting effort: class diagrams matched all 830 corpus cases after one fix to error-message quoting, and state
   diagrams matched all 445 on the first scored build.
 - Fidelity: the same holds for Blood's `std.f64` `sin`, `cos`, `acos` and `atan2`. A difference in the last bit sent the

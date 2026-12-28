@@ -22,9 +22,14 @@ pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Fail } {
 }
 
 pub fn write_bytes(path: str, data: [u8]) needs { std.sys.Fs } fails { Fail } {
-    let owned: Vec<u8> = []
-    for b in data { owned.push(b) }
-    std.sys.Fs.write(path, owned) catch { e => fail failure("$path: ${io_text(e)}") }
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 438)?
+        try { std.sys.Fs.write_all(fd, data)? } catch { e => {
+            std.sys.Fs.close_quiet(move fd)
+            fail e
+        } }
+        std.sys.Fs.close(move fd)?
+    } catch { e => fail failure("$path: ${io_text(e)}") }
 }
 
 pub fn write_text(path: str, data: str) needs { std.sys.Fs } fails { Fail } {

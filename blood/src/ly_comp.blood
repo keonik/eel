@@ -116,7 +116,54 @@ struct LyRelabel {
     inv: Vec<u32>
 }
 
-fn ly_relabel(g: LyG) -> LyRelabel {
+const LY_MAX_THREADS: u64 = 8
+
+struct LyPart {
+    w: Vec<f32>
+    h: Vec<f32>
+    rank: Vec<u32>
+    par: Vec<u32>
+    kind: Vec<u8>
+    up_n: Vec<u32>
+    up_g: Vec<u32>
+    up_w: Vec<u32>
+    dn_n: Vec<u32>
+    dn_g: Vec<u32>
+    dn_w: Vec<u32>
+}
+
+fn ly_relabel_range(g: LyG, nid: [u32], inv: [u32], from: u64, to: u64) -> LyPart {
+    let part = LyPart { w: [], h: [], rank: [], par: [], kind: [], up_n: [], up_g: [], up_w: [], dn_n: [], dn_g: [], dn_w: [] }
+    for k in from..to {
+        let v = ly(inv[k])
+        part.w.push(g.w[v])
+        part.h.push(g.h[v])
+        part.rank.push(g.rank[v])
+        part.par.push(g.par[v])
+        part.kind.push(g.kind[v])
+        for e in ly_up_a(g, v)..ly_up_b(g, v) {
+            part.up_n.push(nid[ly(g.up_n[e])])
+            part.up_g.push(g.up_g[e])
+            part.up_w.push(g.up_w[e])
+        }
+        for e in ly_dn_a(g, v)..ly_dn_b(g, v) {
+            part.dn_n.push(nid[ly(g.dn_n[e])])
+            part.dn_g.push(g.dn_g[e])
+            part.dn_w.push(g.dn_w[e])
+        }
+    }
+    part
+}
+
+fn ly_append<T: Copy + std.Storable>(mut into: Vec<T>, mut from: Vec<T>) {
+    if into.is_empty() {
+        std.mem.swap(mut into, mut from)
+        return
+    }
+    for i in 0..from.len() { into.push(from[i].clone()) }
+}
+
+fn ly_relabel(g: LyG) -> LyRelabel needs { std.tasks.Tasks } {
     let n = g.n
     let nid = ly_zeros(n)
     let inv = ly_zeros(n)
@@ -132,23 +179,25 @@ fn ly_relabel(g: LyG) -> LyRelabel {
     let h = LyG { n, nr: g.nr, w: [], h: [], rank: [], par: [], kind: [], up_s: ly_zeros(n + 1), up_n: [], up_g: [], dn_s: ly_zeros(n + 1), dn_n: [], dn_g: [], up_w: [], dn_w: [], ns: g.ns, rs: ly_copy(g.rs), ord: [], pos: ly_zeros(n) }
     for k in 0..n {
         let v = ly(inv[k])
-        h.w.push(g.w[v])
-        h.h.push(g.h[v])
-        h.rank.push(g.rank[v])
-        h.par.push(g.par[v])
-        h.kind.push(g.kind[v])
-        for e in ly_up_a(g, v)..ly_up_b(g, v) {
-            h.up_n.push(nid[ly(g.up_n[e])])
-            h.up_g.push(g.up_g[e])
-            h.up_w.push(g.up_w[e])
-        }
-        for e in ly_dn_a(g, v)..ly_dn_b(g, v) {
-            h.dn_n.push(nid[ly(g.dn_n[e])])
-            h.dn_g.push(g.dn_g[e])
-            h.dn_w.push(g.dn_w[e])
-        }
-        h.up_s[k + 1] = h.up_n.len().to_u32()
-        h.dn_s[k + 1] = h.dn_n.len().to_u32()
+        h.up_s[k + 1] = h.up_s[k] + (g.up_s[v + 1] - g.up_s[v])
+        h.dn_s[k + 1] = h.dn_s[k] + (g.dn_s[v + 1] - g.dn_s[v])
+    }
+    let parts: Vec<LyPart> = []
+    let t = std.num.max<u64>(std.num.min<u64>(std.tasks.Tasks.width(), LY_MAX_THREADS), 1)
+    let chunk = std.num.max<u64>((n + t - 1) / t, 1)
+    parts = std.tasks.run_workers(t) { i => ly_relabel_range(g, nid, inv, std.num.min<u64>(i * chunk, n), std.num.min<u64>((i + 1) * chunk, n)) }
+    for i in 0..parts.len() {
+        ly_append(mut h.w, mut parts[i].w)
+        ly_append(mut h.h, mut parts[i].h)
+        ly_append(mut h.rank, mut parts[i].rank)
+        ly_append(mut h.par, mut parts[i].par)
+        ly_append(mut h.kind, mut parts[i].kind)
+        ly_append(mut h.up_n, mut parts[i].up_n)
+        ly_append(mut h.up_g, mut parts[i].up_g)
+        ly_append(mut h.up_w, mut parts[i].up_w)
+        ly_append(mut h.dn_n, mut parts[i].dn_n)
+        ly_append(mut h.dn_g, mut parts[i].dn_g)
+        ly_append(mut h.dn_w, mut parts[i].dn_w)
     }
     for i in 0..g.ord.len() { h.ord.push(nid[ly(g.ord[i])]) }
     ly_set_pos(mut h)
@@ -196,7 +245,12 @@ fn ly_initial_order(mut g: LyG, sweeps: u64) {
     }
 }
 
-fn ly_layout_comp(inp: LyCompIn, p: LyParams) -> LyCompOut {
+struct LyRouted {
+    route: Vec<Pt>
+    label: Option<Pt>
+}
+
+fn ly_layout_comp(inp: LyCompIn, p: LyParams) -> LyCompOut needs { std.tasks.Tasks } {
     let n = inp.sizes.len()
     let m = inp.from.len()
     let ncl = inp.cl.len()
@@ -667,88 +721,108 @@ fn ly_layout_comp(inp: LyCompIn, p: LyParams) -> LyCompOut {
         out.labels.push(.None)
     }
     let rt = LyRouting { xc: move xc, yc: move yc, ytop: move ytop, hmax: move hmax, sx, sy }
-    let pts: Vec<Pt> = []
-    for e in 0..m {
-        if is_loop[e] {
-            let v = ly(inp.from[e])
-            let bx = rt.xc[v] - g.w[v] * 0.5 + inp.sizes[v].x * 0.5 + sx
-            let by = rt.yc[v] + sy
-            let sw = inp.sizes[v].x
-            let sh = inp.sizes[v].y
-            let xr = bx + sw * 0.5
-            let k = std.num.max<u32>(loop_cnt[v], 1).to_f32()
-            let j = loop_idx[e].to_f32()
-            let d = loop_dist * (j + 1.0)
-            let hb = sh * 0.5 * (0.4 + 0.5 * j / k)
-            let loop_route: Vec<Pt> = [Pt { x: xr, y: by - hb }, Pt { x: xr + d, y: by - hb }, Pt { x: xr + d, y: by + hb }, Pt { x: xr, y: by + hb }]
-            out.routes[e] = move loop_route
-            if inp.elabel[e].is_some() { out.labels[e] = .Some(Pt { x: xr + loop_dist * loop_cnt[v].to_f32() + 4.0, y: by - loop_lh[v] * 0.5 + loop_lab_y[e] }) }
-            continue
-        }
-        let le = ly(e_le[e])
-        let a = ly(le_a[le])
-        let b = ly(le_b[le])
-        let gs = le_gs[le]
-        let off: f32 = if gs > 1 { (e_mem[e].to_f32() - (gs - 1).to_f32() * 0.5) * p.fan } else { 0.0 }
-        let pa = Pt { x: rt.xc[a] - g.w[a] * 0.5 + inp.sizes[a].x * 0.5 + sx, y: rt.yc[a] + sy }
-        let pb = Pt { x: rt.xc[b] - g.w[b] * 0.5 + inp.sizes[b].x * 0.5 + sx, y: rt.yc[b] + sy }
-        let c0 = ly(chain_s[le])
-        let count = ly(chain_s[le + 1]) - c0
-        pts.clear()
-        pts.push(pa)
-        let prev_item = a
-        let prev_pt = pa
-        for step in 0..=count {
-            let t = b
-            let q = pb
-            if step < count {
-                t = ly(chain[c0 + step])
-                q = Pt { x: rt.xc[t] + off + sx, y: rt.yc[t] + sy }
+    let routed: Vec<Vec<LyRouted>> = []
+    let t: u64 = 1
+    if m >= 20000 && ni >= 200000 { t = std.num.max<u64>(std.num.min<u64>(std.tasks.Tasks.width(), LY_MAX_THREADS), 1) }
+    let chunk = (m + t - 1) / t
+    routed = std.tasks.run_workers(t) { w =>
+        let from = std.num.min<u64>(w * chunk, m)
+        let to = std.num.min<u64>((w + 1) * chunk, m)
+        let done: Vec<LyRouted> = Vec.with_capacity<LyRouted>(to - from)
+        let pts: Vec<Pt> = []
+        for e in from..to {
+            if is_loop[e] {
+                let v = ly(inp.from[e])
+                let bx = rt.xc[v] - g.w[v] * 0.5 + inp.sizes[v].x * 0.5 + sx
+                let by = rt.yc[v] + sy
+                let sw = inp.sizes[v].x
+                let sh = inp.sizes[v].y
+                let xr = bx + sw * 0.5
+                let k = std.num.max<u32>(loop_cnt[v], 1).to_f32()
+                let j = loop_idx[e].to_f32()
+                let d = loop_dist * (j + 1.0)
+                let hb = sh * 0.5 * (0.4 + 0.5 * j / k)
+                let loop_route: Vec<Pt> = [Pt { x: xr, y: by - hb }, Pt { x: xr + d, y: by - hb }, Pt { x: xr + d, y: by + hb }, Pt { x: xr, y: by + hb }]
+                let label: Option<Pt> = .None
+                if inp.elabel[e].is_some() { label = .Some(Pt { x: xr + loop_dist * loop_cnt[v].to_f32() + 4.0, y: by - loop_lh[v] * 0.5 + loop_lab_y[e] }) }
+                done.push(LyRouted { route: move loop_route, label })
+                continue
             }
-            if gs > 1 && count == 0 {
-                let yb = rt.ytop[ly(g.rank[prev_item])] + rt.hmax[ly(g.rank[prev_item])] + sy
-                let yt = rt.ytop[ly(g.rank[t])] + sy
-                let mid = Pt { x: (prev_pt.x + q.x) * 0.5 + off, y: (yb + yt) * 0.5 }
-                ly_push_seg(mut pts, g, rt, prev_pt, mid, .Some(prev_item), .None)
-                ly_push_seg(mut pts, g, rt, mid, q, .None, .Some(t))
-            } else {
-                ly_push_seg(mut pts, g, rt, prev_pt, q, .Some(prev_item), .Some(t))
+            let le = ly(e_le[e])
+            let a = ly(le_a[le])
+            let b = ly(le_b[le])
+            let gs = le_gs[le]
+            let off: f32 = if gs > 1 { (e_mem[e].to_f32() - (gs - 1).to_f32() * 0.5) * p.fan } else { 0.0 }
+            let pa = Pt { x: rt.xc[a] - g.w[a] * 0.5 + inp.sizes[a].x * 0.5 + sx, y: rt.yc[a] + sy }
+            let pb = Pt { x: rt.xc[b] - g.w[b] * 0.5 + inp.sizes[b].x * 0.5 + sx, y: rt.yc[b] + sy }
+            let c0 = ly(chain_s[le])
+            let count = ly(chain_s[le + 1]) - c0
+            pts.clear()
+            pts.push(pa)
+            let prev_item = a
+            let prev_pt = pa
+            for step in 0..=count {
+                let t = b
+                let q = pb
+                if step < count {
+                    t = ly(chain[c0 + step])
+                    q = Pt { x: rt.xc[t] + off + sx, y: rt.yc[t] + sy }
+                }
+                if gs > 1 && count == 0 {
+                    let yb = rt.ytop[ly(g.rank[prev_item])] + rt.hmax[ly(g.rank[prev_item])] + sy
+                    let yt = rt.ytop[ly(g.rank[t])] + sy
+                    let mid = Pt { x: (prev_pt.x + q.x) * 0.5 + off, y: (yb + yt) * 0.5 }
+                    ly_push_seg(mut pts, g, rt, prev_pt, mid, .Some(prev_item), .None)
+                    ly_push_seg(mut pts, g, rt, mid, q, .None, .Some(t))
+                } else {
+                    ly_push_seg(mut pts, g, rt, prev_pt, q, .Some(prev_item), .Some(t))
+                }
+                prev_item = t
+                prev_pt = q
             }
-            prev_item = t
-            prev_pt = q
-        }
-        let w: u64 = 1
-        for i in 1..pts.len() - 1 {
-            let p0 = pts[w - 1]
-            let p1 = pts[i]
-            let p2 = pts[i + 1]
-            let cr = (p1.x - p0.x) * (p2.y - p1.y) - (p1.y - p0.y) * (p2.x - p1.x)
-            let dt = (p1.x - p0.x) * (p2.x - p1.x) + (p1.y - p0.y) * (p2.y - p1.y)
-            let scale = abs32(p1.x - p0.x) + abs32(p1.y - p0.y) + abs32(p2.x - p1.x) + abs32(p2.y - p1.y)
-            if !(abs32(cr) <= 1e-3 * scale && dt > 0.0) {
-                pts[w] = p1
-                w += 1
+            let w: u64 = 1
+            for i in 1..pts.len() - 1 {
+                let p0 = pts[w - 1]
+                let p1 = pts[i]
+                let p2 = pts[i + 1]
+                let cr = (p1.x - p0.x) * (p2.y - p1.y) - (p1.y - p0.y) * (p2.x - p1.x)
+                let dt = (p1.x - p0.x) * (p2.x - p1.x) + (p1.y - p0.y) * (p2.y - p1.y)
+                let scale = abs32(p1.x - p0.x) + abs32(p1.y - p0.y) + abs32(p2.x - p1.x) + abs32(p2.y - p1.y)
+                if !(abs32(cr) <= 1e-3 * scale && dt > 0.0) {
+                    pts[w] = p1
+                    w += 1
+                }
             }
+            let last = pts[pts.len() - 1]
+            pts[w] = last
+            let route: Vec<Pt> = Vec.with_capacity<Pt>(w + 1)
+            for i in 0..=w { route.push(pts[i]) }
+            let np = route.len()
+            let first_end = ly_clip(pa, inp.sizes[a], route[1])
+            route[0] = first_end
+            let last_end = ly_clip(pb, inp.sizes[b], route[np - 2])
+            route[np - 1] = last_end
+            if ranks.rev[e] {
+                let turned: Vec<Pt> = Vec.with_capacity<Pt>(np)
+                for i in 0..np { turned.push(route[np - 1 - i]) }
+                route = move turned
+            }
+            let label: Option<Pt> = .None
+            let li = label_item[le]
+            if li != LY_NONE && inp.elabel[e].is_some() {
+                let i = ly(li)
+                label = .Some(Pt { x: rt.xc[i] - g.w[i] * 0.5 + sx, y: rt.yc[i] - g.h[i] * 0.5 + sy })
+            }
+            done.push(LyRouted { route: move route, label })
         }
-        let last = pts[pts.len() - 1]
-        pts[w] = last
-        let route: Vec<Pt> = Vec.with_capacity<Pt>(w + 1)
-        for i in 0..=w { route.push(pts[i]) }
-        let np = route.len()
-        let first_end = ly_clip(pa, inp.sizes[a], route[1])
-        route[0] = first_end
-        let last_end = ly_clip(pb, inp.sizes[b], route[np - 2])
-        route[np - 1] = last_end
-        if ranks.rev[e] {
-            let turned: Vec<Pt> = Vec.with_capacity<Pt>(np)
-            for i in 0..np { turned.push(route[np - 1 - i]) }
-            route = move turned
-        }
-        out.routes[e] = move route
-        let li = label_item[le]
-        if li != LY_NONE && inp.elabel[e].is_some() {
-            let i = ly(li)
-            out.labels[e] = .Some(Pt { x: rt.xc[i] - g.w[i] * 0.5 + sx, y: rt.yc[i] - g.h[i] * 0.5 + sy })
+        done
+    }
+    let next: u64 = 0
+    for w in 0..routed.len() {
+        for i in 0..routed[w].len() {
+            out.routes[next] = std.mem.take(mut routed[w][i].route)
+            out.labels[next] = routed[w][i].label
+            next += 1
         }
     }
     out

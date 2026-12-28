@@ -296,7 +296,7 @@ struct ClsLaid {
     unknown: Vec<str>
 }
 
-fn cls_lay_out(doc: ClsDoc, tm: ClsTm, fast: bool, pins: Option<Pins>) -> ClsLaid needs { Libm } {
+fn cls_lay_out(doc: ClsDoc, tm: ClsTm, fast: bool, pins: Option<Pins>) -> ClsLaid needs { std.tasks.Tasks, Libm } {
     let skipped: Vec<u64> = [0]
     let class_ix: Map<str, u64> = Map.new()
     let views: Vec<ClsView> = []
@@ -778,7 +778,7 @@ fn cls_svg(doc: ClsDoc, laid: ClsLaid, p: Look) -> str {
     o
 }
 
-fn run_class(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run_class(job: Job, src: str, output: str) needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let timer = std.time.Timer.start()
     let look = resolve_look(.Some(flow_or(job.theme, "paper")), .Some(src.clone()), "paper")?
     let tm = cls_tm()

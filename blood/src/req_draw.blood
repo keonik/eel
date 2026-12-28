@@ -194,7 +194,7 @@ fn req_smooth(mut o: str, pts: [Pt]) {
     }
 }
 
-fn req_render(src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+fn req_render(src: str, theme: str, fast: bool) -> Rendered needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
     let timer = std.time.Timer.start()
     let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
     let prepared = prepare(src)?

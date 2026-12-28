@@ -1,6 +1,6 @@
 namespace eel
 
-extern service Libm {
+shareable extern service Libm {
     fn cosine(x: f32) -> f32 = "cosf";
     fn sine(x: f32) -> f32 = "sinf";
     fn power(x: f64, y: f64) -> f64 = "pow";
@@ -35,7 +35,6 @@ pub struct LayoutParams {
     gap: f32
     margin: f32
     stress_iters: u64
-    seed: u64
     fast: bool
     pair_extra: Map<u64, Size>
 }
@@ -126,22 +125,28 @@ fn straight_cost(sizes: [Size], edges: [EdgeEnds], pos: [Pt], mean_w: f32) -> f3
     x + 3.0 * t + 0.5 * len / mean_w
 }
 
-pub fn layout_tables(sizes: [Size], edges: [EdgeEnds], mut params: LayoutParams) -> Vec<Pt> needs { Libm } {
+pub fn layout_tables(sizes: [Size], edges: [EdgeEnds], params: LayoutParams) -> Vec<Pt> needs { std.tasks.Tasks, Libm } {
     let starts: u64 = if params.fast { 1 } else if edges.len() <= 80 { 12 } else if edges.len() <= 300 { 3 } else { 1 }
     let unique = unique_pairs(edges)
     let mean_w = mean_width(sizes)
-    let best: Vec<Pt> = []
-    let best_cost: f32 = 0.0
-    for seed in 0..starts {
-        params.seed = seed
-        let pos = layout_once(sizes, edges, params)
+    let seeds: Vec<u64> = []
+    for seed in 0..starts { seeds.push(seed) }
+    let tries: Vec<LayoutTry> = []
+    tries = std.tasks.par_map_dynamic(seeds, 1) { seed =>
+        let pos = layout_once(sizes, edges, params, seed)
         let cost = straight_cost(sizes, unique, pos, mean_w)
-        if seed == 0 || cost < best_cost {
-            best_cost = cost
-            best = move pos
-        }
+        LayoutTry { cost, pos: move pos }
     }
-    best
+    let best: u64 = 0
+    for i in 1..tries.len() {
+        if tries[i].cost < tries[best].cost { best = i }
+    }
+    std.mem.take(mut tries[best].pos)
+}
+
+struct LayoutTry {
+    cost: f32
+    pos: Vec<Pt>
 }
 
 struct Component {
@@ -151,7 +156,7 @@ struct Component {
     h: f32
 }
 
-fn layout_once(sizes: [Size], edges: [EdgeEnds], p: LayoutParams) -> Vec<Pt> needs { Libm } {
+fn layout_once(sizes: [Size], edges: [EdgeEnds], p: LayoutParams, seed: u64) -> Vec<Pt> needs { Libm } {
     let n = sizes.len()
     let adj: Vec<Vec<u64>> = []
     for _i in 0..n { adj.push([]) }
@@ -182,7 +187,7 @@ fn layout_once(sizes: [Size], edges: [EdgeEnds], p: LayoutParams) -> Vec<Pt> nee
                 }
             }
         }
-        comps.push(layout_component(sizes, queue, adj, p))
+        comps.push(layout_component(sizes, queue, adj, p, seed))
     }
     let pos = pack(n, comps, p)
     let unique = unique_pairs(kept)
@@ -348,7 +353,7 @@ fn push_apart(mut x: Vec<f32>, mut y: Vec<f32>, sz: [Size], members: [u64], p: L
     false
 }
 
-fn layout_component(sizes: [Size], members: [u64], adj: [Vec<u64>], p: LayoutParams) -> Component needs { Libm } {
+fn layout_component(sizes: [Size], members: [u64], adj: [Vec<u64>], p: LayoutParams, seed: u64) -> Component needs { Libm } {
     let n = members.len()
     let ids: Vec<u64> = []
     for m in members { ids.push(m) }
@@ -423,7 +428,7 @@ fn layout_component(sizes: [Size], members: [u64], adj: [Vec<u64>], p: LayoutPar
     for k in 0..order.len() {
         let i = order[k]
         let r = std.f32.sqrt(k.to_f32() + 0.5) * unit * 0.8
-        let a = k.to_f32() * 2.399963 + p.seed.to_f32() * 0.9
+        let a = k.to_f32() * 2.399963 + seed.to_f32() * 0.9
         x[i] = r * Libm.cosine(a)
         y[i] = r * Libm.sine(a)
     }

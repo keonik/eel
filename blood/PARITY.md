@@ -39,6 +39,17 @@ which takes `--scale` below 1, can also pass the mean limit.
 
 The `stdin` group pipes each input type into `eel -`, with and without `--from`.
 
+## Threads and file writes
+
+eel lays out on `std::thread::scope` threads, with no flag or environment variable. The port runs the same parts on
+Blood's `std.tasks` pool: the ER layout's seeded starts, connected components of 1,500 nodes or more, and, in very
+large graphs, relabelling, the Brandes-Köpf passes and edge routing. The output is the same at any thread count.
+`BLOOD_THREADS` sets the size of the port's pool, a runtime setting eel has no equivalent of. The pool is as wide as
+the machine, so eel's twelve ER starts, one OS thread each, share it on machines with fewer cores.
+
+Files are written like Rust's `std::fs::write`, with `std.sys.Fs.open_mode_os` and `std.sys.Fs.write_all`: no `fsync`
+and no temporary file. `std.sys.Fs.write` does both.
+
 ## Run it
 
 ```sh

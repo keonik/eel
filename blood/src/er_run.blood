@@ -10,7 +10,7 @@ pub struct ErDrawn {
     layout_ms: f64
 }
 
-pub fn lay_er(move model: Model, look: Look, metrics: Metrics, fast: bool, shape: Pins) -> ErDrawn needs { Libm, std.sys.Clock } {
+pub fn lay_er(move model: Model, look: Look, metrics: Metrics, fast: bool, shape: Pins) -> ErDrawn needs { std.tasks.Tasks, Libm, std.sys.Clock } {
     let timer = std.time.Timer.start()
     let boxes = size_boxes(model, metrics)
     let sizes: Vec<Size> = []
@@ -27,7 +27,7 @@ pub fn lay_er(move model: Model, look: Look, metrics: Metrics, fast: bool, shape
             extra.insert(key, Size { w: max32(held.w, need.w), h: max32(held.h, need.h) })
         }
     }
-    let params = LayoutParams { gap: 70.0, margin: 36.0, stress_iters: 300, seed: 0, fast, pair_extra: move extra }
+    let params = LayoutParams { gap: 70.0, margin: 36.0, stress_iters: 300, fast, pair_extra: move extra }
     let ids: Vec<Option<str>> = []
     for i in 0..model.entities.len() { ids.push(.Some(model.entities[i].name.clone())) }
     let unknown: Vec<str> = []
@@ -36,7 +36,7 @@ pub fn lay_er(move model: Model, look: Look, metrics: Metrics, fast: bool, shape
     if model.entities.len() > 0 && pinned.len() == model.entities.len() {
         for _i in 0..model.entities.len() { pos.push(Pt { x: 0.0, y: 0.0 }) }
     } else {
-        pos = layout_tables(sizes, edges, mut params)
+        pos = layout_tables(sizes, edges, params)
     }
     for k in 0..pinned.len() { pos[pinned[k].index] = pinned[k].at }
     for i in 0..pos.len() {

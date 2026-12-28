@@ -611,7 +611,7 @@ fn cb_ink(s: CbSaid, look: Look, otherwise: str) -> str {
     otherwise.clone()
 }
 
-fn cb_render(src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+fn cb_render(src: str, theme: str, fast: bool) -> Rendered needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
     let timer = std.time.Timer.start()
     let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
     let doc = cb_parse(src)?

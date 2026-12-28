@@ -62,7 +62,7 @@ fn read_input(input: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails {
     std.bytes.Bytes.into_vec(move buffer)
 }
 
-fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
     if name == "agentflow" { return af_render(src, theme, fast)? }
     if name == "venn" { return vn_render(src, theme)? }
     if name == "usecase" { return uc_render(src, theme, fast)? }
@@ -168,7 +168,7 @@ fn write_er(job: Job, drawn: ErDrawn, look: Look, metrics: Metrics, unknown: [st
     std.sys.Stdio.eprintln("${drawn.scene.model.entities.len()} entities, ${drawn.scene.model.rels.len()} relations | layout ${fixed(drawn.layout_ms, 1)} ms")
 }
 
-fn run_model(job: Job, move model: Model, src: Option<str>, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run_model(job: Job, move model: Model, src: Option<str>, output: str) needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let look = resolve_look(job.theme, src, "paper")?
     let metrics = Metrics.new()
     let shape = Pins.empty()
@@ -229,7 +229,7 @@ fn parse_model(from: str, src: str) -> Model fails { Fail } {
     fail failure("the Blood port does not read $from input yet")
 }
 
-fn run(job: Job) -> u8 needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run(job: Job) -> u8 needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let input = job.input ?? ""
     let output = job.output ?? ""
     if is_dir(input) {
@@ -310,7 +310,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         }
     }
     let status: u8 = 0
-    provide { Libm } { status = run(job) catch {
+    provide { Libm, std.tasks.PoolTasks } { status = run(job) catch {
         e => {
             std.sys.Stdio.eprintln(e.message)
             1

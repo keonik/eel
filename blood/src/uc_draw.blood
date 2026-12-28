@@ -373,7 +373,7 @@ fn uc_colour(rel: UcRelView, ty: u8, look: Look) -> str {
     }
 }
 
-fn uc_render(src: str, theme: str, fast: bool) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+fn uc_render(src: str, theme: str, fast: bool) -> Rendered needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
     let timer = std.time.Timer.start()
     let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
     let doc = parse_usecase(src)?

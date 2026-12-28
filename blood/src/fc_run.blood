@@ -56,7 +56,7 @@ fn flow_writable(output: str) -> bool {
     output.ends_with(".svg") || output.ends_with(".png") || output.ends_with(".excalidraw") || output.ends_with(".drawio") || output.ends_with(".tldr") || output == "svg" || output == "drawio" || output == "excalidraw" || output == "tldr"
 }
 
-fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, parsed_ms: f64, output: str, notes: [str]) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, parsed_ms: f64, output: str, notes: [str]) needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let look = resolve_look(job.theme, source, "paper")?
     let timer = std.time.Timer.start()
     let sized = size_flow_nodes(built.flow, metrics)
@@ -118,7 +118,7 @@ fn draw_flow(job: Job, built: Built, metrics: Metrics, source: Option<str>, pars
     std.sys.Stdio.eprintln("${built.flow.nodes.len()} nodes, ${built.flow.edges.len()} edges | parse+build ${fixed(parsed_ms, 1)} ms, measure ${fixed(size_ms, 1)}, layout ${fixed(layout_ms, 1)}, svg ${fixed(svg_ms, 1)} ms")
 }
 
-fn run_flow(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run_flow(job: Job, src: str, output: str) needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let metrics = Metrics.new()
     let timer = std.time.Timer.start()
     let doc = parse_flowchart(src)?
@@ -127,7 +127,7 @@ fn run_flow(job: Job, src: str, output: str) needs { Libm, std.sys.Clock, std.sy
     draw_flow(job, built, metrics, .Some(src.clone()), parsed_ms, output, [])?
 }
 
-fn run_dot(job: Job, move src: Vec<u8>, output: str) needs { Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+fn run_dot(job: Job, move src: Vec<u8>, output: str) needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
     let metrics = Metrics.new()
     let timer = std.time.Timer.start()
     let graph = parse_dot(move src) catch { e => fail failure("parse error: ${e.message}") }

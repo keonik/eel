@@ -134,7 +134,7 @@ fn ly_bk_variant(g: LyG, sep_after: [f32], marked: [bool], down: bool, mirror: b
     out
 }
 
-fn ly_brandes_koepf(g: LyG, sep_after: [f32], sweeps: u64, fast: bool) -> Vec<f32> {
+fn ly_brandes_koepf(g: LyG, sep_after: [f32], sweeps: u64, fast: bool) -> Vec<f32> needs { std.tasks.Tasks } {
     let ni = g.n
     let nr = g.nr
     let marked = ly_flags(g.ns)
@@ -167,17 +167,14 @@ fn ly_brandes_koepf(g: LyG, sep_after: [f32], sweeps: u64, fast: bool) -> Vec<f3
         }
     }
     let four = !(fast || (ni > 1000000 && sweeps == 0))
-    let xs: Vec<Vec<f32>> = []
     let mirrors: Vec<bool> = []
-    xs.push(ly_bk_variant(g, sep_after, marked, true, false))
-    mirrors.push(false)
-    xs.push(ly_bk_variant(g, sep_after, marked, true, true))
-    mirrors.push(true)
-    if four {
-        xs.push(ly_bk_variant(g, sep_after, marked, false, false))
-        mirrors.push(false)
-        xs.push(ly_bk_variant(g, sep_after, marked, false, true))
-        mirrors.push(true)
+    let variants: u64 = if four { 4 } else { 2 }
+    for k in 0..variants { mirrors.push(k % 2 == 1) }
+    let xs: Vec<Vec<f32>> = []
+    if ni >= 40000 {
+        xs = std.tasks.run_workers(mirrors.len()) { k => ly_bk_variant(g, sep_after, marked, k < 2, k % 2 == 1) }
+    } else {
+        for k in 0..mirrors.len() { xs.push(ly_bk_variant(g, sep_after, marked, k < 2, k % 2 == 1)) }
     }
     let lo: Vec<f32> = []
     let hi: Vec<f32> = []
