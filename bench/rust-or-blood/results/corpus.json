@@ -1,0 +1,75 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "blood": "blood 0.0.25 (store vintage #e480e909)",
+  "rust_ref": "v0.8.0 35a80e811f74ababceae31bc5ff1c41d03838a5a",
+  "blood_ref": "59379d78375e31ccb1f006144071e554db8a0cb9"
+ },
+ "run": {
+  "phase": "corpus",
+  "start": "2026-12-28T03:32:13-05:00",
+  "load_at_start": [
+   2.029296875,
+   2.32177734375,
+   2.697265625
+  ],
+  "end": "2026-12-28T04:13:05-05:00",
+  "load_at_end": [
+   2.451171875,
+   2.56982421875,
+   2.55517578125
+  ],
+  "pauses": [
+   {
+    "from": "2026-12-28T03:32:28-05:00",
+    "reason": "live oMLX request on :8002",
+    "to": "2026-12-28T03:32:58-05:00"
+   },
+   {
+    "from": "2026-12-28T03:33:28-05:00",
+    "reason": "live oMLX request on :8002",
+    "to": "2026-12-28T03:33:58-05:00"
+   },
+   {
+    "from": "2026-12-28T03:34:29-05:00",
+    "reason": "live oMLX request on :8002",
+    "to": "2026-12-28T03:34:59-05:00"
+   },
+   {
+    "from": "2026-12-28T03:35:29-05:00",
+    "reason": "live oMLX request on :8002",
+    "to": "2026-12-28T03:35:59-05:00"
+   },
+   {
+    "from": "2026-12-28T03:36:29-05:00",
+    "reason": "live oMLX request on :8002",
+    "to": "2026-12-28T03:40:00-05:00"
+   },
+   {
+    "from": "2026-12-28T03:40:15-05:00",
+    "reason": "live oMLX request on :8002",
+    "to": "2026-12-28T03:40:46-05:00"
+   },
+   {
+    "from": "2026-12-28T03:41:01-05:00",
+    "reason": "live oMLX request on :8002",
+    "to": "2026-12-28T03:43:01-05:00"
+   },
+   {
+    "from": "2026-12-28T03:55:06-05:00",
+    "reason": "hourly Gameplan window (:55-:10)",
+    "to": "2026-12-28T04:10:06-05:00"
+   }
+  ],
+  "load_1min_median": 2.78,
+  "load_1min_max": 4.52,
+  "cases": 17327,
+  "rounds": 5,
+  "exit_status_differs": []
+ }
+}

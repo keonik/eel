@@ -1,0 +1,40 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "blood": "blood 0.0.25 (store vintage #e480e909)",
+  "rust_ref": "v0.8.0 35a80e811f74ababceae31bc5ff1c41d03838a5a",
+  "blood_ref": "59379d78375e31ccb1f006144071e554db8a0cb9"
+ },
+ "run": {
+  "phase": "corpus-plainwrite",
+  "start": "2026-12-28T12:37:57-05:00",
+  "load_at_start": [
+   5.2451171875,
+   5.47119140625,
+   5.07421875
+  ],
+  "end": "2026-12-28T12:40:53-05:00",
+  "load_at_end": [
+   4.73876953125,
+   5.08984375,
+   4.9814453125
+  ],
+  "pauses": [
+   {
+    "from": "2026-12-28T12:36:57-05:00",
+    "reason": "1-minute load over 6",
+    "to": "2026-12-28T12:37:57-05:00"
+   }
+  ],
+  "load_1min_median": 4.78,
+  "load_1min_max": 5.25,
+  "cases": 17327,
+  "rounds": 3,
+  "exit_status_differs": []
+ }
+}

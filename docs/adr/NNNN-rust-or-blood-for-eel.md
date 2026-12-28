@@ -13,14 +13,15 @@ the team decides from the table below. Until then eel ships from Rust, and the p
 
 ## Who wins
 
-"Open" means no evidence from the port yet. Points may split evenly; that is an acceptable answer.
+Points may split evenly; that is an acceptable answer. A gap counts as a win only at about 20% or more. The first four
+rows are measured in [`bench/rust-or-blood`](../../bench/rust-or-blood/README.md).
 
 | point | winner so far | reason |
 |---|---|---|
-| binary size | open | Blood's binary was 9.5x smaller, but it did a fraction of the work |
-| memory across sizes | open | Blood used less on ordinary diagrams and 1.7x more at 1,500 nodes, with another layout |
-| build time | open | Blood built 56-86x faster, but it was a fraction of the code |
-| speed | open | Blood was 14-34% faster, with estimated text widths and another layout |
+| binary size | neither | Blood is 11% smaller with PNG (14% after xz); Rust is 14% smaller without it (11% after xz) |
+| memory across sizes | neither overall; Rust for PNG | within 20% on ordinary diagrams; Blood peaks 50% higher on the largest PNG (up to 2.1x on the size sweep); in SVG some large graphs favour each side |
+| build time | Blood | 13x faster from clean and about 70x after an edit, release builds; Rust's profile redoes link-time optimisation each time |
+| speed | Rust | 3.4x faster over the corpus as the port stands, mostly its `fsync` on write; with eel's kind of write, level on SVG cases but 2.1x ahead on PNG and 50-115% on large graphs |
 | coverage | Rust, narrowly | the command line is level (every scoreboard case matches); only Rust has the string API and the WebAssembly package |
 | output fidelity | Rust, narrowly | eel is the reference; the port matches it except for anti-aliasing on a few PNGs and three line separator characters |
 | maintenance | Rust | a stable language, and most of what eel needs comes from crates; Blood is pre-alpha and the port carries its own copies |
@@ -28,6 +29,11 @@ the team decides from the table below. Until then eel ships from Rust, and the p
 
 ## Evidence
 
+- Size, memory, build time and speed, with eel 0.8.0 and Blood 0.0.25 on one machine
+  ([`bench/rust-or-blood`](../../bench/rust-or-blood/README.md)). Neither side has a node ceiling up to 64,000 nodes;
+  both pass 120 s on 2,000 ER entities. For what eel is sold on, memory and footprint, the numbers give no reason to move.
+- Fidelity: on generated graphs of 1,500 nodes and more, some PNGs are outside the scoreboard's tolerance though the
+  SVGs match.
 - The 1,500 node ceiling is a constant in `pkg/mermaid`, not the compiler or runtime
   ([note](../../blood/notes/mermaid-node-ceiling.md)).
 - The port reuses no code from `pkg/mermaid`: its parsers, layout and text measurement differ from eel's, so none of it
