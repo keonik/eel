@@ -6,6 +6,7 @@ eel against the usual path for each input. Every number here comes from a file i
 | input | usual path compared with | where |
 |---|---|---|
 | Mermaid ER, flowchart, class, state | `mmdc`, Mermaid 13 | [gallery results](../bench/gallery/results.md), tables below |
+| cal.com ER and GitLab flowchart, one command (0.8.0) | `mmdc` 12.2.0, Mermaid 13 | [one-shot results](../bench/mermaid-one-shot/README.md) |
 | Every other Mermaid type | `mmdc`, Mermaid 13 | [gallery results](../bench/gallery/results.md#every-mermaid-type) |
 | Graphviz DOT | `dot` | [gallery results](../bench/gallery/results.md) |
 | DBML | dbml-renderer | [gallery results](../bench/gallery/results.md) |

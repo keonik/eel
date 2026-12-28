@@ -46,8 +46,8 @@ More, including where it goes wrong, in the [gallery](docs/gallery.md).
 
 | input | eel | usual path |
 |---|---|---|
-| Mermaid ER, cal.com's 100 tables | 88 ms, 6 MB | `mmdc` 1.3 s, 727 MB; Mermaid 13 in Node 129 ms, 82 MB |
-| Mermaid flowchart, GitLab's architecture | 7 ms, 4 MB | `mmdc` 602 ms, 481 MB; Mermaid 13 in Node 134 ms, 73 MB |
+| Mermaid ER, cal.com's 100 tables | 81 ms, 6 MB | `mmdc` 1.5 s, 884 MB; Mermaid 13 in Node 104 ms, 96 MB |
+| Mermaid flowchart, GitLab's architecture | 4 ms, 4 MB | `mmdc` 678 ms, 602 MB; Mermaid 13 in Node 109 ms, 98 MB |
 | Mermaid sequence, GitLab's diff loading | 5 ms, 3 MB | `mmdc` 467 ms, 433 MB; Mermaid 13 in Node 93 ms, 57 MB |
 | Graphviz DOT, `world.gv` | 5 ms, 3 MB | `dot` 46 ms, 23 MB |
 | DBML, 27 tables | 22 ms, 5 MB | dbml-renderer 223 ms, 108 MB |
@@ -55,7 +55,7 @@ More, including where it goes wrong, in the [gallery](docs/gallery.md).
 | SQL dump, MusicBrainz's 371 tables | 2.1 s, 12 MB | not compared |
 | GraphQL, Sourcegraph's 273 boxes | 870 ms, 17 MB | not compared |
 
-A new process per run, median of 5, on one Mac: [benchmarks](docs/benchmarks.md) has all of it, with method. SQL dumps, GraphQL and JSON graphs are not compared with another tool.
+A new process per run, on one Mac: [benchmarks](docs/benchmarks.md) has all of it, with method. The cal.com and GitLab architecture rows are the median of 15 with `mmdc` 12.2.0 ([results](bench/mermaid-one-shot/README.md)). The other rows are the median of 5 from an earlier run with `mmdc` 11.17.1, which sampled Node and `mmdc` memory every 20 ms and so can understate it. SQL dumps, GraphQL and JSON graphs are not compared with another tool.
 
 ## Quality, better and worse
 

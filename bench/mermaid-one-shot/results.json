@@ -1,0 +1,1202 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "node": "v24.24.0",
+  "eel": "v0.8.0 release asset eel-v0.8.0-macos-arm64.tar.gz",
+  "mermaid13": "13.0.0",
+  "mermaid-cli": "12.2.0",
+  "mermaid-in-mermaid-cli": "12.4.1",
+  "puppeteer": "25.19.0",
+  "chrome": [
+   "mac_arm-158.0.8127.88"
+  ]
+ },
+ "run": {
+  "phase": "one-shot",
+  "start": "2026-12-28T12:32:54-05:00",
+  "load_at_start": [
+   4.60009765625,
+   4.68798828125,
+   4.7001953125
+  ],
+  "end": "2026-12-28T12:34:17-05:00",
+  "load_at_end": [
+   5.64892578125,
+   4.9814453125,
+   4.80859375
+  ],
+  "pauses": [],
+  "load_1min_median": 5.12,
+  "load_1min_max": 5.79
+ },
+ "warm_ups": 2,
+ "runs": 15,
+ "jobs": {
+  "gitlab-flowchart/eel": {
+   "argv": [
+    "$WORK/release/eel",
+    "$WORK/in/gitlab-flowchart.mmd",
+    "-o",
+    "$WORK/out/gitlab-flowchart.eel.svg"
+   ],
+   "timed": [
+    {
+     "ms": 3.638,
+     "root_peak_rss_bytes": 4456448,
+     "svg_bytes": 46750,
+     "load": 4.79
+    },
+    {
+     "ms": 3.532,
+     "root_peak_rss_bytes": 4489216,
+     "svg_bytes": 46750,
+     "load": 4.81
+    },
+    {
+     "ms": 3.144,
+     "root_peak_rss_bytes": 4423680,
+     "svg_bytes": 46750,
+     "load": 4.81
+    },
+    {
+     "ms": 3.532,
+     "root_peak_rss_bytes": 4489216,
+     "svg_bytes": 46750,
+     "load": 5.3
+    },
+    {
+     "ms": 3.165,
+     "root_peak_rss_bytes": 4440064,
+     "svg_bytes": 46750,
+     "load": 5.3
+    },
+    {
+     "ms": 3.5,
+     "root_peak_rss_bytes": 4456448,
+     "svg_bytes": 46750,
+     "load": 5.2
+    },
+    {
+     "ms": 3.089,
+     "root_peak_rss_bytes": 4456448,
+     "svg_bytes": 46750,
+     "load": 5.2
+    },
+    {
+     "ms": 3.557,
+     "root_peak_rss_bytes": 4440064,
+     "svg_bytes": 46750,
+     "load": 5.1
+    },
+    {
+     "ms": 3.089,
+     "root_peak_rss_bytes": 4440064,
+     "svg_bytes": 46750,
+     "load": 5.1
+    },
+    {
+     "ms": 3.54,
+     "root_peak_rss_bytes": 4505600,
+     "svg_bytes": 46750,
+     "load": 4.94
+    },
+    {
+     "ms": 3.259,
+     "root_peak_rss_bytes": 4440064,
+     "svg_bytes": 46750,
+     "load": 4.94
+    },
+    {
+     "ms": 3.477,
+     "root_peak_rss_bytes": 4554752,
+     "svg_bytes": 46750,
+     "load": 4.78
+    },
+    {
+     "ms": 3.32,
+     "root_peak_rss_bytes": 4505600,
+     "svg_bytes": 46750,
+     "load": 4.78
+    },
+    {
+     "ms": 3.501,
+     "root_peak_rss_bytes": 4587520,
+     "svg_bytes": 46750,
+     "load": 4.96
+    },
+    {
+     "ms": 3.246,
+     "root_peak_rss_bytes": 4456448,
+     "svg_bytes": 46750,
+     "load": 4.96
+    }
+   ],
+   "sampled": [
+    {
+     "tree_peak_rss_bytes": 4489216,
+     "tree_peak_footprint_bytes": 0,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4128768,
+     "tree_peak_footprint_bytes": 2261304,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4161536,
+     "tree_peak_footprint_bytes": 2294072,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 3866624,
+     "tree_peak_footprint_bytes": 2048312,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4210688,
+     "tree_peak_footprint_bytes": 2343224,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4096000,
+     "tree_peak_footprint_bytes": 2228536,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4161536,
+     "tree_peak_footprint_bytes": 2294072,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 3899392,
+     "tree_peak_footprint_bytes": 2097488,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4243456,
+     "tree_peak_footprint_bytes": 2375992,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 3948544,
+     "tree_peak_footprint_bytes": 2113848,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4145152,
+     "tree_peak_footprint_bytes": 2277688,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 3948544,
+     "tree_peak_footprint_bytes": 2113848,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4194304,
+     "tree_peak_footprint_bytes": 2326840,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 3883008,
+     "tree_peak_footprint_bytes": 2064720,
+     "most_processes": 1,
+     "samples": 1
+    },
+    {
+     "tree_peak_rss_bytes": 4259840,
+     "tree_peak_footprint_bytes": 2392376,
+     "most_processes": 1,
+     "samples": 1
+    }
+   ]
+  },
+  "gitlab-flowchart/mermaid13-node": {
+   "argv": [
+    "node",
+    "mermaid-node.mjs",
+    "$WORK/in/gitlab-flowchart.mmd",
+    "$WORK/out/gitlab-flowchart.mermaid13-node.svg"
+   ],
+   "timed": [
+    {
+     "ms": 109.554,
+     "root_peak_rss_bytes": 103727104,
+     "svg_bytes": 77822,
+     "load": 4.79
+    },
+    {
+     "ms": 106.331,
+     "root_peak_rss_bytes": 103448576,
+     "svg_bytes": 77822,
+     "load": 4.81
+    },
+    {
+     "ms": 105.914,
+     "root_peak_rss_bytes": 101597184,
+     "svg_bytes": 77822,
+     "load": 4.81
+    },
+    {
+     "ms": 107.241,
+     "root_peak_rss_bytes": 102907904,
+     "svg_bytes": 77822,
+     "load": 5.3
+    },
+    {
+     "ms": 106.422,
+     "root_peak_rss_bytes": 103268352,
+     "svg_bytes": 77822,
+     "load": 5.3
+    },
+    {
+     "ms": 112.075,
+     "root_peak_rss_bytes": 104448000,
+     "svg_bytes": 77822,
+     "load": 5.2
+    },
+    {
+     "ms": 113.146,
+     "root_peak_rss_bytes": 103235584,
+     "svg_bytes": 77822,
+     "load": 5.2
+    },
+    {
+     "ms": 105.173,
+     "root_peak_rss_bytes": 103661568,
+     "svg_bytes": 77822,
+     "load": 5.1
+    },
+    {
+     "ms": 104.173,
+     "root_peak_rss_bytes": 103186432,
+     "svg_bytes": 77822,
+     "load": 5.1
+    },
+    {
+     "ms": 117.949,
+     "root_peak_rss_bytes": 103464960,
+     "svg_bytes": 77822,
+     "load": 4.94
+    },
+    {
+     "ms": 108.934,
+     "root_peak_rss_bytes": 103350272,
+     "svg_bytes": 77822,
+     "load": 4.94
+    },
+    {
+     "ms": 108.834,
+     "root_peak_rss_bytes": 102793216,
+     "svg_bytes": 77822,
+     "load": 4.78
+    },
+    {
+     "ms": 111.638,
+     "root_peak_rss_bytes": 104595456,
+     "svg_bytes": 77822,
+     "load": 4.78
+    },
+    {
+     "ms": 111.279,
+     "root_peak_rss_bytes": 103317504,
+     "svg_bytes": 77822,
+     "load": 4.96
+    },
+    {
+     "ms": 111.579,
+     "root_peak_rss_bytes": 103301120,
+     "svg_bytes": 77822,
+     "load": 4.96
+    }
+   ],
+   "sampled": [
+    {
+     "tree_peak_rss_bytes": 103383040,
+     "tree_peak_footprint_bytes": 72639728,
+     "most_processes": 1,
+     "samples": 14
+    },
+    {
+     "tree_peak_rss_bytes": 100089856,
+     "tree_peak_footprint_bytes": 69526912,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 103219200,
+     "tree_peak_footprint_bytes": 72426760,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 101924864,
+     "tree_peak_footprint_bytes": 71411264,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 102793216,
+     "tree_peak_footprint_bytes": 72164976,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 100106240,
+     "tree_peak_footprint_bytes": 69674560,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 103006208,
+     "tree_peak_footprint_bytes": 72509016,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 102219776,
+     "tree_peak_footprint_bytes": 71706176,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 103088128,
+     "tree_peak_footprint_bytes": 72476152,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 98844672,
+     "tree_peak_footprint_bytes": 68412992,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 102809600,
+     "tree_peak_footprint_bytes": 72197600,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 102842368,
+     "tree_peak_footprint_bytes": 72345176,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 102760448,
+     "tree_peak_footprint_bytes": 71984608,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 103481344,
+     "tree_peak_footprint_bytes": 72967744,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 103399424,
+     "tree_peak_footprint_bytes": 72672760,
+     "most_processes": 1,
+     "samples": 12
+    }
+   ]
+  },
+  "gitlab-flowchart/mermaid-cli": {
+   "argv": [
+    "node",
+    "$WORK/tools/node_modules/@mermaid-js/mermaid-cli/src/cli.js",
+    "-i",
+    "$WORK/in/gitlab-flowchart.mmd",
+    "-o",
+    "$WORK/out/gitlab-flowchart.mermaid-cli.svg",
+    "-c",
+    "mmdc.json",
+    "-q"
+   ],
+   "timed": [
+    {
+     "ms": 696.838,
+     "root_peak_rss_bytes": 244760576,
+     "svg_bytes": 378582,
+     "load": 4.79
+    },
+    {
+     "ms": 670.55,
+     "root_peak_rss_bytes": 244711424,
+     "svg_bytes": 378582,
+     "load": 4.81
+    },
+    {
+     "ms": 666.029,
+     "root_peak_rss_bytes": 244875264,
+     "svg_bytes": 378582,
+     "load": 4.81
+    },
+    {
+     "ms": 686.744,
+     "root_peak_rss_bytes": 244318208,
+     "svg_bytes": 378582,
+     "load": 5.3
+    },
+    {
+     "ms": 672.543,
+     "root_peak_rss_bytes": 242024448,
+     "svg_bytes": 378582,
+     "load": 5.3
+    },
+    {
+     "ms": 665.474,
+     "root_peak_rss_bytes": 244531200,
+     "svg_bytes": 378582,
+     "load": 5.2
+    },
+    {
+     "ms": 679.183,
+     "root_peak_rss_bytes": 244219904,
+     "svg_bytes": 378582,
+     "load": 5.2
+    },
+    {
+     "ms": 683.465,
+     "root_peak_rss_bytes": 244596736,
+     "svg_bytes": 378582,
+     "load": 5.1
+    },
+    {
+     "ms": 665.219,
+     "root_peak_rss_bytes": 245350400,
+     "svg_bytes": 378582,
+     "load": 5.1
+    },
+    {
+     "ms": 671.518,
+     "root_peak_rss_bytes": 244187136,
+     "svg_bytes": 378582,
+     "load": 4.94
+    },
+    {
+     "ms": 670.562,
+     "root_peak_rss_bytes": 237649920,
+     "svg_bytes": 378582,
+     "load": 4.94
+    },
+    {
+     "ms": 702.047,
+     "root_peak_rss_bytes": 244432896,
+     "svg_bytes": 378582,
+     "load": 4.78
+    },
+    {
+     "ms": 679.136,
+     "root_peak_rss_bytes": 244285440,
+     "svg_bytes": 378582,
+     "load": 4.78
+    },
+    {
+     "ms": 695.106,
+     "root_peak_rss_bytes": 244711424,
+     "svg_bytes": 378582,
+     "load": 4.96
+    },
+    {
+     "ms": 678.415,
+     "root_peak_rss_bytes": 244334592,
+     "svg_bytes": 378582,
+     "load": 4.96
+    }
+   ],
+   "sampled": [
+    {
+     "tree_peak_rss_bytes": 632553472,
+     "tree_peak_footprint_bytes": 298977496,
+     "most_processes": 6,
+     "samples": 71
+    },
+    {
+     "tree_peak_rss_bytes": 633847808,
+     "tree_peak_footprint_bytes": 295995752,
+     "most_processes": 6,
+     "samples": 71
+    },
+    {
+     "tree_peak_rss_bytes": 630030336,
+     "tree_peak_footprint_bytes": 297126008,
+     "most_processes": 6,
+     "samples": 71
+    },
+    {
+     "tree_peak_rss_bytes": 631685120,
+     "tree_peak_footprint_bytes": 297535416,
+     "most_processes": 6,
+     "samples": 71
+    },
+    {
+     "tree_peak_rss_bytes": 630161408,
+     "tree_peak_footprint_bytes": 294635568,
+     "most_processes": 6,
+     "samples": 70
+    },
+    {
+     "tree_peak_rss_bytes": 627720192,
+     "tree_peak_footprint_bytes": 292997384,
+     "most_processes": 6,
+     "samples": 72
+    },
+    {
+     "tree_peak_rss_bytes": 629358592,
+     "tree_peak_footprint_bytes": 294045816,
+     "most_processes": 6,
+     "samples": 72
+    },
+    {
+     "tree_peak_rss_bytes": 631013376,
+     "tree_peak_footprint_bytes": 293456184,
+     "most_processes": 6,
+     "samples": 69
+    },
+    {
+     "tree_peak_rss_bytes": 639893504,
+     "tree_peak_footprint_bytes": 303892600,
+     "most_processes": 6,
+     "samples": 70
+    },
+    {
+     "tree_peak_rss_bytes": 632832000,
+     "tree_peak_footprint_bytes": 297240792,
+     "most_processes": 6,
+     "samples": 71
+    },
+    {
+     "tree_peak_rss_bytes": 631046144,
+     "tree_peak_footprint_bytes": 297732360,
+     "most_processes": 6,
+     "samples": 71
+    },
+    {
+     "tree_peak_rss_bytes": 628539392,
+     "tree_peak_footprint_bytes": 291932208,
+     "most_processes": 6,
+     "samples": 69
+    },
+    {
+     "tree_peak_rss_bytes": 634339328,
+     "tree_peak_footprint_bytes": 299698608,
+     "most_processes": 6,
+     "samples": 70
+    },
+    {
+     "tree_peak_rss_bytes": 637501440,
+     "tree_peak_footprint_bytes": 297552496,
+     "most_processes": 6,
+     "samples": 70
+    },
+    {
+     "tree_peak_rss_bytes": 633012224,
+     "tree_peak_footprint_bytes": 294357136,
+     "most_processes": 6,
+     "samples": 70
+    }
+   ]
+  },
+  "calcom-er/eel": {
+   "argv": [
+    "$WORK/release/eel",
+    "$WORK/in/calcom-er.mmd",
+    "-o",
+    "$WORK/out/calcom-er.eel.svg"
+   ],
+   "timed": [
+    {
+     "ms": 83.063,
+     "root_peak_rss_bytes": 6127616,
+     "svg_bytes": 449841,
+     "load": 4.79
+    },
+    {
+     "ms": 78.049,
+     "root_peak_rss_bytes": 6324224,
+     "svg_bytes": 449841,
+     "load": 4.81
+    },
+    {
+     "ms": 80.501,
+     "root_peak_rss_bytes": 6307840,
+     "svg_bytes": 449841,
+     "load": 4.81
+    },
+    {
+     "ms": 81.972,
+     "root_peak_rss_bytes": 6242304,
+     "svg_bytes": 449841,
+     "load": 5.3
+    },
+    {
+     "ms": 80.977,
+     "root_peak_rss_bytes": 6356992,
+     "svg_bytes": 449841,
+     "load": 5.3
+    },
+    {
+     "ms": 73.299,
+     "root_peak_rss_bytes": 6225920,
+     "svg_bytes": 449841,
+     "load": 5.2
+    },
+    {
+     "ms": 80.816,
+     "root_peak_rss_bytes": 6307840,
+     "svg_bytes": 449841,
+     "load": 5.2
+    },
+    {
+     "ms": 83.785,
+     "root_peak_rss_bytes": 6127616,
+     "svg_bytes": 449841,
+     "load": 5.1
+    },
+    {
+     "ms": 81.248,
+     "root_peak_rss_bytes": 6340608,
+     "svg_bytes": 449841,
+     "load": 5.1
+    },
+    {
+     "ms": 81.279,
+     "root_peak_rss_bytes": 6275072,
+     "svg_bytes": 449841,
+     "load": 4.94
+    },
+    {
+     "ms": 79.954,
+     "root_peak_rss_bytes": 6225920,
+     "svg_bytes": 449841,
+     "load": 4.94
+    },
+    {
+     "ms": 82.432,
+     "root_peak_rss_bytes": 6127616,
+     "svg_bytes": 449841,
+     "load": 4.78
+    },
+    {
+     "ms": 81.22,
+     "root_peak_rss_bytes": 6340608,
+     "svg_bytes": 449841,
+     "load": 4.78
+    },
+    {
+     "ms": 80.263,
+     "root_peak_rss_bytes": 6094848,
+     "svg_bytes": 449841,
+     "load": 4.96
+    },
+    {
+     "ms": 80.9,
+     "root_peak_rss_bytes": 6324224,
+     "svg_bytes": 449841,
+     "load": 4.96
+    }
+   ],
+   "sampled": [
+    {
+     "tree_peak_rss_bytes": 6733824,
+     "tree_peak_footprint_bytes": 3883368,
+     "most_processes": 1,
+     "samples": 10
+    },
+    {
+     "tree_peak_rss_bytes": 5570560,
+     "tree_peak_footprint_bytes": 4096336,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5193728,
+     "tree_peak_footprint_bytes": 3752272,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5357568,
+     "tree_peak_footprint_bytes": 3883344,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 6094848,
+     "tree_peak_footprint_bytes": 4456784,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5423104,
+     "tree_peak_footprint_bytes": 3965288,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5341184,
+     "tree_peak_footprint_bytes": 3883368,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5554176,
+     "tree_peak_footprint_bytes": 4079952,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5357568,
+     "tree_peak_footprint_bytes": 3883344,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5406720,
+     "tree_peak_footprint_bytes": 3932496,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5455872,
+     "tree_peak_footprint_bytes": 3981648,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5455872,
+     "tree_peak_footprint_bytes": 3998056,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5472256,
+     "tree_peak_footprint_bytes": 3998032,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5521408,
+     "tree_peak_footprint_bytes": 4063592,
+     "most_processes": 1,
+     "samples": 9
+    },
+    {
+     "tree_peak_rss_bytes": 5603328,
+     "tree_peak_footprint_bytes": 4112744,
+     "most_processes": 1,
+     "samples": 9
+    }
+   ]
+  },
+  "calcom-er/mermaid13-node": {
+   "argv": [
+    "node",
+    "mermaid-node.mjs",
+    "$WORK/in/calcom-er.mmd",
+    "$WORK/out/calcom-er.mermaid13-node.svg"
+   ],
+   "timed": [
+    {
+     "ms": 110.079,
+     "root_peak_rss_bytes": 101777408,
+     "svg_bytes": 636708,
+     "load": 4.79
+    },
+    {
+     "ms": 106.898,
+     "root_peak_rss_bytes": 101400576,
+     "svg_bytes": 636708,
+     "load": 4.81
+    },
+    {
+     "ms": 103.044,
+     "root_peak_rss_bytes": 102023168,
+     "svg_bytes": 636708,
+     "load": 4.81
+    },
+    {
+     "ms": 106.866,
+     "root_peak_rss_bytes": 101384192,
+     "svg_bytes": 636708,
+     "load": 5.3
+    },
+    {
+     "ms": 102.065,
+     "root_peak_rss_bytes": 100941824,
+     "svg_bytes": 636708,
+     "load": 5.3
+    },
+    {
+     "ms": 103.44,
+     "root_peak_rss_bytes": 100335616,
+     "svg_bytes": 636708,
+     "load": 5.2
+    },
+    {
+     "ms": 104.091,
+     "root_peak_rss_bytes": 101990400,
+     "svg_bytes": 636708,
+     "load": 5.2
+    },
+    {
+     "ms": 110.329,
+     "root_peak_rss_bytes": 101072896,
+     "svg_bytes": 636708,
+     "load": 5.1
+    },
+    {
+     "ms": 101.88,
+     "root_peak_rss_bytes": 100696064,
+     "svg_bytes": 636708,
+     "load": 5.1
+    },
+    {
+     "ms": 112.192,
+     "root_peak_rss_bytes": 100843520,
+     "svg_bytes": 636708,
+     "load": 4.94
+    },
+    {
+     "ms": 101.485,
+     "root_peak_rss_bytes": 99647488,
+     "svg_bytes": 636708,
+     "load": 4.94
+    },
+    {
+     "ms": 109.214,
+     "root_peak_rss_bytes": 101122048,
+     "svg_bytes": 636708,
+     "load": 4.78
+    },
+    {
+     "ms": 104.124,
+     "root_peak_rss_bytes": 102023168,
+     "svg_bytes": 636708,
+     "load": 4.78
+    },
+    {
+     "ms": 106.215,
+     "root_peak_rss_bytes": 99303424,
+     "svg_bytes": 636708,
+     "load": 4.96
+    },
+    {
+     "ms": 102.777,
+     "root_peak_rss_bytes": 101564416,
+     "svg_bytes": 636708,
+     "load": 4.96
+    }
+   ],
+   "sampled": [
+    {
+     "tree_peak_rss_bytes": 95174656,
+     "tree_peak_footprint_bytes": 64464040,
+     "most_processes": 1,
+     "samples": 13
+    },
+    {
+     "tree_peak_rss_bytes": 99287040,
+     "tree_peak_footprint_bytes": 68707808,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 98533376,
+     "tree_peak_footprint_bytes": 67954072,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 99647488,
+     "tree_peak_footprint_bytes": 69101168,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 99139584,
+     "tree_peak_footprint_bytes": 68576640,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 99008512,
+     "tree_peak_footprint_bytes": 68429184,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 98025472,
+     "tree_peak_footprint_bytes": 67528160,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 99155968,
+     "tree_peak_footprint_bytes": 68576664,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 98172928,
+     "tree_peak_footprint_bytes": 67708432,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 99123200,
+     "tree_peak_footprint_bytes": 68511224,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 97386496,
+     "tree_peak_footprint_bytes": 66807144,
+     "most_processes": 1,
+     "samples": 12
+    },
+    {
+     "tree_peak_rss_bytes": 99106816,
+     "tree_peak_footprint_bytes": 68494840,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 96616448,
+     "tree_peak_footprint_bytes": 66020808,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 96829440,
+     "tree_peak_footprint_bytes": 66266496,
+     "most_processes": 1,
+     "samples": 11
+    },
+    {
+     "tree_peak_rss_bytes": 99434496,
+     "tree_peak_footprint_bytes": 68822496,
+     "most_processes": 1,
+     "samples": 12
+    }
+   ]
+  },
+  "calcom-er/mermaid-cli": {
+   "argv": [
+    "node",
+    "$WORK/tools/node_modules/@mermaid-js/mermaid-cli/src/cli.js",
+    "-i",
+    "$WORK/in/calcom-er.mmd",
+    "-o",
+    "$WORK/out/calcom-er.mermaid-cli.svg",
+    "-c",
+    "mmdc.json",
+    "-q"
+   ],
+   "timed": [
+    {
+     "ms": 1530.32,
+     "root_peak_rss_bytes": 536690688,
+     "svg_bytes": 3106168,
+     "load": 4.79
+    },
+    {
+     "ms": 1539.77,
+     "root_peak_rss_bytes": 536150016,
+     "svg_bytes": 3106465,
+     "load": 4.81
+    },
+    {
+     "ms": 1521.31,
+     "root_peak_rss_bytes": 536641536,
+     "svg_bytes": 3106327,
+     "load": 4.81
+    },
+    {
+     "ms": 1623.607,
+     "root_peak_rss_bytes": 537051136,
+     "svg_bytes": 3106257,
+     "load": 5.3
+    },
+    {
+     "ms": 1519.588,
+     "root_peak_rss_bytes": 536510464,
+     "svg_bytes": 3106101,
+     "load": 5.3
+    },
+    {
+     "ms": 1551.273,
+     "root_peak_rss_bytes": 536035328,
+     "svg_bytes": 3106326,
+     "load": 5.2
+    },
+    {
+     "ms": 1564.334,
+     "root_peak_rss_bytes": 536625152,
+     "svg_bytes": 3106290,
+     "load": 5.2
+    },
+    {
+     "ms": 1580.983,
+     "root_peak_rss_bytes": 536543232,
+     "svg_bytes": 3106162,
+     "load": 5.1
+    },
+    {
+     "ms": 1530.603,
+     "root_peak_rss_bytes": 537264128,
+     "svg_bytes": 3106188,
+     "load": 5.1
+    },
+    {
+     "ms": 1544.097,
+     "root_peak_rss_bytes": 537231360,
+     "svg_bytes": 3106316,
+     "load": 4.94
+    },
+    {
+     "ms": 1529.684,
+     "root_peak_rss_bytes": 537116672,
+     "svg_bytes": 3106445,
+     "load": 4.94
+    },
+    {
+     "ms": 1582.394,
+     "root_peak_rss_bytes": 537591808,
+     "svg_bytes": 3106467,
+     "load": 4.78
+    },
+    {
+     "ms": 1532.249,
+     "root_peak_rss_bytes": 535625728,
+     "svg_bytes": 3106339,
+     "load": 4.78
+    },
+    {
+     "ms": 1530.705,
+     "root_peak_rss_bytes": 537870336,
+     "svg_bytes": 3106280,
+     "load": 4.96
+    },
+    {
+     "ms": 1536.051,
+     "root_peak_rss_bytes": 537559040,
+     "svg_bytes": 3106140,
+     "load": 4.96
+    }
+   ],
+   "sampled": [
+    {
+     "tree_peak_rss_bytes": 924008448,
+     "tree_peak_footprint_bytes": 586910152,
+     "most_processes": 6,
+     "samples": 177
+    },
+    {
+     "tree_peak_rss_bytes": 927596544,
+     "tree_peak_footprint_bytes": 588090256,
+     "most_processes": 6,
+     "samples": 166
+    },
+    {
+     "tree_peak_rss_bytes": 929890304,
+     "tree_peak_footprint_bytes": 593840944,
+     "most_processes": 6,
+     "samples": 161
+    },
+    {
+     "tree_peak_rss_bytes": 927629312,
+     "tree_peak_footprint_bytes": 588958488,
+     "most_processes": 6,
+     "samples": 160
+    },
+    {
+     "tree_peak_rss_bytes": 924418048,
+     "tree_peak_footprint_bytes": 588188392,
+     "most_processes": 6,
+     "samples": 166
+    },
+    {
+     "tree_peak_rss_bytes": 922271744,
+     "tree_peak_footprint_bytes": 582781456,
+     "most_processes": 6,
+     "samples": 159
+    },
+    {
+     "tree_peak_rss_bytes": 925908992,
+     "tree_peak_footprint_bytes": 589777952,
+     "most_processes": 6,
+     "samples": 158
+    },
+    {
+     "tree_peak_rss_bytes": 920600576,
+     "tree_peak_footprint_bytes": 583486136,
+     "most_processes": 6,
+     "samples": 159
+    },
+    {
+     "tree_peak_rss_bytes": 927399936,
+     "tree_peak_footprint_bytes": 589089536,
+     "most_processes": 6,
+     "samples": 165
+    },
+    {
+     "tree_peak_rss_bytes": 928120832,
+     "tree_peak_footprint_bytes": 591448544,
+     "most_processes": 6,
+     "samples": 163
+    },
+    {
+     "tree_peak_rss_bytes": 926990336,
+     "tree_peak_footprint_bytes": 591432376,
+     "most_processes": 6,
+     "samples": 160
+    },
+    {
+     "tree_peak_rss_bytes": 929464320,
+     "tree_peak_footprint_bytes": 589318912,
+     "most_processes": 6,
+     "samples": 161
+    },
+    {
+     "tree_peak_rss_bytes": 926236672,
+     "tree_peak_footprint_bytes": 589941048,
+     "most_processes": 6,
+     "samples": 163
+    },
+    {
+     "tree_peak_rss_bytes": 928841728,
+     "tree_peak_footprint_bytes": 589957816,
+     "most_processes": 6,
+     "samples": 163
+    },
+    {
+     "tree_peak_rss_bytes": 929710080,
+     "tree_peak_footprint_bytes": 592743024,
+     "most_processes": 6,
+     "samples": 160
+    }
+   ]
+  }
+ }
+}
