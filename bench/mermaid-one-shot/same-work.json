@@ -1,0 +1,32 @@
+{
+ "gitlab-flowchart/eel": {
+  "labels_expected": 22,
+  "labels_missing": [],
+  "svg_bytes": 46750
+ },
+ "gitlab-flowchart/mermaid13-node": {
+  "labels_expected": 22,
+  "labels_missing": [],
+  "svg_bytes": 77822
+ },
+ "gitlab-flowchart/mermaid-cli": {
+  "labels_expected": 22,
+  "labels_missing": [],
+  "svg_bytes": 378582
+ },
+ "calcom-er/eel": {
+  "labels_expected": 100,
+  "labels_missing": [],
+  "svg_bytes": 449841
+ },
+ "calcom-er/mermaid13-node": {
+  "labels_expected": 100,
+  "labels_missing": [],
+  "svg_bytes": 636708
+ },
+ "calcom-er/mermaid-cli": {
+  "labels_expected": 100,
+  "labels_missing": [],
+  "svg_bytes": 3106339
+ }
+}
