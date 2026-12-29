@@ -81,3 +81,5 @@ WORK=$WORK python3 -I same_work.py
 ```
 
 Raw runs: [`results.json`](results.json).
+
+Six more diagrams, one per type, with their pictures: [MORE-DIAGRAMS.md](MORE-DIAGRAMS.md).

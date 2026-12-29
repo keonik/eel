@@ -3,6 +3,7 @@ import os
 import pathlib
 import platform
 import re
+import shutil
 import signal
 import statistics
 import subprocess
@@ -24,7 +25,10 @@ TOOLS = WORK / 'tools'
 CHROME = str(WORK / 'chrome')
 os.environ.update(TOOLS=str(TOOLS), PUPPETEER_CACHE_DIR=CHROME)
 WARM_UPS, RUNS = 2, 15
-DIAGRAMS = ['gitlab-flowchart', 'calcom-er']
+MORE = sys.argv[1:] == ['more']
+DIAGRAMS = [c['id'] for c in json.loads((HERE / 'diagrams.json').read_text())] if MORE else ['gitlab-flowchart', 'calcom-er']
+INPUTS = HERE / 'inputs' if MORE else WORK / 'in'
+RESULTS = HERE / ('results-more.json' if MORE else 'results.json')
 TOOL_NAMES = ['eel', 'mermaid13-node', 'mermaid-cli']
 
 
@@ -66,6 +70,12 @@ def sampled(job):
     return {'tree_peak_rss_bytes': peak_rss, 'tree_peak_footprint_bytes': peak_footprint, 'most_processes': most, 'samples': samples}
 
 
+def wait_for_a_quiet_machine(pauses):
+    while os.getloadavg()[0] > 8 or int(subprocess.run(['sysctl', '-n', 'kern.memorystatus_vm_pressure_level'], capture_output=True, text=True).stdout) >= 2:
+        pauses.append({'at': now(), 'load': os.getloadavg()[0]})
+        time.sleep(30)
+
+
 def version_of(package):
     return json.loads((TOOLS / 'node_modules' / package / 'package.json').read_text())['version']
 
@@ -87,21 +97,27 @@ def environment():
 
 def main():
     (WORK / 'out').mkdir(exist_ok=True)
-    jobs = [{'id': f'{d}/{t}', 'out': str(WORK / 'out' / f'{d}.{t}.svg'), 'argv': command(t, str(WORK / 'in' / f'{d}.mmd'), str(WORK / 'out' / f'{d}.{t}.svg'))}
+    jobs = [{'id': f'{d}/{t}', 'out': str(WORK / 'out' / f'{d}.{t}.svg'), 'argv': command(t, str(INPUTS / f'{d}.mmd'), str(WORK / 'out' / f'{d}.{t}.svg'))}
             for d in DIAGRAMS for t in TOOL_NAMES]
     results = {job['id']: {'argv': job['argv'], 'timed': [], 'sampled': []} for job in jobs}
-    record = {'phase': 'one-shot', 'start': now(), 'load_at_start': list(os.getloadavg())}
+    record = {'phase': 'one-shot', 'start': now(), 'load_at_start': list(os.getloadavg()), 'pauses': []}
     for job in jobs:
         for _ in range(WARM_UPS):
             timed(job)
     for kind, measure in [('timed', timed), ('sampled', sampled)]:
         for round_number in range(RUNS):
+            wait_for_a_quiet_machine(record['pauses'])
             for job in jobs if round_number % 2 == 0 else jobs[::-1]:
                 results[job['id']][kind].append(measure(job))
             print(kind, 'round', round_number + 1, flush=True)
     record.update(end=now(), load_at_end=list(os.getloadavg()))
     os.chdir(HERE)
-    (HERE / 'results.json').write_text(json.dumps({'environment': environment(), 'run': record, 'warm_ups': WARM_UPS, 'runs': RUNS, 'jobs': results}, indent=1) + '\n')
+    if MORE:
+        (HERE / 'outputs').mkdir(exist_ok=True)
+        for job in jobs:
+            if not job['id'].endswith('mermaid-cli'):
+                shutil.copy(job['out'], HERE / 'outputs')
+    RESULTS.write_text(json.dumps({'environment': environment(), 'run': record, 'warm_ups': WARM_UPS, 'runs': RUNS, 'jobs': results}, indent=1) + '\n')
     for name, entry in results.items():
         single = not name.endswith('mermaid-cli')
         ms = [r['ms'] for r in entry['timed']]

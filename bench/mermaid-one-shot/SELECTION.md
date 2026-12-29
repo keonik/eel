@@ -1,6 +1,6 @@
 # The diagrams for the second run, and why each was chosen
 
-Written and committed on 2026-12-28, before either tool had drawn or timed any of them. None is to be swapped for
+Written and committed on 2026-12-28, before either tool had drawn or timed any of the five new ones. None is to be swapped for
 another because of its result.
 
 The rule: one diagram of each type; a block that documents something real in a public project, not a syntax sample;

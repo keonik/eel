@@ -31,7 +31,7 @@ async function draw(page, job) {
     svg.setAttribute('height', natural[1] * scale);
     return natural.map((v) => Math.ceil(v * scale));
   });
-  await page.setViewport({ width: Math.max(size[0], 100), height: Math.max(size[1], 100) });
+  await page.setViewport({ width: Math.max(size[0], 100), height: Math.max(size[1], 100), deviceScaleFactor: Number(process.env.SCALE || 1) });
   await (await page.$('svg')).screenshot({ path: job.out });
 }
 
