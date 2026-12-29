@@ -21,15 +21,16 @@ def output(*argv):
 def reason_to_wait(limit):
     minute = datetime.datetime.now().minute
     if minute >= 55 or minute < 10:
-        return 'hourly Gameplan window (:55-:10)'
+        return 'reserved hourly window (:55-:10)'
     if os.getloadavg()[0] > limit:
         return f'1-minute load over {limit}'
     if int(output('sysctl', '-n', 'kern.memorystatus_vm_pressure_level') or 1) >= 2:
         return 'memory pressure level 2 or higher'
     if 'Runner.Worker' in output('ps', '-axo', 'command='):
         return 'a CI job (Runner.Worker) is running'
-    if 'ESTABLISHED' in output('lsof', '-nP', '-iTCP:8002'):
-        return 'live oMLX request on :8002'
+    port = os.environ.get('RVB_BUSY_PORT')
+    if port and 'ESTABLISHED' in output('lsof', '-nP', f'-iTCP:{port}'):
+        return 'live local model request'
     return None
 
 
@@ -57,7 +58,7 @@ class Guard:
 
 @contextlib.contextmanager
 def measured_phase(name):
-    if os.environ.get('GLAZED_LOCK_HELD') != '1':
+    if os.environ.get('RUN_LOCK_HELD') != '1':
         raise SystemExit('run timed phases through with-lock.sh, which takes the shared run lock')
     guard = Guard()
     guard.wait(START_LOAD, force=True)

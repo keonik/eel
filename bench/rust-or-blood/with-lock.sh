@@ -1,7 +1,7 @@
 #!/bin/sh
 set -u
-lock="$HOME/.cache/glazed-run.lock"
-queue="$HOME/.cache/glazed-run.queue"
+lock=${RVB_LOCK:-$HOME/.cache/bench-run.lock}
+queue=${RVB_QUEUE:-$HOME/.cache/bench-run.queue}
 line=$1
 label=$2
 shift 2
@@ -10,6 +10,8 @@ may_start() {
   minute=${minute#0}
   [ "$minute" -ge 10 ] && [ "$minute" -lt 55 ] && sysctl -n vm.loadavg | awk '{exit !($2 < 6)}'
 }
+mkdir -p "$(dirname "$lock")"
+touch "$queue"
 grep -qxF "$line" "$queue" || echo "$line" >> "$queue"
 while :; do
   if [ "$(head -1 "$queue")" = "$line" ] && may_start && mkdir "$lock" 2>/dev/null; then break; fi
@@ -19,6 +21,6 @@ done
 trap 'rm -f "$lock/owner"; rmdir "$lock"' EXIT
 trap 'exit 1' INT TERM HUP
 sed -i '' "/^$line\$/d" "$queue"
-printf '%s (task_76c67e4f6b72)\nstarted %s\n' "$label" "$(date '+%F %T %Z')" > "$lock/owner"
+printf '%s\nstarted %s\n' "$label" "$(date '+%F %T %Z')" > "$lock/owner"
 echo "$(date '+%F %T') lock taken"
-GLAZED_LOCK_HELD=1 "$@"
+RUN_LOCK_HELD=1 "$@"

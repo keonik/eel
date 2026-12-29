@@ -1,21 +1,26 @@
 import argparse
 import csv
+import ctypes
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
 import pathlib
 import platform
+import re
 import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = pathlib.Path(os.environ.get('RVB_WORK', '/tmp/eel-rvb'))
-RESULTS = HERE / 'results'
+RESULTS = HERE / os.environ.get('RVB_RESULTS', 'results')
+BLOOD_REF = os.environ.get('BLOOD_REF', '59379d78375e31ccb1f006144071e554db8a0cb9')
 BINARIES = {name: str(WORK / 'bin' / name) for name in ['rust', 'blood', 'rust-nopng', 'blood-nopng']}
 BINARIES['blood'] = os.environ.get('RVB_BLOOD', BINARIES['blood'])
 PAIR = ['rust', 'blood']
@@ -53,7 +58,9 @@ def environment():
         'rustc': output('rustc', '--version'),
         'blood': output(str(TOOLCHAIN_BIN), '--version'),
         'rust_ref': 'v0.8.0 ' + output('git', '-C', str(ROOT), 'rev-parse', 'v0.8.0^{commit}'),
-        'blood_ref': '59379d78375e31ccb1f006144071e554db8a0cb9',
+        'blood_ref': output('git', '-C', str(ROOT), 'rev-parse', f'{BLOOD_REF}^{{commit}}'),
+        'binary_sha256': {name: hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() for name, path in BINARIES.items()},
+        'BLOOD_THREADS': os.environ.get('BLOOD_THREADS', 'unset'),
     }
 
 
@@ -205,7 +212,7 @@ def build(args):
     scratch = WORK / 'build'
     shutil.rmtree(scratch, ignore_errors=True)
     scratch.mkdir(parents=True)
-    ref = {'rust': ('v0.8.0', []), 'blood': ('59379d7', ['blood', 'assets'])}
+    ref = {'rust': ('v0.8.0', []), 'blood': (BLOOD_REF, ['blood', 'assets'])}
     for name, (commit, paths) in ref.items():
         (scratch / name).mkdir()
         archive = subprocess.run(['git', '-C', str(ROOT), 'archive', commit, *paths], capture_output=True, check=True).stdout
@@ -274,12 +281,53 @@ def flags(args):
         print(variant, 'sum of median ms', round(total, 1), 'sum of median rss MB', round(sum(statistics.median(c[variant]['rss']) for c in cells.values()) / 1e6, 1), bytes_[variant])
 
 
+class TaskInfo(ctypes.Structure):
+    _fields_ = [('sizes', ctypes.c_uint64 * 6), ('counts', ctypes.c_int32 * 12)]
+
+
+def peak_threads(argv, directory):
+    libproc = ctypes.CDLL('/usr/lib/libproc.dylib')
+    process = subprocess.Popen(argv, cwd=directory, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    peak = 0
+    while process.poll() is None:
+        info = TaskInfo()
+        if libproc.proc_pidinfo(process.pid, 4, 0, ctypes.byref(info), ctypes.sizeof(info)) == ctypes.sizeof(info):
+            peak = max(peak, info.counts[9])
+        time.sleep(0.0005)
+    assert process.returncode == 0, argv
+    return peak
+
+
+def two_components(nodes):
+    one = subprocess.run(SWEEP['flowchart-dag'](nodes), capture_output=True, text=True, check=True).stdout
+    header, body = one.split('\n', 1)
+    return f'{header}\n{body}{re.sub(r"\bn(\d+)", r"m\1", body)}'
+
+
+def threads(args):
+    inputs = {'er-500': lambda: SWEEP['er'](500), 'er-1000': lambda: SWEEP['er'](1000)}
+    for kind, nodes in [('flowchart-dag', 32000), ('flowchart-clusters', 64000), ('flowchart-layers', 64000), ('class', 64000)]:
+        inputs[f'{kind}-{nodes}'] = lambda kind=kind, nodes=nodes: SWEEP[kind](nodes)
+    table = {}
+    with tempfile.TemporaryDirectory() as temp:
+        directory = pathlib.Path(temp)
+        sources = {name: subprocess.run(generator(), capture_output=True, text=True, check=True).stdout for name, generator in inputs.items()}
+        sources['two-components-of-4000'] = two_components(4000)
+        with measured_phase('threads') as (guard, record):
+            for name, source in sources.items():
+                (directory / 'in.mmd').write_text(source)
+                guard.wait(force=True)
+                table[name] = {side: max(peak_threads([BINARIES[side], 'in.mmd', '-o', f'{side}.svg'], directory) for _ in range(3)) for side in PAIR}
+                print(name, table[name], flush=True)
+    save('threads', {'environment': environment(), 'run': record, 'peak_threads': table})
+
+
 parser = argparse.ArgumentParser()
-parser.add_argument('phase', choices=['sizes', 'flags', 'corpus', 'sweep', 'build'])
+parser.add_argument('phase', choices=['sizes', 'flags', 'corpus', 'sweep', 'build', 'threads'])
 parser.add_argument('--rounds', type=int, default=5)
 parser.add_argument('--label', default='corpus')
 parser.add_argument('--png-per-type', type=int, default=8)
 parser.add_argument('--only-png', action='store_true')
 parser.add_argument('--limit', type=int, default=120)
 arguments = parser.parse_args()
-{'sizes': sizes, 'flags': flags, 'corpus': corpus, 'sweep': sweep, 'build': build}[arguments.phase](arguments)
+{'sizes': sizes, 'flags': flags, 'corpus': corpus, 'sweep': sweep, 'build': build, 'threads': threads}[arguments.phase](arguments)

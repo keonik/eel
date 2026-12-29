@@ -27,32 +27,32 @@
   "pauses": [
    {
     "from": "2026-12-28T05:29:44-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T05:30:14-05:00"
    },
    {
     "from": "2026-12-28T05:32:45-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T05:33:15-05:00"
    },
    {
     "from": "2026-12-28T05:47:27-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T05:47:57-05:00"
    },
    {
     "from": "2026-12-28T05:55:44-05:00",
-    "reason": "hourly Gameplan window (:55-:10)",
+    "reason": "reserved hourly window (:55-:10)",
     "to": "2026-12-28T06:10:14-05:00"
    },
    {
     "from": "2026-12-28T06:12:50-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T06:13:20-05:00"
    },
    {
     "from": "2026-12-28T06:16:49-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T06:17:19-05:00"
    }
   ],

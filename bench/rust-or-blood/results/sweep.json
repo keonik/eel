@@ -27,72 +27,72 @@
   "pauses": [
    {
     "from": "2026-12-28T04:26:33-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:27:04-05:00"
    },
    {
     "from": "2026-12-28T04:27:33-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:28:03-05:00"
    },
    {
     "from": "2026-12-28T04:28:34-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:29:04-05:00"
    },
    {
     "from": "2026-12-28T04:29:34-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:30:04-05:00"
    },
    {
     "from": "2026-12-28T04:30:33-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:31:03-05:00"
    },
    {
     "from": "2026-12-28T04:32:33-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:33:04-05:00"
    },
    {
     "from": "2026-12-28T04:34:34-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:35:04-05:00"
    },
    {
     "from": "2026-12-28T04:35:38-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:36:08-05:00"
    },
    {
     "from": "2026-12-28T04:36:09-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:37:09-05:00"
    },
    {
     "from": "2026-12-28T04:37:34-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:38:04-05:00"
    },
    {
     "from": "2026-12-28T04:38:36-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:39:06-05:00"
    },
    {
     "from": "2026-12-28T04:39:38-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:40:08-05:00"
    },
    {
     "from": "2026-12-28T04:41:36-05:00",
-    "reason": "live oMLX request on :8002",
+    "reason": "live local model request",
     "to": "2026-12-28T04:42:06-05:00"
    },
    {
     "from": "2026-12-28T04:55:18-05:00",
-    "reason": "hourly Gameplan window (:55-:10)",
+    "reason": "reserved hourly window (:55-:10)",
     "to": "2026-12-28T05:10:18-05:00"
    }
   ],

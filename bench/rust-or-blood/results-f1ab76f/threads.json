@@ -1,0 +1,79 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "blood": "blood 0.0.25 (store vintage #e480e909)",
+  "rust_ref": "v0.8.0 35a80e811f74ababceae31bc5ff1c41d03838a5a",
+  "blood_ref": "f1ab76f025b2546c642c66136bcfbae0bb27f091",
+  "binary_sha256": {
+   "rust": "2fc362c7d6093469875d0261cf194bc26305eb5cdbf3fb362ee5a9011ab908ba",
+   "blood": "87c6613244247ce3488b5d15c44ab8407e05d6532e6b1785c07197978a78cd42",
+   "rust-nopng": "d1a41ddabafce6b426b8544ce8b54e6a22a4d251d91608afd407ecd573b4fc93",
+   "blood-nopng": "1854c65e5ddd700634c5af02a22d063250032597229a6a13512005deb80627f3"
+  },
+  "BLOOD_THREADS": "unset"
+ },
+ "run": {
+  "phase": "threads",
+  "start": "2026-12-28T22:52:05-05:00",
+  "load_at_start": [
+   5.71484375,
+   6.6611328125,
+   6.24609375
+  ],
+  "end": "2026-12-28T23:14:47-05:00",
+  "load_at_end": [
+   3.9306640625,
+   5.6474609375,
+   6.39404296875
+  ],
+  "pauses": [
+   {
+    "from": "2026-12-28T22:50:05-05:00",
+    "reason": "1-minute load over 6",
+    "to": "2026-12-28T22:52:05-05:00"
+   },
+   {
+    "from": "2026-12-28T22:55:21-05:00",
+    "reason": "reserved hourly window (:55-:10)",
+    "to": "2026-12-28T23:10:22-05:00"
+   }
+  ],
+  "load_1min_median": 4.83,
+  "load_1min_max": 5.96
+ },
+ "peak_threads": {
+  "er-500": {
+   "rust": 2,
+   "blood": 1
+  },
+  "er-1000": {
+   "rust": 2,
+   "blood": 1
+  },
+  "flowchart-dag-32000": {
+   "rust": 9,
+   "blood": 9
+  },
+  "flowchart-clusters-64000": {
+   "rust": 9,
+   "blood": 9
+  },
+  "flowchart-layers-64000": {
+   "rust": 9,
+   "blood": 9
+  },
+  "class-64000": {
+   "rust": 9,
+   "blood": 9
+  },
+  "two-components-of-4000": {
+   "rust": 19,
+   "blood": 17
+  }
+ }
+}

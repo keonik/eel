@@ -1,10 +1,11 @@
 import csv
 import gzip
 import json
+import os
 import pathlib
 import statistics
 
-RESULTS = pathlib.Path(__file__).resolve().parent / 'results'
+RESULTS = pathlib.Path(__file__).resolve().parent / os.environ.get('RVB_RESULTS', 'results')
 
 
 def rows(label):
@@ -87,6 +88,8 @@ def small_tables():
 
 small_tables()
 for label in ['corpus', 'png-all', 'corpus-plainwrite']:
-    corpus_table(label)
+    if (RESULTS / f'{label}.csv.gz').exists():
+        corpus_table(label)
 for label in ['sweep', 'sweep-plainwrite']:
-    sweep_table(label)
+    if (RESULTS / f'{label}.json').exists():
+        sweep_table(label)
