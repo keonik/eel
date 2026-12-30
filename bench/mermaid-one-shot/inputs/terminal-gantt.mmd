@@ -1,0 +1,13 @@
+gantt
+    title Proposed Terminal Releases 1.14-1.18
+    dateFormat  YYYY-MM-DD
+    axisFormat  %d %b
+    section Terminal 1.18
+        Lock down & bake        :l18, 2023-05-09  , 2w
+        Release 1.18            :milestone, 2023-05-23, 0
+        1.18 becomes Stable     :milestone, after l19, 0
+    section Terminal 1.19
+        Features                :f19, after l18, 10w
+        Bugfix                  :b19, after f19  , 4w
+        Lock down & bake        :l19, after b19  , 2w
+        Release 1.19            :milestone, after l19, 0
