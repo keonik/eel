@@ -1,7 +1,7 @@
 # Six more diagrams, one per type (2026-12-29)
 
 eel 0.8.0 took 2 to 4 ms and about 3 MB on each. Mermaid 13.0.0 in Node took 71 to 85 ms and 66 to 72 MB: 23x to 35x
-the time and 21x to 24x the memory. The five new ones were chosen before either tool drew them; the sequence diagram is the README's ([why each](SELECTION.md)).
+the time and 21x to 24x the memory. The five new ones were chosen before either tool drew them; the sequence diagram is the README's ([why each](SELECTION.md); [sources and licences](inputs/NOTICE.md)).
 
 | diagram | tool | wall time, median ms (min-max) | peak memory of the process tree, MB (min-max) |
 |---|---|--:|--:|
@@ -33,10 +33,11 @@ The direction holds and the numbers do not.
 
 | | eel | Mermaid 13 in Node | `mmdc` |
 |---|---|---|---|
-| README now, from [`gallery/results.md`](../gallery/results.md) | 5 ms, 3 MB | 93 ms, 57 MB | 467 ms, 433 MB (11.17.1) |
+| README before, from [`gallery/results.md`](../gallery/results.md) | 5 ms, 3 MB | 93 ms, 57 MB | 467 ms, 433 MB (11.17.1) |
 | this run | 2 ms, 3 MB | 82 ms, 70 MB | 344 ms, 463 MB (12.2.0) |
 
-The old memory figure for Node was sampled every 20 ms; this one is the peak the kernel records.
+The README now gives this run's figures. The peak memory of eel and Node is now the one the kernel records, where the
+old figures were sampled every 20 ms; `mmdc`, which is six processes, is sampled every 5 ms.
 
 ## What the pictures show
 
