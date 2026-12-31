@@ -7,6 +7,7 @@ export type Vias = Record<string, [number, number][]>;
 export interface Doc {
   src: string;
   theme: string;
+  lines: string;
   pins: Pins;
   vias: Vias;
 }
@@ -34,7 +35,8 @@ function fromB64Url(t: string): Uint8Array {
 export async function encode(doc: Doc): Promise<string> {
   // `v` is left out when no line was shaped, so a link without lines is the one the page always wrote
   const v = Object.keys(doc.vias).length ? { v: doc.vias } : {};
-  const json = JSON.stringify({ s: doc.src, t: doc.theme, p: doc.pins, ...v });
+  const l = doc.lines ? { l: doc.lines } : {};
+  const json = JSON.stringify({ s: doc.src, t: doc.theme, p: doc.pins, ...v, ...l });
   return PREFIX + toB64Url(await pipe(new TextEncoder().encode(json), new CompressionStream("deflate-raw")));
 }
 
@@ -55,7 +57,7 @@ export async function decode(hash: string): Promise<Doc | null> {
       const pts = list.filter((p): p is [number, number] => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])).map((p): [number, number] => [p[0], p[1]]);
       if (pts.length) vias[id] = pts;
     }
-    return { src: v.s, theme: typeof v.t === "string" ? v.t : "", pins, vias };
+    return { src: v.s, theme: typeof v.t === "string" ? v.t : "", lines: typeof v.l === "string" ? v.l : "", pins, vias };
   } catch {
     return null;
   }

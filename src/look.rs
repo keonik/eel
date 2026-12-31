@@ -65,6 +65,8 @@ pub struct Look {
     pub entity_accents: Accents,
     /// the SVG `font-family` (text is measured with Arimo, which is always the fallback)
     pub font: String,
+    pub lines: Option<crate::lines::Lines>,
+    pub curve: Option<String>,
 }
 
 /// a resolved box colour: header/fill, outline, stripe and mark, all legible with `ink`
@@ -280,6 +282,7 @@ impl Look {
     pub fn resolve(spec: Option<&str>, src: Option<&str>, fallback: &str) -> Result<Look, String> {
         let mut name = fallback.to_string();
         let mut vars = Map::new();
+        let mut curve = None;
         if let Some(spec) = spec {
             if is_file(spec) {
                 let text = std::fs::read_to_string(spec).map_err(|e| format!("theme file {spec}: {e}"))?;
@@ -287,6 +290,7 @@ impl Look {
                 let (n, tv) = theme_of(&v);
                 name = n.unwrap_or_else(|| "base".into());
                 merge(&mut vars, tv);
+                curve = crate::lines::config_curve(std::slice::from_ref(&v), false);
                 let dir = std::path::Path::new(spec).parent().unwrap_or(std::path::Path::new("."));
                 let tokens = load_tokens(&v, dir)?;
                 for (k, val) in vars.iter_mut() {
@@ -317,7 +321,9 @@ impl Look {
         for (k, v) in vars {
             all.insert(k, v);
         }
-        Look::from_vars(&all)
+        let mut look = Look::from_vars(&all)?;
+        look.curve = curve;
+        Ok(look)
     }
 
     /// derive every colour from the variables that are set
@@ -466,6 +472,8 @@ impl Look {
             accents,
             entity_accents,
             font,
+            lines: None,
+            curve: None,
         })
     }
 

@@ -20,11 +20,18 @@ fn main() {
             "--scale" => job.scale = it.next().and_then(|v| v.parse().ok()),
             "--fast" => job.fast = true,
             "--theme" => job.theme = it.next().cloned(),
+            "--lines" => match eel::lines::Lines::parse(it.next().map_or("", String::as_str)) {
+                Ok(lines) => job.lines = Some(lines),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                }
+            },
             _ => input = Some(a.clone()),
         }
     }
     let (Some(input), Some(output)) = (input, output) else {
-        eprintln!("usage: eel <in.mmd|in.sql|migrations/|in.dbml|in.dot|in.gv|in.graphql|in.json|-> [--from mermaid|sql|json|dbml|dot|graphql] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
+        eprintln!("usage: eel <in.mmd|in.sql|migrations/|in.dbml|in.dot|in.gv|in.graphql|in.json|-> [--from mermaid|sql|json|dbml|dot|graphql] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json] [--lines straight|curved|orthogonal]\nthemes: {} (or a Mermaid config file with themeVariables)", eel::look::PRESETS.join(", "));
         std::process::exit(2);
     };
     job.output = output;
@@ -96,6 +103,11 @@ fn main() {
         return;
     }
     if from == "mermaid" {
+        if job.lines.is_some() {
+            if let Ok(eel::flow::Kind::Class | eel::flow::Kind::State | eel::flow::Kind::Other(_)) = eel::flow::detect(&src) {
+                eprintln!("note: --lines applies to flowchart and ER diagrams; this one is drawn as usual");
+            }
+        }
         match eel::flow::detect(&src) {
             Ok(eel::flow::Kind::Flowchart) => {
                 return match run::run_flow(&src, &job) {

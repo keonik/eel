@@ -1,0 +1,13 @@
+erDiagram
+  CUSTOMER ||--o{ ORDER : places
+  ORDER ||--|{ ITEM : contains
+  CUSTOMER }|..|{ ADDRESS : uses
+  CUSTOMER ||--o{ ITEM : returns
+  ORDER }o--|| ADDRESS : ships_to
+  ITEM ||--o| ITEM : bundles
+  CUSTOMER { int id PK
+ string name }
+  ORDER { int id PK }
+  ITEM { int id PK
+ int order_id FK }
+  ADDRESS { string city }

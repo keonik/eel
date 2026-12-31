@@ -1,0 +1,12 @@
+flowchart TD
+  A([Start]) --> B{Valid?}
+  B -->|yes| C[Parse]
+  B -.->|no| D(Reject)
+  C ==> E[(Store)]
+  subgraph S [Pipeline]
+    E --> F((Done))
+  end
+  D -->|again| B
+  A --> F
+  D --> D
+  C --> S

@@ -80,7 +80,11 @@ pub fn parse_with(src: &str, limits: &Limits) -> Result<Document, String> {
     let keyword = parser.header()?;
     let swimlane = keyword == "swimlane-beta" && prepared.swimlane;
     parser.document()?;
-    Ok(parser.b.into_document(prepared.title, swimlane))
+    let mut doc = parser.b.into_document(prepared.title, swimlane);
+    if src.contains("curve") {
+        doc.config_curve = crate::lines::config_curve(&prep::configs(src), keyword == "swimlane-beta");
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]

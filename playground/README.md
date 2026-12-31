@@ -4,7 +4,7 @@ A static page: Mermaid text on one side, the eel drawing on the other, rendered 
 WebAssembly build. Drag a box and the lines re-route (the pinned `--layout` support). Drag a line to reshape it (right-angled where
 the diagram is), or tap it to change its kind (line style and arrowheads, class relations, ER cardinality); the kind is
 written into the diagram text, the shape is kept like a moved box. The URL hash carries the
-text, theme, moved positions and line shapes (JSON, deflate, base64url), so a link reproduces the drawing exactly. Exports to
+text, theme, line setting, moved positions and line shapes (JSON, deflate, base64url), so a link reproduces the drawing exactly. Exports to
 SVG, PNG and `.excalidraw.svg`. No server, no analytics, no accounts; nothing is sent anywhere.
 
 Plain TypeScript and Vite, no UI framework. The page itself is about 5 kB gzipped plus the wasm.

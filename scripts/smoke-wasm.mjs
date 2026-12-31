@@ -28,4 +28,12 @@ assert.match(eel.to_excalidraw_svg_with_layout(flow, "", moved), /^<svg/);
 assert.throws(() => eel.render_svg_with_layout(flow, "", "{"), /layout/);
 assert.throws(() => eel.render_svg("erDiagram\n A ||--o{ B\n ???", ""), /line|parse|expected/i);
 assert.throws(() => eel.render_svg(flow, "nope"), /unknown theme/);
+const fork = `${flow}  A --> C\n`;
+for (const lines of ["curved", "orthogonal"]) {
+  assert.notEqual(eel.render_svg(fork, "", lines), eel.render_svg(fork, ""), lines);
+  assert.match(eel.render_svg_with_layout(flow, "", "", lines), /<metadata id="eel-layout">/);
+  assert.match(eel.to_excalidraw(er, lines), /"elements"/);
+}
+assert.equal(eel.render_svg(flow, "", "straight"), eel.render_svg(flow, ""));
+assert.throws(() => eel.render_svg(flow, "", "wavy"), /straight, curved, orthogonal/);
 console.log("wasm smoke test ok");

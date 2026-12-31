@@ -49,4 +49,6 @@ eel flow.mmd -o flow.svg --theme examples/themes/brand/eel-theme.json
 
 What a theme leaves out is derived from what it sets: `{"theme": "base", "themeVariables": {"primaryColor": "#0057ff"}}` alone gives bold blue nodes with white text, matching borders, tinted tables and clusters, and slate lines. Derived colours are checked against WCAG contrast (7:1 for text in tables, 4.5:1 elsewhere) and darkened or lightened until they pass; colours you set are used exactly. `fontFamily` goes into the SVG with Arimo as the fallback; text is measured with Arimo, so a much wider font can crowd its box.
 
+A theme file can also set the [shape of the lines](lines.md) with `flowchart.curve`.
+
 A diagram can still choose for itself, as in Mermaid: its front matter `config` or a `%%{init: {"theme": "midnight", "themeVariables": {...}}}%%` directive applies on top of `--theme`.

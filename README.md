@@ -84,6 +84,7 @@ eel <in.mmd | in.sql | migrations/ | in.dbml | in.dot | in.gv | in.graphql | in.
 |---|---|
 | `--from mermaid\|sql\|json\|dbml\|dot\|graphql` | what the input is; by default `.sql` is [SQL](docs/inputs.md#sql-schemas-and-dumps), a folder is [SQL migrations](docs/inputs.md#migration-folders), `.dbml` is [DBML](docs/inputs.md#dbml), `.dot` and `.gv` are [Graphviz DOT](docs/inputs.md#graphviz-dot), `.graphql`, `.graphqls` and `.gql` are [GraphQL](docs/inputs.md#graphql), `.json` (or stdin starting with `{`) a [graph](docs/inputs.md#json-graphs), anything else Mermaid |
 | `--theme NAME\|FILE.json` | a [theme](docs/themes.md): a preset (default `paper`) or a company theme file |
+| `--lines straight\|curved\|orthogonal` | the [shape of the lines](docs/lines.md) in flowcharts and ER diagrams (default `straight`) |
 | `--fast` | one layout start and a short polish: about 3x quicker on big schemas, somewhat more crossings |
 | `--scale N` | PNG zoom, default 2 (capped near 50 megapixels) |
 | `--layout FILE` | pin table (or, for flowcharts, class and state diagrams, node) positions from a layout JSON, a previous SVG or an `.excalidraw` / `.excalidraw.svg` file |
@@ -119,6 +120,7 @@ A schema that exists only as code has to become SQL first:
 On standard input (`-`), pass `--from sql`, `dbml`, `graphql` or `dot`.
 
 - **Read the output.** A failure exits non-zero with the reason on standard error. On success, pass on any `note:` or `warning:` line, for example a referenced table that was not defined and is drawn empty.
+- **Line shape:** if the user asks for right-angled (elbow) or curved lines, add `--lines orthogonal` or `--lines curved`. It applies to flowchart and ER diagrams; a curve the diagram sets itself wins. ``unknown line shape `…` `` means the value was not one of `straight`, `curved`, `orthogonal`.
 - **Check the layout** with `--check` and `-o x.svg`. The report goes to standard output and the exit status stays 0 whatever it finds, so read `overlaps`, plus `through_tables` (ER) or `through_boxes` (flowchart, DOT, class, state). Other diagram types print no report.
 - **If the viewer draws Mermaid itself** (a GitHub README or PR) and the input is Mermaid, `-o diagram.md` writes the fenced block. It does not parse the diagram, so render an `.svg` first. SQL, migrations, DBML, GraphQL, DOT and JSON cannot be written as `.md`: use the `.svg`.
 - **Pick the output** from `.svg`, `.png`, `.excalidraw`, `.excalidraw.svg`, `.drawio`, `.tldr` or `.md`; most Mermaid types other than ER, flowchart, class and state are `.svg` or `.png` only. For an ER diagram, an unknown one such as `.pdf` gets SVG text.

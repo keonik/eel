@@ -19,6 +19,7 @@ pub struct Job {
     pub do_check: bool,
     /// a preset name or a theme file (see `crate::look`); unset means `paper`
     pub theme: Option<String>,
+    pub lines: Option<crate::lines::Lines>,
     /// the diagram's text, so its own `theme` / `themeVariables` config applies
     pub source: Option<String>,
     /// quicker layout (one start, short polish)
@@ -45,7 +46,9 @@ pub struct ErDrawn<'a> {
 /// theme, layout (pinned positions from `pinned`), routing and SVG for one ER diagram; `f` gets
 /// the result while the borrowed scene is alive
 pub fn lay_er<T>(model: &Model, job: &Job, pinned: &std::collections::HashMap<usize, (f32, f32)>, vias: &std::collections::HashMap<String, Vec<(f32, f32)>>, mut warnings: String, f: impl for<'a> FnOnce(ErDrawn<'a>) -> Result<T, String>) -> Result<T, String> {
-    let theme = crate::theme::Theme::from_look(crate::look::Look::resolve(job.theme.as_deref(), job.source.as_deref(), "paper")?);
+    let mut look = crate::look::Look::resolve(job.theme.as_deref(), job.source.as_deref(), "paper")?;
+    look.lines = job.lines;
+    let theme = crate::theme::Theme::from_look(look);
     let metrics = text::Metrics::new(FONT_DATA);
     let t = Instant::now();
     let boxes = render::size_boxes(model, &metrics);
@@ -66,7 +69,11 @@ pub fn lay_er<T>(model: &Model, job: &Job, pinned: &std::collections::HashMap<us
                 let (ex, ey) = render::pair_room(r, &metrics, model.rels.len() <= FULL_ROOM_MAX_RELS);
                 *e = (e.0.max(ex), e.1.max(ey));
             }
-            layout::layout(&sizes, &edges, &layout::Params { fast: job.fast, pair_extra: std::sync::Arc::new(extra), ..Default::default() })
+            let mut params = layout::Params { fast: job.fast, pair_extra: std::sync::Arc::new(extra), ..Default::default() };
+            if theme.lines != crate::lines::Lines::Straight {
+                (params.gap, params.margin) = (params.gap + 20.0, params.margin + 20.0);
+            }
+            layout::layout(&sizes, &edges, &params)
         }
     };
     for (&i, &p) in pinned {
@@ -77,7 +84,7 @@ pub fn lay_er<T>(model: &Model, job: &Job, pinned: &std::collections::HashMap<us
     }
     let layout_ms = t.elapsed().as_secs_f64() * 1000.0;
 
-    let mut routed = render::route(model, &pos, &boxes);
+    let mut routed = render::route_shaped(model, &pos, &boxes, theme.lines);
     let used = if vias.is_empty() { vec![] } else { render::apply_vias(model, &pos, &boxes, &mut routed, vias) };
     let scene = render::Scene { model, boxes: &boxes, pos: &pos, edges: &routed, theme: &theme };
     let doc = layout_io::doc_with(&scene, &used);
@@ -178,7 +185,8 @@ pub fn run_dot(src: &[u8], job: &Job) -> Result<Done, String> {
 
 fn draw_flow(built: &crate::flow::Built, metrics: &text::Metrics, src: Option<&str>, t_parse: std::time::Duration, job: &Job) -> Result<Done, String> {
     let format = crate::flow::Format::from_path(&job.output).unwrap_or(crate::flow::Format::Svg);
-    let look = crate::look::Look::resolve(job.theme.as_deref(), src, "paper")?;
+    let mut look = crate::look::Look::resolve(job.theme.as_deref(), src, "paper")?;
+    look.lines = job.lines;
     // asked for a layout (to read or to write): pins, possibly none; the SVG then carries its layout
     let pins = read_pins(job)?;
     let flowed = crate::flow::render_pinned(built, &look, job.fast, metrics, format, pins.as_ref())?;
@@ -204,7 +212,10 @@ fn draw_flow(built: &crate::flow::Built, metrics: &text::Metrics, src: Option<&s
     if let Some(n) = crate::pins::unknown_note(&flowed.unknown) {
         summary += &format!("warning: {n}\n");
     }
-    let report = if job.do_check { Some(serde_json::to_string_pretty(&crate::flow::check(built, metrics, job.fast, pins.as_ref())).map_err(|e| e.to_string())?) } else { None };
+    let report = if job.do_check { Some(serde_json::to_string_pretty(&crate::flow::check_with(built, metrics, job.fast, pins.as_ref(), &look)).map_err(|e| e.to_string())?) } else { None };
+    for name in &flowed.unknown_curves {
+        summary += &format!("note: unknown curve `{}`; those lines are drawn as if it were not set\n", name.escape_debug());
+    }
     if built.skipped > 0 {
         summary += &format!("note: {} in style lines are not drawn (fill, stroke, stroke-width, color and stroke-dasharray are)\n", built.skipped);
     }
