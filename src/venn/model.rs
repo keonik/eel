@@ -11,6 +11,8 @@ pub struct Subset {
     /// as written, or `10 / n²` for `n` ids written
     #[serde(serialize_with = "js_number")]
     pub size: f64,
+    #[serde(rename = "defaultSize", skip_serializing_if = "std::ops::Not::not")]
+    pub default_size: bool,
     /// the `[label]`, when written and not empty
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,

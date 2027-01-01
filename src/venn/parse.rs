@@ -180,6 +180,7 @@ impl<'a> Parser<'a> {
         self.doc.subsets.push(Subset {
             sets,
             size: tail.size.unwrap_or_else(|| 10.0 / (written as f64).powi(2)),
+            default_size: tail.size.is_none(),
             label: tail.label.clone(),
             markdown: drawn,
         });

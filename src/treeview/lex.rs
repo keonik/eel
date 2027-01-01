@@ -184,7 +184,7 @@ pub(crate) fn box_drawing(text: &str) -> Result<Option<String>, String> {
     }
     let mut lines: Vec<&str> = text.split('\n').collect();
     lines.push("");
-    let Some(header) = lines.iter().position(|l| js_trim(l) == HEADER) else { return Ok(None) };
+    let Some(header) = lines.iter().position(|l| js_trim(l) == HEADER || js_trim(l) == "treeView") else { return Ok(None) };
     let width = segment_width(&lines[header + 1..]);
     if width == 0 {
         return Ok(None);

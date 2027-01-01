@@ -53,8 +53,7 @@ static TABLE: &[Entry] = &[
     entry!("gantt", gantt, |h| h.starts_with("gantt")),
     entry!("venn", venn, |h| h.starts_with("venn-beta") || word(h, "venn")),
     entry!("ishikawa", ishikawa, |h| {
-        let l = h.to_ascii_lowercase();
-        word(&l, "ishikawa") || word(&l, "ishikawa-beta")
+        h.to_ascii_lowercase().strip_prefix("ishikawa").is_some_and(|r| r.chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_')))
     }),
     entry!("wardley", wardley, |h| {
         let l = h.to_ascii_lowercase();
