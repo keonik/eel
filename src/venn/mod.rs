@@ -109,7 +109,8 @@ mod tests {
     fn rejects_what_mermaid_rejects() {
         assert!(parse("venn-beta\n union A,B").is_err());
         assert!(parse("venn-beta\n set A\n union A").is_err());
-        assert!(parse("venn\n set A").is_err());
+        assert!(parse("vennDiagram\n set A").is_err());
+        assert!(parse("venn-alpha\n set A").is_err());
         assert!(parse("venn-beta\n set A B").is_err());
         assert!(parse("graph TD\n A-->B").is_err());
     }
