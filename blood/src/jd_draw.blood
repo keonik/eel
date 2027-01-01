@@ -1,0 +1,1092 @@
+namespace eel
+
+const JD_FONT: f32 = 14.0
+const JD_LH: f32 = 16.1
+const JD_PAD_X: f32 = 14.0
+const JD_ROW_PAD_Y: f32 = 8.0
+const JD_HEADER_PAD_Y: f32 = 10.0
+const JD_COLUMN_GAP: f32 = 16.0
+const JD_SWATCH: f32 = 12.0
+const JD_SWATCH_GAP: f32 = 8.0
+const JD_FOLD_AFTER: f32 = 26.0
+const JD_NODE_GAP: f32 = 24.0
+const JD_RANK_GAP: f32 = 80.0
+const JD_LANE_GAP: f32 = 14.0
+const JD_STUB: f32 = 12.0
+const JD_MARGIN: f32 = 8.0
+const JD_RADIUS: f32 = 12.0
+const JD_BASE: f32 = 4.62
+
+const JD_SUMMARY: u8 = 4
+const JD_EMPTY: u8 = 5
+const JD_ALIAS_CELL: u8 = 6
+
+struct JdCell {
+    text: str
+    kind: u8
+    targets: Vec<str>
+    swatch: Option<str>
+}
+
+struct JdRow {
+    ast: str
+    key: Option<str>
+    index: bool
+    text: str
+    kind: u8
+    children: Vec<u64>
+    child_asts: Vec<str>
+    folded: bool
+    alias_to: Vec<u64>
+    alias_asts: Vec<str>
+    swatch: Option<str>
+}
+
+struct JdBox {
+    ast: str
+    depth: u64
+    header: Option<str>
+    rows: Vec<JdRow>
+    stub: bool
+}
+
+struct JdPending {
+    node: u64
+    depth: u64
+    name: str
+    header: Option<str>
+    open: bool
+    stub: bool
+}
+
+fn jd_count(n: u64, one: str) -> str {
+    if n == 1 { return "$n $one" }
+    "$n ${one}s"
+}
+
+fn jd_drawn(text: str) -> str {
+    let odd = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c <= 31 || c == 127 { odd = true }
+    }
+    if !odd { return text.clone() }
+    let o = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == 8 {
+            o.push_str("\\b")
+        } else if c == 12 {
+            o.push_str("\\f")
+        } else if c == 10 {
+            o.push_str("\\n")
+        } else if c == 13 {
+            o.push_str("\\r")
+        } else if c == 9 {
+            o.push_str("\\t")
+        } else if c == 127 {
+            o.push_str("\\u007f")
+        } else if c <= 31 {
+            jd_unicode_escape(mut o, c)
+        } else {
+            o.push_byte(c)
+        }
+    }
+    o.to_str() catch { _ => text.clone() }
+}
+
+fn jd_fans_out(doc: JdDoc, at: u64) -> bool {
+    if doc.nodes[at].kind != JD_ARRAY || doc.nodes[at].items.len() == 0 { return false }
+    for i in 0..doc.nodes[at].items.len() {
+        if !jd_nested(doc.nodes[doc.nodes[at].items[i]]) { return false }
+    }
+    true
+}
+
+fn jd_boxes_of(doc: JdDoc, at: u64, depth: u64, name: str, header: str) -> Vec<JdPending> {
+    let out: Vec<JdPending> = []
+    if !jd_nested(doc.nodes[at]) { return out }
+    if jd_fans_out(doc, at) {
+        for i in 0..doc.nodes[at].items.len() {
+            out.push(JdPending { node: doc.nodes[at].items[i], depth, name: "$i", header: .Some("$name[$i]"), open: false, stub: false })
+        }
+        return out
+    }
+    out.push(JdPending { node: at, depth, name: name.clone(), header: .Some(header.clone()), open: false, stub: false })
+    out
+}
+
+struct JdFolds {
+    folded: Set<str>
+    expanded: Set<str>
+    depth: Option<u64>
+}
+
+fn jd_by_depth(f: JdFolds, depth: u64, open: bool) -> bool {
+    match f.depth {
+        .Some(d) => depth > d && !open,
+        .None => false,
+    }
+}
+
+fn jd_plain_row(doc: JdDoc, at: u64, key: Option<str>, index: bool, cells: Map<str, u64>, list: [JdCell]) -> JdRow {
+    let ast = doc.nodes[at].ast.clone()
+    let text = ""
+    let kind: u8 = 0
+    let alias_asts: Vec<str> = []
+    let swatch: Option<str> = .None
+    if cells.lookup(ast) is .Some(c) {
+        text = list[c].text.clone()
+        kind = list[c].kind
+        for i in 0..list[c].targets.len() { alias_asts.push(list[c].targets[i].clone()) }
+        if list[c].swatch is .Some(s) { swatch = .Some(s.clone()) }
+    } else {
+        let k = doc.nodes[at].kind
+        let n = doc.nodes[at].items.len()
+        kind = k
+        if k == JD_STRING {
+            text = jd_drawn(doc.nodes[at].text)
+        } else if k == JD_OBJECT {
+            if n == 0 {
+                text = "{ }"
+                kind = JD_EMPTY
+            } else {
+                text = "{${jd_count(n, "key")}}"
+                kind = JD_SUMMARY
+            }
+        } else if k == JD_ARRAY {
+            if n == 0 {
+                text = "[ ]"
+                kind = JD_EMPTY
+            } else {
+                text = "[${jd_count(n, "item")}]"
+                kind = JD_SUMMARY
+            }
+        } else {
+            text = doc.nodes[at].text.clone()
+        }
+    }
+    let shown: Option<str> = .None
+    if key is .Some(k) { shown = .Some(k.clone()) }
+    JdRow { ast, key: shown, index, text, kind, children: [], child_asts: [], folded: false, alias_to: [], alias_asts, swatch }
+}
+
+fn jd_joined(doc: JdDoc, at: u64, key: Option<str>, index: bool, all: Vec<JdPending>, open: bool, f: JdFolds, mut next: Vec<JdPending>, cells: Map<str, u64>, list: [JdCell]) -> JdRow {
+    let row = jd_plain_row(doc, at, key, index, cells, list)
+    let had = all.len() > 0
+    let ast = doc.nodes[at].ast.clone()
+    let kept: u64 = 0
+    for i in 0..all.len() {
+        let node = all[i].node
+        let child = doc.nodes[node].ast.clone()
+        let opened = all[i].open || open || f.expanded.contains(ast) || f.expanded.contains(child)
+        let depth = all[i].depth
+        let by_depth = jd_by_depth(f, depth, opened)
+        let stub = node != at && f.folded.contains(child) && !f.folded.contains(ast) && !by_depth
+        let folds = f.folded.contains(ast) || f.folded.contains(child) || by_depth
+        if !stub && folds { continue }
+        let header: Option<str> = .None
+        if all[i].header is .Some(h) { header = .Some(h.clone()) }
+        row.child_asts.push(child)
+        next.push(JdPending { node, depth, name: all[i].name.clone(), header, open: opened, stub })
+        kept += 1
+    }
+    if kept == 0 { row.folded = had }
+    row
+}
+
+fn jd_boxes(doc: JdDoc, collapse: Option<u64>, cells: Map<str, u64>, list: [JdCell]) -> Vec<JdBox> {
+    let out: Vec<JdBox> = []
+    let .Some(root) = doc.root else { return out }
+    let folded: Set<str> = Set.new()
+    for i in 0..doc.folded.len() { let _ = folded.insert(doc.folded[i].clone()) }
+    let expanded: Set<str> = Set.new()
+    for i in 0..doc.expanded.len() { let _ = expanded.insert(doc.expanded[i].clone()) }
+    let f = JdFolds { folded: move folded, expanded: move expanded, depth: collapse }
+    let todo: Vec<JdPending> = []
+    let title: Option<str> = .None
+    if doc.title is .Some(t) {
+        if !t.is_empty() { title = .Some(t.clone()) }
+    }
+    todo.push(JdPending { node: root, depth: 0, name: "$$", header: title, open: f.expanded.contains(doc.nodes[root].ast), stub: false })
+    while todo.len() > 0 {
+        let .Some(b) = todo.get_cloned(todo.len() - 1) else { break }
+        let _ = todo.pop() catch { _ => break }
+        let rows: Vec<JdRow> = []
+        let next: Vec<JdPending> = []
+        if !b.stub {
+            let at = b.node
+            if doc.nodes[at].kind == JD_OBJECT {
+                for i in 0..doc.nodes[at].items.len() {
+                    let item = doc.nodes[at].items[i]
+                    let key = jd_drawn(doc.nodes[at].keys[i])
+                    let all = jd_boxes_of(doc, item, b.depth + 1, key, key)
+                    rows.push(jd_joined(doc, item, .Some(key.clone()), false, all, b.open, f, mut next, cells, list))
+                }
+            } else if doc.nodes[at].kind == JD_ARRAY {
+                for i in 0..doc.nodes[at].items.len() {
+                    let item = doc.nodes[at].items[i]
+                    let all = jd_boxes_of(doc, item, b.depth + 1, "$i", "${b.name}[$i]")
+                    rows.push(jd_joined(doc, item, .Some("$i"), true, all, b.open, f, mut next, cells, list))
+                }
+            } else {
+                rows.push(jd_plain_row(doc, at, .None, false, cells, list))
+            }
+        }
+        let header: Option<str> = .None
+        if b.header is .Some(h) { header = .Some(h.clone()) }
+        out.push(JdBox { ast: doc.nodes[b.node].ast.clone(), depth: b.depth, header, rows, stub: b.stub })
+        while next.len() > 0 {
+            let .Some(last) = next.get_cloned(next.len() - 1) else { break }
+            let _ = next.pop() catch { _ => break }
+            todo.push(move last)
+        }
+    }
+    let at: Map<str, u64> = Map.new()
+    for i in 0..out.len() { at.insert(out[i].ast.clone(), i) }
+    for i in 0..out.len() {
+        for r in 0..out[i].rows.len() {
+            for c in 0..out[i].rows[r].child_asts.len() {
+                if at.lookup(out[i].rows[r].child_asts[c]) is .Some(k) { out[i].rows[r].children.push(k) }
+            }
+            if out[i].rows[r].alias_asts.len() == 0 { continue }
+            if at.lookup(out[i].rows[r].alias_asts[0]) is .Some(k) {
+                out[i].rows[r].alias_to.push(k)
+            } else {
+                for a in 1..out[i].rows[r].alias_asts.len() {
+                    if at.lookup(out[i].rows[r].alias_asts[a]) is .Some(k) { out[i].rows[r].alias_to.push(k) }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn jd_wrapped(text: str, max: f32, tm: KitTm, mut lines: Vec<str>) {
+    if kit_width(tm, text) <= max {
+        lines.push(text.clone())
+        return
+    }
+    let line = ""
+    let open = false
+    for word in text.split(" ") {
+        if open {
+            let joined = "$line $word"
+            if kit_width(tm, joined) <= max {
+                line = joined
+                continue
+            }
+            lines.push(line.clone())
+            open = false
+        }
+        if kit_width(tm, word) <= max {
+            line = word.clone()
+            open = true
+            continue
+        }
+        let piece = ""
+        let width: f32 = 0.0
+        for ch_value in word.chars() {
+            let ch_code: u32 = ch_value
+            let one = text_of([ch_code])
+            let w = kit_width(tm, one)
+            if !piece.is_empty() && width + w > max {
+                lines.push(piece.clone())
+                piece = ""
+                width = 0.0
+            }
+            piece.push(one)
+            width += w
+        }
+        line = piece
+        open = true
+    }
+    lines.push(if open { line.clone() } else { "" })
+}
+
+struct JdRowView {
+    y: f32
+    h: f32
+    lines: Vec<str>
+    swatch: Option<str>
+    offset: f32
+    style: Option<FlowStyle>
+}
+
+struct JdBoxView {
+    w: f32
+    h: f32
+    header_h: f32
+    key_x: f32
+    value_x: f32
+    rows: Vec<JdRowView>
+    style: Option<FlowStyle>
+}
+
+fn jd_swatch_of(r: JdRow) -> Option<str> {
+    let t = r.text.clone()
+    if r.swatch is .Some(s) { t = s.clone() }
+    if !t.starts_with("#") || r.kind != JD_STRING { return .None }
+    if t.len() != 4 && t.len() != 7 { return .None }
+    for i in 1..t.len() {
+        if !gg_is_hex(t.byte(i)) { return .None }
+    }
+    .Some(t)
+}
+
+struct JdStyles {
+    defs: Map<str, u64>
+    styled: Map<str, u64>
+    skipped: u64
+}
+
+fn jd_style_of(mut s: JdStyles, doc: JdDoc, ast: str, with_default: bool) -> Option<FlowStyle> {
+    let found = s.styled.lookup(ast)
+    let fallback: Option<u64> = .None
+    if with_default { fallback = s.defs.lookup("default") }
+    if found.is_none() && fallback.is_none() { return .None }
+    let lines: Vec<str> = []
+    if fallback is .Some(d) {
+        for i in 0..doc.class_styles[d].len() { lines.push(doc.class_styles[d][i].clone()) }
+    }
+    if found is .Some(at) {
+        for c in 0..doc.styled[at].classes.len() {
+            if s.defs.lookup(doc.styled[at].classes[c]) is .Some(d) {
+                for i in 0..doc.class_styles[d].len() { lines.push(doc.class_styles[d][i].clone()) }
+            }
+        }
+        for i in 0..doc.styled[at].styles.len() { lines.push(doc.styled[at].styles[i].clone()) }
+    }
+    let st = flow_style()
+    s.skipped += st.apply(lines)
+    .Some(move st)
+}
+
+fn jd_measure(doc: JdDoc, b: JdBox, boxed: Set<str>, tm: KitTm, max_value: f32, mut styles: JdStyles) -> JdBoxView {
+    let style = jd_style_of(mut styles, doc, b.ast, true)
+    let header_w: f32 = 0.0
+    let header_h: f32 = 0.0
+    if b.header is .Some(h) {
+        let bold: f32 = 1.05
+        header_w = kit_width(tm, h) * bold
+        header_h = JD_LH + 2.0 * JD_HEADER_PAD_Y
+    }
+    let key_w: f32 = 0.0
+    let value_w: f32 = 0.0
+    let y = header_h
+    let rows: Vec<JdRowView> = []
+    let keyed = false
+    for i in 0..b.rows.len() {
+        let own: Option<FlowStyle> = .None
+        if !boxed.contains(b.rows[i].ast) { own = jd_style_of(mut styles, doc, b.rows[i].ast, false) }
+        let key_wd: f32 = 0.0
+        let key_h: f32 = 0.0
+        if b.rows[i].key is .Some(k) {
+            key_wd = kit_width(tm, k)
+            key_h = JD_LH
+            keyed = true
+        }
+        let lines: Vec<str> = []
+        if b.rows[i].text.contains("\n") {
+            for l in b.rows[i].text.split("\n") { jd_wrapped(l, max_value, tm, mut lines) }
+        } else {
+            jd_wrapped(b.rows[i].text, max_value, tm, mut lines)
+        }
+        let vw: f32 = 0.0
+        for l in 0..lines.len() { vw = max32(vw, kit_width(tm, lines[l])) }
+        let swatch = jd_swatch_of(b.rows[i])
+        let after: f32 = if b.rows[i].folded { JD_FOLD_AFTER } else { 0.0 }
+        let offset: f32 = if swatch.is_some() { JD_SWATCH + JD_SWATCH_GAP } else { 0.0 }
+        let swatch_h: f32 = if swatch.is_some() { JD_SWATCH } else { 0.0 }
+        let h = max32(max32(key_h, lines.len().to_f32() * JD_LH), swatch_h) + 2.0 * JD_ROW_PAD_Y
+        key_w = max32(key_w, key_wd)
+        value_w = max32(value_w, offset + vw + after)
+        rows.push(JdRowView { y, h, lines, swatch, offset, style: own })
+        y += h
+    }
+    let key_x = JD_PAD_X
+    let value_x = key_x + if keyed { key_w + JD_COLUMN_GAP } else { 0.0 }
+    let stub_w: f32 = if b.stub { JD_FOLD_AFTER } else { 0.0 }
+    let w = max32(value_x + value_w, key_x + header_w + stub_w) + JD_PAD_X
+    JdBoxView { w, h: y, header_h, key_x, value_x, rows, style }
+}
+
+@derive(Copy)
+struct JdPlaced {
+    x: f32
+    y: f32
+}
+
+fn jd_anchor_in(v: JdBoxView, horizontal: bool) -> f32 {
+    if !horizontal { return v.w / 2.0 }
+    (if v.header_h > 0.0 { v.header_h } else { v.h }) / 2.0
+}
+
+fn jd_anchor_out(b: JdBox, v: JdBoxView, horizontal: bool) -> f32 {
+    if !horizontal { return v.w / 2.0 }
+    let sum: f32 = 0.0
+    let k: u64 = 0
+    for r in 0..b.rows.len() {
+        if b.rows[r].children.len() > 0 {
+            sum += v.rows[r].y + v.rows[r].h / 2.0
+            k += 1
+        }
+    }
+    if k == 0 { v.h / 2.0 } else { sum / k.to_f32() }
+}
+
+fn jd_floats(n: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for _ in 0..n {
+        let zero: f32 = 0.0
+        out.push(zero)
+    }
+    out
+}
+
+fn jd_place(boxes: Vec<JdBox>, views: Vec<JdBoxView>, dir: str) -> Vec<JdPlaced> {
+    let n = boxes.len()
+    let horizontal = dir == "LR" || dir == "RL"
+    let parent: Vec<bool> = []
+    for _ in 0..n { parent.push(false) }
+    let start: Vec<u64> = []
+    let kids: Vec<u64> = []
+    for i in 0..n {
+        start.push(kids.len())
+        for r in 0..boxes[i].rows.len() {
+            for c in 0..boxes[i].rows[r].children.len() {
+                let child = boxes[i].rows[r].children[c]
+                parent[child] = true
+                kids.push(child)
+            }
+        }
+    }
+    start.push(kids.len())
+    let ext = jd_floats(n)
+    let rel = jd_floats(n)
+    let off = jd_floats(n)
+    for back in 0..n {
+        let i = n - 1 - back
+        let from = start[i]
+        let to = start[i + 1]
+        let total: f32 = 0.0
+        for j in from..to { total += ext[kids[j]] }
+        if to > from { total += JD_NODE_GAP * (to - from - 1).to_f32() }
+        let own = if horizontal { views[i].h } else { views[i].w }
+        if to == from {
+            ext[i] = own
+            rel[i] = 0.0
+            continue
+        }
+        let run: f32 = 0.0
+        let first: f32 = 0.0
+        let last: f32 = 0.0
+        for j in from..to {
+            let k = kids[j]
+            let t = run + rel[k] + jd_anchor_in(views[k], horizontal)
+            if j == from { first = t }
+            last = t
+            run += ext[k] + JD_NODE_GAP
+        }
+        let o = jd_anchor_out(boxes[i], views[i], horizontal) - (first + last) / 2.0
+        let lo = min32(o, 0.0)
+        let hi = max32(own, o + total)
+        ext[i] = hi - lo
+        rel[i] = 0.0 - lo
+        off[i] = o - lo
+    }
+    let cpos = jd_floats(n)
+    let abs = jd_floats(n)
+    for i in 0..n {
+        if !parent[i] { abs[i] = 0.0 }
+        cpos[i] = abs[i] + rel[i]
+        let run = abs[i] + off[i]
+        for j in start[i]..start[i + 1] {
+            let k = kids[j]
+            abs[k] = run
+            run += ext[k] + JD_NODE_GAP
+        }
+    }
+    let depth: u64 = 0
+    for i in 0..n { depth = std.num.max<u64>(depth, boxes[i].depth) }
+    let thick = jd_floats(depth + 1)
+    for i in 0..n {
+        let across = if horizontal { views[i].w } else { views[i].h }
+        thick[boxes[i].depth] = max32(thick[boxes[i].depth], across)
+    }
+    let rank_start = jd_floats(depth + 1)
+    for d in 1..=depth { rank_start[d] = rank_start[d - 1] + thick[d - 1] + JD_RANK_GAP }
+    let total_f = rank_start[depth] + thick[depth]
+    let placed: Vec<JdPlaced> = []
+    for i in 0..n {
+        let f = rank_start[boxes[i].depth]
+        let c = cpos[i]
+        if dir == "LR" {
+            placed.push(JdPlaced { x: f, y: c })
+        } else if dir == "RL" {
+            placed.push(JdPlaced { x: total_f - f - views[i].w, y: c })
+        } else if dir == "TB" {
+            placed.push(JdPlaced { x: c, y: f })
+        } else {
+            placed.push(JdPlaced { x: c, y: total_f - f - views[i].h })
+        }
+    }
+    placed
+}
+
+@derive(Copy)
+struct JdPoint {
+    x: f32
+    y: f32
+}
+
+struct JdRoute {
+    pts: Vec<JdPoint>
+    dashed: bool
+}
+
+fn jd_route2(mut routes: Vec<JdRoute>, x1: f32, y1: f32, x2: f32, y2: f32) {
+    let pts: Vec<JdPoint> = []
+    pts.push(JdPoint { x: x1, y: y1 })
+    pts.push(JdPoint { x: x2, y: y2 })
+    routes.push(JdRoute { pts, dashed: false })
+}
+
+fn jd_header_mid(v: JdBoxView) -> f32 { if v.header_h > 0.0 { v.header_h / 2.0 } else { v.h / 2.0 } }
+
+@derive(Copy)
+struct JdEdge {
+    py: f32
+    ty: f32
+    kid: u64
+}
+
+struct JdLane {
+    spans: Vec<JdPoint>
+}
+
+struct JdLeft {
+    rows: Vec<bool>
+}
+
+fn jd_route(boxes: Vec<JdBox>, views: Vec<JdBoxView>, at: Vec<JdPlaced>, dir: str, mut routes: Vec<JdRoute>, mut left: Vec<JdLeft>) {
+    let horizontal = dir == "LR" || dir == "RL"
+    for i in 0..boxes.len() {
+        let bx = at[i].x
+        let by = at[i].y
+        let bw = views[i].w
+        if horizontal {
+            let lr = dir == "LR"
+            let px = if lr { bx + bw } else { bx }
+            let edges: Vec<JdEdge> = []
+            for ri in 0..boxes[i].rows.len() {
+                if boxes[i].rows[ri].children.len() == 0 { continue }
+                left[i].rows[ri] = !lr
+                let py = by + views[i].rows[ri].y + views[i].rows[ri].h / 2.0
+                for c in 0..boxes[i].rows[ri].children.len() {
+                    let k = boxes[i].rows[ri].children[c]
+                    edges.push(JdEdge { py, ty: at[k].y + jd_header_mid(views[k]), kid: k })
+                }
+            }
+            let order: Vec<u64> = []
+            for e in 0..edges.len() { order.push(e) }
+            order.sort_by { a, b => if abs32(edges[a].py - edges[a].ty) > abs32(edges[b].py - edges[b].ty) { .Less } else if abs32(edges[a].py - edges[a].ty) < abs32(edges[b].py - edges[b].ty) { .Greater } else if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+            let lane_of: Vec<u64> = []
+            for _ in 0..edges.len() { lane_of.push(std.u64.MAX) }
+            let lanes: Vec<JdLane> = []
+            for o in 0..order.len() {
+                let e = order[o]
+                let py = edges[e].py
+                let ty = edges[e].ty
+                if abs32(py - ty) < 0.01 { continue }
+                let lo = min32(py, ty)
+                let hi = max32(py, ty)
+                let k = lanes.len()
+                for l in 0..lanes.len() {
+                    let free = true
+                    for s in 0..lanes[l].spans.len() {
+                        if lo < lanes[l].spans[s].y - 0.01 && lanes[l].spans[s].x < hi - 0.01 {
+                            free = false
+                            break
+                        }
+                    }
+                    if free {
+                        k = l
+                        break
+                    }
+                }
+                if k == lanes.len() {
+                    let spans: Vec<JdPoint> = []
+                    lanes.push(JdLane { spans })
+                }
+                lanes[k].spans.push(JdPoint { x: lo, y: hi })
+                lane_of[e] = k
+            }
+            let n_lanes = lanes.len()
+            for e in 0..edges.len() {
+                let py = edges[e].py
+                let ty = edges[e].ty
+                let k = edges[e].kid
+                let tx = if lr { at[k].x } else { at[k].x + views[k].w }
+                if lane_of[e] == std.u64.MAX {
+                    jd_route2(mut routes, px, py, tx, ty)
+                    continue
+                }
+                let center = if lr { at[k].x - JD_RANK_GAP / 2.0 } else { at[k].x + views[k].w + JD_RANK_GAP / 2.0 }
+                let d = (lane_of[e].to_f32() - (n_lanes.to_f32() - 1.0) / 2.0) * JD_LANE_GAP
+                let lx = if lr { center + d } else { center - d }
+                let pts: Vec<JdPoint> = []
+                pts.push(JdPoint { x: px, y: py })
+                pts.push(JdPoint { x: lx, y: py })
+                pts.push(JdPoint { x: lx, y: ty })
+                pts.push(JdPoint { x: tx, y: ty })
+                routes.push(JdRoute { pts, dashed: false })
+            }
+        } else {
+            let tb = dir == "TB"
+            let sides: Vec<u64> = []
+            let on: Vec<bool> = []
+            let total: Vec<u64> = [0, 0]
+            for ri in 0..boxes[i].rows.len() {
+                if boxes[i].rows[ri].children.len() == 0 { continue }
+                let sum: f32 = 0.0
+                for c in 0..boxes[i].rows[ri].children.len() {
+                    let k = boxes[i].rows[ri].children[c]
+                    sum += at[k].x + views[k].w / 2.0
+                }
+                let mean = sum / boxes[i].rows[ri].children.len().to_f32()
+                let on_left = mean < bx + bw / 2.0
+                left[i].rows[ri] = on_left
+                sides.push(ri)
+                on.push(on_left)
+                total[if on_left { 1 } else { 0 }] += 1
+            }
+            let seen: Vec<u64> = [0, 0]
+            for si in 0..sides.len() {
+                let ri = sides[si]
+                let on_left = on[si]
+                let side: u64 = if on_left { 1 } else { 0 }
+                let py = by + views[i].rows[ri].y + views[i].rows[ri].h / 2.0
+                let rank = seen[side]
+                seen[side] += 1
+                let lane = if tb { total[side] - 1 - rank } else { rank }
+                let off = JD_STUB + lane.to_f32() * JD_LANE_GAP
+                let px = if on_left { bx } else { bx + bw }
+                let sx = if on_left { bx - off } else { bx + bw + off }
+                for c in 0..boxes[i].rows[ri].children.len() {
+                    let k = boxes[i].rows[ri].children[c]
+                    let tcx = at[k].x + views[k].w / 2.0
+                    let ty = if tb { at[k].y } else { at[k].y + views[k].h }
+                    let bus = if tb { at[k].y - JD_RANK_GAP / 2.0 } else { at[k].y + views[k].h + JD_RANK_GAP / 2.0 }
+                    let pts: Vec<JdPoint> = []
+                    pts.push(JdPoint { x: px, y: py })
+                    pts.push(JdPoint { x: sx, y: py })
+                    pts.push(JdPoint { x: sx, y: bus })
+                    pts.push(JdPoint { x: tcx, y: bus })
+                    pts.push(JdPoint { x: tcx, y: ty })
+                    routes.push(JdRoute { pts, dashed: false })
+                }
+            }
+        }
+    }
+}
+
+fn jd_route_aliases(boxes: Vec<JdBox>, views: Vec<JdBoxView>, at: Vec<JdPlaced>, dir: str, mut routes: Vec<JdRoute>, mut left: Vec<JdLeft>) {
+    let any = false
+    for i in 0..boxes.len() {
+        for r in 0..boxes[i].rows.len() {
+            if boxes[i].rows[r].alias_to.len() > 0 { any = true }
+        }
+    }
+    if !any { return }
+    let horizontal = dir == "LR" || dir == "RL"
+    let big: f32 = 340282346638528859811704183484516925440.0
+    let top = big
+    for i in 0..at.len() { top = min32(top, at[i].y) }
+    let lane: u64 = 0
+    for i in 0..boxes.len() {
+        for ri in 0..boxes[i].rows.len() {
+            if boxes[i].rows[ri].alias_to.len() == 0 { continue }
+            let bx = at[i].x
+            let by = at[i].y
+            let bw = views[i].w
+            let py = by + views[i].rows[ri].y + views[i].rows[ri].h / 2.0
+            for c in 0..boxes[i].rows[ri].alias_to.len() {
+                let k = boxes[i].rows[ri].alias_to[c]
+                lane += 1
+                let off = (lane % 5).to_f32() * 5.0
+                let kx = at[k].x
+                let ky = at[k].y
+                let kw = views[k].w
+                let kh = views[k].h
+                let pts: Vec<JdPoint> = []
+                if horizontal {
+                    let lr = dir == "LR"
+                    left[i].rows[ri] = !lr
+                    let px = if lr { bx + bw } else { bx }
+                    let tx = if lr { kx } else { kx + kw }
+                    let ty = min32(ky + jd_header_mid(views[k]) + 10.0, ky + kh - 6.0)
+                    let forward = if lr { tx >= px + 2.0 * JD_STUB } else { tx <= px - 2.0 * JD_STUB }
+                    let sgn: f32 = if lr { 1.0 } else { -1.0 }
+                    if forward {
+                        let lx = tx - sgn * (JD_RANK_GAP / 2.0 - 5.0 + off)
+                        pts.push(JdPoint { x: px, y: py })
+                        pts.push(JdPoint { x: lx, y: py })
+                        pts.push(JdPoint { x: lx, y: ty })
+                        pts.push(JdPoint { x: tx, y: ty })
+                    } else {
+                        let sx = px + sgn * (JD_STUB + off)
+                        let ex = tx - sgn * (JD_STUB + off)
+                        let yb = top - 12.0 - off
+                        pts.push(JdPoint { x: px, y: py })
+                        pts.push(JdPoint { x: sx, y: py })
+                        pts.push(JdPoint { x: sx, y: yb })
+                        pts.push(JdPoint { x: ex, y: yb })
+                        pts.push(JdPoint { x: ex, y: ty })
+                        pts.push(JdPoint { x: tx, y: ty })
+                    }
+                } else {
+                    let tb = dir == "TB"
+                    let on_left = kx + kw / 2.0 < bx + bw / 2.0
+                    left[i].rows[ri] = on_left
+                    let px = if on_left { bx } else { bx + bw }
+                    let sx = if on_left { bx - JD_STUB - off } else { bx + bw + JD_STUB + off }
+                    let tcx = min32(kx + kw / 2.0 + 10.0, kx + kw - 8.0)
+                    let ty = if tb { ky } else { ky + kh }
+                    let bus = if tb { ky - 14.0 - off } else { ky + kh + 14.0 + off }
+                    pts.push(JdPoint { x: px, y: py })
+                    pts.push(JdPoint { x: sx, y: py })
+                    pts.push(JdPoint { x: sx, y: bus })
+                    pts.push(JdPoint { x: tcx, y: bus })
+                    pts.push(JdPoint { x: tcx, y: ty })
+                }
+                routes.push(JdRoute { pts, dashed: true })
+            }
+        }
+    }
+}
+
+struct JdPaint {
+    fill: str
+    text: str
+    key: str
+    number: str
+    boolean: str
+    null: str
+    summary: str
+    sep: str
+    edge: str
+    swatch_border: str
+}
+
+fn jd_paint(l: Look) -> JdPaint {
+    let key = if l.dark { "#a5b4fc" } else { "#4b48c9" }
+    let number = if l.dark { "#fdba74" } else { "#b4530a" }
+    let boolean = if l.dark { "#5eead4" } else { "#0b7a5c" }
+    let null = if l.dark { "#a8a5be" } else { "#6b6880" }
+    let summary = if l.dark { "#b4b2c6" } else { "#5c5a72" }
+    JdPaint {
+        fill: l.node_fill.clone(),
+        text: readable(l.node_text, l.node_fill, 4.5),
+        key: readable(key, l.node_fill, 4.5),
+        number: readable(number, l.node_fill, 4.5),
+        boolean: readable(boolean, l.node_fill, 4.5),
+        null: readable(null, l.node_fill, 4.5),
+        summary: readable(summary, l.node_fill, 4.5),
+        sep: mix(l.node_stroke, l.node_fill, 0.14),
+        edge: readable(l.line, l.bg, 3.0),
+        swatch_border: l.node_stroke.clone(),
+    }
+}
+
+fn jd_value_fill(p: JdPaint, kind: u8) -> str {
+    if kind == JD_STRING { return p.text.clone() }
+    if kind == JD_NUMBER { return p.number.clone() }
+    if kind == JD_BOOLEAN { return p.boolean.clone() }
+    if kind == JD_NULL { return p.null.clone() }
+    p.summary.clone()
+}
+
+fn jd_n(v: f32) -> str { f2(v) }
+
+fn jd_band(mut o: std.bytes.Bytes, left: f32, right: f32, top: f32, bottom: f32, rt: f32, rb: f32) {
+    o.push_str("M${jd_n(left)},${jd_n(bottom - rb)}L${jd_n(left)},${jd_n(top + rt)}")
+    if rt > 0.0 { o.push_str("A${jd_n(rt)},${jd_n(rt)} 0 0,1 ${jd_n(left + rt)},${jd_n(top)}") }
+    o.push_str("L${jd_n(right - rt)},${jd_n(top)}")
+    if rt > 0.0 { o.push_str("A${jd_n(rt)},${jd_n(rt)} 0 0,1 ${jd_n(right)},${jd_n(top + rt)}") }
+    o.push_str("L${jd_n(right)},${jd_n(bottom - rb)}")
+    if rb > 0.0 { o.push_str("A${jd_n(rb)},${jd_n(rb)} 0 0,1 ${jd_n(right - rb)},${jd_n(bottom)}L${jd_n(left + rb)},${jd_n(bottom)}A${jd_n(rb)},${jd_n(rb)} 0 0,1 ${jd_n(left)},${jd_n(bottom - rb)}") }
+    o.push_str("Z")
+}
+
+fn jd_text_el(mut o: std.bytes.Bytes, cls: str, x: f32, y: f32, fill: str, extra: str, s: str) {
+    if s.is_empty() { return }
+    let preserve = s.starts_with(" ") || s.ends_with(" ") || s.contains("  ")
+    o.push_str("<text class=\"$cls\" x=\"${jd_n(x)}\" y=\"${jd_n(y)}\" fill=\"$fill\"$extra")
+    if preserve { o.push_str(" xml:space=\"preserve\"") }
+    o.push_str(">")
+    gg_esc(s, mut o)
+    o.push_str("</text>")
+}
+
+fn jd_dots(mut o: std.bytes.Bytes, width: f32, cy: f32, fill: str) {
+    o.push_str("<g class=\"json-collapsed\">")
+    let last = width - JD_PAD_X - 2.0
+    for i in 0..3 {
+        let k = 2 - i
+        o.push_str("<circle class=\"json-collapsed-dot\" cx=\"${jd_n(last - k.to_f32() * 7.0)}\" cy=\"${jd_n(cy)}\" r=\"2\" fill=\"$fill\"/>")
+    }
+    o.push_str("</g>")
+}
+
+fn jd_or(v: Option<str>, fallback: str) -> str {
+    match v {
+        .Some(s) => s.clone(),
+        .None => fallback.clone(),
+    }
+}
+
+fn jd_svg(doc: JdDoc, boxes: Vec<JdBox>, views: Vec<JdBoxView>, at: Vec<JdPlaced>, routes: Vec<JdRoute>, left: Vec<JdLeft>, w: f32, h: f32, look: Look, kind: str) -> str fails { Fail } {
+    let p = jd_paint(look)
+    let o = std.bytes.Bytes.new()
+    let ws = fixed(w.to_f64(), 0)
+    let hs = fixed(h.to_f64(), 0)
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $ws $hs\" width=\"$ws\" height=\"$hs\" role=\"img\" aria-roledescription=\"$kind\" font-family=\"${look.font}\" font-size=\"14\">")
+    if !doc.acc_title.is_empty() {
+        o.push_str("<title>")
+        gg_esc(doc.acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push_str("<desc>")
+        gg_esc(doc.acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect width=\"$ws\" height=\"$hs\" fill=\"${look.bg}\"/>")
+    if routes.len() > 0 {
+        o.push_str("<g class=\"json-edges\">")
+        for r in 0..routes.len() {
+            o.push_str(if routes[r].dashed { "<path class=\"json-edge json-alias\" d=\"" } else { "<path class=\"json-edge\" d=\"" })
+            for i in 0..routes[r].pts.len() {
+                o.push_str(if i == 0 { "M" } else { "L" })
+                o.push_str(jd_n(routes[r].pts[i].x))
+                o.push_str(",")
+                o.push_str(jd_n(routes[r].pts[i].y))
+            }
+            let dash = if routes[r].dashed { " stroke-dasharray=\"6,4\"" } else { "" }
+            o.push_str("\" fill=\"none\" stroke=\"${p.edge}\" stroke-width=\"1.5\" stroke-linejoin=\"round\"$dash/>")
+        }
+        o.push_str("</g>")
+    }
+    o.push_str("<g class=\"json-boxes\">")
+    let inset: f32 = 1.0
+    let none: f32 = 0.0
+    for i in 0..boxes.len() {
+        let border = look.series(boxes[i].depth)
+        let fill = p.fill.clone()
+        let sw = "2"
+        let dash = ""
+        let ink: Option<str> = .None
+        if views[i].style is .Some(st) {
+            border = jd_or(st.stroke, border)
+            fill = jd_or(st.fill, fill)
+            sw = jd_or(st.stroke_width, sw)
+            if st.dash is .Some(d) { dash = " stroke-dasharray=\"$d\"" }
+            if st.color is .Some(c) { ink = .Some(c.clone()) }
+        }
+        let share: f32 = if look.dark { 0.2 } else { 0.1 }
+        let tint = mix(look.series(boxes[i].depth), look.node_fill, share)
+        let vw = views[i].w
+        o.push_str("<g class=\"json-box\" transform=\"translate(${jd_n(at[i].x)},${jd_n(at[i].y)})\">")
+        o.push_str("<rect class=\"json-box-outline\" width=\"${jd_n(vw)}\" height=\"${jd_n(views[i].h)}\" rx=\"12\" ry=\"12\" fill=\"$fill\" stroke=\"$border\" stroke-width=\"$sw\"$dash/>")
+        if boxes[i].header is .Some(head) {
+            let header_h = views[i].header_h
+            let r = JD_RADIUS - inset
+            o.push_str("<path class=\"json-header-bkg\" d=\"")
+            jd_band(mut o, inset, vw - inset, inset, header_h, r, if boxes[i].stub { r } else { none })
+            o.push_str("\" fill=\"$tint\"/>")
+            if !boxes[i].stub {
+                o.push_str("<path class=\"json-header-rule\" d=\"M1,${jd_n(header_h)}L${jd_n(vw - inset)},${jd_n(header_h)}\" fill=\"none\" stroke=\"$border\" stroke-width=\"1\"/>")
+            }
+            jd_text_el(mut o, "json-header", views[i].key_x, header_h / 2.0 + JD_BASE, jd_or(ink, p.text), " font-weight=\"bold\"", head)
+            if boxes[i].stub { jd_dots(mut o, vw, header_h / 2.0, p.summary) }
+        }
+        for ri in 0..boxes[i].rows.len() {
+            let ry = views[i].rows[ri].y
+            let rh = views[i].rows[ri].h
+            let cy = ry + rh / 2.0
+            o.push_str("<g class=\"json-row\">")
+            if ri > 0 {
+                o.push_str("<path class=\"json-row-separator\" d=\"M1,${jd_n(ry)}L${jd_n(vw - inset)},${jd_n(ry)}\" fill=\"none\" stroke=\"${p.sep}\" stroke-width=\"1\"/>")
+            }
+            let row_ink: Option<str> = .None
+            if ink is .Some(c) { row_ink = .Some(c.clone()) }
+            if views[i].rows[ri].style is .Some(rs) {
+                if rs.fill.is_some() || rs.stroke.is_some() {
+                    let width: f32 = 1.0
+                    if rs.stroke_width is .Some(s) { width = (std.num.parse_f64(s) catch { _ => 1.0 }).to_f32() }
+                    let half = width / 2.0
+                    let first = ri == 0 && boxes[i].header.is_none()
+                    let last = ri + 1 == boxes[i].rows.len()
+                    let above: f32 = if first { inset } else { 0.5 }
+                    let below: f32 = if last { inset } else { 0.5 }
+                    let top = ry + above + half
+                    let bottom = ry + rh - below - half
+                    let rr = min32(max32(JD_RADIUS - inset - half, 0.0), (bottom - top) / 2.0)
+                    o.push_str("<path class=\"json-row-bkg\" d=\"")
+                    jd_band(mut o, inset + half, vw - inset - half, top, bottom, if first { rr } else { none }, if last { rr } else { none })
+                    o.push_str("\" fill=\"${jd_or(rs.fill, "none")}\" stroke=\"${jd_or(rs.stroke, "none")}\" stroke-width=\"${jd_or(rs.stroke_width, "1")}\"/>")
+                }
+                if rs.color is .Some(c) { row_ink = .Some(c.clone()) }
+            }
+            let kind_of = boxes[i].rows[ri].kind
+            if boxes[i].rows[ri].key is .Some(k) {
+                let cls = if boxes[i].rows[ri].index { "json-key json-index" } else { "json-key" }
+                let base = if boxes[i].rows[ri].index { p.summary.clone() } else { p.key.clone() }
+                jd_text_el(mut o, cls, views[i].key_x, cy + JD_BASE, jd_or(row_ink, base), "", k)
+            }
+            if views[i].rows[ri].swatch is .Some(sc) {
+                o.push_str("<rect class=\"json-swatch\" x=\"${jd_n(views[i].value_x)}\" y=\"${jd_n(cy - JD_SWATCH / 2.0)}\" width=\"12\" height=\"12\" rx=\"3\" ry=\"3\" fill=\"$sc\" stroke=\"${p.swatch_border}\" stroke-width=\"1\"/>")
+            }
+            let kind_cls = if kind_of == JD_STRING {
+                "string"
+            } else if kind_of == JD_NUMBER {
+                "number"
+            } else if kind_of == JD_BOOLEAN {
+                "boolean"
+            } else if kind_of == JD_NULL {
+                "null"
+            } else if kind_of == JD_SUMMARY {
+                "summary"
+            } else if kind_of == JD_EMPTY {
+                "empty"
+            } else {
+                "alias"
+            }
+            let n = views[i].rows[ri].lines.len().to_f32()
+            for li in 0..views[i].rows[ri].lines.len() {
+                let y = cy - n * JD_LH / 2.0 + JD_LH * li.to_f32() + JD_LH / 2.0 + JD_BASE
+                let italic = if kind_of == JD_NULL { " font-style=\"italic\"" } else { "" }
+                jd_text_el(mut o, "json-value json-$kind_cls", views[i].value_x + views[i].rows[ri].offset, y, jd_or(row_ink, jd_value_fill(p, kind_of)), italic, views[i].rows[ri].lines[li])
+            }
+            if boxes[i].rows[ri].folded {
+                jd_dots(mut o, vw, cy, p.summary)
+            } else if boxes[i].rows[ri].children.len() > 0 || boxes[i].rows[ri].alias_to.len() > 0 {
+                let port_x = if left[i].rows[ri] { none } else { vw }
+                o.push_str("<circle class=\"json-port\" cx=\"${jd_n(port_x)}\" cy=\"${jd_n(cy)}\" r=\"4\" fill=\"$fill\" stroke=\"$border\" stroke-width=\"2\"/>")
+            }
+            o.push_str("</g>")
+        }
+        o.push_str("</g>")
+    }
+    o.push_str("</g></svg>")
+    o.to_str() catch { _ => fail failure("the drawing is not valid text") }
+}
+
+fn jd_config_number(src: str, key: str) -> Option<f64> {
+    let out: Option<f64> = .None
+    for c in configs(src) {
+        if c.get("json") is .Some(j) {
+            if gg_number(j, key) is .Some(n) { out = .Some(n) }
+        }
+    }
+    out
+}
+
+struct JdDrawn {
+    svg: str
+    notes: Vec<str>
+    layout_at: f64
+    draw_at: f64
+}
+
+fn jd_draw(src: str, look: Look, doc: JdDoc, cells: Map<str, u64>, list: [JdCell], kind: str, timer: std.time.Timer) -> JdDrawn needs { std.sys.Clock } fails { Fail } {
+    let collapse: Option<u64> = .None
+    let max_value: f32 = 300.0
+    if (src.contains("json") && src.contains("config")) || src.contains("init") {
+        if jd_config_number(src, "collapseDepth") is .Some(d) {
+            if d >= 0.0 { collapse = .Some(if d >= 1000000000.0 { 1000000000 } else { d.to_u64() }) }
+        }
+        if jd_config_number(src, "maxValueWidth") is .Some(w) {
+            if w > 0.0 { max_value = w.to_f32() }
+        }
+    }
+    let boxes = jd_boxes(doc, collapse, cells, list)
+    let tm = kit_tm(JD_FONT)
+    let boxed: Set<str> = Set.new()
+    for i in 0..boxes.len() { let _ = boxed.insert(boxes[i].ast.clone()) }
+    let styles = JdStyles { defs: Map.new(), styled: Map.new(), skipped: 0 }
+    for i in 0..doc.class_names.len() { styles.defs.insert(doc.class_names[i].clone(), i) }
+    for i in 0..doc.styled.len() { styles.styled.insert(doc.styled[i].ast.clone(), i) }
+    let views: Vec<JdBoxView> = []
+    for i in 0..boxes.len() { views.push(jd_measure(doc, boxes[i], boxed, tm, max_value, mut styles)) }
+    let layout_at = timer.elapsed_ns().to_f64() / 1000000.0
+    let dir = doc.direction.clone()
+    let at = jd_place(boxes, views, dir)
+    let routes: Vec<JdRoute> = []
+    let left: Vec<JdLeft> = []
+    for i in 0..boxes.len() {
+        let rows: Vec<bool> = []
+        for _ in 0..boxes[i].rows.len() { rows.push(false) }
+        left.push(JdLeft { rows })
+    }
+    jd_route(boxes, views, at, dir, mut routes, mut left)
+    jd_route_aliases(boxes, views, at, dir, mut routes, mut left)
+    let big: f32 = 340282346638528859811704183484516925440.0
+    let x0 = big
+    let y0 = big
+    let x1 = 0.0 - big
+    let y1 = 0.0 - big
+    for i in 0..at.len() {
+        x0 = min32(x0, at[i].x)
+        y0 = min32(y0, at[i].y)
+        x1 = max32(x1, at[i].x + views[i].w)
+        y1 = max32(y1, at[i].y + views[i].h)
+    }
+    for r in 0..routes.len() {
+        for i in 0..routes[r].pts.len() {
+            x0 = min32(x0, routes[r].pts[i].x)
+            y0 = min32(y0, routes[r].pts[i].y)
+            x1 = max32(x1, routes[r].pts[i].x)
+            y1 = max32(y1, routes[r].pts[i].y)
+        }
+    }
+    if boxes.len() == 0 {
+        x0 = 0.0
+        y0 = 0.0
+        x1 = 0.0
+        y1 = 0.0
+    }
+    let dx = JD_MARGIN - x0
+    let dy = JD_MARGIN - y0
+    for i in 0..at.len() {
+        at[i] = JdPlaced { x: at[i].x + dx, y: at[i].y + dy }
+    }
+    for r in 0..routes.len() {
+        for i in 0..routes[r].pts.len() {
+            let moved = JdPoint { x: routes[r].pts[i].x + dx, y: routes[r].pts[i].y + dy }
+            routes[r].pts[i] = moved
+        }
+    }
+    let w = (x1 - x0) + 2.0 * JD_MARGIN
+    let h = (y1 - y0) + 2.0 * JD_MARGIN
+    let draw_at = timer.elapsed_ns().to_f64() / 1000000.0
+    let svg = jd_svg(doc, boxes, views, at, routes, left, w, h, look, kind)?
+    let notes: Vec<str> = []
+    if styles.skipped > 0 { notes.push("${styles.skipped} style properties are not drawn (only fill, stroke, stroke-width, stroke-dasharray and color are)") }
+    notes.push("the box drop shadow of Mermaid's redux themes is not drawn")
+    JdDrawn { svg, notes, layout_at, draw_at }
+}
+
+fn jd_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = jd_document(src)?
+    let cells: Map<str, u64> = Map.new()
+    let list: Vec<JdCell> = []
+    let done = jd_draw(src, look, doc, cells, list, "json", timer)?
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - done.draw_at
+    let notes: Vec<str> = []
+    for i in 0..done.notes.len() { notes.push(done.notes[i].clone()) }
+    Rendered { svg: done.svg.clone(), notes, built_ms: done.layout_at, layout_ms: done.draw_at - done.layout_at, draw_ms }
+}

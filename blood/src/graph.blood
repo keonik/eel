@@ -1,0 +1,112 @@
+namespace eel
+
+fn graph_card(v: Option<Json>, fallback: u8) -> u8 fails { Fail } {
+    let .Some(value) = v else { return fallback }
+    let .Some(name) = value.as_str() else { return fallback }
+    if name == "none" { return CARD_NONE }
+    if name == "arrow" { return CARD_ARROW }
+    if name == "one" { return CARD_ONE }
+    if name == "zero-or-one" { return CARD_ZERO_ONE }
+    if name == "one-or-many" { return CARD_ONE_MANY }
+    if name == "zero-or-many" { return CARD_ZERO_MANY }
+    fail failure("unknown cardinality `$name` (none, arrow, one, zero-or-one, one-or-many, zero-or-many)")
+}
+
+fn text_field(v: Json, key: str) -> str {
+    let .Some(found) = v.get(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+fn string_field(v: Json, key: str) -> Option<str> {
+    let .Some(found) = v.get(key) else { return .None }
+    found.as_str()
+}
+
+fn flag_field(v: Json, key: str, fallback: bool) -> bool {
+    let .Some(found) = v.get(key) else { return fallback }
+    match found {
+        .Bool { v: flag } => flag,
+        _ => fallback,
+    }
+}
+
+fn items_of(v: Option<Json>) -> Vec<Json> {
+    let out: Vec<Json> = []
+    if v is .Some(found) {
+        match found {
+            .Arr { items } => {
+                for item in items { out.push(item.clone()) }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn graph_entity(mut model: Model, mut index: Map<str, u64>, id: str) -> u64 {
+    if index.lookup(id) is .Some(i) { return i }
+    model.entities.push(Entity { name: id.clone(), attrs: [], style: Style.plain() })
+    index.insert(id.clone(), model.entities.len() - 1)
+    model.entities.len() - 1
+}
+
+pub fn parse_graph(src: str) -> Model fails { Fail } {
+    let doc = Json.parse(src) catch { e => fail failure("graph JSON: ${e.message}") }
+    if string_field(doc, "format") is .Some(f) {
+        if f != "erd-graph" { fail failure("format is `$f`, expected `erd-graph`") }
+    }
+    let model = Model.empty()
+    let index: Map<str, u64> = Map.new()
+    let nodes = items_of(doc.get("nodes"))
+    for n in 0..nodes.len() {
+        let id = ""
+        match nodes[n] {
+            .Str { v } => id = v.clone(),
+            _ => {
+                let .Some(found) = string_field(nodes[n], "id") else { fail failure("nodes[$n] has no `id`") }
+                id = found.clone()
+            }
+        }
+        let i = graph_entity(mut model, mut index, id)
+        for row in items_of(nodes[n].get("rows")) {
+            match row {
+                .Str { v } => model.entities[i].attrs.push(Attr { ty: "", name: v.clone(), marks: "", comment: "" }),
+                _ => model.entities[i].attrs.push(Attr { ty: text_field(row, "type"), name: text_field(row, "name"), marks: text_field(row, "marks"), comment: text_field(row, "comment") }),
+            }
+        }
+    }
+    let edges = items_of(doc.get("edges"))
+    for n in 0..edges.len() {
+        let from: Option<str> = .None
+        let to: Option<str> = .None
+        let label = ""
+        let is_array = false
+        match edges[n] {
+            .Arr { items } => {
+                is_array = true
+                if items.len() > 0 { from = items[0].as_str() }
+                if items.len() > 1 { to = items[1].as_str() }
+                if items.len() > 2 { label = items[2].as_str() ?? "" }
+            }
+            _ => {
+                from = string_field(edges[n], "from")
+                to = string_field(edges[n], "to")
+                label = text_field(edges[n], "label")
+            }
+        }
+        let .Some(start) = from else { fail failure("edges[$n] needs `from` and `to`") }
+        let .Some(end) = to else { fail failure("edges[$n] needs `from` and `to`") }
+        if start == end { continue }
+        let directed = is_array || flag_field(edges[n], "directed", true)
+        let dashed = !is_array && flag_field(edges[n], "dashed", false)
+        let a = graph_entity(mut model, mut index, start)
+        let b = graph_entity(mut model, mut index, end)
+        let from_card: Option<Json> = if is_array { .None } else { edges[n].get("from_cardinality") }
+        let to_card: Option<Json> = if is_array { .None } else { edges[n].get("to_cardinality") }
+        let ca = graph_card(from_card, CARD_NONE)?
+        let cb = graph_card(to_card, if directed { CARD_ARROW } else { CARD_NONE })?
+        model.rels.push(Rel { a, b, ca, cb, dashed, label })
+    }
+    if model.entities.len() == 0 { fail failure("graph has no nodes") }
+    model
+}

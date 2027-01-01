@@ -1,0 +1,1473 @@
+namespace eel
+
+const SQ_LEFT: u8 = 0
+const SQ_CENTER: u8 = 1
+const SQ_RIGHT: u8 = 2
+
+const SQ_H_NONE: u8 = 0
+const SQ_H_ARROW: u8 = 1
+const SQ_H_OPEN: u8 = 2
+const SQ_H_CROSS: u8 = 3
+const SQ_H_SOLID_TOP: u8 = 4
+const SQ_H_SOLID_BOTTOM: u8 = 5
+const SQ_H_STICK_TOP: u8 = 6
+const SQ_H_STICK_BOTTOM: u8 = 7
+
+const SQ_MESSAGE_LEAD: f64 = 10.0
+const SQ_MESSAGE_RISE: f64 = 10.0
+const SQ_SELF_REACH: f64 = 60.0
+const SQ_SELF_DROP: f64 = 20.0
+const SQ_SELF_SQUARE_DROP: f64 = 25.0
+const SQ_SELF_ADVANCE: f64 = 30.0
+const SQ_SELF_RESERVE: f64 = 30.0
+const SQ_SELF_RISE: f64 = 10.0
+const SQ_LIFELINE_HALF: f64 = 1.0
+const SQ_ARROW_GAP: f64 = 3.0
+const SQ_CENTRAL_OFFSET: f64 = 4.0
+const SQ_CENTRAL_BIDI_OFFSET: f64 = 6.0
+const SQ_ACTIVATION_LEAD: f64 = 2.0
+const SQ_ACTIVATION_MIN: f64 = 18.0
+const SQ_ACTIVATION_SHORT_LEAD: f64 = 6.0
+const SQ_ACTIVATION_SHORT_TAIL: f64 = 12.0
+const SQ_ACTIVATION_RISE: f64 = 10.0
+const SQ_CREATE_GAP: f64 = 3.0
+const SQ_SYMBOL_WIDTH: f64 = 36.0
+const SQ_NUMBER_RADIUS: f64 = 12.0
+const SQ_NUMBER_LABEL_GAP: f64 = 2.0
+const SQ_TITLE_BAND: f64 = 40.0
+const SQ_BOX_LABEL_MARGINS: f64 = 8.0
+const SQ_STACK_OFFSET: f64 = 6.0
+const SQ_GLYPH_LABEL_GAP: f64 = 6.0
+const SQ_LABEL_LIFELINE_GAP: f64 = 6.0
+const SQ_FIGURE_LABEL_HEIGHT: f64 = 65.0
+const SQ_DATABASE_TEXT_MARGINS: f64 = 2.0
+
+struct SqCfg {
+    actor_margin: f64
+    width: f64
+    height: f64
+    box_margin_x: f64
+    box_margin_y: f64
+    box_text_x: f64
+    box_text_y: f64
+    note_margin_x: f64
+    note_margin_y: f64
+    activation_width: f64
+    wrap_padding: f64
+    label_box_width: f64
+    label_box_height: f64
+    diagram_margin_x: f64
+    diagram_margin_y: f64
+    bottom_margin_adj: f64
+    wrap: bool
+    mirror_actors: bool
+    right_angles: bool
+    show_numbers: bool
+    hide_unused: bool
+    message_align: u8
+    note_align: u8
+    glyph_band: f64
+    message_end_gap: f64
+    label_box_extra: f64
+    footer_padding: f64
+    actor_radius: f64
+    font_size: f64
+    top_size: Option<f64>
+    markdown_always: bool
+    actor_size: Option<f64>
+    message_size: Option<f64>
+    note_size: Option<f64>
+}
+
+fn sq_cfg_default() -> SqCfg {
+    SqCfg { actor_margin: 50.0, width: 150.0, height: 65.0, box_margin_x: 10.0, box_margin_y: 10.0, box_text_x: 5.0, box_text_y: 5.0, note_margin_x: 10.0, note_margin_y: 10.0, activation_width: 10.0, wrap_padding: 10.0, label_box_width: 50.0, label_box_height: 20.0, diagram_margin_x: 50.0, diagram_margin_y: 10.0, bottom_margin_adj: 1.0, wrap: false, mirror_actors: true, right_angles: false, show_numbers: false, hide_unused: false, message_align: SQ_CENTER, note_align: SQ_CENTER, glyph_band: 44.0, message_end_gap: 3.0, label_box_extra: 15.0, footer_padding: 30.0, actor_radius: 6.0, font_size: 14.0, top_size: .None, markdown_always: false, actor_size: .None, message_size: .None, note_size: .None }
+}
+
+@derive(Copy)
+struct SqRect {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+struct SqPlaced {
+    x: f64
+    y: f64
+    label: SqLabel
+}
+
+@derive(Copy)
+struct SqBand {
+    height: f64
+    top: f64
+    bottom: f64
+}
+
+struct SqPLay {
+    kind: str
+    label: SqLabel
+    x: f64
+    width: f64
+    height: f64
+    label_y: f64
+    bottom_label_y: Option<f64>
+    band: Option<SqBand>
+    stack_inset: f64
+    top: f64
+    bottom: Option<f64>
+    line_x: f64
+    line_top: f64
+    line_bottom: f64
+    index: u64
+}
+
+struct SqMLay {
+    from: u64
+    to: u64
+    arrow: u8
+    y: f64
+    start_x: f64
+    stop_x: f64
+    label: Option<SqPlaced>
+    looped: bool
+    loop_right: f64
+    loop_bottom: f64
+    numbered: bool
+    number: f64
+    badge_x: f64
+    central: u8
+}
+
+struct SqALay {
+    participant: u64
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    depth: u64
+}
+
+struct SqNLay {
+    placement: u8
+    rect: SqRect
+    label: SqPlaced
+}
+
+struct SqSecLay {
+    y: f64
+    label: Option<SqPlaced>
+}
+
+struct SqFLay {
+    kind: str
+    rect: SqRect
+    tab: SqRect
+    tab_label: SqPlaced
+    title: Option<SqPlaced>
+    sections: Vec<SqSecLay>
+}
+
+struct SqRLay {
+    color: str
+    rect: SqRect
+}
+
+struct SqBLay {
+    rect: SqRect
+    color: Option<str>
+    label: Option<SqPlaced>
+}
+
+struct SqLayout {
+    parts: Vec<SqPLay>
+    boxes: Vec<SqBLay>
+    msgs: Vec<SqMLay>
+    acts: Vec<SqALay>
+    notes: Vec<SqNLay>
+    frags: Vec<SqFLay>
+    rects: Vec<SqRLay>
+    title: Option<SqPlaced>
+    bounds: SqRect
+}
+
+@derive(Copy)
+struct SqExtent {
+    startx: Option<f64>
+    stopx: Option<f64>
+    starty: Option<f64>
+    stopy: Option<f64>
+}
+
+struct SqBounds {
+    data: SqExtent
+    frames: Vec<SqExtent>
+    y: f64
+    margin_x: f64
+    margin_y: f64
+}
+
+struct SqCol {
+    idx: u64
+    kind: str
+    label: SqLabel
+    width: f64
+    height: f64
+    margin: f64
+    x: f64
+    top: f64
+    stopy: Option<f64>
+    visible: bool
+    created: bool
+}
+
+struct SqEnv {
+    cols: Vec<SqCol>
+    ids: Map<str, u64>
+    numbered: Vec<bool>
+    numbers: Vec<f64>
+}
+
+fn sq_extent() -> SqExtent { SqExtent { startx: .None, stopx: .None, starty: .None, stopy: .None } }
+
+fn sq_low(a: Option<f64>, b: f64) -> Option<f64> {
+    if a is .Some(v) { return .Some(std.f64.min(v, b)) }
+    .Some(b)
+}
+
+fn sq_high(a: Option<f64>, b: f64) -> Option<f64> {
+    if a is .Some(v) { return .Some(std.f64.max(v, b)) }
+    .Some(b)
+}
+
+fn sq_grow(mut e: SqExtent, sx: f64, sy: f64, ex: f64, ey: f64) {
+    e.startx = sq_low(e.startx, sx)
+    e.starty = sq_low(e.starty, sy)
+    e.stopx = sq_high(e.stopx, ex)
+    e.stopy = sq_high(e.stopy, ey)
+}
+
+fn sq_insert(mut b: SqBounds, x1: f64, y1: f64, x2: f64, y2: f64) {
+    let sx = std.f64.min(x1, x2)
+    let ex = std.f64.max(x1, x2)
+    let sy = std.f64.min(y1, y2)
+    let ey = std.f64.max(y1, y2)
+    let data = b.data
+    sq_grow(mut data, sx, sy, ex, ey)
+    let count = b.frames.len()
+    for i in 0..count {
+        let nx = (count - i).to_f64() * b.margin_x
+        let ny = (count - i).to_f64() * b.margin_y
+        let f = b.frames[i]
+        sq_grow(mut f, sx - nx, sy - ny, ex + nx, ey + ny)
+        b.frames[i] = f
+        sq_grow(mut data, sx - nx, sy - ny, ex + nx, ey + ny)
+    }
+    b.data = data
+}
+
+fn sq_bump(mut b: SqBounds, dy: f64) {
+    b.y += dy
+    let at = b.y
+    b.data.stopy = sq_high(b.data.stopy, at)
+}
+
+fn sq_frame_open(mut b: SqBounds) {
+    let e = sq_extent()
+    e.starty = .Some(b.y)
+    b.frames.push(e)
+}
+
+fn sq_frame_close(mut b: SqBounds) -> SqExtent {
+    b.frames.pop() catch { NotFound => sq_extent() }
+}
+
+fn sq_center_of(env: SqEnv, c: u64) -> f64 { env.cols[c].x + env.cols[c].width / 2.0 }
+
+fn sq_walk(doc: SqDoc, list: [u64], mut out: Vec<u64>) {
+    for i in 0..list.len() {
+        let at = list[i]
+        out.push(at)
+        if doc.stmts[at].kind == SQ_S_FRAGMENT {
+            for s in 0..doc.stmts[at].sections.len() { sq_walk(doc, doc.stmts[at].sections[s].list, mut out) }
+        } else if doc.stmts[at].kind == SQ_S_RECT {
+            sq_walk(doc, doc.stmts[at].list, mut out)
+        }
+    }
+}
+
+fn sq_or_keep(v: Option<f64>, cur: f64) -> f64 {
+    if v is .Some(x) && x != 0.0 && !std.f64.is_nan(x) { return x }
+    cur
+}
+
+fn sq_numbering(doc: SqDoc, cfg: SqCfg, order: [u64], mut numbered: Vec<bool>, mut numbers: Vec<f64>) {
+    let index = 1.0
+    let step = 1.0
+    let shown = cfg.show_numbers
+    for i in 0..order.len() {
+        let at = order[i]
+        if doc.stmts[at].kind == SQ_S_AUTONUMBER {
+            let start = doc.stmts[at].start
+            index = sq_or_keep(start, index)
+            let st = doc.stmts[at].step
+            if st.is_none() && start.is_some() { st = .Some(1.0) }
+            step = sq_or_keep(st, step)
+            shown = doc.stmts[at].active || cfg.show_numbers
+        } else if doc.stmts[at].kind == SQ_S_MESSAGE {
+            numbered.push(shown)
+            numbers.push(index)
+            index = std.f64.round((index + step) * 100.0) / 100.0
+        }
+    }
+}
+
+fn sq_is_symbol(kind: str) -> bool { kind == "actor" || kind == "control" || kind == "entity" || kind == "database" }
+
+fn sq_used(doc: SqDoc, order: [u64]) -> Map<str, bool> {
+    let used: Map<str, bool> = Map.new()
+    for i in 0..order.len() {
+        let at = order[i]
+        let kind = doc.stmts[at].kind
+        if kind == SQ_S_MESSAGE {
+            used.insert(doc.stmts[at].from.clone(), true)
+            used.insert(doc.stmts[at].to.clone(), true)
+        } else if kind == SQ_S_NOTE {
+            for k in 0..doc.stmts[at].participants.len() { used.insert(doc.stmts[at].participants[k].clone(), true) }
+        } else if kind == SQ_S_ACTIVATION {
+            used.insert(doc.stmts[at].from.clone(), true)
+        }
+    }
+    used
+}
+
+fn sq_columns(doc: SqDoc, cfg: SqCfg, tm: SqTms, order: [u64]) -> Vec<SqCol> {
+    let cols: Vec<SqCol> = []
+    let row_height = cfg.height
+    for i in 0..doc.participants.len() {
+        let wrap = doc.participants[i].wrap ?? cfg.wrap
+        let max = if wrap { std.f64.max(cfg.width - 2.0 * cfg.wrap_padding, 1.0) - 0.0 } else { std.f64.INFINITY }
+        let label = sq_label(tm.actor, doc.participants[i].label, max, false, false)
+        let width = std.f64.max(cfg.width, label.width + 2.0 * cfg.wrap_padding)
+        let stack = if cfg.glyph_band > 0.0 { cfg.glyph_band + SQ_GLYPH_LABEL_GAP + label.height + SQ_LABEL_LIFELINE_GAP } else { 0.0 }
+        let height = std.f64.max(std.f64.max(cfg.height, label.height), stack)
+        row_height = std.f64.max(row_height, height)
+        cols.push(SqCol { idx: i, kind: doc.participants[i].kind.clone(), label: move label, width, height, margin: cfg.actor_margin, x: 0.0, top: 0.0, stopy: .None, visible: true, created: doc.participants[i].created_by.is_some() })
+    }
+    for i in 0..cols.len() { cols[i].height = row_height }
+    if cfg.hide_unused {
+        let used = sq_used(doc, order)
+        for i in 0..cols.len() { cols[i].visible = used.contains(doc.participants[i].id) }
+    }
+    cols
+}
+
+struct SqGaps {
+    has: Vec<bool>
+    widths: Vec<f64>
+}
+
+fn sq_gap(mut g: SqGaps, at: u64, w: f64) {
+    g.has[at] = true
+    g.widths[at] = std.f64.max(g.widths[at], w)
+}
+
+fn sq_actor_margins(doc: SqDoc, cfg: SqCfg, tm: SqTms, order: [u64], mut env: SqEnv) {
+    let n = env.cols.len()
+    let g = SqGaps { has: [], widths: [] }
+    for _ in 0..n {
+        g.has.push(false)
+        g.widths.push(0.0)
+    }
+    for i in 0..order.len() {
+        let at = order[i]
+        let kind = doc.stmts[at].kind
+        if kind == SQ_S_MESSAGE {
+            let .Some(from) = env.ids.lookup(doc.stmts[at].from) else { continue }
+            let .Some(to) = env.ids.lookup(doc.stmts[at].to) else { continue }
+            let wrap = doc.stmts[at].wrap ?? cfg.wrap
+            let max = if wrap { cfg.width - 2.0 * cfg.wrap_padding } else { std.f64.INFINITY }
+            let w = sq_label(tm.message, doc.stmts[at].text, max, false, false).width + 2.0 * cfg.wrap_padding
+            if to + 1 < n && from == to + 1 {
+                sq_gap(mut g, to, w)
+            } else if to > 0 && from == to - 1 {
+                sq_gap(mut g, from, w)
+            } else if from == to {
+                sq_gap(mut g, from, w / 2.0)
+            }
+        } else if kind == SQ_S_NOTE {
+            let .Some(from) = env.ids.lookup(doc.stmts[at].participants[0]) else { continue }
+            let last = doc.stmts[at].participants.len() - 1
+            let .Some(to) = env.ids.lookup(doc.stmts[at].participants[last]) else { continue }
+            let wrap = doc.stmts[at].wrap ?? cfg.wrap
+            let max = if wrap { cfg.width - 2.0 * cfg.wrap_padding } else { std.f64.INFINITY }
+            let w = sq_label(tm.note, doc.stmts[at].text, max, false, false).width + 2.0 * cfg.wrap_padding
+            let has_prev = to > 0
+            let has_next = to + 1 < n
+            if doc.stmts[at].arrow == SQ_RIGHT_OF {
+                if has_next { sq_gap(mut g, from, w) }
+            } else if doc.stmts[at].arrow == SQ_LEFT_OF {
+                if has_prev { sq_gap(mut g, to - 1, w) }
+            } else {
+                if has_prev { sq_gap(mut g, to - 1, w / 2.0) }
+                if has_next { sq_gap(mut g, from, w / 2.0) }
+            }
+        }
+    }
+    for id in 0..n {
+        if !g.has[id] { continue }
+        let next_half = if id + 1 < n { env.cols[id + 1].width / 2.0 } else { 0.0 }
+        let need = g.widths[id] + cfg.actor_margin - env.cols[id].width / 2.0 - next_half
+        env.cols[id].margin = std.f64.max(need, cfg.actor_margin)
+    }
+}
+
+struct SqBoxSizes {
+    labels: Vec<Option<SqLabel>>
+    margins: Vec<f64>
+    label_height: f64
+}
+
+fn sq_shown_boxes(doc: SqDoc, env: SqEnv) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..doc.boxes.len() {
+        for k in 0..doc.boxes[i].participants.len() {
+            if env.ids.lookup(doc.boxes[i].participants[k]) is .Some(c) && env.cols[c].visible {
+                out.push(i)
+                break
+            }
+        }
+    }
+    out
+}
+
+fn sq_box_sizes(doc: SqDoc, cfg: SqCfg, tm: SqTms, env: SqEnv, shown: [u64]) -> SqBoxSizes {
+    let labels: Vec<Option<SqLabel>> = []
+    let margins: Vec<f64> = []
+    for _ in 0..doc.boxes.len() {
+        labels.push(.None)
+        margins.push(0.0)
+    }
+    let label_height = 0.0
+    for s in 0..shown.len() {
+        let bi = shown[s]
+        let total = 0.0
+        for k in 0..doc.boxes[bi].participants.len() {
+            if env.ids.lookup(doc.boxes[bi].participants[k]) is .Some(c) { total += env.cols[c].width + env.cols[c].margin }
+        }
+        total += SQ_BOX_LABEL_MARGINS * cfg.box_margin_x - 2.0 * cfg.box_text_x
+        let wrap = doc.boxes[bi].wrap ?? cfg.wrap
+        let max = if wrap { total - 2.0 * cfg.wrap_padding } else { std.f64.INFINITY }
+        let text = sq_label(tm.message, doc.boxes[bi].label, max, false, false)
+        label_height = std.f64.max(label_height, text.height)
+        let min = std.f64.max(total, text.width + 2.0 * cfg.wrap_padding)
+        margins[bi] = cfg.box_text_x + std.f64.max((min - total) / 2.0, 0.0)
+        labels[bi] = .Some(move text)
+    }
+    SqBoxSizes { labels: move labels, margins: move margins, label_height }
+}
+
+struct SqBoxGeom {
+    index: u64
+    x: f64
+    width: f64
+}
+
+fn sq_place_columns(doc: SqDoc, cfg: SqCfg, mut env: SqEnv, sizes: SqBoxSizes, mut b: SqBounds) -> Vec<SqBoxGeom> {
+    let out: Vec<SqBoxGeom> = []
+    let geom: Map<u64, u64> = Map.new()
+    let prev_width = 0.0
+    let prev_margin = 0.0
+    let prev_box: Option<u64> = .None
+    for ci in 0..env.cols.len() {
+        if !env.cols[ci].visible { continue }
+        let index = doc.participants[ci].box_index
+        let g: Option<u64> = .None
+        if index is .Some(i) { g = geom.lookup(i) }
+        if prev_box is .Some(pb) {
+            let same = false
+            if g is .Some(v) { same = v == pb }
+            if !same { prev_margin += cfg.box_margin_x + sizes.margins[out[pb].index] }
+        }
+        if index is .Some(i) && g.is_none() {
+            out.push(SqBoxGeom { index: i, x: prev_width + prev_margin, width: 0.0 })
+            let gi = out.len() - 1
+            geom.insert(i, gi)
+            prev_margin += sizes.margins[out[gi].index]
+            g = .Some(gi)
+        } else if g is .Some(gi) {
+            let same = false
+            if prev_box is .Some(pb) { same = pb == gi }
+            if !same { prev_margin += sizes.margins[out[gi].index] }
+        }
+        if env.cols[ci].created { prev_margin += env.cols[ci].width / 2.0 }
+        env.cols[ci].x = prev_width + prev_margin
+        env.cols[ci].top = b.y
+        let x = env.cols[ci].x
+        let w = env.cols[ci].width
+        let h = env.cols[ci].height
+        sq_insert(mut b, x, 0.0, x + w, h)
+        prev_width += w + prev_margin
+        if g is .Some(gi) {
+            let m = sizes.margins[out[gi].index]
+            out[gi].width = prev_width + m - out[gi].x
+        }
+        prev_margin = env.cols[ci].margin
+        prev_box = g
+    }
+    out
+}
+
+fn sq_head_start(a: u8) -> u8 {
+    if a == 1 || a == 3 { return SQ_H_ARROW }
+    if a == 14 || a == 22 { return SQ_H_SOLID_BOTTOM }
+    if a == 15 || a == 23 { return SQ_H_SOLID_TOP }
+    if a == 16 || a == 24 { return SQ_H_STICK_BOTTOM }
+    if a == 17 || a == 25 { return SQ_H_STICK_TOP }
+    SQ_H_NONE
+}
+
+fn sq_head_end(a: u8) -> u8 {
+    if a <= 3 { return SQ_H_ARROW }
+    if a == 6 || a == 7 { return SQ_H_CROSS }
+    if a == 8 || a == 9 { return SQ_H_OPEN }
+    if a == 10 || a == 18 { return SQ_H_SOLID_TOP }
+    if a == 11 || a == 19 { return SQ_H_SOLID_BOTTOM }
+    if a == 12 || a == 20 { return SQ_H_STICK_TOP }
+    if a == 13 || a == 21 { return SQ_H_STICK_BOTTOM }
+    SQ_H_NONE
+}
+
+fn sq_dotted(a: u8) -> bool { a == 2 || a == 3 || a == 5 || a == 7 || a == 9 || (a >= 10 && a <= 17) }
+
+fn sq_stick(h: u8) -> bool { h == SQ_H_STICK_TOP || h == SQ_H_STICK_BOTTOM }
+
+fn sq_no_head_gap(a: u8) -> bool {
+    let e = sq_head_end(a)
+    e == SQ_H_NONE || sq_stick(e)
+}
+
+fn sq_start_gap(a: u8) -> bool {
+    let s = sq_head_start(a)
+    s != SQ_H_NONE && !sq_stick(s)
+}
+
+fn sq_bidirectional(a: u8) -> bool { sq_head_start(a) != SQ_H_NONE && sq_head_end(a) != SQ_H_NONE }
+
+fn sq_reverse(a: u8) -> bool { sq_head_start(a) != SQ_H_NONE && sq_head_end(a) == SQ_H_NONE }
+
+struct SqMsgX {
+    present: bool
+    startx: f64
+    stopx: f64
+    width: f64
+    from_bounds: f64
+    to_bounds: f64
+    label: SqLabel
+    inside: bool
+}
+
+struct SqNoteX {
+    present: bool
+    startx: f64
+    width: f64
+    label: SqLabel
+}
+
+struct SqReach {
+    from: f64
+    to: f64
+    width: f64
+}
+
+struct SqBar {
+    actor: u64
+    startx: f64
+    stopx: f64
+}
+
+struct SqXPass {
+    msgs: Vec<SqMsgX>
+    notes: Vec<SqNoteX>
+    reach: Vec<SqReach>
+    open: Vec<SqBar>
+    stack: Vec<u64>
+}
+
+fn sq_no_label() -> SqLabel { SqLabel { lines: [], width: 0.0, height: 0.0, line_height: 0.0, baseline: 0.0, size: 0.0 } }
+
+fn sq_bar_x(env: SqEnv, cfg: SqCfg, c: u64, depth: u64) -> f64 {
+    sq_center_of(env, c) + (depth.to_f64() - 1.0) * cfg.activation_width / 2.0
+}
+
+fn sq_x_activate(mut x: SqXPass, env: SqEnv, cfg: SqCfg, c: u64) {
+    let depth: u64 = 0
+    for i in 0..x.open.len() {
+        if x.open[i].actor == c { depth += 1 }
+    }
+    let at = sq_bar_x(env, cfg, c, depth)
+    x.open.push(SqBar { actor: c, startx: at, stopx: at + cfg.activation_width })
+}
+
+fn sq_x_deactivate(mut x: SqXPass, c: u64) {
+    let i = x.open.len()
+    while i > 0 {
+        i -= 1
+        if x.open[i].actor == c {
+            let kept: Vec<SqBar> = []
+            for k in 0..x.open.len() {
+                if k != i { kept.push(SqBar { actor: x.open[k].actor, startx: x.open[k].startx, stopx: x.open[k].stopx }) }
+            }
+            x.open = move kept
+            return
+        }
+    }
+}
+
+fn sq_bar_left(x: SqXPass, env: SqEnv, c: u64) -> f64 {
+    let left = sq_center_of(env, c) - SQ_LIFELINE_HALF
+    for i in 0..x.open.len() {
+        if x.open[i].actor == c { left = std.f64.min(left, x.open[i].startx) }
+    }
+    left
+}
+
+fn sq_bar_right(x: SqXPass, env: SqEnv, c: u64) -> f64 {
+    let right = sq_center_of(env, c) + SQ_LIFELINE_HALF
+    for i in 0..x.open.len() {
+        if x.open[i].actor == c { right = std.f64.max(right, x.open[i].stopx) }
+    }
+    right
+}
+
+fn sq_neighbours(env: SqEnv, a: u64, b: u64) -> bool {
+    let lo = std.num.min<u64>(a, b)
+    let hi = std.num.max<u64>(a, b)
+    let k = lo + 1
+    while k < hi {
+        if env.cols[k].visible { return false }
+        k += 1
+    }
+    true
+}
+
+fn sq_message_x(x: SqXPass, env: SqEnv, cfg: SqCfg, tm: SqTms, s: SqStmt, from: u64, to: u64) -> SqMsgX {
+    let from_left = sq_bar_left(x, env, from)
+    let from_right = sq_bar_right(x, env, from)
+    let to_left = sq_bar_left(x, env, to)
+    let to_right = sq_bar_right(x, env, to)
+    let right = from_left <= to_left
+    let startx = if right { from_right } else { from_left }
+    let stopx = if right { to_left } else { to_right }
+    let sign = if right { 0.0 - 1.0 } else { 1.0 }
+    let arrow = s.arrow - SQ_A_SOLID
+    if arrow != 4 { stopx += sign * cfg.message_end_gap }
+    if sq_bidirectional(arrow) { startx -= sign * cfg.message_end_gap }
+    if s.central == SQ_C_FROM || s.central == SQ_C_BOTH {
+        startx += SQ_CENTRAL_OFFSET
+        if sq_bidirectional(arrow) && !right { startx -= SQ_CENTRAL_BIDI_OFFSET }
+    }
+    if s.from == s.to {
+        stopx = startx
+    } else {
+        let to_bar = std.f64.abs(to_left - to_right) > 2.0 * SQ_LIFELINE_HALF
+        let activates = s.activation == SQ_ACT_ON || s.central == SQ_C_TO || s.central == SQ_C_BOTH
+        if activates && !to_bar { stopx += sign * (cfg.activation_width / 2.0 - SQ_LIFELINE_HALF) }
+        if !sq_no_head_gap(arrow) { stopx += sign * SQ_ARROW_GAP }
+        if sq_start_gap(arrow) { startx -= sign * SQ_ARROW_GAP }
+    }
+    let span = std.f64.abs(startx - stopx)
+    let wrap = (s.wrap ?? cfg.wrap) && !s.text.is_empty()
+    let inside = s.from != s.to && sq_neighbours(env, from, to)
+    let max = std.f64.INFINITY
+    let keep = false
+    if wrap {
+        max = if inside { std.f64.max(span - 2.0 * cfg.wrap_padding, 1.0) } else { std.f64.max(span + 2.0 * cfg.wrap_padding, cfg.width) }
+        keep = inside
+    }
+    let label = sq_label(tm.message, s.text, max, keep, false)
+    let from_bounds = std.f64.min(std.f64.min(std.f64.min(from_left, from_right), to_left), to_right)
+    let to_bounds = std.f64.max(std.f64.max(std.f64.max(from_left, from_right), to_left), to_right)
+    let own = if wrap { 0.0 } else { label.width + 2.0 * cfg.wrap_padding }
+    let width = std.f64.max(std.f64.max(own, span + 2.0 * cfg.wrap_padding), cfg.width)
+    SqMsgX { present: true, startx, stopx, width, from_bounds, to_bounds, label: move label, inside: keep }
+}
+
+fn sq_note_x(env: SqEnv, cfg: SqCfg, tm: SqTms, s: SqStmt, from: u64, to: u64) -> SqNoteX {
+    let wrap = (s.wrap ?? cfg.wrap) && !s.text.is_empty()
+    let wrap_width = cfg.width
+    let text = sq_label(tm.note, s.text, if wrap { wrap_width } else { std.f64.INFINITY }, false, false)
+    let pad = 2.0 * cfg.note_margin_x
+    let fx = env.cols[from].x
+    let fw = env.cols[from].width
+    let halves = fw / 2.0 + env.cols[to].width / 2.0
+    let width = 0.0
+    let startx = 0.0
+    if s.arrow == SQ_RIGHT_OF {
+        width = if wrap { std.f64.max(wrap_width, text.width) } else { std.f64.max(halves, text.width + pad) }
+        startx = fx + (fw + cfg.actor_margin) / 2.0
+    } else if s.arrow == SQ_LEFT_OF {
+        width = if wrap { std.f64.max(wrap_width, text.width + pad) } else { std.f64.max(halves, text.width + pad) }
+        startx = fx - width + (fw - cfg.actor_margin) / 2.0
+    } else if from == to {
+        let wide = std.f64.max(if wrap { wrap_width } else { cfg.width }, fw)
+        text = sq_label(tm.note, s.text, if wrap { wide } else { std.f64.INFINITY }, false, false)
+        width = if wrap { wide } else { std.f64.max(wide, text.width + pad) }
+        startx = fx + (fw - width) / 2.0
+    } else {
+        let a = sq_center_of(env, from)
+        let z = sq_center_of(env, to)
+        width = std.f64.abs(a - z) + cfg.actor_margin
+        startx = std.f64.min(a, z) - cfg.actor_margin / 2.0
+    }
+    if wrap { text = sq_label(tm.note, s.text, width - 2.0 * cfg.wrap_padding, false, false) }
+    SqNoteX { present: true, startx, width, label: move text }
+}
+
+fn sq_visit(mut x: SqXPass, doc: SqDoc, env: SqEnv, cfg: SqCfg, tm: SqTms, list: [u64]) {
+    for i in 0..list.len() {
+        let at = list[i]
+        let kind = doc.stmts[at].kind
+        if kind == SQ_S_FRAGMENT {
+            let ri = x.reach.len()
+            x.reach.push(SqReach { from: std.f64.INFINITY, to: 0.0 - std.f64.INFINITY, width: 0.0 })
+            x.stack.push(ri)
+            for s in 0..doc.stmts[at].sections.len() { sq_visit(mut x, doc, env, cfg, tm, doc.stmts[at].sections[s].list) }
+            let _ = x.stack.pop() catch { NotFound => 0 }
+        } else if kind == SQ_S_RECT {
+            sq_visit(mut x, doc, env, cfg, tm, doc.stmts[at].list)
+        } else if kind == SQ_S_ACTIVATION {
+            if env.ids.lookup(doc.stmts[at].from) is .Some(c) {
+                if doc.stmts[at].active { sq_x_activate(mut x, env, cfg, c) } else { sq_x_deactivate(mut x, c) }
+            }
+        } else if kind == SQ_S_NOTE {
+            let last = doc.stmts[at].participants.len() - 1
+            let from = env.ids.lookup(doc.stmts[at].participants[0])
+            let to = env.ids.lookup(doc.stmts[at].participants[last])
+            if from is .Some(f) && to is .Some(t) {
+                let g = sq_note_x(env, cfg, tm, doc.stmts[at], f, t)
+                for k in 0..x.stack.len() {
+                    let ri = x.stack[k]
+                    x.reach[ri].from = std.f64.min(x.reach[ri].from, g.startx)
+                    x.reach[ri].to = std.f64.max(x.reach[ri].to, g.startx + g.width)
+                    x.reach[ri].width = std.f64.max(x.reach[ri].width, std.f64.abs(x.reach[ri].from - x.reach[ri].to)) - cfg.label_box_width
+                }
+                x.notes.push(move g)
+            } else {
+                x.notes.push(SqNoteX { present: false, startx: 0.0, width: 0.0, label: sq_no_label() })
+            }
+        } else if kind == SQ_S_MESSAGE {
+            let from = env.ids.lookup(doc.stmts[at].from)
+            let to = env.ids.lookup(doc.stmts[at].to)
+            if from is .Some(f) && to is .Some(t) {
+                let g = sq_message_x(x, env, cfg, tm, doc.stmts[at], f, t)
+                for k in 0..x.stack.len() {
+                    let ri = x.stack[k]
+                    if g.startx == g.stopx {
+                        x.reach[ri].from = std.f64.min(std.f64.min(env.cols[f].x - g.width / 2.0, env.cols[f].x - env.cols[f].width / 2.0), x.reach[ri].from)
+                        x.reach[ri].to = std.f64.max(std.f64.max(env.cols[t].x + g.width / 2.0, env.cols[t].x + env.cols[f].width / 2.0), x.reach[ri].to)
+                        x.reach[ri].width = std.f64.max(x.reach[ri].width, std.f64.abs(x.reach[ri].to - x.reach[ri].from)) - cfg.label_box_width
+                    } else {
+                        x.reach[ri].from = std.f64.min(g.startx, x.reach[ri].from)
+                        x.reach[ri].to = std.f64.max(g.stopx, x.reach[ri].to)
+                        x.reach[ri].width = std.f64.max(x.reach[ri].width, g.width) - cfg.label_box_width
+                    }
+                }
+                let activation = doc.stmts[at].activation
+                if activation == SQ_ACT_ON {
+                    sq_x_activate(mut x, env, cfg, t)
+                } else if activation == SQ_ACT_OFF {
+                    sq_x_deactivate(mut x, f)
+                }
+                x.msgs.push(move g)
+            } else {
+                x.msgs.push(SqMsgX { present: false, startx: 0.0, stopx: 0.0, width: 0.0, from_bounds: 0.0, to_bounds: 0.0, label: sq_no_label(), inside: false })
+            }
+        }
+    }
+}
+
+struct SqOpenBar {
+    actor: u64
+    startx: f64
+    stopx: f64
+    y: f64
+    depth: u64
+    seq: u64
+}
+
+struct SqRows {
+    b: SqBounds
+    messages: Vec<SqMLay>
+    notes: Vec<SqNLay>
+    acts: Vec<SqALay>
+    bar_starts: Vec<u64>
+    started: u64
+    frags: Vec<SqFLay>
+    rects: Vec<SqRLay>
+    open: Vec<SqOpenBar>
+    mi: u64
+    ni: u64
+    fi: u64
+    created_by: Map<u64, u64>
+    destroyed_by: Map<u64, u64>
+}
+
+struct SqCtx {
+    env: SqEnv
+    msgs: Vec<SqMsgX>
+    notes: Vec<SqNoteX>
+    reach: Vec<SqReach>
+}
+
+fn sq_lifeline_offset(cfg: SqCfg, c: SqCol) -> f64 {
+    if cfg.glyph_band > 0.0 { return c.height }
+    if c.kind == "database" { return c.height + SQ_DATABASE_TEXT_MARGINS * cfg.box_text_y }
+    let glyph: f64 = 0.0
+    if c.kind == "actor" || c.kind == "boundary" { glyph = 80.0 }
+    if c.kind == "control" || c.kind == "entity" { glyph = 75.0 }
+    std.f64.max(c.height, glyph)
+}
+
+fn sq_tab_keyword(f: u8) -> str {
+    if f == SQ_LOOP { return "loop" }
+    if f == SQ_ALT { return "alt" }
+    if f == SQ_OPT { return "opt" }
+    if f == SQ_PAR || f == SQ_PAR_OVER { return "par" }
+    if f == SQ_CRITICAL { return "critical" }
+    "break"
+}
+
+fn sq_activate_row(mut r: SqRows, env: SqEnv, cfg: SqCfg, c: u64) {
+    let depth: u64 = 0
+    for i in 0..r.open.len() {
+        if r.open[i].actor == c { depth += 1 }
+    }
+    let x = sq_bar_x(env, cfg, c, depth)
+    let seq = r.started
+    r.started += 1
+    r.open.push(SqOpenBar { actor: c, startx: x, stopx: x + cfg.activation_width, y: r.b.y + SQ_ACTIVATION_LEAD, depth, seq })
+}
+
+fn sq_deactivate_row(mut r: SqRows, c: u64) {
+    let i = r.open.len()
+    let found = false
+    while i > 0 {
+        i -= 1
+        if r.open[i].actor == c {
+            found = true
+            break
+        }
+    }
+    if !found { return }
+    let actor = r.open[i].actor
+    let startx = r.open[i].startx
+    let stopx = r.open[i].stopx
+    let y = r.open[i].y
+    let depth = r.open[i].depth
+    let seq = r.open[i].seq
+    let kept: Vec<SqOpenBar> = []
+    for k in 0..r.open.len() {
+        if k != i { kept.push(SqOpenBar { actor: r.open[k].actor, startx: r.open[k].startx, stopx: r.open[k].stopx, y: r.open[k].y, depth: r.open[k].depth, seq: r.open[k].seq }) }
+    }
+    r.open = move kept
+    let end = r.b.y
+    if y + SQ_ACTIVATION_MIN > end {
+        y = end - SQ_ACTIVATION_SHORT_LEAD
+        end += SQ_ACTIVATION_SHORT_TAIL
+    }
+    let at = r.bar_starts.len()
+    while at > 0 && r.bar_starts[at - 1] > seq { at -= 1 }
+    let starts: Vec<u64> = []
+    let acts: Vec<SqALay> = []
+    for k in 0..=r.acts.len() {
+        if k == at {
+            starts.push(seq)
+            acts.push(SqALay { participant: actor, x: startx, y, w: stopx - startx, h: end - y, depth })
+        }
+        if k < r.acts.len() {
+            starts.push(r.bar_starts[k])
+            acts.push(SqALay { participant: r.acts[k].participant, x: r.acts[k].x, y: r.acts[k].y, w: r.acts[k].w, h: r.acts[k].h, depth: r.acts[k].depth })
+        }
+    }
+    r.bar_starts = move starts
+    r.acts = move acts
+    sq_insert(mut r.b, startx, end - SQ_ACTIVATION_RISE, stopx, end)
+}
+
+fn sq_line_gap(cfg: SqCfg, is_self: bool) -> f64 {
+    if !is_self || !cfg.right_angles { cfg.box_margin_y } else { 0.0 }
+}
+
+struct SqPoint {
+    x: f64
+    y: f64
+}
+
+fn sq_self_loop(cfg: SqCfg, startx: f64, label_w: f64, line_y: f64) -> SqPoint {
+    if cfg.right_angles { return SqPoint { x: startx + std.f64.max(cfg.width / 2.0, label_w / 2.0), y: line_y + SQ_SELF_SQUARE_DROP } }
+    SqPoint { x: startx + SQ_SELF_REACH, y: line_y + SQ_SELF_DROP }
+}
+
+fn sq_bound_message(mut r: SqRows, cfg: SqCfg, g: SqMsgX, is_self: bool, reserve: f64) -> SqPoint {
+    let text_h = g.label.height
+    let first = if g.label.lines.len() > 0 { g.label.line_height } else { 0.0 }
+    let label_w = g.label.width
+    let above = first + text_h + sq_line_gap(cfg, is_self)
+    if above < reserve { sq_bump(mut r.b, reserve - above) }
+    let starty = r.b.y
+    sq_bump(mut r.b, SQ_MESSAGE_LEAD)
+    sq_bump(mut r.b, first)
+    let total = text_h - SQ_MESSAGE_LEAD
+    let line_y = 0.0
+    let startx = g.startx
+    let stopx = g.stopx
+    if is_self {
+        if !cfg.right_angles { total += cfg.box_margin_y }
+        line_y = r.b.y + total
+        total += SQ_SELF_ADVANCE
+        let dx = std.f64.max(label_w / 2.0, cfg.width / 2.0)
+        let top = r.b.y - SQ_SELF_RISE + total
+        let right = std.f64.max(stopx + dx, sq_self_loop(cfg, startx, label_w, line_y).x)
+        let bottom = r.b.y + SQ_SELF_RESERVE + total
+        sq_insert(mut r.b, startx - dx, top, right, bottom)
+    } else {
+        total += cfg.box_margin_y
+        line_y = r.b.y + total
+        sq_insert(mut r.b, startx, line_y - SQ_MESSAGE_RISE, stopx, line_y)
+    }
+    sq_bump(mut r.b, total)
+    let stop = r.b.y
+    sq_insert(mut r.b, g.from_bounds, starty, g.to_bounds, stop)
+    SqPoint { x: starty, y: line_y }
+}
+
+fn sq_align_x(align: u8, lo: f64, hi: f64, w: f64, pad: f64) -> f64 {
+    if align == SQ_LEFT { return lo + pad }
+    if align == SQ_RIGHT { return hi - pad - w }
+    lo + (hi - lo - w) / 2.0
+}
+
+fn sq_clear_of_number(label: SqLabel, x: f64, y: f64, cx: f64, line_y: f64) -> f64 {
+    let radius = SQ_NUMBER_RADIUS + SQ_NUMBER_LABEL_GAP
+    let dx = std.f64.max(std.f64.max(x - cx, cx - (x + label.width)), 0.0)
+    if dx >= radius { return y }
+    std.f64.min(y, line_y - std.f64.sqrt(radius * radius - dx * dx) - label.height)
+}
+
+fn sq_half_symbol(env: SqEnv, c: u64) -> f64 {
+    if sq_is_symbol(env.cols[c].kind) { SQ_SYMBOL_WIDTH / 2.0 } else { env.cols[c].width / 2.0 }
+}
+
+struct SqEnds {
+    startx: f64
+    stopx: f64
+}
+
+fn sq_lifecycle(mut r: SqRows, mut env: SqEnv, cfg: SqCfg, ends: SqEnds, mi: u64, from: u64, to: u64, starty: f64, line_y: f64) -> SqEnds {
+    let stopy = r.b.y
+    let created = r.created_by.lookup(mi)
+    let destroyed = r.destroyed_by.lookup(mi)
+    let startx = ends.startx
+    let stopx = ends.stopx
+    let new_start = startx
+    let new_stop = stopx
+    let creating = false
+    if created is .Some(c) { creating = c == to }
+    let destroying: Option<u64> = .None
+    if destroyed is .Some(c) && (c == from || c == to) { destroying = .Some(c) }
+    if creating {
+        let c = to
+        let adjust = sq_half_symbol(env, c) + SQ_CREATE_GAP
+        let reach = stopy + env.cols[c].height / 2.0 + cfg.note_margin_y
+        if env.cols[c].x < env.cols[from].x {
+            sq_insert(mut r.b, stopx - adjust, starty, startx, reach)
+            new_stop += adjust
+        } else {
+            sq_insert(mut r.b, startx, starty, stopx + adjust, reach)
+            new_stop -= adjust
+        }
+        env.cols[c].top = line_y - env.cols[c].height / 2.0
+        let off = sq_lifeline_offset(cfg, env.cols[c]) - env.cols[c].height / 2.0
+        sq_bump(mut r.b, off)
+    } else if destroying is .Some(c) {
+        if cfg.mirror_actors {
+            if c == from {
+                let adjust = sq_half_symbol(env, c)
+                let reach = stopy + env.cols[c].height / 2.0 + cfg.note_margin_y
+                if env.cols[c].x < env.cols[to].x {
+                    sq_insert(mut r.b, startx - adjust, starty, stopx, reach)
+                    new_start += adjust
+                } else {
+                    sq_insert(mut r.b, stopx, starty, startx + adjust, reach)
+                    new_start -= adjust
+                }
+            } else {
+                let adjust = sq_half_symbol(env, c) + SQ_CREATE_GAP
+                let reach = stopy + env.cols[c].height / 2.0 + cfg.note_margin_y
+                if env.cols[c].x < env.cols[from].x {
+                    sq_insert(mut r.b, stopx - adjust, starty, startx, reach)
+                    new_stop += adjust
+                } else {
+                    sq_insert(mut r.b, startx, starty, stopx + adjust, reach)
+                    new_stop -= adjust
+                }
+            }
+        }
+        env.cols[c].stopy = .Some(line_y - env.cols[c].height / 2.0)
+        let h = env.cols[c].height / 2.0
+        sq_bump(mut r.b, h)
+    }
+    SqEnds { startx: new_start, stopx: new_stop }
+}
+
+fn sq_box_at(r: SqRows, cfg: SqCfg, mi: u64, to: u64, from: u64) -> Option<u64> {
+    if r.created_by.lookup(mi) is .Some(c) && c == to { return .Some(c) }
+    let .Some(d) = r.destroyed_by.lookup(mi) else { return .None }
+    if cfg.mirror_actors && (d == from || d == to) { return .Some(d) }
+    .None
+}
+
+fn sq_row_message(mut r: SqRows, mut env: SqEnv, cfg: SqCfg, s: SqStmt, g: SqMsgX) {
+    let mi = r.mi
+    r.mi += 1
+    if !g.present { return }
+    let .Some(from) = env.ids.lookup(s.from) else { return }
+    let .Some(to) = env.ids.lookup(s.to) else { return }
+    let numbered = env.numbered[mi]
+    let is_self = s.from == s.to
+    let arrow = s.arrow - SQ_A_SOLID
+    let boxed = sq_box_at(r, cfg, mi, to, from)
+    let lines = g.label.lines.len()
+    let badge = 0.0
+    if numbered {
+        let left = g.from_bounds + SQ_LIFELINE_HALF
+        badge = left
+        if !is_self && sq_reverse(arrow) == (g.startx <= g.stopx) { badge = g.to_bounds - SQ_LIFELINE_HALF }
+    }
+    let lifted = if numbered && lines > 0 { SQ_NUMBER_RADIUS + SQ_NUMBER_LABEL_GAP + g.label.height } else { 0.0 }
+    let reserve = 0.0
+    if boxed is .Some(c) { reserve = env.cols[c].height / 2.0 }
+    reserve = std.f64.max(reserve, lifted)
+    let row = sq_bound_message(mut r, cfg, g, is_self, reserve)
+    let starty = row.x
+    let line_y = row.y
+    let ends = sq_lifecycle(mut r, mut env, cfg, SqEnds { startx: g.startx, stopx: g.stopx }, mi, from, to, starty, line_y)
+    let startx = ends.startx
+    let stopx = ends.stopx
+    let lo = std.f64.min(startx, stopx)
+    let hi = std.f64.max(startx, stopx)
+    let w = g.label.width
+    let lx = sq_align_x(cfg.message_align, lo, hi, w, cfg.wrap_padding)
+    if g.inside {
+        lx = if w > hi - lo { lo + (hi - lo - w) / 2.0 } else { std.f64.min(std.f64.max(lx, lo), hi - w) }
+    }
+    let label: Option<SqPlaced> = .None
+    if lines > 0 {
+        let last = (lines.to_f64() - 1.0) * g.label.line_height + g.label.baseline
+        let rise = g.label.size + sq_line_gap(cfg, is_self) - SQ_MESSAGE_LEAD - cfg.wrap_padding / 2.0
+        let y = std.f64.min(line_y - rise - last, line_y - g.label.height)
+        if numbered { y = sq_clear_of_number(g.label, lx, y, badge, line_y) }
+        sq_insert(mut r.b, lx, y, lx + w, y + g.label.height)
+        label = .Some(SqPlaced { x: lx, y, label: g.label.clone() })
+    }
+    let loop_at = SqPoint { x: 0.0, y: 0.0 }
+    if is_self { loop_at = sq_self_loop(cfg, startx, w, line_y) }
+    r.messages.push(SqMLay { from, to, arrow, y: line_y, start_x: startx, stop_x: stopx, label: move label, looped: is_self, loop_right: loop_at.x, loop_bottom: loop_at.y, numbered, number: env.numbers[mi], badge_x: badge, central: s.central })
+    if s.activation == SQ_ACT_ON {
+        sq_activate_row(mut r, env, cfg, to)
+    } else if s.activation == SQ_ACT_OFF {
+        sq_deactivate_row(mut r, from)
+    }
+    if s.central == SQ_C_TO || s.central == SQ_C_BOTH { sq_activate_row(mut r, env, cfg, to) }
+    if s.central == SQ_C_FROM || s.central == SQ_C_BOTH { sq_activate_row(mut r, env, cfg, from) }
+}
+
+fn sq_row_note(mut r: SqRows, cfg: SqCfg, s: SqStmt, g: SqNoteX) {
+    r.ni += 1
+    if !g.present { return }
+    sq_bump(mut r.b, cfg.box_margin_y)
+    let y = r.b.y
+    let height = g.label.height + 2.0 * cfg.note_margin_y
+    let at = sq_align_x(cfg.note_align, g.startx, g.startx + g.width, g.label.width, cfg.note_margin_x)
+    sq_bump(mut r.b, height)
+    sq_insert(mut r.b, g.startx, y, g.startx + g.width, y + height)
+    let ly = y + (height - g.label.height) / 2.0
+    r.notes.push(SqNLay { placement: s.arrow, rect: SqRect { x: g.startx, y, w: g.width, h: height }, label: SqPlaced { x: at, y: ly, label: g.label.clone() } })
+}
+
+fn sq_column_span(env: SqEnv, cfg: SqCfg) -> SqEnds {
+    let lo = std.f64.INFINITY
+    let hi = 0.0 - std.f64.INFINITY
+    for i in 0..env.cols.len() {
+        if !env.cols[i].visible { continue }
+        lo = std.f64.min(lo, env.cols[i].x)
+        hi = std.f64.max(hi, env.cols[i].x + env.cols[i].width)
+    }
+    if lo == std.f64.INFINITY { return SqEnds { startx: 0.0, stopx: cfg.label_box_width } }
+    SqEnds { startx: lo, stopx: hi }
+}
+
+fn sq_close_frame(mut r: SqRows, env: SqEnv, cfg: SqCfg, min_width: f64, min_bottom: f64) -> SqRect {
+    let frame = sq_frame_close(mut r.b)
+    let empty = frame.startx.is_none() || frame.stopx.is_none()
+    let sx = 0.0
+    let stopx = 0.0
+    if empty {
+        let span = sq_column_span(env, cfg)
+        sx = span.startx
+        stopx = span.stopx
+    } else {
+        sx = frame.startx ?? 0.0
+        stopx = frame.stopx ?? 0.0
+    }
+    let ex = std.f64.max(stopx, sx + min_width)
+    let sy = frame.starty ?? r.b.y
+    let ey = std.f64.max(std.f64.max(frame.stopy ?? r.b.y, r.b.y), min_bottom)
+    let same_x = false
+    if frame.stopx is .Some(v) { same_x = v == ex }
+    let same_y = false
+    if frame.stopy is .Some(v) { same_y = v == ey }
+    if empty || !same_x || !same_y { sq_insert(mut r.b, sx, sy, ex, ey) }
+    let d = ey - r.b.y
+    sq_bump(mut r.b, d)
+    SqRect { x: sx, y: sy, w: ex - sx, h: ey - sy }
+}
+
+fn sq_title_of(cfg: SqCfg, tm: SqTms, reach_width: f64, label: str) -> Option<SqLabel> {
+    if label.is_empty() { return .None }
+    let max = std.f64.max(reach_width - 2.0 * cfg.wrap_padding, cfg.label_box_width)
+    let read = sq_label(tm.message, label, std.f64.INFINITY, false, false)
+    let blank = true
+    for i in 0..read.lines.len() {
+        if !js_trim(read.lines[i]).is_empty() { blank = false }
+    }
+    if blank { return .None }
+    .Some(sq_label(tm.message, label, max, false, true))
+}
+
+struct SqSec {
+    y: f64
+    label: Option<SqLabel>
+}
+
+fn sq_title_room(cfg: SqCfg, t: Option<SqLabel>) -> f64 {
+    if t is .Some(l) { return std.f64.max(l.height, cfg.label_box_height) }
+    0.0
+}
+
+fn sq_frame_text_y(cfg: SqCfg, y: f64) -> f64 { y + cfg.box_margin_y + cfg.box_text_y }
+
+fn sq_frame_label_y(cfg: SqCfg, baseline: f64, y: f64) -> f64 {
+    let top = sq_frame_text_y(cfg, y)
+    std.f64.min(top, std.f64.max(y, top + cfg.box_text_y / 2.0 - baseline))
+}
+
+fn sq_fragment(mut r: SqRows, mut ctx: SqCtx, doc: SqDoc, cfg: SqCfg, tm: SqTms, at: u64) {
+    let ri = r.fi
+    r.fi += 1
+    let reach_width = ctx.reach[ri].width
+    sq_bump(mut r.b, cfg.box_margin_y)
+    sq_frame_open(mut r.b)
+    let starty = r.b.y
+    let title = sq_title_of(cfg, tm, reach_width, doc.stmts[at].sections[0].label)
+    sq_bump(mut r.b, cfg.box_margin_y + cfg.box_text_y + sq_title_room(cfg, title))
+    let index = r.frags.len()
+    r.frags.push(SqFLay { kind: "", rect: SqRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, tab: SqRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, tab_label: SqPlaced { x: 0.0, y: 0.0, label: sq_no_label() }, title: .None, sections: [] })
+    let secs: Vec<SqSec> = []
+    for i in 0..doc.stmts[at].sections.len() {
+        if i > 0 {
+            sq_bump(mut r.b, cfg.box_margin_y + cfg.box_text_y)
+            let text = sq_title_of(cfg, tm, reach_width, doc.stmts[at].sections[i].label)
+            let room = sq_title_room(cfg, text)
+            secs.push(SqSec { y: r.b.y, label: move text })
+            sq_bump(mut r.b, cfg.box_margin_y + room)
+        }
+        sq_rows(mut r, mut ctx, doc, cfg, tm, doc.stmts[at].sections[i].list)
+    }
+    let kind = sq_label(tm.message, sq_tab_keyword(doc.stmts[at].arrow), std.f64.INFINITY, false, false)
+    let tab_w = std.f64.max(cfg.label_box_width, kind.width + 2.0 * cfg.box_text_x)
+    let tab_h = std.f64.max(cfg.label_box_height, kind.height) + cfg.label_box_extra
+    let beside = tab_w
+    let first_width = tab_w
+    let bottom = starty + tab_h
+    if title is .Some(t) {
+        first_width = std.f64.max(tab_w, t.width + beside)
+        bottom = std.f64.max(bottom, sq_frame_text_y(cfg, starty) + t.height)
+    }
+    let min_width = first_width
+    for i in 0..secs.len() {
+        let w = 0.0
+        let h = 0.0
+        if secs[i].label is .Some(t) {
+            w = t.width
+            h = sq_frame_text_y(cfg, secs[i].y) + t.height
+        }
+        min_width = std.f64.max(min_width, w)
+        bottom = std.f64.max(bottom, h)
+    }
+    let rect = sq_close_frame(mut r, ctx.env, cfg, min_width, bottom)
+    let title_p: Option<SqPlaced> = .None
+    if title is .Some(t) {
+        let x = rect.x + beside / 2.0 + rect.w / 2.0 - t.width / 2.0
+        let y = sq_frame_label_y(cfg, t.baseline, rect.y)
+        title_p = .Some(SqPlaced { x, y, label: t.clone() })
+    }
+    let sections: Vec<SqSecLay> = []
+    for i in 0..secs.len() {
+        let placed: Option<SqPlaced> = .None
+        if secs[i].label is .Some(t) {
+            let x = rect.x + (rect.w - t.width) / 2.0
+            let ly = sq_frame_label_y(cfg, t.baseline, secs[i].y)
+            placed = .Some(SqPlaced { x, y: ly, label: t.clone() })
+        }
+        sections.push(SqSecLay { y: secs[i].y, label: move placed })
+    }
+    let tab = SqRect { x: rect.x, y: rect.y, w: tab_w, h: tab_h }
+    let tab_label = SqPlaced { x: tab.x + (tab_w - kind.width) / 2.0, y: tab.y + (tab_h - kind.height) / 2.0, label: move kind }
+    r.frags[index] = SqFLay { kind: sq_tab_keyword(doc.stmts[at].arrow), rect, tab, tab_label: move tab_label, title: move title_p, sections: move sections }
+}
+
+fn sq_rows(mut r: SqRows, mut ctx: SqCtx, doc: SqDoc, cfg: SqCfg, tm: SqTms, list: [u64]) {
+    for i in 0..list.len() {
+        let at = list[i]
+        let kind = doc.stmts[at].kind
+        if kind == SQ_S_MESSAGE {
+            let mi = r.mi
+            sq_row_message(mut r, mut ctx.env, cfg, doc.stmts[at], ctx.msgs[mi])
+        } else if kind == SQ_S_NOTE {
+            let ni = r.ni
+            sq_row_note(mut r, cfg, doc.stmts[at], ctx.notes[ni])
+        } else if kind == SQ_S_ACTIVATION {
+            if ctx.env.ids.lookup(doc.stmts[at].from) is .Some(c) {
+                if doc.stmts[at].active { sq_activate_row(mut r, ctx.env, cfg, c) } else { sq_deactivate_row(mut r, c) }
+            }
+        } else if kind == SQ_S_FRAGMENT {
+            sq_fragment(mut r, mut ctx, doc, cfg, tm, at)
+        } else if kind == SQ_S_RECT {
+            sq_bump(mut r.b, cfg.box_margin_y)
+            sq_frame_open(mut r.b)
+            sq_bump(mut r.b, cfg.box_margin_y)
+            let index = r.rects.len()
+            r.rects.push(SqRLay { color: doc.stmts[at].text.clone(), rect: SqRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } })
+            sq_rows(mut r, mut ctx, doc, cfg, tm, doc.stmts[at].list)
+            let start = r.b.y
+            if r.b.frames.len() > 0 { start = r.b.frames[r.b.frames.len() - 1].starty ?? r.b.y }
+            let rect = sq_close_frame(mut r, ctx.env, cfg, 0.0, start)
+            r.rects[index].rect = rect
+        }
+    }
+}
+
+struct SqLabelAt {
+    label_y: f64
+    bottom_label_y: Option<f64>
+    band: Option<SqBand>
+    inset: f64
+}
+
+fn sq_labels_of(cfg: SqCfg, c: SqCol) -> SqLabelAt {
+    let neo = cfg.glyph_band > 0.0
+    if c.kind == "collections" {
+        let inset = if neo { SQ_STACK_OFFSET } else { 0.0 }
+        return SqLabelAt { label_y: SQ_STACK_OFFSET + (c.height - inset) / 2.0, bottom_label_y: .None, band: .None, inset }
+    }
+    if !neo {
+        let row = if c.kind == "actor" { SQ_FIGURE_LABEL_HEIGHT } else { c.height }
+        let top: f64 = 0.0
+        if c.kind == "database" || c.kind == "actor" { top = 35.0 }
+        if c.kind == "control" { top = 34.0 }
+        if c.kind == "entity" || c.kind == "boundary" { top = 36.0 }
+        return SqLabelAt { label_y: top + row / 2.0, bottom_label_y: .None, band: .None, inset: 0.0 }
+    }
+    if !(c.kind == "actor" || c.kind == "boundary" || c.kind == "control" || c.kind == "entity" || c.kind == "database") {
+        return SqLabelAt { label_y: c.height / 2.0, bottom_label_y: .None, band: .None, inset: 0.0 }
+    }
+    let text = c.label.height
+    let band = SqBand { height: cfg.glyph_band, top: c.height - SQ_LABEL_LIFELINE_GAP - text - SQ_GLYPH_LABEL_GAP, bottom: SQ_LABEL_LIFELINE_GAP + cfg.glyph_band }
+    SqLabelAt { label_y: c.height - SQ_LABEL_LIFELINE_GAP - text / 2.0, bottom_label_y: .Some(band.bottom + SQ_GLYPH_LABEL_GAP + text / 2.0), band: .Some(band), inset: 0.0 }
+}
+
+struct SqCover {
+    x1: f64
+    y1: f64
+    x2: f64
+    y2: f64
+}
+
+fn sq_add_rect(mut c: SqCover, x: f64, y: f64, w: f64, h: f64) {
+    c.x1 = std.f64.min(c.x1, x)
+    c.y1 = std.f64.min(c.y1, y)
+    c.x2 = std.f64.max(c.x2, x + w)
+    c.y2 = std.f64.max(c.y2, y + h)
+}
+
+fn sq_add_placed(mut c: SqCover, p: SqPlaced) { sq_add_rect(mut c, p.x, p.y, p.label.width, p.label.height) }
+
+fn sq_enclose(mut l: SqLayout) {
+    let b = l.bounds
+    let c = SqCover { x1: b.x, y1: b.y, x2: b.x + b.w, y2: b.y + b.h }
+    for i in 0..l.parts.len() {
+        let x = l.parts[i].x
+        let w = l.parts[i].width
+        let top = l.parts[i].top
+        let lh = l.parts[i].label.height
+        sq_add_rect(mut c, x, top, w, l.parts[i].line_top - top)
+        sq_add_rect(mut c, x, top + l.parts[i].label_y - lh / 2.0, w, lh)
+        if l.parts[i].bottom is .Some(bot) {
+            sq_add_rect(mut c, x, bot, w, l.parts[i].height)
+            sq_add_rect(mut c, x, bot + (l.parts[i].bottom_label_y ?? l.parts[i].label_y) - lh / 2.0, w, lh)
+        }
+        sq_add_rect(mut c, l.parts[i].line_x, l.parts[i].line_top, 0.0, l.parts[i].line_bottom - l.parts[i].line_top)
+    }
+    for i in 0..l.msgs.len() {
+        if l.msgs[i].label is .Some(p) { sq_add_placed(mut c, p) }
+        let sx = l.msgs[i].start_x
+        let ex = l.msgs[i].stop_x
+        let y = l.msgs[i].y
+        let lo = std.f64.min(sx, ex)
+        let hi = std.f64.max(std.f64.max(sx, ex), if l.msgs[i].looped { l.msgs[i].loop_right } else { ex })
+        let bottom = if l.msgs[i].looped { l.msgs[i].loop_bottom } else { y }
+        sq_add_rect(mut c, lo, y, hi - lo, bottom - y)
+    }
+    for i in 0..l.boxes.len() {
+        let r = l.boxes[i].rect
+        sq_add_rect(mut c, r.x, r.y, r.w, r.h)
+    }
+    for i in 0..l.notes.len() {
+        let r = l.notes[i].rect
+        sq_add_rect(mut c, r.x, r.y, r.w, r.h)
+    }
+    for i in 0..l.frags.len() {
+        let r = l.frags[i].rect
+        sq_add_rect(mut c, r.x, r.y, r.w, r.h)
+    }
+    for i in 0..l.rects.len() {
+        let r = l.rects[i].rect
+        sq_add_rect(mut c, r.x, r.y, r.w, r.h)
+    }
+    for i in 0..l.acts.len() { sq_add_rect(mut c, l.acts[i].x, l.acts[i].y, l.acts[i].w, l.acts[i].h) }
+    for i in 0..l.frags.len() {
+        if l.frags[i].title is .Some(t) { sq_add_placed(mut c, t) }
+    }
+    if l.title is .Some(t) { sq_add_placed(mut c, t) }
+    l.bounds = SqRect { x: c.x1, y: c.y1, w: c.x2 - c.x1, h: c.y2 - c.y1 }
+}
+
+fn sq_layout(doc: SqDoc, cfg: SqCfg, tm: SqTms) -> SqLayout {
+    let order: Vec<u64> = []
+    sq_walk(doc, doc.top, mut order)
+    let cols = sq_columns(doc, cfg, tm, order)
+    let ids: Map<str, u64> = Map.new()
+    for i in 0..doc.participants.len() { ids.insert(doc.participants[i].id.clone(), i) }
+    let numbered: Vec<bool> = []
+    let numbers: Vec<f64> = []
+    sq_numbering(doc, cfg, order, mut numbered, mut numbers)
+    let env = SqEnv { cols: move cols, ids: move ids, numbered: move numbered, numbers: move numbers }
+    sq_actor_margins(doc, cfg, tm, order, mut env)
+    let shown = sq_shown_boxes(doc, env)
+    let sizes = sq_box_sizes(doc, cfg, tm, env, shown)
+
+    let b = SqBounds { data: sq_extent(), frames: [], y: 0.0, margin_x: cfg.box_margin_x, margin_y: cfg.box_margin_y }
+    if shown.len() > 0 {
+        sq_bump(mut b, cfg.box_margin_y)
+        let titled = false
+        for i in 0..shown.len() {
+            if !doc.boxes[shown[i]].label.is_empty() { titled = true }
+        }
+        if titled { sq_bump(mut b, sizes.label_height) }
+    }
+    let boxes = sq_place_columns(doc, cfg, mut env, sizes, mut b)
+    let row_height = cfg.height
+    if env.cols.len() > 0 { row_height = env.cols[0].height }
+    let in_row = row_height
+    for i in 0..env.cols.len() {
+        if env.cols[i].visible && !env.cols[i].created {
+            in_row = std.f64.max(in_row, sq_labels_of(cfg, env.cols[i]).label_y + env.cols[i].label.height / 2.0)
+        }
+    }
+    sq_bump(mut b, in_row)
+
+    let xp = SqXPass { msgs: [], notes: [], reach: [], open: [], stack: [] }
+    sq_visit(mut xp, doc, env, cfg, tm, doc.top)
+
+    let created_by: Map<u64, u64> = Map.new()
+    let destroyed_by: Map<u64, u64> = Map.new()
+    for i in 0..doc.participants.len() {
+        if doc.participants[i].created_by is .Some(m) { created_by.insert(m, i) }
+        if doc.participants[i].destroyed_by is .Some(m) { destroyed_by.insert(m, i) }
+    }
+    let ctx = SqCtx { env: move env, msgs: xp.msgs.clone(), notes: xp.notes.clone(), reach: xp.reach.clone() }
+    let rows = SqRows { b: move b, messages: [], notes: [], acts: [], bar_starts: [], started: 0, frags: [], rects: [], open: [], mi: 0, ni: 0, fi: 0, created_by: move created_by, destroyed_by: move destroyed_by }
+    sq_rows(mut rows, mut ctx, doc, cfg, tm, doc.top)
+
+    let footer = rows.b.y + 2.0 * cfg.box_margin_y
+    for i in 0..rows.acts.len() { footer = std.f64.max(footer, rows.acts[i].y + rows.acts[i].h) }
+    if cfg.mirror_actors {
+        let dy = footer - rows.b.y
+        sq_bump(mut rows.b, dy)
+        sq_bump(mut rows.b, row_height + cfg.box_margin_y)
+    }
+    let parts: Vec<SqPLay> = []
+    for i in 0..ctx.env.cols.len() {
+        if !ctx.env.cols[i].visible { continue }
+        let destroyed = ctx.env.cols[i].stopy.is_some()
+        let stopy = ctx.env.cols[i].stopy ?? footer
+        let y2 = footer
+        if cfg.mirror_actors {
+            y2 = stopy
+        } else if destroyed {
+            y2 = stopy + ctx.env.cols[i].height / 2.0
+        }
+        let at = sq_labels_of(cfg, ctx.env.cols[i])
+        let bottom: Option<f64> = .None
+        if cfg.mirror_actors { bottom = .Some(stopy) }
+        let x = ctx.env.cols[i].x
+        let w = ctx.env.cols[i].width
+        let top = ctx.env.cols[i].top
+        parts.push(SqPLay { kind: ctx.env.cols[i].kind.clone(), label: ctx.env.cols[i].label.clone(), x, width: w, height: ctx.env.cols[i].height, label_y: at.label_y, bottom_label_y: at.bottom_label_y, band: at.band, stack_inset: at.inset, top, bottom, line_x: x + w / 2.0, line_top: top + sq_lifeline_offset(cfg, ctx.env.cols[i]), line_bottom: y2, index: ctx.env.cols[i].idx })
+    }
+    let box_lays: Vec<SqBLay> = []
+    for i in 0..boxes.len() {
+        let gx = boxes[i].x
+        let gw = boxes[i].width
+        let gi = boxes[i].index
+        let height = rows.b.y
+        sq_insert(mut rows.b, gx, 0.0, gx + gw, height)
+        let pad = 2.0 * cfg.box_margin_x
+        let y = (0.0 - cfg.box_margin_y) / 2.0
+        let label_y = cfg.box_text_y + sizes.label_height / 2.0
+        let label: Option<SqPlaced> = .None
+        if sizes.labels[gi] is .Some(t) && t.lines.len() > 0 {
+            label = .Some(SqPlaced { x: gx + (gw - t.width) / 2.0, y: label_y - t.height / 2.0, label: t.clone() })
+        }
+        let color: Option<str> = .None
+        if doc.boxes[gi].color is .Some(c) { color = .Some(c.clone()) }
+        box_lays.push(SqBLay { rect: SqRect { x: gx - pad, y, w: gw + 2.0 * pad, h: height + cfg.box_margin_y - y }, color: move color, label: move label })
+    }
+    if shown.len() > 0 { sq_bump(mut rows.b, cfg.box_margin_y) }
+
+    let band = 0.0
+    let title: Option<SqPlaced> = .None
+    if doc.title is .Some(t) && !t.is_empty() {
+        let text = sq_label(tm.title, t, std.f64.INFINITY, false, false)
+        let sx = rows.b.data.startx ?? 0.0
+        let ex = rows.b.data.stopx ?? 0.0
+        let top = (rows.b.data.starty ?? 0.0) - cfg.diagram_margin_y - SQ_TITLE_BAND
+        let tx = sx + (ex - sx - text.width) / 2.0
+        let ty = top + (SQ_TITLE_BAND - text.height) / 2.0
+        title = .Some(SqPlaced { x: tx, y: ty, label: move text })
+        band = SQ_TITLE_BAND
+    }
+    let sx = rows.b.data.startx ?? 0.0
+    let ex = rows.b.data.stopx ?? 0.0
+    let sy = rows.b.data.starty ?? 0.0
+    let ey = rows.b.data.stopy ?? 0.0
+    let height = ey - sy + 2.0 * cfg.diagram_margin_y + band
+    if cfg.mirror_actors { height += cfg.bottom_margin_adj - cfg.box_margin_y }
+    if doc.participants.len() > 0 { height += cfg.footer_padding }
+    let view = SqRect { x: sx - cfg.diagram_margin_x, y: sy - cfg.diagram_margin_y - band, w: ex - sx + 2.0 * cfg.diagram_margin_x, h: height }
+    let lay = SqLayout { parts: move parts, boxes: move box_lays, msgs: rows.messages.clone(), acts: rows.acts.clone(), notes: rows.notes.clone(), frags: rows.frags.clone(), rects: rows.rects.clone(), title: move title, bounds: view }
+    sq_enclose(mut lay)
+    lay
+}

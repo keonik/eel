@@ -1,0 +1,236 @@
+namespace eel
+
+const C4_LINE: f64 = 1.15
+const C4_ASCENT: f64 = 0.905
+const C4_BOLD: f64 = 1.05
+const C4_SECTION_GAP: f64 = 3.0
+const C4_MIN_WRAP: f64 = 32.0
+const C4_TYPE_SCALE: f64 = 0.75
+const C4_DESCR_SCALE: f64 = 0.82
+const C4_BOUNDARY_LABEL_TOP: f64 = 8.0
+const C4_BOUNDARY_TYPE_GAP: f64 = 5.0
+const C4_BOUNDARY_DESCR_GAP: f64 = 20.0
+const C4_BOUNDARY_HEAD_PAD_X: f64 = 16.0
+const C4_FRAME_INSET: f64 = 8.0
+const C4_ARROW: f64 = 10.0
+const C4_TITLE_ROW: f64 = 60.0
+const C4_NARROW: f64 = 88.0
+const C4_LABEL_ROOM_X: f64 = 16.0
+const C4_LABEL_ROOM_Y: f64 = 8.0
+const C4_OVERLAP: f64 = 0.27
+const C4_BODY: f64 = 0.6
+
+const C4_PERSON: u8 = 0
+const C4_ROUNDED: u8 = 1
+const C4_CYL: u8 = 2
+
+struct C4Tm {
+    asc: Vec<f64>
+    m: Metrics
+}
+
+fn c4_tm() -> C4Tm {
+    let m = Metrics.new()
+    let asc: Vec<f64> = []
+    for i in 0..128 {
+        let width: f64 = 0.0
+        if i >= 32 {
+            let c: u32 = i.to_u32()
+            width = m.width(text_of([c]), 1.0).to_f64()
+        }
+        asc.push(width)
+    }
+    C4Tm { asc, m }
+}
+
+fn c4_width(tm: C4Tm, s: str, size: f64, bold: bool) -> f64 {
+    let t: f64 = 0.0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if c < 128 {
+            t += tm.asc[c.to_u64()]
+        } else {
+            t += tm.m.width(text_of([c]), 1.0).to_f64()
+        }
+    }
+    t * size * (if bold { C4_BOLD } else { 1.0 })
+}
+
+struct C4Txt {
+    lines: Vec<str>
+    w: f64
+    h: f64
+    size: f64
+    bold: bool
+    italic: bool
+}
+
+fn c4_words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if is_unicode_space(c) {
+            if !word.is_empty() { out.push(word.clone()) }
+            word = ""
+        } else {
+            word.push_scalar(c)
+        }
+    }
+    if !word.is_empty() { out.push(word.clone()) }
+    out
+}
+
+fn c4_measure(tm: C4Tm, text: str, size: f64, wrap_w: f64, bold: bool, italic: bool) -> Option<C4Txt> {
+    if trim(text).is_empty() { return .None }
+    let out: Vec<str> = []
+    let from: u64 = 0
+    loop {
+        let at = find_at(text, "\n", from) ?? text.len()
+        let para = slice(text, from, at)
+        if std.f64.is_infinite(wrap_w) || std.f64.is_nan(wrap_w) {
+            out.push(trim_end(para))
+        } else {
+            let cur = ""
+            let cw: f64 = 0.0
+            let space = c4_width(tm, " ", size, bold)
+            for word in c4_words(para) {
+                let ww = c4_width(tm, word, size, bold)
+                if cur.is_empty() {
+                    cur.push(word)
+                    cw = ww
+                } else if cw + space + ww <= wrap_w {
+                    cur.push(" ")
+                    cur.push(word)
+                    cw += space + ww
+                } else {
+                    out.push(cur.clone())
+                    cur = word.clone()
+                    cw = ww
+                }
+            }
+            out.push(cur.clone())
+        }
+        if at >= text.len() { break }
+        from = at + 1
+    }
+    let w: f64 = 0.0
+    for l in out { w = std.f64.max(w, c4_width(tm, l, size, bold)) }
+    let h = out.len().to_f64() * size * C4_LINE
+    .Some(C4Txt { lines: out, w, h, size, bold, italic })
+}
+
+fn c4_n(mut o: std.bytes.Bytes, v: f64) {
+    let x = if std.f64.is_nan(v) || std.f64.is_infinite(v) { 0.0 } else { v }
+    let r = std.f64.round(x * 100.0) / 100.0
+    if r == 0.0 {
+        o.push_str("0")
+    } else {
+        o.push_str(num(r))
+    }
+}
+
+fn c4_num(v: f64) -> str {
+    let o = std.bytes.Bytes.new()
+    c4_n(mut o, v)
+    o.to_str() catch { _ => "" }
+}
+
+fn c4_esc(s: str, mut o: std.bytes.Bytes) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '&' {
+            o.push_str("&amp;")
+        } else if b == '<' {
+            o.push_str("&lt;")
+        } else if b == '>' {
+            o.push_str("&gt;")
+        } else if b == '"' {
+            o.push_str("&quot;")
+        } else if b <= 8 || (b >= 11 && b <= 31) {
+            continue
+        } else {
+            o.push_byte(b)
+        }
+    }
+}
+
+fn c4_escaped(s: str) -> str {
+    let o = std.bytes.Bytes.new()
+    c4_esc(s, mut o)
+    o.to_str() catch { _ => "" }
+}
+
+fn c4_text_at(mut o: std.bytes.Bytes, t: C4Txt, cx: f64, top: f64, class: str, fill: str, data_id: Option<str>) {
+    o.push_str("<text class=\"$class\"")
+    if data_id is .Some(id) {
+        o.push_str(" data-id=\"")
+        c4_esc(id, mut o)
+        o.push_str("\"")
+    }
+    o.push_str(" fill=\"")
+    c4_esc(fill, mut o)
+    o.push_str("\" font-size=\"")
+    c4_n(mut o, t.size)
+    o.push_str("\"")
+    if t.bold { o.push_str(" font-weight=\"bold\"") }
+    if t.italic { o.push_str(" font-style=\"italic\"") }
+    o.push_str(" text-anchor=\"middle\" xml:space=\"preserve\">")
+    for i in 0..t.lines.len() {
+        o.push_str("<tspan x=\"")
+        c4_n(mut o, cx)
+        o.push_str("\" y=\"")
+        c4_n(mut o, top + i.to_f64() * (t.size * C4_LINE) + t.size * C4_ASCENT)
+        o.push_str("\">")
+        c4_esc(t.lines[i], mut o)
+        o.push_str("</tspan>")
+    }
+    o.push_str("</text>")
+}
+
+fn c4_arrowhead(mut o: std.bytes.Bytes, px: f64, py: f64, dx: f64, dy: f64, fill: str) {
+    let half = C4_ARROW / 2.0
+    let bx = px - dx * C4_ARROW
+    let by = py - dy * C4_ARROW
+    o.push_str("<path class=\"marker\" d=\"M")
+    c4_n(mut o, px)
+    o.push_str(",")
+    c4_n(mut o, py)
+    o.push_str("L")
+    c4_n(mut o, bx - dy * half)
+    o.push_str(",")
+    c4_n(mut o, by + dx * half)
+    o.push_str("L")
+    c4_n(mut o, bx + dy * half)
+    o.push_str(",")
+    c4_n(mut o, by - dx * half)
+    o.push_str("Z\" fill=\"$fill\" stroke=\"none\"/>")
+}
+
+fn c4_cap_ry(w: f64) -> f64 { std.f64.min(std.f64.max(w / 14.0, 6.0), 12.0) }
+
+fn c4_person_head(w: f64) -> f64 { std.f64.min(std.f64.max(w * 0.23, 16.0), 80.0) }
+
+struct C4Size {
+    w: f64
+    h: f64
+    dx: f64
+    dy: f64
+}
+
+fn c4_shape_size(shape: u8, tw: f64, th: f64, pad: f64, least: f64, cyl_w: f64, cyl_h: f64) -> C4Size {
+    let w = std.f64.max(least, tw + 2.0 * pad)
+    let h = th + 2.0 * pad
+    if shape == C4_PERSON {
+        let rr = c4_person_head(w)
+        let overlap = rr * C4_OVERLAP
+        let body = std.f64.max(overlap + h, w * C4_BODY)
+        return C4Size { w, h: body + 2.0 * rr - overlap, dx: 0.0, dy: rr }
+    }
+    if shape == C4_CYL {
+        let cw = std.f64.max(tw + cyl_w, least)
+        let ry = c4_cap_ry(cw)
+        return C4Size { w: cw, h: th + cyl_h + 3.0 * ry, dx: 0.0, dy: ry / 2.0 }
+    }
+    C4Size { w, h, dx: 0.0, dy: 0.0 }
+}

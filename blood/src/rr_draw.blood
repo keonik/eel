@@ -1,0 +1,705 @@
+namespace eel
+
+const RR_FONT: f64 = 14.0
+const RR_LINE: f64 = 1.15
+const RR_BOLD: f64 = 1.06
+const RR_BOLD_ADV: [u16; 95] = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584]
+
+struct RrTm {
+    asc: Vec<f64>
+    m: Metrics
+    size: f64
+}
+
+fn rr_tm(size: f64) -> RrTm {
+    let m = Metrics.new()
+    let asc: Vec<f64> = []
+    for i in 0..128 {
+        let width: f64 = 0.0
+        if i >= 32 {
+            let c: u32 = i.to_u32()
+            width = m.width(text_of([c]), size.to_f32()).to_f64()
+        }
+        asc.push(width)
+    }
+    RrTm { asc, m, size }
+}
+
+fn rr_wide(tm: RrTm, c: u32) -> f64 {
+    if c < 128 { tm.asc[c.to_u64()] } else { tm.m.width(text_of([c]), tm.size.to_f32()).to_f64() }
+}
+
+fn rr_w(tm: RrTm, s: str) -> f64 {
+    let t = 0.0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        t += rr_wide(tm, c)
+    }
+    t
+}
+
+fn rr_bold(tm: RrTm, s: str) -> f64 {
+    let t = 0.0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        t += if c >= 32 && c <= 126 { RR_BOLD_ADV[c.to_u64() - 32].to_f64() * tm.size / 1000.0 } else { rr_wide(tm, c) * RR_BOLD }
+    }
+    t
+}
+
+struct RrCfg {
+    font: f64
+    padding: f64
+    vs: f64
+    hs: f64
+    r: f64
+    stroke: f64
+    marker: f64
+}
+
+struct RrLay {
+    ty: u8
+    node: u64
+    w: f64
+    up: f64
+    down: f64
+    kids: Vec<u64>
+    tops: Vec<f64>
+    sides: Vec<f64>
+    mark: f64
+    text: str
+    wrap: bool
+    blank: bool
+}
+
+struct RrLayout {
+    cfg: RrCfg
+    lays: Vec<RrLay>
+    markup: bool
+}
+
+fn rr_is_blank(s: str) -> bool {
+    for i in 0..s.len() {
+        if !rr_white(s.byte(i)) { return false }
+    }
+    true
+}
+
+fn rr_flat(s: str) -> str {
+    if s.contains("\t") || s.contains("\n") || s.contains("\r") { return s.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+    s.clone()
+}
+
+fn rr_gap(l: RrLayout) -> f64 { std.f64.max(2.0 * l.cfg.r, l.cfg.vs) }
+
+fn rr_add(mut l: RrLayout, move lay: RrLay) -> u64 {
+    l.lays.push(move lay)
+    l.lays.len() - 1
+}
+
+fn rr_new_lay(ty: u8, node: u64, w: f64, up: f64, down: f64, move kids: Vec<u64>, mark: f64) -> RrLay {
+    RrLay { ty, node, w, up, down, kids, tops: [], sides: [], mark, text: "", wrap: false, blank: false }
+}
+
+fn rr_box(mut l: RrLayout, ty: u8, node: u64, text: str, wrap: bool, blank: bool, tw: f64, th: f64) -> u64 {
+    let p = l.cfg.padding
+    let w = tw + 2.0 * p
+    let h = th + 2.0 * p
+    let lay = rr_new_lay(ty, node, w, h / 2.0, h / 2.0, [], 0.0)
+    lay.text = text.clone()
+    lay.wrap = wrap
+    lay.blank = blank
+    rr_add(mut l, move lay)
+}
+
+fn rr_layout(mut l: RrLayout, doc: RrDoc, tm: RrTm, node: u64) -> u64 needs { Libm } {
+    let ty = doc.nodes[node].ty
+    let lh = tm.size * RR_LINE
+    if ty == RR_T_TERMINAL {
+        let text = rr_flat(doc.nodes[node].text)
+        let blank = rr_is_blank(text)
+        let tw: f64 = 0.0
+        let th: f64 = 0.0
+        if !blank {
+            tw = rr_w(tm, text)
+            th = lh
+        }
+        return rr_box(mut l, ty, node, text, false, blank, tw, th)
+    }
+    if ty == RR_T_NONTERMINAL {
+        let text = doc.nodes[node].text.clone()
+        let tw = rr_w(tm, text)
+        return rr_box(mut l, ty, node, text, false, false, tw, lh)
+    }
+    if ty == RR_T_SPECIAL {
+        let literal = doc.nodes[node].literal
+        let raw = doc.nodes[node].text.clone()
+        let text = if literal { rr_flat(raw) } else { raw.clone() }
+        if !literal && text.contains("<") { l.markup = true }
+        if !literal && text.contains("&") { text = rr_decode_entities(text) }
+        let tw = rr_w(tm, text) + rr_w(tm, "?") * 2.0 + rr_w(tm, " ") * 2.0
+        return rr_box(mut l, ty, node, text, true, false, tw, lh)
+    }
+    let ids: Vec<u64> = []
+    for k in 0..doc.nodes[node].kids.len() {
+        let id = rr_layout(mut l, doc, tm, doc.nodes[node].kids[k])
+        ids.push(id)
+    }
+    if ty == RR_T_SEQUENCE { return rr_sequence(mut l, node, move ids) }
+    if ty == RR_T_CHOICE { return rr_choice(mut l, node, move ids) }
+    if ty == RR_T_OPTIONAL { return rr_optional(mut l, node, move ids) }
+    rr_repetition(mut l, node, move ids, doc.nodes[node].min_zero)
+}
+
+fn rr_sequence(mut l: RrLayout, node: u64, move ids: Vec<u64>) -> u64 {
+    let hs = l.cfg.hs
+    let up = 0.0
+    let down = 0.0
+    let width = if ids.len() > 0 { (ids.len() - 1).to_f64() * hs } else { 0.0 }
+    for k in 0..ids.len() {
+        let i = ids[k]
+        width += l.lays[i].w
+        up = std.f64.max(up, l.lays[i].up)
+        down = std.f64.max(down, l.lays[i].down)
+    }
+    let lay = rr_new_lay(RR_T_SEQUENCE, node, width, up, down, move ids, 0.0)
+    rr_add(mut l, move lay)
+}
+
+fn rr_choice(mut l: RrLayout, node: u64, move ids: Vec<u64>) -> u64 needs { Libm } {
+    let vs = l.cfg.vs
+    let r = l.cfg.r
+    let n = ids.len()
+    let max_width = 0.0
+    let total = if n > 0 { (n - 1).to_f64() * vs } else { 0.0 }
+    for k in 0..n {
+        let i = ids[k]
+        max_width = std.f64.max(max_width, l.lays[i].w)
+        total += l.lays[i].up + l.lays[i].down
+    }
+    let width = max_width + 4.0 * r
+    let centre = total / 2.0
+    let tops: Vec<f64> = []
+    let y = 0.0
+    for k in 0..n {
+        let i = ids[k]
+        tops.push(y)
+        y += l.lays[i].up + l.lays[i].down + vs
+    }
+    let side: Vec<f64> = []
+    for k in 0..n {
+        let d = tops[k] + l.lays[ids[k]].up - centre
+        let s: f64 = 0.0
+        if std.f64.abs(d) > 0.000001 { s = if d > 0.0 { 1.0 } else { -1.0 } }
+        side.push(s)
+    }
+    let near_above = std.f64.INFINITY
+    let near_below = std.f64.INFINITY
+    for k in 0..n {
+        let d = std.f64.abs(tops[k] + l.lays[ids[k]].up - centre)
+        if side[k] < 0.0 {
+            near_above = std.f64.min(near_above, d)
+        } else if side[k] > 0.0 {
+            near_below = std.f64.min(near_below, d)
+        }
+    }
+    let raise = if near_above < 2.0 * r { 2.0 * r - near_above } else { 0.0 }
+    let lower = if near_below < 2.0 * r { 2.0 * r - near_below } else { 0.0 }
+    let main_line = centre + raise
+    let bottom = 0.0
+    for k in 0..n {
+        let i = ids[k]
+        if side[k] == 0.0 {
+            tops[k] = main_line - l.lays[i].up
+        } else if side[k] > 0.0 {
+            tops[k] = tops[k] + (raise + lower)
+        }
+        bottom = std.f64.max(bottom, tops[k] + l.lays[i].up + l.lays[i].down)
+    }
+    let lay = rr_new_lay(RR_T_CHOICE, node, width, main_line, bottom - main_line, move ids, main_line)
+    lay.tops = tops
+    lay.sides = side
+    rr_add(mut l, move lay)
+}
+
+fn rr_optional(mut l: RrLayout, node: u64, move ids: Vec<u64>) -> u64 {
+    let r = l.cfg.r
+    let top = rr_gap(l)
+    let c = ids[0]
+    let width = l.lays[c].w + 4.0 * r
+    let track = top + l.lays[c].up
+    let down = l.lays[c].down
+    let lay = rr_new_lay(RR_T_OPTIONAL, node, width, track, down, move ids, 0.0)
+    rr_add(mut l, move lay)
+}
+
+fn rr_repetition(mut l: RrLayout, node: u64, move ids: Vec<u64>, skippable: bool) -> u64 {
+    let r = l.cfg.r
+    let top = if skippable { rr_gap(l) } else { 0.0 }
+    let c = ids[0]
+    let width = l.lays[c].w + 4.0 * r
+    let track = top + l.lays[c].up
+    let loop_y = top + l.lays[c].up + l.lays[c].down + rr_gap(l) - r
+    let lay = rr_new_lay(RR_T_REPETITION, node, width, track, loop_y + r - track, move ids, loop_y)
+    rr_add(mut l, move lay)
+}
+
+fn rr_num(mut o: std.bytes.Bytes, value: f64) needs { Libm } {
+    let v = if std.f64.is_nan(value) || std.f64.is_infinite(value) { 0.0 } else { value }
+    let rounded = std.f64.round(std.f64.abs(v) * 100.0)
+    let scaled: u64 = if rounded >= 1000000000000000.0 { 1000000000000000 } else { rounded.to_u64() }
+    if scaled == 0 {
+        o.push_byte('0')
+        return
+    }
+    if v < 0.0 { o.push_byte('-') }
+    o.push_u64(scaled / 100)
+    let f = scaled % 100
+    if f != 0 {
+        o.push_byte('.')
+        if f % 10 == 0 {
+            o.push_u64(f / 10)
+        } else {
+            if f < 10 { o.push_byte('0') }
+            o.push_u64(f)
+        }
+    }
+}
+
+fn rr_esc(s: str, mut out: std.bytes.Bytes) {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' {
+            out.push_str("&amp;")
+        } else if c == '<' {
+            out.push_str("&lt;")
+        } else if c == '>' {
+            out.push_str("&gt;")
+        } else if c == '"' {
+            out.push_str("&quot;")
+        } else if c < 32 && c != '\t' && c != '\n' && c != '\r' {
+            out.push_byte(' ')
+        } else {
+            out.push_byte(c)
+        }
+    }
+}
+
+struct RrExtent {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+fn rr_reach(mut e: RrExtent, x: f64, y: f64) {
+    e.x0 = std.f64.min(e.x0, x)
+    e.y0 = std.f64.min(e.y0, y)
+    e.x1 = std.f64.max(e.x1, x)
+    e.y1 = std.f64.max(e.y1, y)
+}
+
+struct RrColours {
+    line: str
+    t_fill: str
+    t_stroke: str
+    t_text: str
+    n_fill: str
+    n_stroke: str
+    n_text: str
+    s_fill: str
+    s_stroke: str
+    s_text: str
+    name: str
+    marker: str
+}
+
+struct RrWriter {
+    o: std.bytes.Bytes
+    ext: RrExtent
+    half: f64
+    c: RrColours
+}
+
+fn rr_pt(mut w: RrWriter, gx: f64, gy: f64, x: f64, y: f64) needs { Libm } {
+    rr_num(mut w.o, x)
+    w.o.push_byte(',')
+    rr_num(mut w.o, y)
+    let h = w.half
+    rr_reach(mut w.ext, gx + x - h, gy + y - h)
+    rr_reach(mut w.ext, gx + x + h, gy + y + h)
+}
+
+fn rr_open_path(mut w: RrWriter) { w.o.push_str("<path class=\"railroad-line\" d=\"") }
+
+fn rr_close_path(mut w: RrWriter) {
+    w.o.push_str("\" fill=\"none\" stroke=\"")
+    w.o.push_str(w.c.line)
+    w.o.push_str("\"/>")
+}
+
+fn rr_move(mut w: RrWriter, gx: f64, gy: f64, x: f64, y: f64) needs { Libm } {
+    w.o.push_byte('M')
+    rr_pt(mut w, gx, gy, x, y)
+}
+
+fn rr_to(mut w: RrWriter, gx: f64, gy: f64, x: f64, y: f64) needs { Libm } {
+    w.o.push_byte('L')
+    rr_pt(mut w, gx, gy, x, y)
+}
+
+fn rr_arc(mut w: RrWriter, gx: f64, gy: f64, r: f64, sweep: bool, x: f64, y: f64) needs { Libm } {
+    w.o.push_byte('A')
+    rr_num(mut w.o, r)
+    w.o.push_byte(',')
+    rr_num(mut w.o, r)
+    w.o.push_str(if sweep { " 0 0,1 " } else { " 0 0,0 " })
+    rr_pt(mut w, gx, gy, x, y)
+}
+
+fn rr_segment(mut w: RrWriter, gx: f64, gy: f64, x0: f64, y0: f64, x1: f64, y1: f64) needs { Libm } {
+    rr_open_path(mut w)
+    rr_move(mut w, gx, gy, x0, y0)
+    rr_to(mut w, gx, gy, x1, y1)
+    rr_close_path(mut w)
+}
+
+fn rr_class(ty: u8) -> str {
+    if ty == RR_T_TERMINAL { return "terminal" }
+    if ty == RR_T_NONTERMINAL { return "nonterminal" }
+    if ty == RR_T_SPECIAL { return "special" }
+    if ty == RR_T_SEQUENCE { return "sequence" }
+    if ty == RR_T_CHOICE { return "choice" }
+    if ty == RR_T_OPTIONAL { return "optional" }
+    "repetition"
+}
+
+fn rr_expression(mut w: RrWriter, l: RrLayout, doc: RrDoc, i: u64, ast_id: str, x: f64, y: f64, gx: f64, gy: f64, translated: bool) needs { Libm } {
+    let ax = gx + x
+    let ay = gy + y
+    let ty = l.lays[i].ty
+    w.o.push_str("<g class=\"railroad-")
+    w.o.push_str(rr_class(ty))
+    w.o.push_str("\" data-ast=\"")
+    rr_esc(ast_id, mut w.o)
+    w.o.push_byte('"')
+    if translated {
+        w.o.push_str(" transform=\"translate(")
+        rr_num(mut w.o, x)
+        w.o.push_byte(',')
+        rr_num(mut w.o, y)
+        w.o.push_str(")\"")
+    }
+    w.o.push_byte('>')
+    let r = l.cfg.r
+    let hs = l.cfg.hs
+    let n = l.lays[i].kids.len()
+    let up = l.lays[i].up
+    let width = l.lays[i].w
+    if ty == RR_T_TERMINAL || ty == RR_T_NONTERMINAL || ty == RR_T_SPECIAL {
+        rr_boxed(mut w, l, i, ax, ay)
+    } else if ty == RR_T_SEQUENCE {
+        let px = 0.0
+        for k in 0..n {
+            let ki = l.lays[i].kids[k]
+            let cw = l.lays[ki].w
+            rr_expression(mut w, l, doc, ki, "$ast_id/$k", px, up - l.lays[ki].up, ax, ay, true)
+            if k + 1 < n { rr_segment(mut w, ax, ay, px + cw, up, px + cw + hs, up) }
+            px += cw + hs
+        }
+    } else if ty == RR_T_CHOICE {
+        let max_width = width - 4.0 * r
+        let centre = l.lays[i].mark
+        for k in 0..n {
+            let ki = l.lays[i].kids[k]
+            let cw = l.lays[ki].w
+            let top = l.lays[i].tops[k]
+            let side = l.lays[i].sides[k]
+            let ty_y = top + l.lays[ki].up
+            let bx = 2.0 * r + (max_width - cw) / 2.0
+            rr_expression(mut w, l, doc, ki, "$ast_id/$k", bx, top, ax, ay, true)
+            let exit = bx + cw
+            if side == 0.0 {
+                rr_segment(mut w, ax, ay, 0.0, centre, bx, ty_y)
+                rr_segment(mut w, ax, ay, exit, ty_y, width, centre)
+                continue
+            }
+            let below = side > 0.0
+            let toward = if below { r } else { -r }
+            rr_open_path(mut w)
+            rr_move(mut w, ax, ay, 0.0, centre)
+            rr_arc(mut w, ax, ay, r, below, r, centre + toward)
+            rr_to(mut w, ax, ay, r, ty_y - toward)
+            rr_arc(mut w, ax, ay, r, !below, 2.0 * r, ty_y)
+            rr_to(mut w, ax, ay, bx, ty_y)
+            rr_close_path(mut w)
+            rr_open_path(mut w)
+            rr_move(mut w, ax, ay, exit, ty_y)
+            rr_to(mut w, ax, ay, width - 2.0 * r, ty_y)
+            rr_arc(mut w, ax, ay, r, !below, width - r, ty_y - toward)
+            rr_to(mut w, ax, ay, width - r, centre + toward)
+            rr_arc(mut w, ax, ay, r, below, width, centre)
+            rr_close_path(mut w)
+        }
+    } else {
+        let ki = l.lays[i].kids[0]
+        let skippable = ty == RR_T_OPTIONAL || doc.nodes[l.lays[i].node].min_zero
+        let top = if skippable { rr_gap(l) } else { 0.0 }
+        let track = top + l.lays[ki].up
+        let cw = l.lays[ki].w
+        rr_expression(mut w, l, doc, ki, "$ast_id/0", 2.0 * r, top, ax, ay, true)
+        rr_segment(mut w, ax, ay, 0.0, track, 2.0 * r, track)
+        rr_segment(mut w, ax, ay, 2.0 * r + cw, track, width, track)
+        if ty == RR_T_REPETITION {
+            let ex = 2.0 * r
+            let exit = 2.0 * r + cw
+            let loop_y = l.lays[i].mark
+            rr_open_path(mut w)
+            rr_move(mut w, ax, ay, exit, track)
+            rr_arc(mut w, ax, ay, r, true, exit + r, track + r)
+            rr_to(mut w, ax, ay, exit + r, loop_y)
+            rr_arc(mut w, ax, ay, r, true, exit, loop_y + r)
+            rr_to(mut w, ax, ay, ex, loop_y + r)
+            rr_arc(mut w, ax, ay, r, true, r, loop_y)
+            rr_to(mut w, ax, ay, r, track + r)
+            rr_arc(mut w, ax, ay, r, true, ex, track)
+            rr_close_path(mut w)
+        }
+        if skippable {
+            rr_open_path(mut w)
+            rr_move(mut w, ax, ay, 0.0, track)
+            rr_arc(mut w, ax, ay, r, false, r, track - r)
+            rr_to(mut w, ax, ay, r, r)
+            rr_arc(mut w, ax, ay, r, true, 2.0 * r, 0.0)
+            rr_to(mut w, ax, ay, width - 2.0 * r, 0.0)
+            rr_arc(mut w, ax, ay, r, true, width - r, r)
+            rr_to(mut w, ax, ay, width - r, track - r)
+            rr_arc(mut w, ax, ay, r, false, width, track)
+            rr_close_path(mut w)
+        }
+    }
+    w.o.push_str("</g>")
+}
+
+fn rr_boxed(mut w: RrWriter, l: RrLayout, i: u64, ax: f64, ay: f64) needs { Libm } {
+    let ty = l.lays[i].ty
+    let fill = if ty == RR_T_TERMINAL { w.c.t_fill.clone() } else if ty == RR_T_NONTERMINAL { w.c.n_fill.clone() } else { w.c.s_fill.clone() }
+    let stroke = if ty == RR_T_TERMINAL { w.c.t_stroke.clone() } else if ty == RR_T_NONTERMINAL { w.c.n_stroke.clone() } else { w.c.s_stroke.clone() }
+    let ink = if ty == RR_T_TERMINAL { w.c.t_text.clone() } else if ty == RR_T_NONTERMINAL { w.c.n_text.clone() } else { w.c.s_text.clone() }
+    let h = l.lays[i].up + l.lays[i].down
+    let width = l.lays[i].w
+    w.o.push_str("<rect x=\"0\" y=\"0\" width=\"")
+    rr_num(mut w.o, width)
+    w.o.push_str("\" height=\"")
+    rr_num(mut w.o, h)
+    w.o.push_byte('"')
+    if ty == RR_T_TERMINAL { w.o.push_str(" rx=\"10\" ry=\"10\"") }
+    w.o.push_str(" fill=\"$fill\" stroke=\"$stroke\"")
+    if ty == RR_T_SPECIAL { w.o.push_str(" stroke-dasharray=\"5,3\"") }
+    w.o.push_str("/>")
+    let half = w.half
+    rr_reach(mut w.ext, ax - half, ay - half)
+    rr_reach(mut w.ext, ax + width + half, ay + h + half)
+    if l.lays[i].blank { return }
+    let text = l.lays[i].text.clone()
+    let keep = ty == RR_T_TERMINAL && (text.starts_with(" ") || text.ends_with(" ") || text.contains("  "))
+    w.o.push_str("<text fill=\"$ink\" x=\"")
+    rr_num(mut w.o, width / 2.0)
+    w.o.push_str("\" y=\"")
+    rr_num(mut w.o, h / 2.0)
+    w.o.push_str("\" text-anchor=\"middle\" dominant-baseline=\"middle\"")
+    if keep { w.o.push_str(" xml:space=\"preserve\"") }
+    w.o.push_byte('>')
+    if l.lays[i].wrap { w.o.push_str("? ") }
+    rr_esc(text, mut w.o)
+    if l.lays[i].wrap { w.o.push_str(" ?") }
+    w.o.push_str("</text>")
+}
+
+fn rr_length(set: Json, name: str) -> Option<f64> {
+    let .Some(v) = set.get(name) else { return .None }
+    let n: f64 = 0.0
+    match v {
+        .Int { v: whole } => n = whole.to_f64(),
+        .Float { v: real } => n = real,
+        _ => {
+            let .Some(t) = v.as_str() else { return .None }
+            let plain: str = trim_matching(t, true, true, false).clone()
+            let bare = plain.clone()
+            while bare.ends_with("px") { bare = slice(bare, 0, bare.len() - 2) }
+            n = std.num.parse_f64(plain) catch { _ => std.num.parse_f64(bare) catch { _ => -1.0 } }
+        }
+    }
+    if !std.f64.is_nan(n) && !std.f64.is_infinite(n) && n >= 0.0 && n < 10000.0 { .Some(n) } else { .None }
+}
+
+fn rr_colour(mut slot: str, set: Json, key: str) needs { std.sys.Fs } {
+    let .Some(v) = set.get(key) else { return }
+    let .Some(s) = v.as_str() else { return }
+    let text: str = trim_matching(s, true, true, false).clone()
+    if parse_color(text) is .Some(c) { slot = c.clone() }
+}
+
+fn rr_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = rr_parse(src)?
+    let settings = kit_settings(src, "railroad")
+    let name = settings.theme.clone() ?? theme.clone()
+    let classic = name == "classic" || name == "classic-dark" || name == "forest" || name == "neutral" || name == "base"
+    let cfg = RrCfg { font: if classic { 16.0 } else { RR_FONT }, padding: 10.0, vs: 8.0, hs: 10.0, r: 10.0, stroke: 2.0, marker: 5.0 }
+    let set = settings.section.clone()
+    cfg.padding = rr_length(set, "padding") ?? cfg.padding
+    cfg.vs = rr_length(set, "verticalSeparation") ?? cfg.vs
+    cfg.hs = rr_length(set, "horizontalSeparation") ?? cfg.hs
+    cfg.r = rr_length(set, "arcRadius") ?? cfg.r
+    cfg.stroke = rr_length(set, "strokeWidth") ?? cfg.stroke
+    cfg.marker = rr_length(set, "markerRadius") ?? cfg.marker
+    if rr_length(set, "fontSize") is .Some(n) {
+        if n > 0.0 { cfg.font = n }
+    }
+    let c = RrColours { line: look.line.clone(), t_fill: look.cluster_fill.clone(), t_stroke: look.cluster_stroke.clone(), t_text: look.cluster_text.clone(), n_fill: look.node_fill.clone(), n_stroke: look.node_stroke.clone(), n_text: look.node_text.clone(), s_fill: look.note_fill.clone(), s_stroke: look.note_stroke.clone(), s_text: look.note_text.clone(), name: look.text.clone(), marker: look.line.clone() }
+    rr_colour(mut c.t_fill, set, "terminalFill")
+    rr_colour(mut c.t_stroke, set, "terminalStroke")
+    rr_colour(mut c.t_text, set, "terminalTextColor")
+    rr_colour(mut c.n_fill, set, "nonTerminalFill")
+    rr_colour(mut c.n_stroke, set, "nonTerminalStroke")
+    rr_colour(mut c.n_text, set, "nonTerminalTextColor")
+    rr_colour(mut c.line, set, "lineColor")
+    rr_colour(mut c.marker, set, "markerFill")
+    rr_colour(mut c.s_fill, set, "specialFill")
+    rr_colour(mut c.s_stroke, set, "specialStroke")
+    rr_colour(mut c.name, set, "ruleNameColor")
+    let tm = rr_tm(cfg.font)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let l = RrLayout { cfg, lays: [], markup: false }
+    let roots: Vec<u64> = []
+    for i in 0..doc.rules.len() {
+        let root = rr_layout(mut l, doc, tm, doc.rules[i].root)
+        roots.push(root)
+    }
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let svg = rr_write(doc, l, roots, look, tm, move c)?
+    let notes: Vec<str> = []
+    if l.markup { notes.push("a special's text with markup (`<br>`, `<b>`, Markdown) is drawn as written") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+    Rendered { svg, notes, built_ms, layout_ms, draw_ms }
+}
+
+fn rr_notation_name(notation: u8) -> str {
+    if notation == RR_IR { return "railroad" }
+    if notation == RR_EBNF { return "railroadEbnf" }
+    if notation == RR_ABNF { return "railroadAbnf" }
+    "railroadPeg"
+}
+
+fn rr_write(doc: RrDoc, l: RrLayout, roots: [u64], look: Look, tm: RrTm, move c: RrColours) -> str needs { Libm } fails { Fail } {
+    let stroke = l.cfg.stroke
+    let padding = l.cfg.padding
+    let marker = l.cfg.marker
+    let w = RrWriter { o: std.bytes.Bytes.new(), ext: RrExtent { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }, half: stroke / 2.0, c: move c }
+    let y = padding
+    let widest = 0.0
+    for i in 0..doc.rules.len() {
+        let root = roots[i]
+        let def_up = l.lays[root].up
+        let def_down = l.lays[root].down
+        let def_w = l.lays[root].w
+        let name = "${doc.rules[i].name} ="
+        let name_w = rr_bold(tm, name)
+        let marker_x = name_w + 20.0
+        let def_x = marker_x + 20.0
+        let baseline = std.f64.max(20.0, def_up)
+        let def_y = baseline - def_up
+        let def_end = def_x + def_w
+        let end_x = def_end + 10.0
+        let height = std.f64.max(40.0, def_y + def_up + def_down + 2.0 * padding)
+        let width = end_x + marker
+        w.o.push_str("<g class=\"railroad-rule\" data-ast=\"")
+        rr_esc(doc.rules[i].ast_id, mut w.o)
+        w.o.push_str("\" transform=\"translate(0,")
+        rr_num(mut w.o, y)
+        w.o.push_str(")\"><g transform=\"translate(")
+        rr_num(mut w.o, def_x)
+        w.o.push_byte(',')
+        rr_num(mut w.o, def_y)
+        w.o.push_str(")\">")
+        rr_expression(mut w, l, doc, root, "${doc.rules[i].ast_id}/0", 0.0, 0.0, def_x, y + def_y, false)
+        w.o.push_str("</g>")
+        w.o.push_str("<g class=\"railroad-rule-name-group\"><text class=\"railroad-rule-name\" font-weight=\"bold\" fill=\"${w.c.name}\" x=\"0\" y=\"")
+        rr_num(mut w.o, baseline)
+        w.o.push_str("\">")
+        rr_esc(name, mut w.o)
+        w.o.push_str("</text></g>")
+        let lh = tm.size * RR_LINE
+        rr_reach(mut w.ext, 0.0, y + baseline - lh * 0.8)
+        rr_reach(mut w.ext, name_w, y + baseline + lh * 0.25)
+        for end in 0..2 {
+            let cls = if end == 0 { "railroad-start" } else { "railroad-end" }
+            let cx = if end == 0 { marker_x } else { end_x }
+            w.o.push_str("<g class=\"$cls\"><circle cx=\"")
+            rr_num(mut w.o, cx)
+            w.o.push_str("\" cy=\"")
+            rr_num(mut w.o, baseline)
+            w.o.push_str("\" r=\"")
+            rr_num(mut w.o, marker)
+            w.o.push_str("\" fill=\"${w.c.marker}\"/></g>")
+            rr_reach(mut w.ext, cx - marker, y + baseline - marker)
+            rr_reach(mut w.ext, cx + marker, y + baseline + marker)
+        }
+        rr_segment(mut w, 0.0, y, marker_x + marker, baseline, def_x, baseline)
+        rr_segment(mut w, 0.0, y, def_end, baseline, end_x - marker, baseline)
+        w.o.push_str("</g>")
+        y += height + l.cfg.vs
+        widest = std.f64.max(widest, width)
+    }
+    let cw: f64 = 200.0
+    let ch: f64 = 100.0
+    if doc.rules.len() > 0 {
+        cw = widest + 2.0 * padding
+        ch = y + padding
+    }
+    let x0 = std.f64.min(w.ext.x0, 0.0)
+    let y0 = std.f64.min(w.ext.y0, 0.0)
+    let vw = std.f64.max(w.ext.x1, cw) - x0
+    let vh = std.f64.max(w.ext.y1, ch) - y0
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    rr_num(mut o, x0)
+    o.push_byte(' ')
+    rr_num(mut o, y0)
+    o.push_byte(' ')
+    rr_num(mut o, vw)
+    o.push_byte(' ')
+    rr_num(mut o, vh)
+    o.push_str("\" width=\"")
+    rr_num(mut o, vw)
+    o.push_str("\" height=\"")
+    rr_num(mut o, vh)
+    let font = look.font.replace("\"", "&quot;")
+    o.push_str("\" role=\"img\" aria-roledescription=\"${rr_notation_name(doc.notation)}\" font-family=\"$font\" font-size=\"${num(tm.size)}\" stroke-width=\"")
+    rr_num(mut o, stroke)
+    o.push_str("\">")
+    if !doc.acc_title.is_empty() {
+        o.push_str("<title>")
+        rr_esc(doc.acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push_str("<desc>")
+        rr_esc(doc.acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect x=\"")
+    rr_num(mut o, x0)
+    o.push_str("\" y=\"")
+    rr_num(mut o, y0)
+    o.push_str("\" width=\"")
+    rr_num(mut o, vw)
+    o.push_str("\" height=\"")
+    rr_num(mut o, vh)
+    o.push_str("\" fill=\"${look.bg}\"/>")
+    o.push_bytes(w.o.view_of())
+    o.push_str("</svg>")
+    o.to_str() catch { _ => fail failure("the drawing is not valid UTF-8") }
+}

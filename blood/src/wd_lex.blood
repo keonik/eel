@@ -1,0 +1,656 @@
+namespace eel
+
+const WDK_NEWLINE: u8 = 0
+const WDK_EOF: u8 = 1
+const WDK_ERROR: u8 = 2
+const WDK_LBRACKET: u8 = 3
+const WDK_COMMA: u8 = 4
+const WDK_RBRACKET: u8 = 5
+const WDK_AT: u8 = 6
+const WDK_SLASH: u8 = 7
+const WDK_LPAREN: u8 = 8
+const WDK_RPAREN: u8 = 9
+const WDK_DASH: u8 = 10
+const WDK_LBRACE: u8 = 11
+const WDK_RBRACE: u8 = 12
+const WDK_DECIMAL: u8 = 13
+const WDK_ARROW: u8 = 14
+const WDK_LINK_PORT: u8 = 15
+const WDK_LINK_ARROW: u8 = 16
+const WDK_LINK_LABEL: u8 = 17
+const WDK_STRATEGY: u8 = 18
+const WDK_HEADER: u8 = 19
+const WDK_SIZE: u8 = 20
+const WDK_EVOLUTION: u8 = 21
+const WDK_ANCHOR: u8 = 22
+const WDK_COMPONENT: u8 = 23
+const WDK_LABEL: u8 = 24
+const WDK_INERTIA: u8 = 25
+const WDK_EVOLVE: u8 = 26
+const WDK_PIPELINE: u8 = 27
+const WDK_NOTE: u8 = 28
+const WDK_ANNOTATIONS: u8 = 29
+const WDK_ANNOTATION: u8 = 30
+const WDK_ACCELERATOR: u8 = 31
+const WDK_DEACCELERATOR: u8 = 32
+const WDK_NAME: u8 = 33
+const WDK_ACC_DESCR: u8 = 34
+const WDK_ACC_TITLE: u8 = 35
+const WDK_TITLE: u8 = 36
+const WDK_INT: u8 = 37
+const WDK_STRING: u8 = 38
+const WDK_ID: u8 = 39
+const WDK_SKIP: u8 = 255
+
+@derive(Copy)
+struct WdTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct WdEdit {
+    a: u64
+    b: u64
+    with: str
+}
+
+struct WdBuf {
+    text: str
+    from: Vec<u64>
+    to: Vec<u64>
+}
+
+struct WdPrepared {
+    text: str
+    title: Option<str>
+    from: Vec<u64>
+    to: Vec<u64>
+    len: u64
+    body_start: u64
+    src_len: u64
+}
+
+fn wd_partition(keys: [u64], at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = keys.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if keys[mid] <= at { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn wd_source(p: WdPrepared, i: u64) -> u64 {
+    if i >= p.len { return p.src_len }
+    let k = wd_partition(p.from, i)
+    let j = if k > 0 { k - 1 } else { 0 }
+    p.to[j] + (i - p.from[j])
+}
+
+fn wd_src_at(b: WdBuf, i: u64) -> u64 {
+    let k = wd_partition(b.from, i)
+    let j = if k > 0 { k - 1 } else { 0 }
+    b.to[j] + (i - b.from[j])
+}
+
+fn wd_keep(b: WdBuf, a: u64, z: u64, mut out: str, mut from: Vec<u64>, mut to: Vec<u64>) {
+    if a >= z { return }
+    let n = out.len()
+    from.push(n)
+    to.push(wd_src_at(b, a))
+    let k = wd_partition(b.from, a)
+    for i in k..b.from.len() {
+        if b.from[i] >= z { break }
+        from.push(n + b.from[i] - a)
+        to.push(b.to[i])
+    }
+    out.push(b.text[a..z])
+}
+
+fn wd_apply(mut buf: WdBuf, edits: [WdEdit]) {
+    if edits.len() == 0 { return }
+    let out = ""
+    let from: Vec<u64> = []
+    let to: Vec<u64> = []
+    let at: u64 = 0
+    for i in 0..edits.len() {
+        wd_keep(buf, at, edits[i].a, mut out, mut from, mut to)
+        if !edits[i].with.is_empty() {
+            from.push(out.len())
+            to.push(wd_src_at(buf, edits[i].a))
+            out.push(edits[i].with)
+        }
+        at = edits[i].b
+    }
+    wd_keep(buf, at, buf.text.len(), mut out, mut from, mut to)
+    if from.len() == 0 {
+        from.push(0)
+        to.push(wd_src_at(buf, 0))
+    }
+    buf.text = move out
+    buf.from = move from
+    buf.to = move to
+}
+
+fn wd_crlf_edits(text: str) -> Vec<WdEdit> {
+    let e: Vec<WdEdit> = []
+    for i in 0..text.len() {
+        if text.byte(i) == '\r' {
+            e.push(WdEdit { a: i, b: i + 1, with: if byte_at(text, i + 1) == '\n' { "" } else { "\n" } })
+        }
+    }
+    e
+}
+
+fn wd_directive_edits(text: str) -> Vec<WdEdit> {
+    let e: Vec<WdEdit> = []
+    if !text.contains("%%{") { return e }
+    let i: u64 = 0
+    while find_at(text, "%%{", i) is .Some(at) {
+        match directive_end(text, at) {
+            .None => i = at + 3,
+            .Some(end) => {
+                let stop = std.num.min(end, text.len())
+                e.push(WdEdit { a: at, b: stop, with: "" })
+                i = stop
+            },
+        }
+    }
+    e
+}
+
+@derive(Copy)
+struct WdBreak {
+    at: u64
+    len: u64
+}
+
+fn wd_next_break(text: str, from: u64) -> Option<WdBreak> {
+    let i = from
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '\n' || c == '\r' { return .Some(WdBreak { at: i, len: 1 }) }
+        if c == 226 && byte_at(text, i + 1) == 128 && (byte_at(text, i + 2) == 168 || byte_at(text, i + 2) == 169) { return .Some(WdBreak { at: i, len: 3 }) }
+        i += 1
+    }
+    .None
+}
+
+fn wd_comment_edits(text: str) -> Vec<WdEdit> {
+    let e: Vec<WdEdit> = []
+    if !text.contains("%%") { return e }
+    let i: u64 = 0
+    loop {
+        let j = spaces(text, i)
+        if byte_at(text, j) == '%' && byte_at(text, j + 1) == '%' && byte_at(text, j + 2) != '{' {
+            let k = find_at(text, "\n", j + 2) ?? text.len()
+            if k > j + 2 {
+                let done = if k < text.len() { k + 1 } else { k }
+                e.push(WdEdit { a: i, b: done, with: "" })
+                i = done
+                if i >= text.len() { break }
+                continue
+            }
+        }
+        match wd_next_break(text, std.num.max(j, i)) {
+            .Some(br) => i = br.at + br.len,
+            .None => break,
+        }
+    }
+    e
+}
+
+fn wd_style_edits(text: str) -> Vec<WdEdit> {
+    let e: Vec<WdEdit> = []
+    if !text.contains(";") || !(text.contains("style") || text.contains("classDef")) { return e }
+    let ls: u64 = 0
+    loop {
+        let le = text.len()
+        let width: u64 = 0
+        if wd_next_break(text, ls) is .Some(br) {
+            le = br.at
+            width = br.len
+        }
+        let line = slice(text, ls, le)
+        if line.contains(";") && (line.contains("style") || line.contains("classDef")) {
+            let chars = chars_of(line)
+            let cur = chars_of(line)
+            let idx: Vec<u64> = []
+            for i in 0..chars.len() { idx.push(i) }
+            let drops: Vec<u64> = []
+            for w in 0..2 {
+                if style_semicolon(cur, if w == 0 { "style" } else { "classDef" }) is .Some(m) {
+                    drops.push(idx[m])
+                    let next_chars: Vec<u32> = []
+                    let next_idx: Vec<u64> = []
+                    for i in 0..cur.len() {
+                        if i == m { continue }
+                        next_chars.push(cur[i])
+                        next_idx.push(idx[i])
+                    }
+                    cur = move next_chars
+                    idx = move next_idx
+                }
+            }
+            drops.sort()
+            for n in 0..drops.len() {
+                let off: u64 = 0
+                for i in 0..drops[n] { off += utf8_width(chars[i]) }
+                e.push(WdEdit { a: ls + off, b: ls + off + utf8_width(chars[drops[n]]), with: "" })
+            }
+        }
+        if le >= text.len() { break }
+        ls = le + width
+    }
+    e
+}
+
+fn wd_prepare(src: str, body_start: u64, title: Option<str>) -> WdPrepared {
+    let body = tail(src, body_start)
+    let from: Vec<u64> = []
+    let to: Vec<u64> = []
+    from.push(0)
+    to.push(body_start)
+    let buf = WdBuf { text: body.clone(), from: move from, to: move to }
+    if body.contains("\r") {
+        let e = wd_crlf_edits(buf.text)
+        wd_apply(mut buf, e)
+    }
+    buf.text = tag_quotes(buf.text)
+    let directives = wd_directive_edits(buf.text)
+    wd_apply(mut buf, directives)
+    let comments = wd_comment_edits(buf.text)
+    wd_apply(mut buf, comments)
+    let styles = wd_style_edits(buf.text)
+    wd_apply(mut buf, styles)
+    let lead = spaces(buf.text, 0)
+    if lead > 0 {
+        let cut: Vec<WdEdit> = []
+        cut.push(WdEdit { a: 0, b: lead, with: "" })
+        wd_apply(mut buf, cut)
+    }
+    let len = buf.text.len()
+    buf.text.push("\n")
+    let out_from: Vec<u64> = []
+    let out_to: Vec<u64> = []
+    for i in 0..buf.from.len() {
+        out_from.push(buf.from[i])
+        out_to.push(buf.to[i])
+    }
+    WdPrepared { text: buf.text.clone(), title: title.clone(), from: move out_from, to: move out_to, len, body_start, src_len: src.len() }
+}
+
+fn wd_cut_line_comments(t: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while find_at(t, "%%", i) is .Some(at) {
+        let eol = wd_next_break(t, at)
+        let newline = false
+        let e: u64 = 0
+        if eol is .Some(br) {
+            e = br.at
+            newline = t.byte(br.at) == '\n'
+        }
+        if newline {
+            let kept = trim_matching(slice(t, from, at), false, true, true)
+            out.push(kept)
+            from = e + 1
+            i = from
+        } else {
+            i = at + 2
+        }
+    }
+    out.push(t[from..t.len()])
+    out
+}
+
+fn wd_starts(t: str) -> bool {
+    let i = spaces(t, 0)
+    if i + 12 > t.len() { return false }
+    let want = "wardley-beta"
+    for k in 0..12 {
+        let c = t.byte(i + k)
+        let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if low != want.byte(k) { return false }
+    }
+    true
+}
+
+fn wd_detects(src: str, body_start: u64) -> bool {
+    let body = tail(src, body_start)
+    let from: Vec<u64> = []
+    let to: Vec<u64> = []
+    from.push(0)
+    to.push(0)
+    let buf = WdBuf { text: body.clone(), from: move from, to: move to }
+    if body.contains("\r") {
+        let e = wd_crlf_edits(buf.text)
+        wd_apply(mut buf, e)
+    }
+    let directives = wd_directive_edits(buf.text)
+    wd_apply(mut buf, directives)
+    if !buf.text.contains("%%") { return wd_starts(buf.text) }
+    wd_starts(wd_cut_line_comments(buf.text))
+}
+
+struct WdLexer {
+    kind: u8
+    double_fails: u64
+    single_fails: u64
+    yaml_fails: u64
+    directive_fails: u64
+    brace_from: u64
+    brace_known: bool
+    brace_at: Option<u64>
+}
+
+fn wd_space_len(t: str, q: u64) -> u64 {
+    if q >= t.len() { return 0 }
+    let c = char_at(t, q) ?? 0
+    if is_js_space(c) { utf8_width(c) } else { 0 }
+}
+
+fn wd_js_spaces(t: str, q: u64) -> u64 {
+    let j = q
+    while j < t.len() {
+        let l = wd_space_len(t, j)
+        if l == 0 { break }
+        j += l
+    }
+    j
+}
+
+fn wd_digits(t: str, q: u64) -> u64 {
+    let j = q
+    while uc_digit(byte_at(t, j)) { j += 1 }
+    j
+}
+
+fn wd_line_end(t: str, q: u64) -> u64 {
+    let j = q
+    while j < t.len() && t.byte(j) != '\n' && t.byte(j) != '\r' { j += 1 }
+    j
+}
+
+fn wd_line_tail(t: str, q: u64) -> u64 {
+    let j = q
+    while j < t.len() {
+        let c = t.byte(j)
+        if c == '\n' || c == '\r' || (c == '%' && byte_at(t, j + 1) == '%') { break }
+        j += 1
+    }
+    j
+}
+
+fn wd_m(mut l: WdLexer, k: u8, end: u64) -> Option<u64> {
+    l.kind = k
+    .Some(end)
+}
+
+fn wd_newline(t: str, q: u64) -> u64 {
+    let c = byte_at(t, q)
+    if c == '\n' { return 1 }
+    if c == '\r' { return if byte_at(t, q + 1) == '\n' { 2 } else { 1 } }
+    0
+}
+
+fn wd_closer(t: str, q: u64) -> Option<u64> {
+    let nl = wd_newline(t, q)
+    if nl > 0 { return .Some(q + nl) }
+    if q >= t.len() || wd_space_len(t, q) > 0 { return .Some(q) }
+    .None
+}
+
+fn wd_symbols(mut l: WdLexer, t: str, p: u64, c: u8) -> Option<u64> {
+    let k = if c == '[' { WDK_LBRACKET } else if c == ',' { WDK_COMMA } else if c == ']' { WDK_RBRACKET } else if c == '@' { WDK_AT } else if c == '/' { WDK_SLASH } else if c == '(' { WDK_LPAREN } else if c == ')' { WDK_RPAREN } else if c == '{' { WDK_LBRACE } else if c == '}' { WDK_RBRACE } else { WDK_SKIP }
+    if k != WDK_SKIP { return wd_m(mut l, k, p + 1) }
+    if c == '-' { return wd_dash(mut l, t, p) }
+    if uc_digit(c) { return wd_decimal(mut l, t, p) }
+    if c == '+' { return wd_plus(mut l, t, p) }
+    if c == '>' { return wd_m(mut l, WDK_LINK_ARROW, p + 1) }
+    if c == ';' && p + 1 < t.len() && t.byte(p + 1) != '\n' && t.byte(p + 1) != '\r' { return wd_m(mut l, WDK_LINK_LABEL, wd_line_end(t, p + 1)) }
+    .None
+}
+
+fn wd_dash(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    if byte_at(t, p + 1) == '>' { return wd_m(mut l, WDK_ARROW, p + 2) }
+    if t.matches_at(p + 1, "->") { return wd_m(mut l, WDK_LINK_ARROW, p + 3) }
+    if t.matches_at(p + 1, ".->") { return wd_m(mut l, WDK_LINK_ARROW, p + 4) }
+    if wd_yaml_block(mut l, t, p) is .Some(e) { return .Some(e) }
+    wd_m(mut l, WDK_DASH, p + 1)
+}
+
+fn wd_decimal(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    let d = wd_digits(t, p)
+    if byte_at(t, d) != '.' || !uc_digit(byte_at(t, d + 1)) { return .None }
+    wd_m(mut l, WDK_DECIMAL, wd_digits(t, d + 1))
+}
+
+fn wd_plus(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    let c = byte_at(t, p + 1)
+    if c == '<' { return wd_m(mut l, WDK_LINK_PORT, if byte_at(t, p + 2) == '>' { p + 3 } else { p + 2 }) }
+    if c == '>' { return wd_m(mut l, WDK_LINK_PORT, p + 2) }
+    if c == '\'' {
+        let .Some(q) = find_at(t, "'", p + 2) else { return .None }
+        let n = byte_at(t, q + 1)
+        if n == '<' { return wd_m(mut l, WDK_LINK_ARROW, if byte_at(t, q + 2) == '>' { q + 3 } else { q + 2 }) }
+        if n == '>' { return wd_m(mut l, WDK_LINK_ARROW, q + 2) }
+    }
+    .None
+}
+
+fn wd_word(mut l: WdLexer, t: str, p: u64, word: str, k: u8) -> Option<u64> {
+    if t.matches_at(p, word) { wd_m(mut l, k, p + word.len()) } else { .None }
+}
+
+fn wd_words(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    if wd_word(mut l, t, p, "build", WDK_STRATEGY) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "buy", WDK_STRATEGY) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "outsource", WDK_STRATEGY) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "market", WDK_STRATEGY) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "wardley-beta", WDK_HEADER) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "size", WDK_SIZE) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "evolution", WDK_EVOLUTION) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "anchor", WDK_ANCHOR) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "component", WDK_COMPONENT) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "label", WDK_LABEL) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "inertia", WDK_INERTIA) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "evolve", WDK_EVOLVE) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "pipeline", WDK_PIPELINE) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "note", WDK_NOTE) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "annotations", WDK_ANNOTATIONS) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "annotation", WDK_ANNOTATION) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "accelerator", WDK_ACCELERATOR) is .Some(e) { return .Some(e) }
+    if wd_word(mut l, t, p, "deaccelerator", WDK_DEACCELERATOR) is .Some(e) { return .Some(e) }
+    .None
+}
+
+fn wd_name_chars(t: str, q: u64) -> u64 {
+    let j = q
+    while j < t.len() {
+        let c = t.byte(j)
+        if uc_letter(c) || uc_digit(c) || c == '_' || c == '(' || c == ')' || c == '&' || (c == '-' && byte_at(t, j + 1) != '>') {
+            j += 1
+        } else {
+            break
+        }
+    }
+    j
+}
+
+fn wd_name_token(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    if t.matches_at(p, "accTitle") || t.matches_at(p, "accDescr") { return .None }
+    if t.matches_at(p, "title") && wd_space_len(t, p + 5) > 0 { return .None }
+    let end = wd_name_chars(t, p + 1)
+    loop {
+        let b = uc_blanks(t, end)
+        let c = byte_at(t, b)
+        if b == end || !(uc_letter(c) || c == '(') { break }
+        end = wd_name_chars(t, b + 1)
+    }
+    wd_m(mut l, WDK_NAME, end)
+}
+
+fn wd_id_end(t: str, p: u64) -> u64 {
+    let j = p + 1
+    let end = j
+    while j < t.len() {
+        let c = t.byte(j)
+        if fc_is_word(c) {
+            j += 1
+            end = j
+        } else if c == '-' {
+            j += 1
+        } else {
+            break
+        }
+    }
+    end
+}
+
+fn wd_int(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    if t.byte(p) == '0' { return wd_m(mut l, WDK_INT, p + 1) }
+    let d = wd_digits(t, p)
+    if byte_at(t, d) != '.' { return wd_m(mut l, WDK_INT, d) }
+    if d - p >= 2 { wd_m(mut l, WDK_INT, d - 1) } else { .None }
+}
+
+fn wd_string(mut l: WdLexer, t: str, p: u64, q: u8) -> Option<u64> {
+    if p < (if q == '\'' { l.single_fails } else { l.double_fails }) { return .None }
+    let j = p + 1
+    while j < t.len() {
+        let c = t.byte(j)
+        if c == q { return wd_m(mut l, WDK_STRING, j + 1) }
+        if c == '\\' {
+            if j + 1 >= t.len() || t.byte(j + 1) == '\n' || t.byte(j + 1) == '\r' || t.matches_at(j + 1, text_of([8232])) || t.matches_at(j + 1, text_of([8233])) { break }
+            j += 1 + utf8_width(char_at(t, j + 1) ?? 0)
+        } else {
+            j += 1
+        }
+    }
+    if q == '\'' { l.single_fails = j } else { l.double_fails = j }
+    .None
+}
+
+fn wd_brace(mut l: WdLexer, t: str, q: u64) -> Option<u64> {
+    if l.brace_known && q >= l.brace_from {
+        match l.brace_at {
+            .None => return .None,
+            .Some(a) => { if q <= a { return .Some(a) } },
+        }
+    }
+    l.brace_from = q
+    let r = find_at(t, "}", std.num.min(q, t.len()))
+    l.brace_at = r
+    l.brace_known = true
+    r
+}
+
+fn wd_acc_descr(mut l: WdLexer, t: str, r: u64) -> Option<u64> {
+    let colon = uc_blanks(t, r)
+    if byte_at(t, colon) == ':' { return .Some(wd_line_tail(t, colon + 1)) }
+    let b = wd_js_spaces(t, r)
+    if byte_at(t, b) != '{' { return .None }
+    match wd_brace(mut l, t, b + 1) {
+        .Some(close) => .Some(close + 1),
+        .None => .None,
+    }
+}
+
+fn wd_accessibility_at(mut l: WdLexer, t: str, q: u64) -> Option<u64> {
+    if t.matches_at(q, "accDescr") {
+        if wd_acc_descr(mut l, t, q + 8) is .Some(e) { return wd_m(mut l, WDK_ACC_DESCR, e) }
+    }
+    if t.matches_at(q, "accTitle") {
+        let r = uc_blanks(t, q + 8)
+        if byte_at(t, r) == ':' { return wd_m(mut l, WDK_ACC_TITLE, wd_line_tail(t, r + 1)) }
+    }
+    if t.matches_at(q, "title") {
+        let r = q + 5
+        let e = if r < t.len() && uc_blank(t.byte(r)) { wd_line_tail(t, r + 1) } else { r }
+        return wd_m(mut l, WDK_TITLE, e)
+    }
+    .None
+}
+
+fn wd_yaml_block(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    if !t.matches_at(p, "---") { return .None }
+    let b = uc_blanks(t, p + 3)
+    let nl = wd_newline(t, b)
+    if nl == 0 { return .None }
+    let body = b + nl
+    if body >= l.yaml_fails { return .None }
+    let k = body + 1
+    while k < t.len() {
+        if (t.byte(k - 1) == '\n' || t.byte(k - 1) == '\r') && t.matches_at(k, "---") {
+            if wd_closer(t, k + 3) is .Some(e) { return wd_m(mut l, WDK_SKIP, e) }
+        }
+        k += 1
+    }
+    if t.matches_at(body, "---") {
+        if wd_closer(t, body + 3) is .Some(e) { return wd_m(mut l, WDK_SKIP, e) }
+    }
+    l.yaml_fails = body
+    .None
+}
+
+fn wd_directive_or_comment(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    if byte_at(t, p + 2) == '{' {
+        let body = p + 3
+        if body < l.directive_fails {
+            let from = body
+            while find_at(t, "}%%", from) is .Some(k) {
+                if wd_closer(t, k + 3) is .Some(e) { return wd_m(mut l, WDK_SKIP, e) }
+                from = k + 1
+            }
+            l.directive_fails = body
+        }
+    }
+    wd_m(mut l, WDK_SKIP, wd_line_end(t, p + 2))
+}
+
+fn wd_scan(mut l: WdLexer, t: str, p: u64) -> Option<u64> {
+    let c = t.byte(p)
+    if wd_symbols(mut l, t, p, c) is .Some(e) { return .Some(e) }
+    if wd_words(mut l, t, p) is .Some(e) { return .Some(e) }
+    if uc_letter(c) {
+        if wd_name_token(mut l, t, p) is .Some(e) { return .Some(e) }
+    }
+    if uc_blank(c) { return wd_m(mut l, WDK_SKIP, uc_blanks(t, p)) }
+    if wd_accessibility_at(mut l, t, p) is .Some(e) { return .Some(e) }
+    if uc_digit(c) {
+        if wd_int(mut l, t, p) is .Some(e) { return .Some(e) }
+    }
+    if c == '"' || c == '\'' {
+        if wd_string(mut l, t, p, c) is .Some(e) { return .Some(e) }
+    }
+    if fc_is_word(c) { return wd_m(mut l, WDK_ID, wd_id_end(t, p)) }
+    if c == '\n' || c == '\r' { return wd_m(mut l, WDK_NEWLINE, p + wd_newline(t, p)) }
+    if c == '%' && byte_at(t, p + 1) == '%' { return wd_directive_or_comment(mut l, t, p) }
+    .None
+}
+
+fn wd_lex(t: str) -> Vec<WdTok> {
+    let l = WdLexer { kind: WDK_SKIP, double_fails: 0, single_fails: 0, yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX, brace_from: 0, brace_known: false, brace_at: .None }
+    let out: Vec<WdTok> = []
+    let p: u64 = 0
+    let bad: Option<u64> = .None
+    while p < t.len() {
+        match wd_scan(mut l, t, p) {
+            .None => {
+                if bad.is_none() { bad = .Some(p) }
+                p += utf8_width(char_at(t, p) ?? 0)
+            },
+            .Some(e) => {
+                if bad is .Some(s) { out.push(WdTok { k: WDK_ERROR, s, e: p }) }
+                bad = .None
+                if l.kind != WDK_SKIP { out.push(WdTok { k: l.kind, s: p, e }) }
+                p = e
+            },
+        }
+    }
+    if bad is .Some(s) { out.push(WdTok { k: WDK_ERROR, s, e: t.len() }) }
+    out
+}

@@ -1,0 +1,361 @@
+namespace eel
+
+const TV_HEADER: u8 = 0
+const TV_ACC_DESCR: u8 = 1
+const TV_ACC_TITLE: u8 = 2
+const TV_TITLE: u8 = 3
+const TV_CLASS: u8 = 4
+const TV_ICON: u8 = 5
+const TV_DESC: u8 = 6
+const TV_INDENT: u8 = 7
+const TV_QUOTED: u8 = 8
+const TV_BARE: u8 = 9
+const TV_COMMENT: u8 = 10
+const TV_NEWLINE: u8 = 11
+const TV_ERROR: u8 = 12
+const TV_EOF: u8 = 13
+
+struct TvTok {
+    kind: u8
+    start: u64
+    end: u64
+}
+
+struct TvHit {
+    kind: u8
+    end: u64
+}
+
+fn tv_is_dash(c: u32) -> bool { c == 9472 || c == 9473 }
+
+fn tv_is_vertical(c: u32) -> bool { c == 9474 || c == 9475 }
+
+fn tv_is_branch(c: u32) -> bool { c == 9492 || c == 9495 || c == 9500 || c == 9507 }
+
+fn tv_is_glyph(c: u32) -> bool { tv_is_dash(c) || tv_is_vertical(c) || tv_is_branch(c) }
+
+fn tv_skip_blanks(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() && (s.byte(q) == ' ' || s.byte(q) == '\t') { q += 1 }
+    q
+}
+
+fn tv_passes(line: str) -> bool {
+    if js_trim(line).is_empty() { return true }
+    let t = trim_matching(line, true, false, true)
+    if t.starts_with("%%") { return true }
+    if t.starts_with("title") { return byte_at(t, 5) == ' ' || byte_at(t, 5) == '\t' }
+    if t.starts_with("accTitle") { return byte_at(t, tv_skip_blanks(t, 8)) == ':' }
+    if t.starts_with("accDescr") {
+        let b = byte_at(t, tv_skip_blanks(t, 8))
+        return b == ':' || b == '{'
+    }
+    false
+}
+
+fn tv_decoration(line: str) -> bool {
+    if line.is_empty() { return false }
+    for c_char in line.chars() {
+        let c: u32 = c_char
+        if !is_js_space(c) && !tv_is_vertical(c) { return false }
+    }
+    true
+}
+
+fn tv_glyphs(line: str) -> u8 {
+    let only = true
+    let some = false
+    for c_char in line.chars() {
+        let c: u32 = c_char
+        if tv_is_glyph(c) {
+            some = true
+        } else if !is_js_space(c) {
+            only = false
+        }
+    }
+    if !some { 0 } else if only { 2 } else { 1 }
+}
+
+fn tv_entity_at(s: str, i: u64) -> Option<u64> {
+    if byte_at(s, i) != '#' { return .None }
+    let j = word_end(s, i + 1)
+    if j > i + 1 && byte_at(s, j) == ';' { return .Some(j + 1) }
+    .None
+}
+
+struct TvBranch {
+    index: u64
+    col: u64
+}
+
+fn tv_branch_column(line: str) -> Option<TvBranch> {
+    let col: u64 = 0
+    let j: u64 = 0
+    while j < line.len() {
+        let c = char_at(line, j) ?? 0
+        if tv_is_branch(c) { return .Some(TvBranch { index: j, col }) }
+        if c == 9 {
+            col += 4
+            j += 1
+            continue
+        }
+        if tv_entity_at(line, j) is .Some(end) {
+            let digits = true
+            for k in j + 1..end - 1 {
+                if !(line.byte(k) >= '0' && line.byte(k) <= '9') { digits = false }
+            }
+            col += end - j + if digits { 3 } else { 2 }
+            j = end
+            continue
+        }
+        col += if c >= 65536 { 2 } else { 1 }
+        j += utf8_width(c)
+    }
+    .None
+}
+
+fn tv_branch_content(line: str, index: u64) -> Option<str> {
+    let j = index + utf8_width(char_at(line, index) ?? 0)
+    while char_at(line, j) is .Some(c) {
+        if !tv_is_dash(c) { break }
+        j += utf8_width(c)
+    }
+    j = tv_skip_blanks(line, j)
+    let rest = trim_matching(tail(line, j), false, true, true)
+    if rest.is_empty() { return .None }
+    .Some(rest.replace("\t", "    "))
+}
+
+fn tv_segment_width(lines: [str], from: u64) -> u64 {
+    let boxed = false
+    let width: u64 = 0
+    for i in from..lines.len() {
+        if tv_passes(lines[i]) || tv_decoration(lines[i]) { continue }
+        if !boxed { boxed = tv_glyphs(lines[i]) != 0 }
+        if width == 0 {
+            if tv_branch_column(lines[i]) is .Some(b) {
+                if b.col > 0 { width = b.col }
+            }
+        }
+        if boxed && width > 0 { break }
+    }
+    if !boxed { 0 } else if width == 0 { 4 } else { width }
+}
+
+fn tv_box_drawing(text: str) -> Option<str> fails { Fail } {
+    let any = false
+    for c_char in text.chars() {
+        let c: u32 = c_char
+        if tv_is_glyph(c) {
+            any = true
+            break
+        }
+    }
+    if !any { return .None }
+    let lines = text.split("\n")
+    lines.push("")
+    let header: Option<u64> = .None
+    for i in 0..lines.len() {
+        if js_trim(lines[i]) == "treeView-beta" {
+            header = .Some(i)
+            break
+        }
+    }
+    let .Some(head) = header else { return .None }
+    let width = tv_segment_width(lines, head + 1)
+    if width == 0 { return .None }
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        if i <= head || tv_passes(line) {
+            out.push(line)
+            continue
+        }
+        if tv_decoration(line) { continue }
+        if tv_branch_column(line) is .Some(b) {
+            let .Some(content) = tv_branch_content(line, b.index) else {
+                fail failure("Line ${i + 1}: Empty node: expected a name after the box-drawing prefix")
+            }
+            let depth = std.f64.round(b.col.to_f64() / width.to_f64()).to_u64() + 1
+            let s = ""
+            for _k in 0..4 * depth { s.push(" ") }
+            s.push(content)
+            out.push(s)
+            continue
+        }
+        let kind = tv_glyphs(line)
+        if kind == 2 { continue }
+        if kind == 0 && !line.is_empty() {
+            if is_js_space(char_at(line, 0) ?? 0) { fail failure("Line ${i + 1}: Unexpected indentation without box-drawing characters") }
+        }
+        out.push(line)
+    }
+    let joined = ""
+    for i in 0..out.len() {
+        if i > 0 { joined.push("\n") }
+        joined.push(out[i])
+    }
+    .Some(joined)
+}
+
+fn tv_is_break(b: u8) -> bool { b == '\n' || b == '\r' }
+
+fn tv_name_start(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' }
+
+fn tv_name_chars(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() && (is_word_b(s.byte(q)) || s.byte(q) == '-') { q += 1 }
+    q
+}
+
+fn tv_line_end(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() && !tv_is_break(s.byte(q)) { q += 1 }
+    q
+}
+
+fn tv_line_tail(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() {
+        let c = s.byte(q)
+        if tv_is_break(c) || (c == '%' && byte_at(s, q + 1) == '%') { break }
+        q += 1
+    }
+    q
+}
+
+fn tv_annotation_at(s: str, k: u64, run: bool) -> bool {
+    let c = byte_at(s, k)
+    if c == ':' && s.matches_at(k, ":::") {
+        return !run || tv_name_start(byte_at(s, tv_skip_blanks(s, k + 3)))
+    }
+    if c == '#' { return byte_at(s, k + 1) == '#' }
+    k < s.len() && s.matches_at(k, "icon(")
+}
+
+fn tv_bare_name(s: str, p: u64) -> u64 {
+    let c = byte_at(s, p)
+    let len = if s.len() > 0 { s.len() - 1 } else { 0 }
+    if p >= len || c == ' ' || c == '\t' || tv_is_break(c) || c == '"' || c == '\'' { return p }
+    if tv_annotation_at(s, p, false) { return p }
+    let j = p + utf8_width(char_at(s, p) ?? 0)
+    let n = s.len()
+    while j < n {
+        let d = s.byte(j)
+        if tv_is_break(d) { break }
+        if d == ' ' || d == '\t' {
+            let k = tv_skip_blanks(s, j)
+            if tv_annotation_at(s, k, true) { break }
+            j = k
+            continue
+        }
+        j += 1
+    }
+    j
+}
+
+fn tv_accessibility_at(s: str, q: u64) -> Option<TvHit> {
+    if q >= s.len() { return .None }
+    if s.matches_at(q, "accDescr") {
+        let r = q + 8
+        let colon = tv_skip_blanks(s, r)
+        if byte_at(s, colon) == ':' { return .Some(TvHit { kind: TV_ACC_DESCR, end: tv_line_tail(s, colon + 1) }) }
+        let b = spaces(s, r)
+        if byte_at(s, b) == '{' {
+            if find_at(s, "}", b + 1) is .Some(close) { return .Some(TvHit { kind: TV_ACC_DESCR, end: close + 1 }) }
+        }
+    }
+    if s.matches_at(q, "accTitle") {
+        let r = tv_skip_blanks(s, q + 8)
+        if byte_at(s, r) == ':' { return .Some(TvHit { kind: TV_ACC_TITLE, end: tv_line_tail(s, r + 1) }) }
+    }
+    if s.matches_at(q, "title") {
+        let r = q + 5
+        let c = byte_at(s, r)
+        let e = if c == ' ' || c == '\t' { tv_line_tail(s, r + 1) } else { r }
+        return .Some(TvHit { kind: TV_TITLE, end: e })
+    }
+    .None
+}
+
+fn tv_annotation(s: str, q: u64) -> Option<TvHit> {
+    let c = byte_at(s, q)
+    if c == ':' && s.matches_at(q, ":::") {
+        let r = tv_skip_blanks(s, q + 3)
+        if !tv_name_start(byte_at(s, r)) { return .None }
+        return .Some(TvHit { kind: TV_CLASS, end: tv_name_chars(s, r + 1) })
+    }
+    if q < s.len() && s.matches_at(q, "icon(") {
+        let r = tv_name_chars(s, q + 5)
+        if byte_at(s, r) == ':' {
+            let s2 = tv_name_chars(s, r + 1)
+            if s2 > r + 1 { r = s2 }
+        }
+        if byte_at(s, r) == ')' { return .Some(TvHit { kind: TV_ICON, end: r + 1 }) }
+        return .None
+    }
+    if c == '#' && byte_at(s, q + 1) == '#' { return .Some(TvHit { kind: TV_DESC, end: tv_line_end(s, q + 2) }) }
+    .None
+}
+
+fn tv_scan(s: str, p: u64) -> Option<TvHit> {
+    let c = byte_at(s, p)
+    if s.matches_at(p, "treeView-beta") {
+        let e = p + 13
+        let d = char_at(s, e)
+        let ends = true
+        if d is .Some(ch) { ends = is_js_space(ch) || (ch == 37 && byte_at(s, e + 1) == '%') }
+        if ends {
+            let bare = tv_bare_name(s, p)
+            if bare > e { return .Some(TvHit { kind: TV_BARE, end: bare }) }
+            return .Some(TvHit { kind: TV_HEADER, end: e })
+        }
+    }
+    let blank = c == ' ' || c == '\t'
+    let q = if blank { tv_skip_blanks(s, p) } else { p }
+    if tv_accessibility_at(s, q) is .Some(hit) { return .Some(TvHit { kind: hit.kind, end: hit.end }) }
+    if blank {
+        if tv_annotation(s, q) is .Some(hit) { return .Some(TvHit { kind: hit.kind, end: hit.end }) }
+        return .Some(TvHit { kind: TV_INDENT, end: q })
+    }
+    if c == '"' {
+        if find_at(s, "\"", p + 1) is .Some(close) { return .Some(TvHit { kind: TV_QUOTED, end: close + 1 }) }
+    }
+    if c == '\'' {
+        if find_at(s, "'", p + 1) is .Some(close) { return .Some(TvHit { kind: TV_QUOTED, end: close + 1 }) }
+    }
+    if c == '%' && byte_at(s, p + 1) == '%' { return .Some(TvHit { kind: TV_COMMENT, end: tv_line_end(s, p + 2) }) }
+    if tv_is_break(c) {
+        let n: u64 = if c == '\r' && byte_at(s, p + 1) == '\n' { 2 } else { 1 }
+        return .Some(TvHit { kind: TV_NEWLINE, end: p + n })
+    }
+    let bare = tv_bare_name(s, p)
+    if bare > p { return .Some(TvHit { kind: TV_BARE, end: bare }) }
+    .None
+}
+
+fn tv_lex(text: str) -> Vec<TvTok> {
+    let toks: Vec<TvTok> = []
+    let n = text.len()
+    let p: u64 = 0
+    let error: Option<u64> = .None
+    while p < n {
+        match tv_scan(text, p) {
+            .None => {
+                if error.is_none() { error = .Some(p) }
+                p += utf8_width(char_at(text, p) ?? 0)
+            }
+            .Some(hit) => {
+                if error is .Some(s) {
+                    toks.push(TvTok { kind: TV_ERROR, start: s, end: p })
+                    error = .None
+                }
+                toks.push(TvTok { kind: hit.kind, start: p, end: hit.end })
+                p = hit.end
+            }
+        }
+    }
+    if error is .Some(s) { toks.push(TvTok { kind: TV_ERROR, start: s, end: n }) }
+    toks.push(TvTok { kind: TV_EOF, start: n, end: n })
+    toks
+}

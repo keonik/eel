@@ -1,0 +1,634 @@
+namespace eel
+
+const XK_RECT: u8 = 0
+const XK_ELLIPSE: u8 = 1
+const XK_DIAMOND: u8 = 2
+const XK_RULE: u8 = 3
+const XK_TEXT: u8 = 4
+const XK_LINK: u8 = 5
+
+const XD_SOLID: u8 = 0
+const XD_DOTTED: u8 = 1
+const XD_DASHED: u8 = 2
+
+const XH_NONE: u8 = 0
+const XH_FILLED: u8 = 1
+const XH_HOLLOW: u8 = 2
+const XH_DIAMOND: u8 = 3
+const XH_DIAMOND_OPEN: u8 = 4
+const XH_CIRCLE: u8 = 5
+
+struct XpItem {
+    name: str
+    role: str
+    group: Option<u64>
+    kind: u8
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    radius: f32
+    fill: Option<str>
+    stroke: Option<str>
+    sw: f32
+    dash: u8
+    text: str
+    size: f32
+    line_h: f32
+    bold: bool
+    italic: bool
+    underline: bool
+    center: bool
+    color: str
+    pts: Vec<Pt>
+    start: u8
+    end: u8
+    from: Option<u64>
+    to: Option<u64>
+    rounded: bool
+}
+
+struct XpPin {
+    item: u64
+    id: str
+    at: Pt
+}
+
+struct XpScene {
+    x0: f32
+    y0: f32
+    w: f32
+    h: f32
+    bg: str
+    items: Vec<XpItem>
+    groups: u64
+    title: str
+    pins: Vec<XpPin>
+}
+
+fn xp_scene(x0: f32, y0: f32, w: f32, h: f32, bg: str, title: str) -> XpScene {
+    XpScene { x0, y0, w, h, bg: bg.clone(), items: [], groups: 0, title: title.clone(), pins: [] }
+}
+
+fn xp_group(mut s: XpScene) -> u64 {
+    s.groups += 1
+    s.groups - 1
+}
+
+fn xp_item(kind: u8, role: str, name: str, group: Option<u64>) -> XpItem {
+    XpItem { name: name.clone(), role: role.clone(), group, kind, x: 0.0, y: 0.0, w: 0.0, h: 0.0, radius: 0.0, fill: .None, stroke: .None, sw: 0.0, dash: XD_SOLID, text: "", size: 0.0, line_h: 0.0, bold: false, italic: false, underline: false, center: false, color: "", pts: [], start: XH_NONE, end: XH_NONE, from: .None, to: .None, rounded: false }
+}
+
+fn xp_push(mut s: XpScene, move it: XpItem) -> u64 {
+    s.items.push(move it)
+    s.items.len() - 1
+}
+
+fn xp_box(kind: u8, role: str, name: str, group: Option<u64>, x: f32, y: f32, w: f32, h: f32, move fill: Option<str>, move stroke: Option<str>, sw: f32) -> XpItem {
+    let it = xp_item(kind, role, name, group)
+    it.x = x
+    it.y = y
+    it.w = w
+    it.h = h
+    it.fill = move fill
+    it.stroke = move stroke
+    it.sw = sw
+    it
+}
+
+fn xp_rect(role: str, name: str, group: Option<u64>, x: f32, y: f32, w: f32, h: f32, radius: f32, move fill: Option<str>, move stroke: Option<str>, sw: f32, dash: u8) -> XpItem needs { Libm } {
+    let it = xp_box(XK_RECT, role, name, group, x, y, w, h, move fill, move stroke, sw)
+    it.radius = radius
+    it.dash = dash
+    it
+}
+
+fn xp_rule(role: str, name: str, group: Option<u64>, x1: f32, y1: f32, x2: f32, y2: f32, stroke: str, sw: f32, dash: u8) -> XpItem {
+    let it = xp_item(XK_RULE, role, name, group)
+    it.x = x1
+    it.y = y1
+    it.w = x2
+    it.h = y2
+    it.color = stroke.clone()
+    it.sw = sw
+    it.dash = dash
+    it
+}
+
+fn xp_link(role: str, name: str, move pts: Vec<Pt>, color: str, sw: f32, dash: u8, start: u8, end: u8, from: Option<u64>, to: Option<u64>) -> XpItem {
+    let it = xp_item(XK_LINK, role, name, .None)
+    it.pts = move pts
+    it.color = color.clone()
+    it.sw = sw
+    it.dash = dash
+    it.start = start
+    it.end = end
+    it.from = from
+    it.to = to
+    it.rounded = true
+    it
+}
+
+fn xp_box_like(kind: u8) -> bool { kind == XK_RECT || kind == XK_ELLIPSE || kind == XK_DIAMOND }
+
+@derive(Copy)
+struct XpSpan {
+    x1: f32
+    y1: f32
+    x2: f32
+    y2: f32
+}
+
+fn xp_item_extent(s: XpScene, i: u64) -> XpSpan {
+    let kind = s.items[i].kind
+    let x = s.items[i].x
+    let y = s.items[i].y
+    let w = s.items[i].w
+    let h = s.items[i].h
+    if kind == XK_RULE { return XpSpan { x1: min32(x, w), y1: min32(y, h), x2: max32(x, w), y2: max32(y, h) } }
+    if kind == XK_LINK {
+        let b = XpSpan { x1: std.f32.INFINITY, y1: std.f32.INFINITY, x2: 0.0 - std.f32.INFINITY, y2: 0.0 - std.f32.INFINITY }
+        for p in s.items[i].pts {
+            b.x1 = min32(b.x1, p.x)
+            b.y1 = min32(b.y1, p.y)
+            b.x2 = max32(b.x2, p.x)
+            b.y2 = max32(b.y2, p.y)
+        }
+        return b
+    }
+    XpSpan { x1: x, y1: y, x2: x + w, y2: y + h }
+}
+
+fn xp_fit(mut s: XpScene) {
+    let x1 = s.x0
+    let y1 = s.y0
+    let x2 = s.x0 + s.w
+    let y2 = s.y0 + s.h
+    for i in 0..s.items.len() {
+        let e = xp_item_extent(s, i)
+        if std.f32.is_finite(e.x1) && std.f32.is_finite(e.y1) && std.f32.is_finite(e.x2) && std.f32.is_finite(e.y2) {
+            x1 = min32(x1, e.x1 - 10.0)
+            y1 = min32(y1, e.y1 - 10.0)
+            x2 = max32(x2, e.x2 + 10.0)
+            y2 = max32(y2, e.y2 + 10.0)
+        }
+    }
+    s.x0 = x1
+    s.y0 = y1
+    s.w = x2 - x1
+    s.h = y2 - y1
+}
+
+fn xp_group_extent(s: XpScene, g: u64) -> Option<XpSpan> {
+    let out: Option<XpSpan> = .None
+    for i in 0..s.items.len() {
+        if s.items[i].kind == XK_LINK { continue }
+        let .Some(own) = s.items[i].group else { continue }
+        if own != g { continue }
+        let e = xp_item_extent(s, i)
+        match out {
+            .None => out = .Some(e),
+            .Some(b) => out = .Some(XpSpan { x1: min32(b.x1, e.x1), y1: min32(b.y1, e.y1), x2: max32(b.x2, e.x2), y2: max32(b.y2, e.y2) }),
+        }
+    }
+    out
+}
+
+fn xp_group_origins(s: XpScene) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    for g in 0..s.groups {
+        match xp_group_extent(s, g) {
+            .Some(e) => out.push(Pt { x: e.x1, y: e.y1 }),
+            .None => out.push(Pt { x: 0.0, y: 0.0 }),
+        }
+    }
+    out
+}
+
+fn xp_dash_drawio(d: u8) -> str {
+    if d == XD_DOTTED { "dashed=1;dashPattern=2 3;" } else if d == XD_DASHED { "dashed=1;dashPattern=10 10;" } else { "" }
+}
+
+struct XpHeadStyle {
+    shape: str
+    fill: u8
+}
+
+fn xp_drawio_head(h: u8) -> XpHeadStyle {
+    if h == XH_FILLED { return XpHeadStyle { shape: "block", fill: 1 } }
+    if h == XH_HOLLOW { return XpHeadStyle { shape: "block", fill: 0 } }
+    if h == XH_DIAMOND { return XpHeadStyle { shape: "diamond", fill: 1 } }
+    if h == XH_DIAMOND_OPEN { return XpHeadStyle { shape: "diamond", fill: 0 } }
+    if h == XH_CIRCLE { return XpHeadStyle { shape: "oval", fill: 0 } }
+    XpHeadStyle { shape: "none", fill: 0 }
+}
+
+fn xp_paint(fill: Option<str>, stroke: Option<str>, sw: f32) -> str {
+    "fillColor=${flow_or(fill, "none")};strokeColor=${flow_or(stroke, "none")};strokeWidth=${xp_n1(sw)};"
+}
+
+fn xp_anchor(s: XpScene, i: u64, q: Pt) -> Option<Pt> {
+    if !xp_box_like(s.items[i].kind) { return .None }
+    .Some(Pt { x: xp_unit((q.x - s.items[i].x) / max32(s.items[i].w, 0.1)), y: xp_unit((q.y - s.items[i].y) / max32(s.items[i].h, 0.1)) })
+}
+
+fn xp_scene_drawio(s: XpScene) -> str {
+    let o = ""
+    xp_drawio_open(mut o, "d", s.title, s.w + 40.0, s.h + 40.0, xp_xml(s.bg, "&#xa;"), true)
+    let origin = xp_group_origins(s)
+    for g in 0..s.groups {
+        if xp_group_extent(s, g) is .Some(e) {
+            o.push("<mxCell id=\"g$g\" value=\"\" style=\"group\" vertex=\"1\" connectable=\"0\" parent=\"1\"><mxGeometry x=\"${xp_n1(e.x1)}\" y=\"${xp_n1(e.y1)}\" width=\"${xp_n1(e.x2 - e.x1)}\" height=\"${xp_n1(e.y2 - e.y1)}\" as=\"geometry\"/></mxCell>")
+        }
+    }
+    for i in 0..s.items.len() {
+        let parent = "1"
+        let ox: f32 = 0.0
+        let oy: f32 = 0.0
+        if s.items[i].group is .Some(g) {
+            parent = "g$g"
+            ox = origin[g].x
+            oy = origin[g].y
+        }
+        let kind = s.items[i].kind
+        let x = s.items[i].x
+        let y = s.items[i].y
+        let w = s.items[i].w
+        let h = s.items[i].h
+        let sw = s.items[i].sw
+        let dash = s.items[i].dash
+        if kind == XK_RECT {
+            let round = "rounded=0;"
+            if s.items[i].radius > 0.0 { round = "rounded=1;absoluteArcSize=1;arcSize=${xp_n1(s.items[i].radius * 2.0)};" }
+            o.push("<mxCell id=\"i$i\" value=\"\" style=\"${round}whiteSpace=wrap;html=1;${xp_paint(s.items[i].fill, s.items[i].stroke, sw)}${xp_dash_drawio(dash)}\" vertex=\"1\" parent=\"$parent\"><mxGeometry x=\"${xp_n1(x - ox)}\" y=\"${xp_n1(y - oy)}\" width=\"${xp_n1(w)}\" height=\"${xp_n1(h)}\" as=\"geometry\"/></mxCell>")
+        } else if kind == XK_ELLIPSE || kind == XK_DIAMOND {
+            let shape = if kind == XK_ELLIPSE { "ellipse" } else { "rhombus" }
+            o.push("<mxCell id=\"i$i\" value=\"\" style=\"$shape;whiteSpace=wrap;html=1;${xp_paint(s.items[i].fill, s.items[i].stroke, sw)}\" vertex=\"1\" parent=\"$parent\"><mxGeometry x=\"${xp_n1(x - ox)}\" y=\"${xp_n1(y - oy)}\" width=\"${xp_n1(w)}\" height=\"${xp_n1(h)}\" as=\"geometry\"/></mxCell>")
+        } else if kind == XK_RULE {
+            let flat = std.f32.abs(y - h) < 0.01
+            let bx = if flat { min32(x, w) } else { x - 1.0 }
+            let by = if flat { y - 1.0 } else { min32(y, h) }
+            let bw: f32 = if flat { std.f32.abs(w - x) } else { 2.0 }
+            let bh: f32 = if flat { 2.0 } else { std.f32.abs(h - y) }
+            let dir = if flat { "east" } else { "south" }
+            o.push("<mxCell id=\"i$i\" value=\"\" style=\"line;direction=$dir;html=1;fillColor=none;strokeColor=${xp_xml(s.items[i].color, "&#xa;")};strokeWidth=${xp_n1(sw)};${xp_dash_drawio(dash)}\" vertex=\"1\" parent=\"$parent\"><mxGeometry x=\"${xp_n1(bx - ox)}\" y=\"${xp_n1(by - oy)}\" width=\"${xp_n1(bw)}\" height=\"${xp_n1(bh)}\" as=\"geometry\"/></mxCell>")
+        } else if kind == XK_TEXT {
+            let font_style: u64 = 0
+            if s.items[i].bold { font_style += 1 }
+            if s.items[i].italic { font_style += 2 }
+            if s.items[i].underline { font_style += 4 }
+            let a = if s.items[i].center { "center" } else { "left" }
+            o.push("<mxCell id=\"i$i\" value=\"${xp_xml(s.items[i].text, "&#xa;")}\" style=\"text;html=0;strokeColor=none;fillColor=none;align=$a;verticalAlign=top;whiteSpace=nowrap;overflow=visible;spacing=0;spacingTop=0;spacingLeft=0;spacingRight=0;spacingBottom=0;fontSize=${xp_n1(s.items[i].size)};fontColor=${xp_xml(s.items[i].color, "&#xa;")};fontStyle=$font_style;\" vertex=\"1\" parent=\"$parent\"><mxGeometry x=\"${xp_n1(x - ox)}\" y=\"${xp_n1(y - oy)}\" width=\"${xp_n1(w)}\" height=\"${xp_n1(h)}\" as=\"geometry\"/></mxCell>")
+        } else {
+            let n = s.items[i].pts.len()
+            if n < 2 { continue }
+            let first = s.items[i].pts[0]
+            let last = s.items[i].pts[n - 1]
+            let sa = xp_drawio_head(s.items[i].start)
+            let ea = xp_drawio_head(s.items[i].end)
+            let rnd = if s.items[i].rounded { "rounded=1;arcSize=5;" } else { "rounded=0;" }
+            let style = "edgeStyle=none;html=1;${rnd}strokeColor=${s.items[i].color};strokeWidth=${xp_n1(sw)};startArrow=${sa.shape};startFill=${sa.fill};endArrow=${ea.shape};endFill=${ea.fill};endSize=8;startSize=8;${xp_dash_drawio(dash)}"
+            let linked = s.items[i].from != s.items[i].to
+            let src: Option<u64> = .None
+            let dst: Option<u64> = .None
+            if linked {
+                if s.items[i].from is .Some(f) {
+                    if xp_anchor(s, f, first) is .Some(p) {
+                        src = .Some(f)
+                        style.push("exitX=${xp_f4(p.x)};exitY=${xp_f4(p.y)};exitDx=0;exitDy=0;exitPerimeter=0;")
+                    }
+                }
+                if s.items[i].to is .Some(t) {
+                    if xp_anchor(s, t, last) is .Some(p) {
+                        dst = .Some(t)
+                        style.push("entryX=${xp_f4(p.x)};entryY=${xp_f4(p.y)};entryDx=0;entryDy=0;entryPerimeter=0;")
+                    }
+                }
+            }
+            o.push("<mxCell id=\"i$i\" value=\"\" style=\"${xp_xml(style, "&#xa;")}\" edge=\"1\" parent=\"1\"")
+            if src is .Some(f) { o.push(" source=\"i$f\"") }
+            if dst is .Some(t) { o.push(" target=\"i$t\"") }
+            o.push("><mxGeometry relative=\"1\" as=\"geometry\">")
+            if src.is_none() { o.push("<mxPoint x=\"${xp_n1(first.x)}\" y=\"${xp_n1(first.y)}\" as=\"sourcePoint\"/>") }
+            if dst.is_none() { o.push("<mxPoint x=\"${xp_n1(last.x)}\" y=\"${xp_n1(last.y)}\" as=\"targetPoint\"/>") }
+            if n > 2 {
+                o.push("<Array as=\"points\">")
+                for j in 1..n - 1 { o.push("<mxPoint x=\"${xp_n1(s.items[i].pts[j].x)}\" y=\"${xp_n1(s.items[i].pts[j].y)}\"/>") }
+                o.push("</Array>")
+            }
+            o.push("</mxGeometry></mxCell>")
+        }
+    }
+    o.push(XP_DRAWIO_END)
+    o
+}
+
+fn xp_scene_base(id: str, kind: str, x: f32, y: f32, w: f32, h: f32, stroke: str, fill: str, sw: f32, dash: u8, group: Option<u64>) -> Json {
+    let m = xp_ex_base(id, kind, x, y, w, h)
+    m.set("x", xj_w(xp_safe_tenth(x)))
+    m.set("y", xj_w(xp_safe_tenth(y)))
+    m.set("width", xj_w(xp_safe_tenth(w)))
+    m.set("height", xj_w(xp_safe_tenth(h)))
+    m.set("strokeColor", xj_s(stroke))
+    m.set("backgroundColor", xj_s(fill))
+    m.set("strokeWidth", xj_w(sw))
+    m.set("strokeStyle", xj_s(if dash == XD_DOTTED { "dotted" } else if dash == XD_DASHED { "dashed" } else { "solid" }))
+    if group is .Some(g) {
+        let ids: Vec<Json> = [xj_s("g$g")]
+        m.set("groupIds", xj_arr(move ids))
+    }
+    m
+}
+
+fn xp_scene_head(h: u8) -> Json {
+    if h == XH_FILLED { return xj_s("triangle") }
+    if h == XH_HOLLOW { return xj_s("triangle_outline") }
+    if h == XH_DIAMOND { return xj_s("diamond") }
+    if h == XH_DIAMOND_OPEN { return xj_s("diamond_outline") }
+    if h == XH_CIRCLE { return xj_s("circle_outline") }
+    .Null
+}
+
+fn xp_roundness(kind: i64) -> Json {
+    let v: Vec<Json> = [xj_i(kind)]
+    xj_obj(["type"], move v)
+}
+
+fn xp_scene_binding(s: XpScene, i: u64, end: Option<u64>) -> Json {
+    if end is .Some(t) {
+        if s.items[i].from != s.items[i].to && xp_box_like(s.items[t].kind) { return xp_ex_bind("i$t") }
+    }
+    .Null
+}
+
+fn xp_scene_excalidraw(s: XpScene) -> str {
+    let bound_of: Vec<u64> = []
+    let bound_ref: Vec<str> = []
+    for i in 0..s.items.len() {
+        if s.items[i].kind != XK_LINK || s.items[i].pts.len() < 2 || s.items[i].from == s.items[i].to { continue }
+        if s.items[i].from is .Some(t) {
+            if xp_box_like(s.items[t].kind) {
+                bound_of.push(t)
+                bound_ref.push("i$i")
+            }
+        }
+        if s.items[i].to is .Some(t) {
+            if xp_box_like(s.items[t].kind) {
+                bound_of.push(t)
+                bound_ref.push("i$i")
+            }
+        }
+    }
+    let els: Vec<Json> = []
+    for i in 0..s.items.len() {
+        let id = "i$i"
+        let kind = s.items[i].kind
+        let x = s.items[i].x
+        let y = s.items[i].y
+        let w = s.items[i].w
+        let h = s.items[i].h
+        let sw = s.items[i].sw
+        let dash = s.items[i].dash
+        let group = s.items[i].group
+        let m = Json.object()
+        if xp_box_like(kind) {
+            let shape = if kind == XK_RECT { "rectangle" } else if kind == XK_ELLIPSE { "ellipse" } else { "diamond" }
+            m = xp_scene_base(id, shape, x, y, w, h, flow_or(s.items[i].stroke, "transparent"), flow_or(s.items[i].fill, "transparent"), sw, if kind == XK_RECT { dash } else { XD_SOLID }, group)
+            if kind == XK_RECT && s.items[i].radius > 0.0 { m.set("roundness", xp_roundness(3)) }
+        } else if kind == XK_RULE {
+            m = xp_scene_base(id, "line", x, y, std.f32.abs(w - x), std.f32.abs(h - y), s.items[i].color, "transparent", sw, dash, group)
+            let origin: Vec<Json> = [xj_i(0), xj_i(0)]
+            let last = xj_pair(xp_safe_tenth(w - x), xp_safe_tenth(h - y))
+            let pts: Vec<Json> = [xj_arr(move origin), last.clone()]
+            m.set("points", xj_arr(move pts))
+            m.set("lastCommittedPoint", move last)
+            m.set("startBinding", .Null)
+            m.set("endBinding", .Null)
+            m.set("startArrowhead", .Null)
+            m.set("endArrowhead", .Null)
+        } else if kind == XK_TEXT {
+            m = xp_scene_base(id, "text", x, y, w, h, s.items[i].color, "transparent", 1.0, XD_SOLID, group)
+            m.set("text", xj_s(s.items[i].text))
+            m.set("originalText", xj_s(s.items[i].text))
+            m.set("fontSize", xj_w(s.items[i].size))
+            m.set("fontFamily", xj_i(2))
+            m.set("textAlign", xj_s(if s.items[i].center { "center" } else { "left" }))
+            m.set("verticalAlign", xj_s("top"))
+            m.set("containerId", .Null)
+            m.set("autoResize", xj_b(false))
+            m.set("lineHeight", xj_w(xp_safe_tenth(s.items[i].line_h / s.items[i].size * 100.0) / 100.0))
+        } else {
+            let n = s.items[i].pts.len()
+            if n < 2 { continue }
+            let e = xp_item_extent(s, i)
+            let p0 = s.items[i].pts[0]
+            m = xp_scene_base(id, "arrow", p0.x, p0.y, e.x2 - e.x1, e.y2 - e.y1, s.items[i].color, "transparent", sw, dash, group)
+            let rel: Vec<Json> = []
+            for q in s.items[i].pts { rel.push(xj_pair(xp_safe_tenth(q.x - p0.x), xp_safe_tenth(q.y - p0.y))) }
+            let last = rel[n - 1].clone()
+            m.set("points", xj_arr(move rel))
+            m.set("lastCommittedPoint", move last)
+            m.set("startBinding", xp_scene_binding(s, i, s.items[i].from))
+            m.set("endBinding", xp_scene_binding(s, i, s.items[i].to))
+            m.set("startArrowhead", xp_scene_head(s.items[i].start))
+            m.set("endArrowhead", xp_scene_head(s.items[i].end))
+            m.set("elbowed", xj_b(false))
+            if s.items[i].rounded { m.set("roundness", xp_roundness(2)) }
+        }
+        let held: Vec<Json> = []
+        for n in 0..bound_of.len() {
+            if bound_of[n] == i { held.push(xp_ref(bound_ref[n], "arrow")) }
+        }
+        if held.len() > 0 { m.set("boundElements", xj_arr(move held)) }
+        let meta_values: Vec<Json> = [xj_s(s.items[i].role), xj_s(s.items[i].name)]
+        let eel = xj_obj(["role", "name"], move meta_values)
+        for n in 0..s.pins.len() {
+            if s.pins[n].item != i { continue }
+            let e = xp_item_extent(s, i)
+            let at: Vec<Json> = [xj_n(xp_wide_tenth(e.x1)), xj_n(xp_wide_tenth(e.y1))]
+            let pin: Vec<Json> = [xj_s(s.pins[n].id), xj_n(xp_wide_tenth(s.pins[n].at.x)), xj_n(xp_wide_tenth(s.pins[n].at.y)), xj_arr(move at)]
+            eel.set("pin", xj_obj(["id", "x", "y", "at"], move pin))
+            break
+        }
+        let outer: Vec<Json> = [move eel]
+        m.set("customData", xj_obj(["eel"], move outer))
+        els.push(move m)
+    }
+    xp_excalidraw_file(move els, s.bg, false)
+}
+
+fn xp_tl_colour(c: str) -> str {
+    let t = trim(c)
+    if t.starts_with("#") && t.len() == 7 {
+        if xp_rgb(t) is .Some(v) {
+            let r: f32 = 0.2126
+            let g: f32 = 0.7152
+            let b: f32 = 0.0722
+            if (r * v[0].to_f64().to_f32() + g * v[1].to_f64().to_f32() + b * v[2].to_f64().to_f32()) / 255.0 < 0.3 { return "black" }
+        }
+    }
+    xp_nearest(c)
+}
+
+fn xp_tl_dash(d: u8) -> str { if d == XD_DOTTED { "dotted" } else if d == XD_DASHED { "dashed" } else { "solid" } }
+
+struct XpTlHead {
+    shape: str
+    filled: bool
+}
+
+fn xp_tl_head(h: u8) -> XpTlHead {
+    if h == XH_FILLED { return XpTlHead { shape: "triangle", filled: true } }
+    if h == XH_HOLLOW { return XpTlHead { shape: "triangle", filled: false } }
+    if h == XH_DIAMOND { return XpTlHead { shape: "diamond", filled: true } }
+    if h == XH_DIAMOND_OPEN { return XpTlHead { shape: "diamond", filled: false } }
+    if h == XH_CIRCLE { return XpTlHead { shape: "dot", filled: false } }
+    XpTlHead { shape: "none", filled: false }
+}
+
+fn xp_opt_json(v: Option<str>) -> Json {
+    match v {
+        .Some(s) => xj_s(s),
+        .None => .Null,
+    }
+}
+
+fn xp_tl_meta(role: str, name: str, move detail: Json) -> Json {
+    let inner: Vec<Json> = [xj_s(role), xj_s(name), move detail]
+    let outer: Vec<Json> = [xj_obj(["role", "name", "detail"], move inner)]
+    xj_obj(["eel"], move outer)
+}
+
+fn xp_scene_tldraw(s: XpScene) -> str {
+    let ids = XpIds { n: 0 }
+    let records = xp_file_header("Diagram")
+    let bindings: Vec<Json> = []
+    let origin = xp_group_origins(s)
+    let emitted: Vec<bool> = []
+    for _g in 0..s.groups { emitted.push(false) }
+    let scale: f32 = 14.0 / XP_TL_BASE
+    for i in 0..s.items.len() {
+        let parent = XP_TL_PAGE.clone()
+        let ox: f32 = 0.0
+        let oy: f32 = 0.0
+        if s.items[i].group is .Some(g) {
+            parent = "shape:g$g"
+            ox = origin[g].x
+            oy = origin[g].y
+            if !emitted[g] {
+                emitted[g] = true
+                let none: Vec<str> = []
+                let empty: Vec<Json> = []
+                let inner: Vec<Json> = [xj_s("group")]
+                let outer: Vec<Json> = [xj_obj(["role"], move inner)]
+                records.push(xp_tl_shape("shape:g$g", "group", XP_TL_PAGE, xp_next(mut ids), origin[g].x, origin[g].y, xj_obj(none, move empty), xj_obj(["eel"], move outer)))
+            }
+        }
+        let id = "shape:i$i"
+        let kind = s.items[i].kind
+        let x = s.items[i].x
+        let y = s.items[i].y
+        let w = s.items[i].w
+        let h = s.items[i].h
+        let sw = s.items[i].sw
+        let dash = s.items[i].dash
+        if xp_box_like(kind) {
+            let geo = if kind == XK_RECT { "rectangle" } else if kind == XK_ELLIPSE { "ellipse" } else { "diamond" }
+            let base = "#000000"
+            if s.items[i].stroke is .Some(c) { base = c.clone() } else if s.items[i].fill is .Some(c) { base = c.clone() }
+            let solid = s.items[i].stroke.is_none() || (s.items[i].fill.is_some() && flow_or(s.items[i].fill, "") == flow_or(s.items[i].stroke, ""))
+            let fill = if s.items[i].fill.is_none() { "none" } else if solid { "fill" } else { "semi" }
+            let detail: Vec<Json> = [xp_opt_json(s.items[i].fill), xp_opt_json(s.items[i].stroke), xj_w(sw)]
+            let props = xp_geo_props(w, h, geo, "", xp_tl_colour(base), fill, scale, "middle", xp_tl_dash(if kind == XK_RECT { dash } else { XD_SOLID }))
+            records.push(xp_tl_shape(id, "geo", parent, xp_next(mut ids), x - ox, y - oy, move props, xp_tl_meta(s.items[i].role, s.items[i].name, xj_obj(["fill", "stroke", "strokeWidth"], move detail))))
+        } else if kind == XK_RULE {
+            let a: Vec<Json> = [xj_s("a1"), xj_s("a1"), xj_i(0), xj_i(0)]
+            let b: Vec<Json> = [xj_s("a2"), xj_s("a2"), xj_w(xp_safe_tenth(w - x)), xj_w(xp_safe_tenth(h - y))]
+            let points: Vec<Json> = [xj_obj(["id", "index", "x", "y"], move a), xj_obj(["id", "index", "x", "y"], move b)]
+            let values: Vec<Json> = [xj_s(xp_tl_colour(s.items[i].color)), xj_s(xp_tl_dash(dash)), xj_s("s"), xj_s("line"), xj_w(scale), xj_obj(["a1", "a2"], move points)]
+            let detail: Vec<Json> = [xj_s(s.items[i].color), xj_w(sw)]
+            records.push(xp_tl_shape(id, "line", parent, xp_next(mut ids), x - ox, y - oy, xj_obj(["color", "dash", "size", "spline", "scale", "points"], move values), xp_tl_meta(s.items[i].role, s.items[i].name, xj_obj(["stroke", "strokeWidth"], move detail))))
+        } else if kind == XK_TEXT {
+            let sc = s.items[i].size / XP_TL_BASE
+            let line: f32 = 1.35
+            let own_h = XP_TL_BASE * line * sc
+            let grow: f32 = 1.3
+            let room = w * grow + 12.0
+            let lines = s.items[i].text.split("\n")
+            for k in 0..lines.len() {
+                let top = y + k.to_f64().to_f32() * s.items[i].line_h + (s.items[i].line_h - own_h) / 2.0
+                let lx = x
+                let align = "start"
+                if s.items[i].center {
+                    lx = x + w / 2.0 - room / 2.0
+                    align = "middle"
+                }
+                let sid = if lines.len() == 1 { id.clone() } else { "$id-$k" }
+                let values: Vec<Json> = [xj_s(xp_tl_colour(s.items[i].color)), xj_s("s"), xj_s("sans"), xj_s(align), xj_w(xp_tenth(room / sc)), xp_rich_marks(lines[k], s.items[i].bold, s.items[i].italic), xj_w(sc), xj_b(false)]
+                let detail: Vec<Json> = [xj_s(s.items[i].color), xj_b(s.items[i].bold), xj_b(s.items[i].italic)]
+                records.push(xp_tl_shape(sid, "text", parent, xp_next(mut ids), lx - ox, top - oy, xj_obj(["color", "size", "font", "textAlign", "w", "richText", "scale", "autoSize"], move values), xp_tl_meta(s.items[i].role, s.items[i].name, xj_obj(["color", "bold", "italic"], move detail))))
+            }
+        } else {
+            let count = s.items[i].pts.len()
+            if count < 2 { continue }
+            let n = count - 1
+            let nearest = xp_tl_colour(s.items[i].color)
+            let from = s.items[i].from
+            let to = s.items[i].to
+            for k in 0..n {
+                let sid = "shape:i${i}s$k"
+                let sh = xp_tl_head(if k == 0 { s.items[i].start } else { XH_NONE })
+                let eh = xp_tl_head(if k == n - 1 { s.items[i].end } else { XH_NONE })
+                let fill = "none"
+                if (k == n - 1 && eh.filled) || (k == 0 && sh.filled && s.items[i].end == XH_NONE) { fill = "fill" }
+                let detail: Vec<Json> = [xj_s(s.items[i].color), xj_w(sw)]
+                let style = XpArrow { dash: xp_tl_dash(dash), size: "l", scale: 0.6, fill }
+                records.push(xp_arrow_shape(sid, xp_next(mut ids), s.items[i].pts[k], s.items[i].pts[k + 1], sh.shape, eh.shape, "", nearest, style, xp_tl_meta(s.items[i].role, s.items[i].name, xj_obj(["color", "strokeWidth"], move detail))))
+                for side in 0..2 {
+                    let start = side == 0
+                    if (start && k != 0) || (!start && k != n - 1) || from == to { continue }
+                    let target = if start { from } else { to }
+                    let .Some(t) = target else { continue }
+                    let q = if start { s.items[i].pts[k] } else { s.items[i].pts[k + 1] }
+                    let .Some(at) = xp_anchor(s, t, q) else { continue }
+                    let terminal = if start { "start" } else { "end" }
+                    bindings.push(xp_binding("binding:i$i$terminal$k", sid, "shape:i$t", at.x, at.y, terminal))
+                }
+            }
+        }
+    }
+    xp_tl_file(move records, move bindings)
+}
+
+fn xp_scene_write(s: XpScene, output: str) -> str {
+    if output.ends_with(".drawio") { return xp_scene_drawio(s) }
+    if output.ends_with(".tldr") { return xp_scene_tldraw(s) }
+    xp_scene_excalidraw(s)
+}
+
+fn xp_format(output: str) -> bool { output.ends_with(".drawio") || output.ends_with(".excalidraw") || output.ends_with(".tldr") }
+
+fn xp_one_line(s: str) -> str {
+    let out = ""
+    let word: Vec<u32> = []
+    for c in chars_of(s) {
+        if xp_is_space(c) {
+            if word.len() > 0 {
+                if !out.is_empty() { out.push(" ") }
+                out.push(text_of(word))
+                word.clear()
+            }
+        } else {
+            word.push(c)
+        }
+    }
+    if word.len() > 0 {
+        if !out.is_empty() { out.push(" ") }
+        out.push(text_of(word))
+    }
+    out
+}
+
+fn xp_is_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 133 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288
+}

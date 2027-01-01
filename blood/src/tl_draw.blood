@@ -1,0 +1,373 @@
+namespace eel
+
+fn tl_box_h(lines: [str], pad: f32) -> f32 {
+    let font: f32 = 16.0
+    lines.len().to_f32() * (font * 1.15) + font * 0.55 + pad
+}
+
+fn tl_box(mut o: std.bytes.Bytes, lines: [str], x: f32, y: f32, w: f32, h: f32, slot: u64, look: Look) {
+    let col = look.series(slot)
+    let amount: f32 = if look.dark { 0.22 } else { 0.13 }
+    let fill = bk_tint(look, col, amount)
+    o.push_str("<rect")
+    kit_attr(mut o, "x", x)
+    kit_attr(mut o, "y", y)
+    kit_attr(mut o, "width", w)
+    kit_attr(mut o, "height", h)
+    o.push_str(" fill=\"$fill\" stroke=\"$col\" stroke-width=\"2\"/>")
+    let font: f32 = 16.0
+    bk_text_block(mut o, lines, x + w / 2.0, y + h / 2.0, font, font * 1.15, "middle", look.text, true)
+}
+
+fn tl_arrow(mut o: std.bytes.Bytes, x: f32, y: f32, dx: f32, dy: f32, w: f32, color: str) {
+    let px = 0.0 - dy
+    let py = dx
+    let back: f32 = -5.0
+    let tip: f32 = 1.0
+    let left: f32 = -2.0
+    let right: f32 = 2.0
+    let none: f32 = 0.0
+    o.push_str("<path d=\"M")
+    kit_num(mut o, x + dx * back * w + px * left * w)
+    o.push_str(",")
+    kit_num(mut o, y + dy * back * w + py * left * w)
+    o.push_str("L")
+    kit_num(mut o, x + dx * back * w + px * right * w)
+    o.push_str(",")
+    kit_num(mut o, y + dy * back * w + py * right * w)
+    o.push_str("L")
+    kit_num(mut o, x + dx * tip * w + px * none * w)
+    o.push_str(",")
+    kit_num(mut o, y + dy * tip * w + py * none * w)
+    o.push_str("Z\" fill=\"$color\"/>")
+}
+
+fn tl_line(mut o: std.bytes.Bytes, x1: f32, y1: f32, x2: f32, y2: f32, color: str, dash: bool) {
+    o.push_str("<line")
+    kit_attr(mut o, "x1", x1)
+    kit_attr(mut o, "y1", y1)
+    kit_attr(mut o, "x2", x2)
+    kit_attr(mut o, "y2", y2)
+    o.push_str(" stroke=\"$color\" stroke-width=\"2\"")
+    if dash { o.push_str(" stroke-dasharray=\"5 5\"") }
+    o.push_str("/>")
+}
+
+fn tl_title(mut o: std.bytes.Bytes, mut b: BkBounds, tt: KitTm, look: Look, text: str, x: f32, base: f32) {
+    let lines = bk_wrap(tt, true, kit_plain(text), std.f32.INFINITY)
+    let last: f32 = if lines.is_empty() { 0.0 } else { (lines.len() - 1).to_f32() }
+    let font: f32 = 32.0
+    for i in 0..lines.len() {
+        o.push_str("<text")
+        kit_attr(mut o, "x", x)
+        kit_attr(mut o, "y", base + (i.to_f32() - last) * font * 1.15)
+        o.push_str(" font-size=\"32\" font-weight=\"bold\" fill=\"${look.text}\">")
+        sk_esc(lines[i], mut o)
+        o.push_str("</text>")
+    }
+    if !lines.is_empty() {
+        bk_add(mut b, x, base - last * font * 1.15 - font * 0.85, bk_widest(tt, lines, true), (last + 1.0) * font * 1.15)
+    }
+}
+
+fn tl_slot(doc: TlDoc, i: u64, multicolor: bool) -> u64 {
+    if !doc.sections.is_empty() {
+        let s = doc.periods[i].section
+        return if s < 0 { 0 } else { s.to_u64() }
+    }
+    if multicolor { i } else { 0 }
+}
+
+struct TlGroup {
+    section: i64
+    periods: Vec<u64>
+}
+
+struct TlLabels {
+    events: Vec<Vec<str>>
+}
+
+fn tl_over(tm: KitTm, lines: [str]) -> f32 { max32(bk_widest(tm, lines, true) - 150.0, 0.0) }
+
+fn tl_draw_lr(doc: TlDoc, look: Look, tm: KitTm, tt: KitTm, left_margin: f32, padding: f32, multicolor: bool) -> std.bytes.Bytes {
+    let wrap_w: f32 = 150.0
+    let pad: f32 = 20.0
+    let floor: f32 = 20.0
+    let pitch: f32 = 200.0
+    let trim_by: f32 = 50.0
+    let section_gap: f32 = 50.0
+    let event_gap: f32 = 10.0
+    let np = doc.periods.len()
+    let box_w = wrap_w + 2.0 * pad
+    let left = 50.0 + left_margin
+    let top: f32 = if doc.title.is_some() { 100.0 } else { 50.0 }
+    let plabels: Vec<Vec<str>> = []
+    let elabels: Vec<TlLabels> = []
+    for i in 0..np {
+        plabels.push(bk_wrap(tm, true, kit_plain(doc.periods[i].text), wrap_w))
+        let events: Vec<Vec<str>> = []
+        for e in doc.periods[i].events { events.push(bk_wrap(tm, true, kit_plain(e), wrap_w)) }
+        elabels.push(TlLabels { events })
+    }
+    let task_h: f32 = 0.0
+    for i in 0..np { task_h = max32(task_h, tl_box_h(plabels[i], pad) + floor) }
+    let section_floor: f32 = 0.0
+    for s in doc.sections { section_floor = max32(section_floor, tl_box_h(bk_wrap(tm, true, kit_plain(s), wrap_w), pad) + floor) }
+    let stack: f32 = 0.0
+    for i in 0..np {
+        let sum: f32 = 0.0
+        for k in 0..elabels[i].events.len() { sum += tl_box_h(elabels[i].events[k], pad) }
+        if !elabels[i].events.is_empty() { sum += (elabels[i].events.len() - 1).to_f32() * event_gap }
+        stack = max32(stack, sum)
+    }
+    let extra: Vec<f32> = []
+    for i in 0..np {
+        let most = tl_over(tm, plabels[i])
+        for k in 0..elabels[i].events.len() { most = max32(most, tl_over(tm, elabels[i].events[k])) }
+        extra.push(most)
+    }
+    let groups: Vec<TlGroup> = []
+    let lead: Vec<u64> = []
+    for i in 0..np {
+        if doc.periods[i].section < 0 { lead.push(i) }
+    }
+    if !lead.is_empty() { groups.push(TlGroup { section: -1, periods: move lead }) }
+    for s in 0..doc.sections.len() {
+        let members: Vec<u64> = []
+        for i in 0..np {
+            if doc.periods[i].section == s.to_i64() { members.push(i) }
+        }
+        groups.push(TlGroup { section: s.to_i64(), periods: move members })
+    }
+    let section_lines: Vec<Vec<str>> = []
+    let empty_extra: Vec<f32> = []
+    for _s in 0..doc.sections.len() {
+        let none: Vec<str> = []
+        section_lines.push(move none)
+        empty_extra.push(0.0)
+    }
+    for g in 0..groups.len() {
+        if groups[g].section < 0 { continue }
+        let s = groups[g].section.to_u64()
+        let count = groups[g].periods.len()
+        let cols = std.num.max<u64>(count, 1).to_f32()
+        let w = pitch * cols - trim_by
+        for k in 0..count { w += extra[groups[g].periods[k]] }
+        let lines = bk_wrap(tm, true, kit_plain(doc.sections[s]), w)
+        let share = max32(bk_widest(tm, lines, true) - w, 0.0) / cols
+        section_lines[s] = move lines
+        if share > 0.0 {
+            if count == 0 { empty_extra[s] = share }
+            for k in 0..count {
+                let i = groups[g].periods[k]
+                extra[i] = extra[i] + share
+            }
+        }
+    }
+    let col_x: Vec<f32> = []
+    for _i in 0..np { col_x.push(0.0) }
+    let band_slot: Vec<u64> = []
+    let band_x: Vec<f32> = []
+    let band_span: Vec<f32> = []
+    let x = left
+    for g in 0..groups.len() {
+        let start = x
+        let s = groups[g].section
+        if groups[g].periods.is_empty() { x += pitch + (if s < 0 { 0.0 } else { empty_extra[s.to_u64()] }) }
+        for k in 0..groups[g].periods.len() {
+            let i = groups[g].periods[k]
+            col_x[i] = x
+            x += pitch + extra[i]
+        }
+        if s >= 0 {
+            band_slot.push(s.to_u64())
+            band_x.push(start)
+            band_span.push(x - start)
+        }
+    }
+    let section_row: f32 = 0.0
+    let sh: Vec<f32> = []
+    for k in 0..band_slot.len() {
+        let h = max32(tl_box_h(section_lines[band_slot[k]], pad), section_floor)
+        section_row = max32(section_row, h)
+        sh.push(h)
+    }
+    let period_top = if doc.sections.is_empty() { top } else { top + section_row + section_gap }
+    let period_bottom = period_top + task_h
+    let axis_y = period_bottom + 50.0
+    let events_top = max32(period_top + 200.0, axis_y + 50.0)
+    let connector_end = period_bottom + (events_top - period_top) + stack
+    let body = std.bytes.Bytes.new()
+    let bd = bk_bounds()
+    for k in 0..band_slot.len() {
+        let s = band_slot[k]
+        let w = band_span[k] - trim_by + 2.0 * pad
+        tl_box(mut body, section_lines[s], band_x[k], top, w, sh[k], s, look)
+        bk_add(mut bd, band_x[k], top, w, sh[k])
+    }
+    let conn = look.text.clone()
+    let down: f32 = 1.0
+    let none: f32 = 0.0
+    let two: f32 = 2.0
+    for i in 0..np {
+        let slot = tl_slot(doc, i, multicolor)
+        let w = box_w + extra[i]
+        let cx = col_x[i] + w / 2.0
+        tl_line(mut body, cx, period_bottom, cx, connector_end, conn, true)
+        tl_arrow(mut body, cx, connector_end, none, down, two, conn)
+        bk_add(mut bd, cx - 5.0, period_bottom, 10.0, connector_end - period_bottom + 4.0)
+        tl_box(mut body, plabels[i], col_x[i], period_top, w, task_h, slot, look)
+        bk_add(mut bd, col_x[i], period_top, w, task_h)
+        let y = events_top
+        for k in 0..elabels[i].events.len() {
+            let h = max32(tl_box_h(elabels[i].events[k], pad), 50.0)
+            tl_box(mut body, elabels[i].events[k], col_x[i], y, w, h, slot, look)
+            bk_add(mut bd, col_x[i], y, w, h)
+            y += h + event_gap
+        }
+    }
+    let view = bk_fixed(bd)
+    let axis_end = max32(view.w + 3.0 * left_margin, view.x + view.w)
+    tl_line(mut body, left_margin, axis_y, axis_end, axis_y, conn, false)
+    tl_arrow(mut body, axis_end, axis_y, down, none, two, conn)
+    bk_add(mut bd, left_margin, axis_y - 5.0, axis_end - left_margin + 3.0, 10.0)
+    if doc.title is .Some(t) { tl_title(mut body, mut bd, tt, look, t, left, top - 30.0) }
+    let v = bk_fixed(bd)
+    let o = std.bytes.Bytes.new()
+    bk_open(mut o, look, v.x - padding, v.y - padding, v.w + 2.0 * padding, v.h + 2.0 * padding, 16, doc.acc_title, doc.acc_descr)
+    o.push_bytes(body.view_of())
+    o.push_str("</svg>")
+    o
+}
+
+fn tl_band(doc: TlDoc, look: Look, tm: KitTm, mut body: std.bytes.Bytes, mut bd: BkBounds, x: f32, y: f32, w: f32, s: u64) -> f32 {
+    let pad: f32 = 5.0
+    let lines = bk_wrap(tm, true, kit_plain(doc.sections[s]), w - 2.0 * pad)
+    let h = tl_box_h(lines, pad)
+    tl_box(mut body, lines, x, y, w, h, s, look)
+    bk_add(mut bd, x, y, w, h)
+    h
+}
+
+fn tl_draw_td(doc: TlDoc, look: Look, tm: KitTm, tt: KitTm, padding: f32, multicolor: bool) -> std.bytes.Bytes {
+    let period_wrap: f32 = 200.0
+    let event_wrap: f32 = 300.0
+    let pad: f32 = 5.0
+    let row_gap: f32 = 30.0
+    let section_gap: f32 = 20.0
+    let np = doc.periods.len()
+    let x0: f32 = 50.0
+    let top: f32 = if doc.title.is_some() { 100.0 } else { 50.0 }
+    let period_w = period_wrap + 2.0 * pad
+    let event_w = event_wrap + 2.0 * pad
+    let axis_x = x0 + period_w + 20.0
+    let event_x = axis_x + 50.0
+    let total_w = event_x + event_w - x0
+    let body = std.bytes.Bytes.new()
+    let bd = bk_bounds()
+    let conn = look.text.clone()
+    let y = top
+    let shown: i64 = -1
+    let first = true
+    let done: Vec<bool> = []
+    for _s in 0..doc.sections.len() { done.push(false) }
+    let down: f32 = 1.0
+    let none: f32 = 0.0
+    let two: f32 = 2.0
+    for i in 0..np + 1 {
+        if i < np {
+            let section = doc.periods[i].section
+            if section >= 0 && shown != section {
+                let s = section.to_u64()
+                for e in (shown + 1).to_u64()..s {
+                    if !done[e] {
+                        if !first { y += row_gap - section_gap }
+                        let h = tl_band(doc, look, tm, mut body, mut bd, x0, y, total_w, e)
+                        y += h + section_gap
+                        done[e] = true
+                    }
+                }
+                if !first { y += row_gap - section_gap }
+                let h = tl_band(doc, look, tm, mut body, mut bd, x0, y, total_w, s)
+                y += h + section_gap
+                done[s] = true
+                shown = section
+                first = false
+            }
+            let slot = tl_slot(doc, i, multicolor)
+            let pl = bk_wrap(tm, true, kit_plain(doc.periods[i].text), period_wrap)
+            let ph = tl_box_h(pl, pad)
+            let els: Vec<Vec<str>> = []
+            let stack: f32 = 0.0
+            for e in doc.periods[i].events {
+                let l = bk_wrap(tm, true, kit_plain(e), event_wrap)
+                stack += tl_box_h(l, pad)
+                els.push(move l)
+            }
+            if !els.is_empty() { stack += (els.len() - 1).to_f32() * 10.0 }
+            let row = max32(ph, stack)
+            if !first {
+                if shown >= 0 && i > 0 && doc.periods[i - 1].section == section { y += row_gap }
+            }
+            first = false
+            let py = y + (row - ph) / 2.0
+            tl_box(mut body, pl, x0, py, period_w, ph, slot, look)
+            bk_add(mut bd, x0, py, period_w, ph)
+            let ey = y + (row - stack) / 2.0
+            for k in 0..els.len() {
+                let h = tl_box_h(els[k], pad)
+                tl_box(mut body, els[k], event_x, ey, event_w, h, slot, look)
+                bk_add(mut bd, event_x, ey, event_w, h)
+                tl_line(mut body, axis_x, ey + h / 2.0, event_x - 4.0, ey + h / 2.0, conn, true)
+                tl_arrow(mut body, event_x, ey + h / 2.0, down, none, two, conn)
+                ey += h + 10.0
+            }
+            y += row
+        } else {
+            for e in (shown + 1).to_u64()..doc.sections.len() {
+                if !done[e] {
+                    if !first { y += row_gap }
+                    let h = tl_band(doc, look, tm, mut body, mut bd, x0, y, total_w, e)
+                    y += h + section_gap
+                    y -= section_gap
+                    first = false
+                }
+            }
+        }
+    }
+    let axis = std.bytes.Bytes.new()
+    let axis_end = y + 40.0
+    tl_line(mut axis, axis_x, top - 5.0, axis_x, axis_end, conn, false)
+    tl_arrow(mut axis, axis_x, axis_end, none, down, two, conn)
+    bk_add(mut bd, axis_x - 5.0, top - 5.0, 10.0, axis_end - top + 10.0)
+    if doc.title is .Some(t) { tl_title(mut body, mut bd, tt, look, t, x0, top - 30.0) }
+    let v = bk_fixed(bd)
+    let o = std.bytes.Bytes.new()
+    bk_open(mut o, look, v.x - padding, v.y - padding, v.w + 2.0 * padding, v.h + 2.0 * padding, 16, doc.acc_title, doc.acc_descr)
+    o.push_bytes(axis.view_of())
+    o.push_bytes(body.view_of())
+    o.push_str("</svg>")
+    o
+}
+
+fn tl_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = tl_parse(src)?
+    let all = bk_config_of(src)
+    let conf = all.get("timeline") ?? Json.object()
+    let left_margin = bk_setting(conf, "leftMargin", 150.0)
+    let padding = max32(bk_setting(conf, "padding", 50.0), 5.0)
+    let multicolor = true
+    if conf.get("disableMulticolor") is .Some(v) {
+        if v is .Bool { v: b } { multicolor = !b }
+    }
+    let tm = kit_tm(16.0)
+    let tt = kit_tm(32.0)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let out = if doc.top_down { tl_draw_td(doc, look, tm, tt, padding, multicolor) } else { tl_draw_lr(doc, look, tm, tt, left_margin, padding, multicolor) }
+    let svg = out.to_str() catch { _ => fail failure("the drawing is not valid text") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let notes: Vec<str> = []
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}

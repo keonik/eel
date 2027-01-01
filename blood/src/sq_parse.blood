@@ -1,0 +1,782 @@
+namespace eel
+
+const SQ_S_MESSAGE: u8 = 0
+const SQ_S_NOTE: u8 = 1
+const SQ_S_ACTIVATION: u8 = 2
+const SQ_S_FRAGMENT: u8 = 3
+const SQ_S_RECT: u8 = 4
+const SQ_S_AUTONUMBER: u8 = 5
+
+const SQ_NOTHING: u8 = 0
+const SQ_ACT_ON: u8 = 1
+const SQ_ACT_OFF: u8 = 2
+const SQ_C_TO: u8 = 1
+const SQ_C_FROM: u8 = 2
+const SQ_C_BOTH: u8 = 3
+
+struct SqSection {
+    label: str
+    wrap: Option<bool>
+    list: Vec<u64>
+}
+
+struct SqStmt {
+    kind: u8
+    from: str
+    to: str
+    text: str
+    wrap: Option<bool>
+    arrow: u8
+    activation: u8
+    central: u8
+    participants: Vec<str>
+    active: bool
+    sections: Vec<SqSection>
+    list: Vec<u64>
+    start: Option<f64>
+    step: Option<f64>
+}
+
+struct SqPart {
+    id: str
+    label: str
+    kind: str
+    wrap: Option<bool>
+    box_index: Option<u64>
+    created_by: Option<u64>
+    destroyed_by: Option<u64>
+    links: bool
+    properties: bool
+}
+
+struct SqBox {
+    label: str
+    color: Option<str>
+    wrap: Option<bool>
+    participants: Vec<str>
+}
+
+struct SqDoc {
+    participants: Vec<SqPart>
+    boxes: Vec<SqBox>
+    stmts: Vec<SqStmt>
+    top: Vec<u64>
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+struct SqWrapped {
+    text: str
+    wrap: Option<bool>
+}
+
+struct SqFrame {
+    kind: u8
+    fragment: u8
+    stmt: u64
+}
+
+struct SqBuild {
+    participants: Vec<SqPart>
+    index: Map<str, u64>
+    boxes: Vec<SqBox>
+    stmts: Vec<SqStmt>
+    top: Vec<u64>
+    frames: Vec<SqFrame>
+    current_box: Option<u64>
+    last_created: Option<str>
+    last_destroyed: Option<str>
+    active: Map<str, u64>
+    messages: u64
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+const SQ_F_FRAGMENT: u8 = 0
+const SQ_F_RECT: u8 = 1
+const SQ_F_BOX: u8 = 2
+
+fn sq_stmt(kind: u8) -> SqStmt {
+    SqStmt { kind, from: "", to: "", text: "", wrap: .None, arrow: 0, activation: 0, central: 0, participants: [], active: false, sections: [], list: [], start: .None, step: .None }
+}
+
+fn sq_parse_message(s: str) -> SqWrapped {
+    let t: str = js_trim(s).clone()
+    let c: u64 = if t.starts_with(":") { 1 } else { 0 }
+    let r: str = tail(t, c).clone()
+    if r.starts_with("wrap:") { return SqWrapped { text: js_trim(tail(r, 5)).clone(), wrap: .Some(true) } }
+    if r.starts_with("nowrap:") { return SqWrapped { text: js_trim(tail(r, 7)).clone(), wrap: .Some(false) } }
+    SqWrapped { text: t, wrap: .None }
+}
+
+fn sq_message_text(txt: str) -> SqWrapped { sq_parse_message(tail(js_trim(txt), 1)) }
+
+fn sq_is_number(s: str) -> bool {
+    let n = s.len()
+    let i: u64 = 0
+    if i < n && (s.byte(i) == '+' || s.byte(i) == '-') { i += 1 }
+    let d0 = i
+    while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+    if i > d0 {
+        if i < n && s.byte(i) == '.' {
+            i += 1
+            while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+        }
+    } else if i < n && s.byte(i) == '.' {
+        i += 1
+        let f0 = i
+        while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+        if i == f0 { return false }
+    } else {
+        return false
+    }
+    if i < n && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+        i += 1
+        if i < n && (s.byte(i) == '+' || s.byte(i) == '-') { i += 1 }
+        let e0 = i
+        while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+        if i == e0 { return false }
+    }
+    i == n
+}
+
+fn sq_is_percent(s: str) -> bool { s.ends_with("%") && sq_is_number(slice(s, 0, s.len() - 1)) }
+
+fn sq_is_angle(s: str) -> bool {
+    let l: str = std.text.ascii_lower_str(s)
+    for i in 0..4 {
+        let unit = if i == 0 { "deg" } else if i == 1 { "grad" } else if i == 2 { "turn" } else { "rad" }
+        if l.ends_with(unit) { return sq_is_number(slice(l, 0, l.len() - unit.len())) }
+    }
+    sq_is_number(s)
+}
+
+fn sq_split_ws(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let in_ws = false
+    let ws_start: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if sq_is_space(s, i) {
+            if !in_ws {
+                in_ws = true
+                ws_start = i
+            }
+        } else if in_ws {
+            out.push(slice(s, start, ws_start).clone())
+            start = i
+            in_ws = false
+        }
+        i += step_at(s, i)
+    }
+    if in_ws {
+        out.push(slice(s, start, ws_start).clone())
+        out.push("")
+    } else {
+        out.push(slice(s, start, s.len()).clone())
+    }
+    out
+}
+
+fn sq_value(x: str) -> bool { std.text.ascii_lower_str(x) == "none" || sq_is_number(x) || sq_is_percent(x) }
+
+fn sq_color_args(hsl: bool, body: str) -> bool {
+    let s: str = js_trim(body).clone()
+    if s.contains(",") {
+        let a: Vec<str> = []
+        for part in s.split(",") { a.push(js_trim(part).clone()) }
+        if a.len() != 3 && a.len() != 4 { return false }
+        let alpha = a.len() == 3 || sq_is_number(a[3]) || sq_is_percent(a[3])
+        if hsl { return alpha && sq_is_angle(a[0]) && sq_is_percent(a[1]) && sq_is_percent(a[2]) }
+        let numbers = sq_is_number(a[0]) && sq_is_number(a[1]) && sq_is_number(a[2])
+        let percents = sq_is_percent(a[0]) && sq_is_percent(a[1]) && sq_is_percent(a[2])
+        return alpha && (numbers || percents)
+    }
+    let parts = s.split("/")
+    if parts.len() > 2 { return false }
+    let a = sq_split_ws(js_trim(parts[0]))
+    if a.len() != 3 { return false }
+    let alpha_ok = parts.len() < 2 || sq_value(js_trim(parts[1]))
+    if hsl { return alpha_ok && (std.text.ascii_lower_str(a[0]) == "none" || sq_is_angle(a[0])) && sq_value(a[1]) && sq_value(a[2]) }
+    alpha_ok && sq_value(a[0]) && sq_value(a[1]) && sq_value(a[2])
+}
+
+const SQ_COLOR_WORDS: str = " transparent currentcolor inherit initial unset revert accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext activeborder activecaption appworkspace background buttonhighlight buttonshadow captiontext inactiveborder inactivecaption inactivecaptiontext infobackground infotext menu menutext scrollbar threeddarkshadow threedface threedhighlight threedlightshadow threedshadow window windowframe windowtext "
+
+fn sq_is_css_color(c: str) -> bool {
+    let lowered: str = lower(c)
+    if lowered.is_empty() || lowered.contains(" ") {
+        if lowered.is_empty() { return false }
+    } else if SQ_COLOR_WORDS.contains(" $lowered ") {
+        return true
+    }
+    for i in 0..4 {
+        let name = if i == 0 { "rgba(" } else if i == 1 { "rgb(" } else if i == 2 { "hsla(" } else { "hsl(" }
+        if lowered.starts_with(name) {
+            if lowered.ends_with(")") { return sq_color_args(i >= 2, slice(lowered, name.len(), lowered.len() - 1)) }
+            return false
+        }
+    }
+    for i in 0..lowered.len() {
+        if lowered.byte(i) < 'a' || lowered.byte(i) > 'z' { return false }
+    }
+    lowered != "transparent" && CB_CSS_NAMES.contains(" $lowered ")
+}
+
+struct SqBoxData {
+    text: str
+    color: str
+    wrap: Option<bool>
+}
+
+fn sq_parse_box(s: str) -> SqBoxData {
+    let color = "transparent"
+    let title: Option<str> = .None
+    if !(s.contains("\n") || s.contains("\r") || s.contains("\u{2028}") || s.contains("\u{2029}")) {
+        let split: Option<u64> = .None
+        let fl: u64 = 0
+        if s.starts_with("rgba") { fl = 4 } else if s.starts_with("rgb") { fl = 3 } else if s.starts_with("hsla") { fl = 4 } else if s.starts_with("hsl") { fl = 3 }
+        if fl > 0 {
+            let j = fl
+            while j < s.len() && sq_is_space(s, j) { j += step_at(s, j) }
+            if rfind(s, ")") is .Some(close) {
+                if j < s.len() && s.byte(j) == '(' && close > j { split = .Some(close + 1) }
+            }
+        }
+        let at: u64 = 0
+        if split is .Some(v) {
+            at = v
+        } else {
+            while at < s.len() && sq_is_word(s.byte(at)) { at += 1 }
+        }
+        if at > 0 { color = js_trim(slice(s, 0, at)).clone() }
+        if at < s.len() { title = .Some(js_trim(tail(s, at)).clone()) }
+    }
+    if !sq_is_css_color(color) {
+        color = "transparent"
+        title = .Some(js_trim(s).clone())
+    }
+    let .Some(found) = title else { return SqBoxData { text: "", color, wrap: .None } }
+    let w = sq_parse_message(found)
+    SqBoxData { text: w.text.clone(), color, wrap: w.wrap }
+}
+
+fn sq_list_push(mut b: SqBuild, stmt: u64) {
+    let i = b.frames.len()
+    while i > 0 {
+        i -= 1
+        let f = b.frames[i].stmt
+        if b.frames[i].kind == SQ_F_FRAGMENT {
+            let last = b.stmts[f].sections.len() - 1
+            b.stmts[f].sections[last].list.push(stmt)
+            return
+        }
+        if b.frames[i].kind == SQ_F_RECT {
+            b.stmts[f].list.push(stmt)
+            return
+        }
+    }
+    b.top.push(stmt)
+}
+
+fn sq_add_stmt(mut b: SqBuild, move s: SqStmt) {
+    let at = b.stmts.len()
+    b.stmts.push(s)
+    sq_list_push(mut b, at)
+}
+
+struct SqDecl {
+    id: str
+    kind: Option<str>
+    description: Option<SqWrapped>
+    data_alias: Option<str>
+}
+
+fn sq_add(mut b: SqBuild, d: SqDecl) fails { Fail } {
+    let description: Option<SqWrapped> = .None
+    if d.data_alias is .Some(alias) {
+        if d.description is .Some(w) && w.text != d.id {
+            description = .Some(SqWrapped { text: w.text.clone(), wrap: w.wrap })
+        } else {
+            let wrap: Option<bool> = .None
+            if d.description is .Some(w) { wrap = w.wrap }
+            description = .Some(SqWrapped { text: alias.clone(), wrap })
+        }
+    } else if d.description is .Some(w) {
+        description = .Some(SqWrapped { text: w.text.clone(), wrap: w.wrap })
+    }
+    let old = b.index.lookup(d.id)
+    let box_index = b.current_box
+    if old is .Some(o) {
+        let held = b.participants[o].box_index
+        if b.current_box is .Some(c) && held is .Some(ob) && ob != c {
+            let label: str = b.boxes[ob].label.clone()
+            fail failure("`${d.id}` is already in the box `$label`: a participant can be in one box only.")
+        }
+        if held.is_some() { box_index = held }
+        b.participants[o].box_index = box_index
+        if description.is_none() { return }
+    }
+    if d.kind.is_none() { description = .None }
+    let at: u64 = 0
+    if old is .Some(o) {
+        at = o
+    } else {
+        at = b.participants.len()
+        b.participants.push(SqPart { id: d.id.clone(), label: d.id.clone(), kind: "participant", wrap: .None, box_index: .None, created_by: .None, destroyed_by: .None, links: false, properties: false })
+    }
+    let label: str = d.id.clone()
+    let wrap: Option<bool> = .None
+    if description is .Some(w) {
+        label = w.text.clone()
+        wrap = w.wrap
+    }
+    let kind = "participant"
+    if d.kind is .Some(k) { kind = k.clone() }
+    b.participants[at].links = false
+    b.participants[at].properties = false
+    b.participants[at].label = label
+    b.participants[at].kind = kind
+    b.participants[at].wrap = wrap
+    b.participants[at].box_index = box_index
+    if old.is_none() { b.index.insert(d.id.clone(), at) }
+    if b.current_box is .Some(c) { b.boxes[c].participants.push(d.id.clone()) }
+}
+
+fn sq_mention(mut b: SqBuild, id: str) fails { Fail } {
+    sq_add(mut b, SqDecl { id: id.clone(), kind: .None, description: .None, data_alias: .None })?
+}
+
+fn sq_message(mut b: SqBuild, move m: SqStmt) fails { Fail } {
+    let ord = b.messages
+    let created = b.last_created.clone()
+    let destroyed = b.last_destroyed.clone()
+    if created is .Some(c) {
+        b.last_created = .None
+        if m.to != c { fail failure("`$c` is created here, so the next message must go to it.") }
+        if b.index.lookup(c) is .Some(p) { b.participants[p].created_by = .Some(ord) }
+    } else if destroyed is .Some(d) {
+        b.last_destroyed = .None
+        if m.to != d && m.from != d { fail failure("`$d` is destroyed here, so the next message must come from it or go to it.") }
+        if b.index.lookup(d) is .Some(p) { b.participants[p].destroyed_by = .Some(ord) }
+    }
+    sq_add_stmt(mut b, move m)
+    b.messages += 1
+}
+
+fn sq_activate(mut b: SqBuild, id: str) {
+    let n = b.active.lookup(id) ?? 0
+    b.active.insert(id.clone(), n + 1)
+}
+
+fn sq_deactivate(mut b: SqBuild, id: str) fails { Fail } {
+    let n = b.active.lookup(id) ?? 0
+    if n < 1 { fail failure("`$id` is not active here, so it cannot be deactivated: activate it first, with `activate $id` or a `+` message.") }
+    b.active.insert(id.clone(), n - 1)
+}
+
+struct SqParser {
+    i: u64
+}
+
+fn sq_kind_at(toks: [SqTok], i: u64) -> u8 { if i < toks.len() { toks[i].k } else { SQ_STOP } }
+
+fn sq_val(text: str, t: SqTok) -> str { decode_placeholders(slice(text, t.s, t.e)) }
+
+fn sq_line_of(text: str, toks: [SqTok], i: u64) -> u64 {
+    let at = if i < toks.len() { toks[i].s } else { text.len() }
+    let line: u64 = 1
+    for k in 0..at {
+        if text.byte(k) == '\n' { line += 1 }
+    }
+    line
+}
+
+fn sq_fail_text(p: SqParser, text: str, toks: [SqTok], want: str) -> str {
+    let found = "the end of the text"
+    if p.i < toks.len() && toks[p.i].k != SQ_EOF {
+        if sq_is_line_end(toks[p.i].k) {
+            found = "a line break"
+        } else {
+            let word = slice(text, toks[p.i].s, toks[p.i].e)
+            found = "`$word`"
+        }
+    }
+    let line = sq_line_of(text, toks, p.i)
+    "Error at line $line: Expected $want, got $found."
+}
+
+fn sq_expect(mut p: SqParser, text: str, toks: [SqTok], k: u8, want: str) -> u64 fails { Fail } {
+    if sq_kind_at(toks, p.i) != k { fail failure(sq_fail_text(p, text, toks, want)) }
+    p.i += 1
+    p.i - 1
+}
+
+fn sq_separator(mut p: SqParser, text: str, toks: [SqTok]) fails { Fail } {
+    if !sq_is_line_end(sq_kind_at(toks, p.i)) { fail failure(sq_fail_text(p, text, toks, "a line break or `;`")) }
+    p.i += 1
+}
+
+fn sq_actor_name(mut p: SqParser, text: str, toks: [SqTok], link_ok: bool) -> str fails { Fail } {
+    let k = sq_kind_at(toks, p.i)
+    if k != SQ_ACTOR && !(link_ok && k == SQ_LINK) { fail failure(sq_fail_text(p, text, toks, "a participant id")) }
+    p.i += 1
+    sq_val(text, toks[p.i - 1])
+}
+
+fn sq_known_kind(s: str) -> bool {
+    s == "participant" || s == "actor" || s == "boundary" || s == "control" || s == "entity" || s == "database" || s == "collections" || s == "queue"
+}
+
+fn sq_participant(mut p: SqParser, mut b: SqBuild, text: str, toks: [SqTok], create: bool) fails { Fail } {
+    let kw = sq_kind_at(toks, p.i)
+    p.i += 1
+    let name = sq_actor_name(mut p, text, toks, kw == SQ_DESTROY)?
+    let data: Option<str> = .None
+    let alias: Option<SqWrapped> = .None
+    if kw != SQ_DESTROY {
+        if sq_kind_at(toks, p.i) == SQ_CONFIG_START {
+            p.i += 1
+            let c = sq_expect(mut p, text, toks, SQ_CONFIG_CONTENT, "the participant data")?
+            let _ = sq_expect(mut p, text, toks, SQ_CONFIG_END, "`}`")?
+            data = .Some(js_trim(sq_val(text, toks[c])).clone())
+        }
+        if sq_kind_at(toks, p.i) == SQ_AS {
+            p.i += 1
+            let r = sq_expect(mut p, text, toks, SQ_REST, "text")?
+            alias = .Some(sq_parse_message(sq_val(text, toks[r])))
+        }
+    }
+    sq_separator(mut p, text, toks)?
+    if kw == SQ_DESTROY && !create {
+        b.last_destroyed = .Some(name)
+        return
+    }
+    let kind: Option<str> = .None
+    if kw == SQ_PARTICIPANT { kind = .Some("participant") }
+    if kw == SQ_PARTICIPANT_ACTOR { kind = .Some("actor") }
+    let data_alias: Option<str> = .None
+    if data is .Some(d) {
+        let wrapped = if d.contains("\n") { "$d\n" } else { "{\n$d\n}" }
+        let value = yaml_parse(wrapped, "") catch { e => fail failure("The participant data is not valid YAML: ${e.message}") }
+        if value.get("type") is .Some(t) {
+            match t {
+                .Str { v } => kind = .Some(if sq_known_kind(v) { v.clone() } else { "participant" }),
+                .Null => {}
+                _ => kind = .Some("participant"),
+            }
+        }
+        if value.get("alias") is .Some(a) && a.as_str() is .Some(s) && !s.is_empty() { data_alias = .Some(s.clone()) }
+    }
+    if create {
+        if b.index.contains(name) { fail failure("`$name` already exists, so it cannot be created here: give the created participant another id and use `as` for its label.") }
+        b.last_created = .Some(name.clone())
+    }
+    sq_add(mut b, SqDecl { id: name, kind, description: alias, data_alias })?
+}
+
+fn sq_signal(mut p: SqParser, mut b: SqBuild, text: str, toks: [SqTok]) fails { Fail } {
+    let from = sq_actor_name(mut p, text, toks, true)?
+    let central = SQ_NOTHING
+    let activation = SQ_NOTHING
+    if sq_kind_at(toks, p.i) == SQ_PARENS {
+        p.i += 1
+        central = SQ_C_FROM
+    }
+    if !sq_is_arrow(sq_kind_at(toks, p.i)) { fail failure(sq_fail_text(p, text, toks, "an arrow such as `->>`")) }
+    let arrow = sq_kind_at(toks, p.i)
+    p.i += 1
+    let k = sq_kind_at(toks, p.i)
+    if k == SQ_PARENS {
+        p.i += 1
+        central = if central != SQ_NOTHING { SQ_C_BOTH } else { SQ_C_TO }
+    } else if central == SQ_NOTHING && (k == SQ_PLUS || k == SQ_MINUS) {
+        p.i += 1
+        activation = if k == SQ_PLUS { SQ_ACT_ON } else { SQ_ACT_OFF }
+    }
+    let to = sq_actor_name(mut p, text, toks, true)?
+    let txt = sq_expect(mut p, text, toks, SQ_TXT, "a message text such as `: Hello`")?
+    sq_separator(mut p, text, toks)?
+    sq_mention(mut b, from)?
+    sq_mention(mut b, to)?
+    let t = sq_message_text(sq_val(text, toks[txt]))
+    let m = sq_stmt(SQ_S_MESSAGE)
+    m.from = from.clone()
+    m.to = to.clone()
+    m.text = t.text.clone()
+    m.wrap = t.wrap
+    m.arrow = arrow
+    m.activation = activation
+    m.central = central
+    sq_message(mut b, move m)?
+    if activation == SQ_ACT_ON { sq_activate(mut b, to) }
+    if activation == SQ_ACT_OFF { sq_deactivate(mut b, from)? }
+}
+
+fn sq_note(mut p: SqParser, mut b: SqBuild, text: str, toks: [SqTok]) fails { Fail } {
+    p.i += 1
+    let place = sq_kind_at(toks, p.i)
+    if place != SQ_LEFT_OF && place != SQ_RIGHT_OF && place != SQ_OVER { fail failure(sq_fail_text(p, text, toks, "a note position such as `left of`")) }
+    p.i += 1
+    let names: Vec<str> = []
+    names.push(sq_actor_name(mut p, text, toks, true)?)
+    if place == SQ_OVER && sq_kind_at(toks, p.i) == SQ_COMMA {
+        p.i += 1
+        names.push(sq_actor_name(mut p, text, toks, true)?)
+    }
+    let txt = sq_expect(mut p, text, toks, SQ_TXT, "a message text such as `: Hello`")?
+    sq_separator(mut p, text, toks)?
+    for i in 0..names.len() { sq_mention(mut b, names[i])? }
+    let t = sq_message_text(sq_val(text, toks[txt]))
+    let s = sq_stmt(SQ_S_NOTE)
+    s.arrow = place
+    s.participants = move names
+    s.text = t.text.clone()
+    s.wrap = t.wrap
+    sq_add_stmt(mut b, move s)
+}
+
+fn sq_json_ok(text: str) -> bool {
+    match try Json.parse(text) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+fn sq_menu(mut p: SqParser, mut b: SqBuild, text: str, toks: [SqTok]) fails { Fail } {
+    let kind = sq_kind_at(toks, p.i)
+    p.i += 1
+    let name = sq_actor_name(mut p, text, toks, true)?
+    let txt = sq_expect(mut p, text, toks, SQ_TXT, "a message text such as `: Hello`")?
+    sq_separator(mut p, text, toks)?
+    sq_mention(mut b, name)?
+    let written = sq_message_text(slice(text, toks[txt].s, toks[txt].e)).text.clone()
+    let .Some(at) = b.index.lookup(name) else { return }
+    if kind == SQ_LINK {
+        b.participants[at].links = true
+    } else if kind == SQ_LINKS {
+        if sq_json_ok(written.replace("&equals;", "=").replace("&amp;", "&")) { b.participants[at].links = true }
+    } else if kind == SQ_PROPERTIES {
+        if sq_json_ok(written) { b.participants[at].properties = true }
+    }
+}
+
+fn sq_fragment_word(k: u8) -> str {
+    if k == SQ_LOOP { return "loop" }
+    if k == SQ_ALT { return "alt" }
+    if k == SQ_OPT { return "opt" }
+    if k == SQ_PAR { return "par" }
+    if k == SQ_PAR_OVER { return "par_over" }
+    if k == SQ_CRITICAL { return "critical" }
+    "break"
+}
+
+fn sq_is_fragment(k: u8) -> bool {
+    k == SQ_LOOP || k == SQ_ALT || k == SQ_OPT || k == SQ_PAR || k == SQ_PAR_OVER || k == SQ_CRITICAL || k == SQ_BREAK
+}
+
+fn sq_section_of(fragment: u8) -> u8 {
+    if fragment == SQ_ALT { return SQ_ELSE }
+    if fragment == SQ_PAR || fragment == SQ_PAR_OVER { return SQ_AND }
+    if fragment == SQ_CRITICAL { return SQ_OPTION }
+    SQ_STOP
+}
+
+fn sq_open(mut p: SqParser, mut b: SqBuild, text: str, toks: [SqTok], max_depth: u64) fails { Fail } {
+    let k = sq_kind_at(toks, p.i)
+    p.i += 1
+    let r = sq_expect(mut p, text, toks, SQ_REST, "text")?
+    let value = sq_val(text, toks[r])
+    if sq_is_fragment(k) {
+        let label = sq_parse_message(value)
+        let s = sq_stmt(SQ_S_FRAGMENT)
+        s.arrow = k
+        s.sections.push(SqSection { label: label.text.clone(), wrap: label.wrap, list: [] })
+        let at = b.stmts.len()
+        b.stmts.push(move s)
+        b.frames.push(SqFrame { kind: SQ_F_FRAGMENT, fragment: k, stmt: at })
+    } else if k == SQ_RECT {
+        let s = sq_stmt(SQ_S_RECT)
+        s.text = sq_parse_message(value).text.clone()
+        let at = b.stmts.len()
+        b.stmts.push(move s)
+        b.frames.push(SqFrame { kind: SQ_F_RECT, fragment: k, stmt: at })
+    } else {
+        let d = sq_parse_box(value)
+        let color: Option<str> = .None
+        if d.color != "transparent" { color = .Some(d.color.clone()) }
+        b.boxes.push(SqBox { label: d.text.clone(), color, wrap: d.wrap, participants: [] })
+        b.current_box = .Some(b.boxes.len() - 1)
+        b.frames.push(SqFrame { kind: SQ_F_BOX, fragment: k, stmt: 0 })
+    }
+    let depth = b.frames.len()
+    if depth == max_depth + 1 { fail failure("Blocks are nested $depth deep here, over the limit of $max_depth.") }
+}
+
+fn sq_in_box(b: SqBuild) -> bool { b.frames.len() > 0 && b.frames[b.frames.len() - 1].kind == SQ_F_BOX }
+
+fn sq_collapse_indent(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let step = step_at(s, i)
+        out.push(s[i..i + step])
+        let newline = s.byte(i) == '\n'
+        i += step
+        if newline {
+            while i < s.len() && sq_is_space(s, i) { i += step_at(s, i) }
+        }
+    }
+    out
+}
+
+fn sq_statement(mut p: SqParser, mut b: SqBuild, text: str, toks: [SqTok]) fails { Fail } {
+    let k = sq_kind_at(toks, p.i)
+    let next = sq_kind_at(toks, p.i + 1)
+    if k == SQ_PARTICIPANT || k == SQ_PARTICIPANT_ACTOR || k == SQ_DESTROY {
+        sq_participant(mut p, mut b, text, toks, false)?
+    } else if k == SQ_CREATE {
+        p.i += 1
+        let after = sq_kind_at(toks, p.i)
+        if after != SQ_PARTICIPANT && after != SQ_PARTICIPANT_ACTOR && after != SQ_DESTROY { fail failure(sq_fail_text(p, text, toks, "a participant line such as `participant A`")) }
+        sq_participant(mut p, mut b, text, toks, true)?
+    } else if k == SQ_ACTOR || (k == SQ_LINK && (sq_is_arrow(next) || next == SQ_PARENS)) {
+        sq_signal(mut p, mut b, text, toks)?
+    } else if k == SQ_NOTE {
+        sq_note(mut p, mut b, text, toks)?
+    } else if k == SQ_LINKS || k == SQ_LINK || k == SQ_PROPERTIES || k == SQ_DETAILS {
+        sq_menu(mut p, mut b, text, toks)?
+    } else if k == SQ_ACTIVATE || k == SQ_DEACTIVATE {
+        let active = k == SQ_ACTIVATE
+        p.i += 1
+        let name = sq_actor_name(mut p, text, toks, true)?
+        sq_separator(mut p, text, toks)?
+        if active { sq_activate(mut b, name) } else { sq_deactivate(mut b, name)? }
+        let s = sq_stmt(SQ_S_ACTIVATION)
+        s.from = name.clone()
+        s.active = active
+        sq_add_stmt(mut b, move s)
+    } else if k == SQ_AUTONUMBER {
+        p.i += 1
+        let start: Option<f64> = .None
+        let step: Option<f64> = .None
+        let visible = true
+        if sq_kind_at(toks, p.i) == SQ_OFF {
+            p.i += 1
+            visible = false
+        } else if sq_kind_at(toks, p.i) == SQ_NUM {
+            start = .Some(std.num.parse_f64(sq_val(text, toks[p.i])) catch { Malformed => 0.0 })
+            p.i += 1
+            step = .Some(1.0)
+            if sq_kind_at(toks, p.i) == SQ_NUM {
+                step = .Some(std.num.parse_f64(sq_val(text, toks[p.i])) catch { Malformed => 0.0 })
+                p.i += 1
+            }
+        }
+        sq_separator(mut p, text, toks)?
+        let s = sq_stmt(SQ_S_AUTONUMBER)
+        s.start = start
+        s.step = step
+        s.active = visible
+        sq_add_stmt(mut b, move s)
+    } else if k == SQ_TITLE || k == SQ_LEGACY_TITLE {
+        let raw = sq_val(text, toks[p.i])
+        p.i += 1
+        let skip: u64 = if k == SQ_TITLE { 5 } else { 6 }
+        let rest: str = tail(raw, std.num.min<u64>(skip, raw.len())).clone()
+        let n: u64 = if rest.is_empty() { 0 } else { step_at(rest, 0) }
+        b.title = .Some(tail(rest, n).clone())
+    } else if k == SQ_ACC_TITLE {
+        p.i += 1
+        let v = sq_expect(mut p, text, toks, SQ_ACC_TITLE_VALUE, "text")?
+        b.acc_title = js_trim(sq_val(text, toks[v])).clone()
+    } else if k == SQ_ACC_DESCR {
+        p.i += 1
+        let v = sq_expect(mut p, text, toks, SQ_ACC_DESCR_VALUE, "text")?
+        b.acc_descr = sq_collapse_indent(js_trim(sq_val(text, toks[v])))
+    } else if k == SQ_ACC_MULTI_VALUE {
+        b.acc_descr = sq_collapse_indent(js_trim(sq_val(text, toks[p.i])))
+        p.i += 1
+    } else if sq_is_fragment(k) || k == SQ_RECT || k == SQ_BOX {
+        sq_open(mut p, mut b, text, toks, 100)?
+    } else {
+        fail failure(sq_fail_text(p, text, toks, "a statement such as `participant` or `loop`"))
+    }
+}
+
+fn sq_parse(text: str, front_title: Option<str>) -> SqDoc fails { Fail } {
+    let toks = sq_lex(text)
+    let p = SqParser { i: 0 }
+    let b = SqBuild { participants: [], index: Map.new(), boxes: [], stmts: [], top: [], frames: [], current_box: .None, last_created: .None, last_destroyed: .None, active: Map.new(), messages: 0, title: .None, acc_title: "", acc_descr: "" }
+    while sq_is_line_end(sq_kind_at(toks, p.i)) { p.i += 1 }
+    if sq_kind_at(toks, p.i) != SQ_SD { fail failure(sq_fail_text(p, text, toks, "`sequenceDiagram`")) }
+    p.i += 1
+    loop {
+        let k = sq_kind_at(toks, p.i)
+        if k == SQ_STOP { break }
+        let in_box = sq_in_box(b)
+        if sq_is_line_end(k) || (k == SQ_INVALID && !in_box) {
+            p.i += 1
+        } else if k == SQ_END {
+            if b.frames.is_empty() {
+                let line = sq_line_of(text, toks, p.i)
+                fail failure("Error at line $line: Unexpected `end`: there is no open block (`loop`, `alt`, `box`, …) to close here.")
+            }
+            let kind = b.frames[b.frames.len() - 1].kind
+            let stmt = b.frames[b.frames.len() - 1].stmt
+            let _ = b.frames.pop() catch { NotFound => SqFrame { kind: 0, fragment: 0, stmt: 0 } }
+            p.i += 1
+            if kind == SQ_F_BOX { b.current_box = .None } else { sq_list_push(mut b, stmt) }
+        } else if in_box {
+            if k == SQ_PARTICIPANT || k == SQ_PARTICIPANT_ACTOR || k == SQ_DESTROY {
+                sq_participant(mut p, mut b, text, toks, false)?
+            } else {
+                let line = sq_line_of(text, toks, p.i)
+                fail failure("Error at line $line: Unclosed `box`: a box holds participant lines only, and this line comes before its `end`. Add `end` after its participants.")
+            }
+        } else if k == SQ_ELSE || k == SQ_AND || k == SQ_OPTION {
+            let ok = false
+            if b.frames.len() > 0 && b.frames[b.frames.len() - 1].kind == SQ_F_FRAGMENT {
+                ok = sq_section_of(b.frames[b.frames.len() - 1].fragment) == k
+            }
+            if !ok {
+                let line = sq_line_of(text, toks, p.i)
+                fail failure("Error at line $line: Unexpected section keyword: it divides `alt`, `par`, `par_over` or `critical` blocks only.")
+            }
+            p.i += 1
+            let r = sq_expect(mut p, text, toks, SQ_REST, "text")?
+            let label = sq_parse_message(sq_val(text, toks[r]))
+            let f = b.frames[b.frames.len() - 1].stmt
+            b.stmts[f].sections.push(SqSection { label: label.text.clone(), wrap: label.wrap, list: [] })
+        } else {
+            sq_statement(mut p, mut b, text, toks)?
+        }
+    }
+    if b.frames.len() > 0 {
+        let top = b.frames[b.frames.len() - 1].kind
+        let word = if top == SQ_F_RECT { "rect" } else if top == SQ_F_BOX { "box" } else { sq_fragment_word(b.frames[b.frames.len() - 1].fragment) }
+        fail failure("Unclosed `$word`: the block has no `end`. Add `end` to close it.")
+    }
+    let title: Option<str> = .None
+    if b.title is .Some(t) { title = .Some(t.clone()) }
+    let empty = true
+    if title is .Some(t) { empty = t.is_empty() }
+    if empty && front_title is .Some(t) { title = .Some(t.clone()) }
+    SqDoc { participants: b.participants.clone(), boxes: b.boxes.clone(), stmts: b.stmts.clone(), top: b.top.clone(), title, acc_title: b.acc_title.clone(), acc_descr: b.acc_descr.clone() }
+}
+
+fn sq_detected(text: str) -> bool {
+    let at: u64 = 0
+    loop {
+        at = sq_spaces(text, at)
+        if at + 1 < text.len() && text.byte(at) == '%' && text.byte(at + 1) == '%' {
+            at = find_at(text, "\n", at) ?? text.len()
+        } else {
+            break
+        }
+    }
+    mm_starts_at(text, at, "sequenceDiagram")
+}

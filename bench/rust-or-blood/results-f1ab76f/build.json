@@ -1,0 +1,182 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "blood": "blood 0.0.25 (store vintage #e480e909)",
+  "rust_ref": "v0.8.0 35a80e811f74ababceae31bc5ff1c41d03838a5a",
+  "blood_ref": "f1ab76f025b2546c642c66136bcfbae0bb27f091",
+  "binary_sha256": {
+   "rust": "2fc362c7d6093469875d0261cf194bc26305eb5cdbf3fb362ee5a9011ab908ba",
+   "blood": "87c6613244247ce3488b5d15c44ab8407e05d6532e6b1785c07197978a78cd42",
+   "rust-nopng": "d1a41ddabafce6b426b8544ce8b54e6a22a4d251d91608afd407ecd573b4fc93",
+   "blood-nopng": "1854c65e5ddd700634c5af02a22d063250032597229a6a13512005deb80627f3"
+  },
+  "BLOOD_THREADS": "unset"
+ },
+ "run": {
+  "phase": "build",
+  "start": "2026-12-29T06:43:52-05:00",
+  "load_at_start": [
+   4.01318359375,
+   2.94873046875,
+   3.5244140625
+  ],
+  "end": "2026-12-29T07:38:51-05:00",
+  "load_at_end": [
+   4.6787109375,
+   2.98095703125,
+   2.6123046875
+  ],
+  "pauses": [
+   {
+    "from": "2026-12-29T06:45:19-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T06:45:49-05:00"
+   },
+   {
+    "from": "2026-12-29T06:53:24-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T06:53:54-05:00"
+   },
+   {
+    "from": "2026-12-29T06:55:02-05:00",
+    "reason": "reserved hourly window (:55-:10)",
+    "to": "2026-12-29T07:10:03-05:00"
+   },
+   {
+    "from": "2026-12-29T07:25:26-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T07:25:56-05:00"
+   }
+  ],
+  "load_1min_median": 2.62,
+  "load_1min_max": 5.0
+ },
+ "seconds": {
+  "rust": {
+   "clean": [
+    87.173,
+    86.7,
+    86.599,
+    86.6,
+    86.678
+   ],
+   "noop": [
+    0.04,
+    0.04,
+    0.041,
+    0.04,
+    0.041
+   ],
+   "leaf": [
+    77.981,
+    78.008,
+    77.997,
+    77.973,
+    77.94
+   ],
+   "core": [
+    77.952,
+    77.863,
+    78.144,
+    78.075,
+    77.975
+   ]
+  },
+  "rust-nopng": {
+   "clean": [
+    70.739,
+    70.689,
+    71.885,
+    70.778,
+    71.519
+   ],
+   "noop": [
+    0.028,
+    0.028,
+    0.029,
+    0.029,
+    0.033
+   ],
+   "leaf": [
+    68.605,
+    68.643,
+    68.648,
+    68.689,
+    69.569
+   ],
+   "core": [
+    68.73,
+    68.734,
+    68.702,
+    68.789,
+    68.596
+   ]
+  },
+  "blood": {
+   "clean": [
+    6.809,
+    6.601,
+    6.753,
+    6.625,
+    6.656
+   ],
+   "noop": [
+    0.087,
+    0.086,
+    0.09,
+    0.087,
+    0.092
+   ],
+   "leaf": [
+    1.067,
+    1.058,
+    1.065,
+    1.064,
+    1.072
+   ],
+   "core": [
+    1.53,
+    1.522,
+    1.533,
+    1.542,
+    1.537
+   ]
+  }
+ },
+ "edits": {
+  "rust": {
+   "leaf": [
+    "src/pie/parse.rs",
+    "not a pie chart",
+    "not a pie chart!"
+   ],
+   "core": [
+    "src/layered.rs",
+    "const CL_FLAG: u32 = 1 << 31;",
+    "const CL_FLAG: u32 = 1 << 30;"
+   ]
+  },
+  "blood": {
+   "leaf": [
+    "blood/src/pie.blood",
+    "not a pie chart",
+    "not a pie chart!"
+   ],
+   "core": [
+    "blood/src/ly_types.blood",
+    "const LY_CL_FLAG: u32 = 2147483648",
+    "const LY_CL_FLAG: u32 = 1073741824"
+   ]
+  }
+ },
+ "commands": {
+  "rust": "cargo build --release",
+  "rust-nopng": "cargo build --release --no-default-features",
+  "blood": "blood/build.sh"
+ }
+}

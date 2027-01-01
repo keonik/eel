@@ -1,0 +1,829 @@
+namespace eel
+
+fn ly_covering(cl: [LyCInfo], nsmin: [u32], nsmax: [u32], from: u32, stop: u32, j: u32) -> u32 {
+    let c = from
+    while c != stop && c != LY_NONE {
+        let ci = ly(c)
+        if nsmin[ci] <= j && j <= nsmax[ci] { return c }
+        c = cl[ci].parent
+    }
+    LY_NONE
+}
+
+fn ly_seg_weight(kind: [u8], u: u32, d: u32, gs: u32) -> u32 {
+    let ku = kind[ly(u)] != 0
+    let kd = kind[ly(d)] != 0
+    let base: u32 = if ku && kd { 8 } else if ku || kd { 2 } else { 1 }
+    base * gs
+}
+
+fn ly_clip(c: Pt, sz: Pt, toward: Pt) -> Pt {
+    let dx = toward.x - c.x
+    let dy = toward.y - c.y
+    let hw = sz.x * 0.5
+    let hh = sz.y * 0.5
+    if abs32(dx) < 1e-6 && abs32(dy) < 1e-6 { return Pt { x: c.x, y: c.y + hh } }
+    let tx = if abs32(dx) > 1e-9 { hw / abs32(dx) } else { std.f32.INFINITY }
+    let ty = if abs32(dy) > 1e-9 { hh / abs32(dy) } else { std.f32.INFINITY }
+    let t = min32(tx, ty)
+    Pt { x: c.x + dx * t, y: c.y + dy * t }
+}
+
+struct LyClipSpan {
+    t0: f32
+    t1: f32
+}
+
+fn ly_clip_edge(mut span: LyClipSpan, pp: f32, qq: f32) -> bool {
+    if abs32(pp) < 1e-9 { return qq > 0.0 }
+    let t = qq / pp
+    if pp < 0.0 {
+        span.t0 = max32(span.t0, t)
+    } else {
+        span.t1 = min32(span.t1, t)
+    }
+    span.t0 < span.t1
+}
+
+fn ly_seg_box(p: Pt, q: Pt, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    let dx = q.x - p.x
+    let dy = q.y - p.y
+    let span = LyClipSpan { t0: 0.0, t1: 1.0 }
+    ly_clip_edge(mut span, -dx, p.x - x0) && ly_clip_edge(mut span, dx, x1 - p.x) && ly_clip_edge(mut span, -dy, p.y - y0) && ly_clip_edge(mut span, dy, y1 - p.y)
+}
+
+struct LyRouting {
+    xc: Vec<f32>
+    yc: Vec<f32>
+    ytop: Vec<f32>
+    hmax: Vec<f32>
+    sx: f32
+    sy: f32
+}
+
+fn ly_hits(g: LyG, rt: LyRouting, it: u64, p: Pt, q: Pt, toward_right: bool) -> bool {
+    let r = ly(g.rank[it])
+    let start = ly_rank_a(g, r)
+    let end = ly_rank_b(g, r)
+    let xmin = min32(p.x, q.x)
+    let xmax = max32(p.x, q.x)
+    let j = start + ly(g.pos[it])
+    loop {
+        if toward_right {
+            j += 1
+            if j >= end { return false }
+        } else {
+            if j == start { return false }
+            j -= 1
+        }
+        let i = ly(g.ord[j])
+        let l = rt.xc[i] - g.w[i] * 0.5 + rt.sx
+        let right = rt.xc[i] + g.w[i] * 0.5 + rt.sx
+        if (toward_right && l > xmax) || (!toward_right && right < xmin) { return false }
+        if g.h[i] > 0.0 && g.w[i] > 0.0 {
+            let t = rt.yc[i] - g.h[i] * 0.5 + rt.sy
+            let b = rt.yc[i] + g.h[i] * 0.5 + rt.sy
+            if ly_seg_box(p, q, l + 0.5, t + 0.5, right - 0.5, b - 0.5) { return true }
+        }
+    }
+}
+
+fn ly_push_seg(mut pts: Vec<Pt>, g: LyG, rt: LyRouting, p: Pt, q: Pt, s: Option<u64>, t: Option<u64>) {
+    if abs32(p.x - q.x) > 1e-4 {
+        let right = q.x > p.x
+        let hit = false
+        if s is .Some(item) { hit = ly_hits(g, rt, item, p, q, right) }
+        if !hit {
+            if t is .Some(item) { hit = ly_hits(g, rt, item, p, q, !right) }
+        }
+        if hit {
+            if s is .Some(item) {
+                let r = ly(g.rank[item])
+                pts.push(Pt { x: p.x, y: rt.ytop[r] + rt.hmax[r] + rt.sy })
+            }
+            if t is .Some(item) {
+                let r = ly(g.rank[item])
+                pts.push(Pt { x: q.x, y: rt.ytop[r] + rt.sy })
+            }
+        }
+    }
+    pts.push(q)
+}
+
+struct LyRelabel {
+    g: LyG
+    nid: Vec<u32>
+    inv: Vec<u32>
+}
+
+const LY_MAX_THREADS: u64 = 8
+
+struct LyPart {
+    w: Vec<f32>
+    h: Vec<f32>
+    rank: Vec<u32>
+    par: Vec<u32>
+    kind: Vec<u8>
+    up_n: Vec<u32>
+    up_g: Vec<u32>
+    up_w: Vec<u32>
+    dn_n: Vec<u32>
+    dn_g: Vec<u32>
+    dn_w: Vec<u32>
+}
+
+fn ly_relabel_range(g: LyG, nid: [u32], inv: [u32], from: u64, to: u64) -> LyPart {
+    let part = LyPart { w: [], h: [], rank: [], par: [], kind: [], up_n: [], up_g: [], up_w: [], dn_n: [], dn_g: [], dn_w: [] }
+    for k in from..to {
+        let v = ly(inv[k])
+        part.w.push(g.w[v])
+        part.h.push(g.h[v])
+        part.rank.push(g.rank[v])
+        part.par.push(g.par[v])
+        part.kind.push(g.kind[v])
+        for e in ly_up_a(g, v)..ly_up_b(g, v) {
+            part.up_n.push(nid[ly(g.up_n[e])])
+            part.up_g.push(g.up_g[e])
+            part.up_w.push(g.up_w[e])
+        }
+        for e in ly_dn_a(g, v)..ly_dn_b(g, v) {
+            part.dn_n.push(nid[ly(g.dn_n[e])])
+            part.dn_g.push(g.dn_g[e])
+            part.dn_w.push(g.dn_w[e])
+        }
+    }
+    part
+}
+
+fn ly_append<T: Copy + std.Storable>(mut into: Vec<T>, mut from: Vec<T>) {
+    if into.is_empty() {
+        std.mem.swap(mut into, mut from)
+        return
+    }
+    for i in 0..from.len() { into.push(from[i].clone()) }
+}
+
+fn ly_relabel(g: LyG) -> LyRelabel needs { std.tasks.Tasks } {
+    let n = g.n
+    let nid = ly_zeros(n)
+    let inv = ly_zeros(n)
+    {
+        let fill = ly_copy(g.rs)
+        for v in 0..n {
+            let r = ly(g.rank[v])
+            nid[v] = fill[r]
+            inv[ly(fill[r])] = v.to_u32()
+            fill[r] += 1
+        }
+    }
+    let h = LyG { n, nr: g.nr, w: [], h: [], rank: [], par: [], kind: [], up_s: ly_zeros(n + 1), up_n: [], up_g: [], dn_s: ly_zeros(n + 1), dn_n: [], dn_g: [], up_w: [], dn_w: [], ns: g.ns, rs: ly_copy(g.rs), ord: [], pos: ly_zeros(n) }
+    for k in 0..n {
+        let v = ly(inv[k])
+        h.up_s[k + 1] = h.up_s[k] + (g.up_s[v + 1] - g.up_s[v])
+        h.dn_s[k + 1] = h.dn_s[k] + (g.dn_s[v + 1] - g.dn_s[v])
+    }
+    let parts: Vec<LyPart> = []
+    let t = std.num.max<u64>(std.num.min<u64>(std.tasks.Tasks.width(), LY_MAX_THREADS), 1)
+    let chunk = std.num.max<u64>((n + t - 1) / t, 1)
+    parts = std.tasks.run_workers(t) { i => ly_relabel_range(g, nid, inv, std.num.min<u64>(i * chunk, n), std.num.min<u64>((i + 1) * chunk, n)) }
+    for i in 0..parts.len() {
+        ly_append(mut h.w, mut parts[i].w)
+        ly_append(mut h.h, mut parts[i].h)
+        ly_append(mut h.rank, mut parts[i].rank)
+        ly_append(mut h.par, mut parts[i].par)
+        ly_append(mut h.kind, mut parts[i].kind)
+        ly_append(mut h.up_n, mut parts[i].up_n)
+        ly_append(mut h.up_g, mut parts[i].up_g)
+        ly_append(mut h.up_w, mut parts[i].up_w)
+        ly_append(mut h.dn_n, mut parts[i].dn_n)
+        ly_append(mut h.dn_g, mut parts[i].dn_g)
+        ly_append(mut h.dn_w, mut parts[i].dn_w)
+    }
+    for i in 0..g.ord.len() { h.ord.push(nid[ly(g.ord[i])]) }
+    ly_set_pos(mut h)
+    LyRelabel { g: move h, nid: move nid, inv: move inv }
+}
+
+fn ly_initial_order(mut g: LyG, sweeps: u64) {
+    let ni = g.n
+    let nr = g.nr
+    let fill: Vec<u32> = []
+    for r in 0..nr { fill.push(g.rs[r]) }
+    if ni > 100000 && sweeps == 0 {
+        for v in 0..ni {
+            let r = ly(g.rank[v])
+            g.ord[ly(fill[r])] = v.to_u32()
+            fill[r] += 1
+        }
+        return
+    }
+    let seen = ly_flags(ni)
+    let stack: Vec<u32> = []
+    for pass in 0..3 {
+        for s in 0..ni {
+            if seen[s] { continue }
+            let ok = if pass == 0 { g.rank[s] == 0 } else if pass == 1 { g.up_s[s] == g.up_s[s + 1] } else { true }
+            if !ok { continue }
+            stack.push(s.to_u32())
+            while !stack.is_empty() {
+                let v = ly(stack[stack.len() - 1])
+                let _ = stack.pop() catch { NotFound => 0 }
+                if seen[v] { continue }
+                seen[v] = true
+                let r = ly(g.rank[v])
+                g.ord[ly(fill[r])] = v.to_u32()
+                fill[r] += 1
+                let from = ly_dn_a(g, v)
+                let e = ly_dn_b(g, v)
+                while e > from {
+                    e -= 1
+                    let d = g.dn_n[e]
+                    if !seen[ly(d)] { stack.push(d) }
+                }
+            }
+        }
+    }
+}
+
+struct LyRouted {
+    route: Vec<Pt>
+    label: Option<Pt>
+}
+
+fn ly_layout_comp(inp: LyCompIn, p: LyParams) -> LyCompOut needs { std.tasks.Tasks } {
+    let n = inp.sizes.len()
+    let m = inp.from.len()
+    let ncl = inp.cl.len()
+
+    let is_loop = ly_flags(m)
+    let loop_cnt = ly_zeros(n)
+    let loop_idx = ly_zeros(m)
+    let loop_lw = ly_floats(n, 0.0)
+    let loop_lh = ly_floats(n, 0.0)
+    let loop_lab_y = ly_floats(m, 0.0)
+    for e in 0..m {
+        if inp.from[e] == inp.to[e] {
+            let a = ly(inp.from[e])
+            is_loop[e] = true
+            loop_idx[e] = loop_cnt[a]
+            loop_cnt[a] += 1
+            if inp.elabel[e] is .Some(label) {
+                loop_lw[a] = max32(loop_lw[a], label.x)
+                loop_lab_y[e] = loop_lh[a]
+                loop_lh[a] += label.y
+            }
+        }
+    }
+    let loop_dist = max32(p.node_gap * 0.3, 8.0)
+    let loop_ext = ly_floats(n, 0.0)
+    for v in 0..n {
+        if loop_cnt[v] != 0 { loop_ext[v] = loop_dist * loop_cnt[v].to_f32() + (if loop_lw[v] > 0.0 { 4.0 + loop_lw[v] } else { 0.0 }) }
+    }
+
+    let cdepth = ly_zeros(ncl)
+    for c in 0..ncl {
+        if inp.cl[c].parent != LY_NONE { cdepth[c] = cdepth[ly(inp.cl[c].parent)] + 1 }
+    }
+    let ranks = ly_rank_levels(inp, is_loop, cdepth, p.fast)
+
+    let ast = ly_zeros(n + 1)
+    for e in 0..m {
+        if !is_loop[e] { ast[ly(if ranks.rev[e] { inp.to[e] } else { inp.from[e] }) + 1] += 1 }
+    }
+    ly_prefix(mut ast)
+    let ael = ly_zeros(ly(ast[n]))
+    {
+        let fill = ly_copy(ast)
+        for e in 0..m {
+            if !is_loop[e] {
+                let a = ly(if ranks.rev[e] { inp.to[e] } else { inp.from[e] })
+                ael[ly(fill[a])] = e.to_u32()
+                fill[a] += 1
+            }
+        }
+    }
+    let le_a: Vec<u32> = []
+    let le_b: Vec<u32> = []
+    let le_gs: Vec<u32> = []
+    let le_label: Vec<Option<Pt>> = []
+    let e_le = ly_zeros(m)
+    let e_mem = ly_zeros(m)
+    {
+        let stamp = ly_filled(n, LY_NONE)
+        let gid = ly_zeros(n)
+        for a in 0..n {
+            for q in ly(ast[a])..ly(ast[a + 1]) {
+                let e = ly(ael[q])
+                let b = ly(if ranks.rev[e] { inp.from[e] } else { inp.to[e] })
+                let lab = inp.elabel[e]
+                if lab.is_none() && stamp[b] == a.to_u32() {
+                    let le = ly(gid[b])
+                    e_le[e] = le.to_u32()
+                    e_mem[e] = le_gs[le]
+                    le_gs[le] += 1
+                } else {
+                    let le = le_a.len()
+                    le_a.push(a.to_u32())
+                    le_b.push(b.to_u32())
+                    le_gs.push(1)
+                    le_label.push(lab)
+                    e_le[e] = le.to_u32()
+                    e_mem[e] = 0
+                    if lab.is_none() {
+                        stamp[b] = a.to_u32()
+                        gid[b] = le.to_u32()
+                    }
+                }
+            }
+        }
+    }
+    let nl = le_a.len()
+    let top_rank: u32 = 0
+    for v in 0..ranks.rank.len() { top_rank = std.num.max<u32>(top_rank, ranks.rank[v]) }
+    let nr = ly(top_rank) + 1
+
+    let extra: u64 = 0
+    for le in 0..nl { extra += ly(ranks.rank[ly(le_b[le])] - ranks.rank[ly(le_a[le])]) - 1 }
+    let hier = ncl > 0 && n + extra <= 30000
+    let g = LyG { n: 0, nr, w: [], h: [], rank: [], par: [], kind: [], up_s: [], up_n: [], up_g: [], dn_s: [], dn_n: [], dn_g: [], up_w: [], dn_w: [], ns: 0, rs: [], ord: [], pos: [] }
+    for v in 0..n {
+        g.w.push(inp.sizes[v].x + loop_ext[v])
+        g.h.push(inp.sizes[v].y)
+        g.rank.push(ranks.rank[v])
+        g.par.push(inp.node_cl[v])
+        g.kind.push(0)
+    }
+    let chain_s = ly_zeros(nl + 1)
+    let chain: Vec<u32> = Vec.with_capacity<u32>(extra)
+    let label_item = ly_filled(nl, LY_NONE)
+    let nsmin = ly_filled(ncl, LY_NONE)
+    let nsmax = ly_zeros(ncl)
+    if ncl > 0 {
+        for v in 0..n {
+            let c = inp.node_cl[v]
+            if c != LY_NONE {
+                nsmin[ly(c)] = std.num.min<u32>(nsmin[ly(c)], ranks.rank[v])
+                nsmax[ly(c)] = std.num.max<u32>(nsmax[ly(c)], ranks.rank[v])
+            }
+        }
+        for i in 0..ncl {
+            let c = ncl - 1 - i
+            let q = inp.cl[c].parent
+            if q != LY_NONE && nsmin[c] != LY_NONE {
+                nsmin[ly(q)] = std.num.min<u32>(nsmin[ly(q)], nsmin[c])
+                nsmax[ly(q)] = std.num.max<u32>(nsmax[ly(q)], nsmax[c])
+            }
+        }
+    }
+    for le in 0..nl {
+        chain_s[le] = chain.len().to_u32()
+        let a = ly(le_a[le])
+        let b = ly(le_b[le])
+        let span = ranks.rank[b] - ranks.rank[a]
+        let lc = if ncl > 0 { ly_lca(inp.cl, cdepth, inp.node_cl[a], inp.node_cl[b]) } else { LY_NONE }
+        let lab_j: u32 = if le_label[le].is_some() { span / 2 } else { 0 }
+        let dw: f32 = if le_gs[le] > 1 { (le_gs[le] - 1).to_f32() * p.fan } else { 0.0 }
+        for j in 1..span {
+            let id = g.w.len().to_u32()
+            if j == lab_j {
+                let label = le_label[le] ?? Pt { x: 0.0, y: 0.0 }
+                g.w.push(label.x)
+                g.h.push(label.y)
+                g.kind.push(2)
+                label_item[le] = id
+            } else {
+                g.w.push(dw)
+                g.h.push(0.0)
+                g.kind.push(1)
+            }
+            g.rank.push(ranks.rank[a] + j)
+            let par = lc
+            if hier {
+                let r = ranks.rank[a] + j
+                let ca = ly_covering(inp.cl, nsmin, nsmax, inp.node_cl[a], lc, r)
+                let cb = ly_covering(inp.cl, nsmin, nsmax, inp.node_cl[b], lc, r)
+                if ca != LY_NONE && cb != LY_NONE {
+                    par = if cdepth[ly(cb)] > cdepth[ly(ca)] { cb } else { ca }
+                } else if ca != LY_NONE {
+                    par = ca
+                } else if cb != LY_NONE {
+                    par = cb
+                }
+            }
+            g.par.push(par)
+            chain.push(id)
+        }
+    }
+    chain_s[nl] = chain.len().to_u32()
+
+    let cminr = ly_filled(ncl, LY_NONE)
+    let cmaxr = ly_zeros(ncl)
+    if ncl > 0 {
+        for i in 0..g.w.len() {
+            let c = g.par[i]
+            if c != LY_NONE {
+                cminr[ly(c)] = std.num.min<u32>(cminr[ly(c)], g.rank[i])
+                cmaxr[ly(c)] = std.num.max<u32>(cmaxr[ly(c)], g.rank[i])
+            }
+        }
+        for i in 0..ncl {
+            let c = ncl - 1 - i
+            let pc = inp.cl[c].parent
+            if pc != LY_NONE && cminr[c] != LY_NONE {
+                cminr[ly(pc)] = std.num.min<u32>(cminr[ly(pc)], cminr[c])
+                cmaxr[ly(pc)] = std.num.max<u32>(cmaxr[ly(pc)], cmaxr[c])
+            }
+        }
+        let chs = ly_zeros(ncl + 1)
+        for c in 0..ncl {
+            if inp.cl[c].parent != LY_NONE { chs[ly(inp.cl[c].parent) + 1] += 1 }
+        }
+        ly_prefix(mut chs)
+        let chl = ly_zeros(ly(chs[ncl]))
+        {
+            let fill = ly_copy(chs)
+            for c in 0..ncl {
+                if inp.cl[c].parent != LY_NONE {
+                    let q = ly(inp.cl[c].parent)
+                    chl[ly(fill[q])] = c.to_u32()
+                    fill[q] += 1
+                }
+            }
+        }
+        let items = g.w.len()
+        let ms = ly_zeros(ncl + 1)
+        for i in 0..items {
+            if g.par[i] != LY_NONE { ms[ly(g.par[i]) + 1] += 1 }
+        }
+        ly_prefix(mut ms)
+        let ml = ly_zeros(ly(ms[ncl]))
+        {
+            let fill = ly_copy(ms)
+            for i in 0..items {
+                if g.par[i] != LY_NONE {
+                    let c = ly(g.par[i])
+                    ml[ly(fill[c])] = i.to_u32()
+                    fill[c] += 1
+                }
+            }
+        }
+        let cover: Vec<i32> = []
+        for c in 0..ncl {
+            if cminr[c] == LY_NONE { continue }
+            let lo = cminr[c]
+            let len = ly(cmaxr[c] - lo + 1)
+            cover.clear()
+            for _i in 0..len + 1 { cover.push(0) }
+            for q in ly(ms[c])..ly(ms[c + 1]) {
+                let r = ly(g.rank[ly(ml[q])] - lo)
+                cover[r] += 1
+                cover[r + 1] -= 1
+            }
+            for q in ly(chs[c])..ly(chs[c + 1]) {
+                let d = ly(chl[q])
+                if cminr[d] != LY_NONE {
+                    cover[ly(cminr[d] - lo)] += 1
+                    cover[ly(cmaxr[d] - lo) + 1] -= 1
+                }
+            }
+            let run: i32 = 0
+            for r in 0..len {
+                run += cover[r]
+                if run == 0 {
+                    g.w.push(0.0)
+                    g.h.push(0.0)
+                    g.rank.push(lo + r.to_u32())
+                    g.par.push(c.to_u32())
+                    g.kind.push(3)
+                }
+            }
+        }
+    }
+    let ni = g.w.len()
+    g.n = ni
+
+    g.up_s = ly_zeros(ni + 1)
+    g.dn_s = ly_zeros(ni + 1)
+    let ns: u64 = 0
+    for le in 0..nl {
+        g.dn_s[ly(le_a[le]) + 1] += 1
+        g.up_s[ly(le_b[le]) + 1] += 1
+        ns += ly(chain_s[le + 1] - chain_s[le]) + 1
+    }
+    for i in 0..chain.len() {
+        g.up_s[ly(chain[i]) + 1] += 1
+        g.dn_s[ly(chain[i]) + 1] += 1
+    }
+    ly_prefix(mut g.up_s)
+    ly_prefix(mut g.dn_s)
+    g.ns = ns
+    g.up_n = ly_zeros(ns)
+    g.up_g = ly_zeros(ns)
+    g.up_w = ly_zeros(ns)
+    g.dn_n = ly_zeros(ns)
+    g.dn_g = ly_zeros(ns)
+    g.dn_w = ly_zeros(ns)
+    {
+        let fu: Vec<u32> = Vec.with_capacity<u32>(ni)
+        let fd: Vec<u32> = Vec.with_capacity<u32>(ni)
+        for i in 0..ni {
+            fu.push(g.up_s[i])
+            fd.push(g.dn_s[i])
+        }
+        let sid: u32 = 0
+        for le in 0..nl {
+            let gs = le_gs[le]
+            let prev = le_a[le]
+            let ca = ly(chain_s[le])
+            let count = ly(chain_s[le + 1]) - ca
+            for step in 0..=count {
+                let d = if step < count { chain[ca + step] } else { le_b[le] }
+                let w = ly_seg_weight(g.kind, prev, d, gs)
+                let iu = ly(fu[ly(d)])
+                let id = ly(fd[ly(prev)])
+                g.up_n[iu] = prev
+                g.up_g[iu] = sid
+                g.up_w[iu] = w
+                fu[ly(d)] += 1
+                g.dn_n[id] = d
+                g.dn_g[id] = sid
+                g.dn_w[id] = w
+                fd[ly(prev)] += 1
+                sid += 1
+                prev = d
+            }
+        }
+    }
+
+    g.rs = ly_zeros(nr + 1)
+    for i in 0..ni { g.rs[ly(g.rank[i]) + 1] += 1 }
+    ly_prefix(mut g.rs)
+    g.ord = ly_zeros(ni)
+    g.pos = ly_zeros(ni)
+    ly_initial_order(mut g, p.sweeps)
+    ly_set_pos(mut g)
+
+    let relabeled = ni > 30000
+    let other = if relabeled { ly_relabel(g) } else { LyRelabel { g: LyG { n: 0, nr: 0, w: [], h: [], rank: [], par: [], kind: [], up_s: [], up_n: [], up_g: [], dn_s: [], dn_n: [], dn_g: [], up_w: [], dn_w: [], ns: 0, rs: [], ord: [], pos: [] }, nid: [], inv: [] } }
+    if relabeled { std.mem.swap(mut g, mut other.g) }
+    if ncl == 0 {
+        ly_order_plain(mut g, p.sweeps, p.fast, 0)
+    } else {
+        ly_order_hier(mut g, p.sweeps, p.fast, inp.cl, cdepth)
+    }
+
+    let sep_after = ly_floats(ni, 0.0)
+    for r in 0..nr {
+        let a0 = ly_rank_a(g, r)
+        let b0 = ly_rank_b(g, r)
+        for k in a0..std.num.max<u64>(b0, a0 + 1) - 1 {
+            let a = ly(g.ord[k])
+            let b = ly(g.ord[k + 1])
+            let ga = if g.kind[a] == 0 { p.node_gap } else { p.edge_gap }
+            let gb = if g.kind[b] == 0 { p.node_gap } else { p.edge_gap }
+            let s = (g.w[a] + g.w[b]) * 0.5 + (ga + gb) * 0.5
+            if ncl > 0 && g.par[a] != g.par[b] {
+                let ca = g.par[a]
+                let cb = g.par[b]
+                while ca != cb {
+                    if ly_depth(cdepth, ca) >= ly_depth(cdepth, cb) {
+                        s += inp.cl[ly(ca)].xhi
+                        ca = inp.cl[ly(ca)].parent
+                    } else {
+                        s += inp.cl[ly(cb)].xlo
+                        cb = inp.cl[ly(cb)].parent
+                    }
+                }
+            }
+            sep_after[k] = s
+        }
+    }
+    let xc = ly_brandes_koepf(g, sep_after, p.sweeps, p.fast)
+    if relabeled {
+        std.mem.swap(mut g, mut other.g)
+        for k in 0..ni { g.ord[k] = other.inv[ly(other.g.ord[k])] }
+        ly_set_pos(mut g)
+        let old = ly_floats(ni, 0.0)
+        for v in 0..ni { old[v] = xc[ly(other.nid[v])] }
+        xc = move old
+    }
+
+    let hmax = ly_floats(nr, 0.0)
+    let has_real = ly_flags(nr)
+    for i in 0..ni {
+        let r = ly(g.rank[i])
+        hmax[r] = max32(hmax[r], g.h[i])
+        if g.kind[i] == 0 { has_real[r] = true }
+    }
+    let ytop = ly_floats(nr, 0.0)
+    let ctop = ly_floats(ncl, 0.0)
+    let cbot = ly_floats(ncl, 0.0)
+    {
+        let te = ly_floats(ncl, 0.0)
+        let tmax = ly_floats(ncl, 0.0)
+        let need_top = ly_floats(nr + 1, 0.0)
+        for i in 0..ncl {
+            let c = ncl - 1 - i
+            if cminr[c] == LY_NONE { continue }
+            te[c] = inp.cl[c].ylo + tmax[c]
+            let q = inp.cl[c].parent
+            if q != LY_NONE && cminr[ly(q)] == cminr[c] { tmax[ly(q)] = max32(tmax[ly(q)], te[c]) }
+            let r = ly(cminr[c])
+            need_top[r] = max32(need_top[r], te[c])
+        }
+        let ends: Vec<u32> = []
+        for c in 0..ncl {
+            if cminr[c] != LY_NONE { ends.push(c.to_u32()) }
+        }
+        ends.sort_by { a, b => if cmaxr[ly(a)] < cmaxr[ly(b)] { .Less } else if cmaxr[ly(a)] > cmaxr[ly(b)] { .Greater } else if cdepth[ly(a)] > cdepth[ly(b)] { .Less } else if cdepth[ly(a)] < cdepth[ly(b)] { .Greater } else { .Equal } }
+        let chs = ly_zeros(ncl + 1)
+        for c in 0..ncl {
+            if inp.cl[c].parent != LY_NONE { chs[ly(inp.cl[c].parent) + 1] += 1 }
+        }
+        ly_prefix(mut chs)
+        let chl = ly_zeros(ly(chs[ncl]))
+        {
+            let fill = ly_copy(chs)
+            for c in 0..ncl {
+                if inp.cl[c].parent != LY_NONE {
+                    let q = ly(inp.cl[c].parent)
+                    chl[ly(fill[q])] = c.to_u32()
+                    fill[q] += 1
+                }
+            }
+        }
+        let y: f32 = 0.0
+        let ep: u64 = 0
+        for r in 0..nr {
+            ytop[r] = y
+            let yend = y + hmax[r]
+            let reserve: f32 = 0.0
+            while ep < ends.len() && ly(cmaxr[ly(ends[ep])]) == r {
+                let c = ly(ends[ep])
+                ep += 1
+                let t = ytop[ly(cminr[c])]
+                let b = yend
+                for q in ly(chs[c])..ly(chs[c + 1]) {
+                    let d = ly(chl[q])
+                    if cminr[d] != LY_NONE {
+                        t = min32(t, ctop[d])
+                        b = max32(b, cbot[d])
+                    }
+                }
+                ctop[c] = t - inp.cl[c].ylo
+                cbot[c] = max32(b + inp.cl[c].yhi, ctop[c] + inp.cl[c].min_h)
+                reserve = max32(reserve, cbot[c] - yend)
+            }
+            if r + 1 < nr {
+                let base = if has_real[r] && has_real[r + 1] { p.rank_gap } else { p.rank_gap * 0.5 }
+                let nt = need_top[r + 1]
+                let gapv = if reserve > 0.0 || nt > 0.0 { max32(base, reserve + nt + base * 0.4) } else { base }
+                y = yend + gapv
+            } else {
+                y = yend
+            }
+        }
+    }
+    let yc = ly_floats(ni, 0.0)
+    for i in 0..ni {
+        let r = ly(g.rank[i])
+        yc[i] = ytop[r] + hmax[r] * 0.5
+    }
+
+    let cl_l = ly_floats(ncl, 0.0)
+    let cl_r = ly_floats(ncl, 0.0)
+    if ncl > 0 { ly_cluster_fix(g, inp.cl, cdepth, p, hier, mut xc, mut cl_l, mut cl_r) }
+
+    let minx = std.f32.INFINITY
+    let maxx = std.f32.NEG_INFINITY
+    for i in 0..ni {
+        minx = min32(minx, xc[i] - g.w[i] * 0.5)
+        maxx = max32(maxx, xc[i] + g.w[i] * 0.5)
+    }
+    let miny: f32 = 0.0
+    let maxy = ytop[nr - 1] + hmax[nr - 1]
+    for c in 0..ncl {
+        if cminr[c] != LY_NONE {
+            minx = min32(minx, cl_l[c])
+            maxx = max32(maxx, cl_r[c])
+            miny = min32(miny, ctop[c])
+            maxy = max32(maxy, cbot[c])
+        }
+    }
+    let sx = -minx
+    let sy = -miny
+
+    let out = LyCompOut { pos: [], routes: [], labels: [], clusters: [], w: maxx - minx, h: maxy - miny }
+    for v in 0..n { out.pos.push(Pt { x: xc[v] - g.w[v] * 0.5 + sx, y: yc[v] - g.h[v] * 0.5 + sy }) }
+    for c in 0..ncl { out.clusters.push(LyRect { x: cl_l[c] + sx, y: ctop[c] + sy, w: cl_r[c] - cl_l[c], h: cbot[c] - ctop[c] }) }
+    for _i in 0..m {
+        out.routes.push([])
+        out.labels.push(.None)
+    }
+    let rt = LyRouting { xc: move xc, yc: move yc, ytop: move ytop, hmax: move hmax, sx, sy }
+    let routed: Vec<Vec<LyRouted>> = []
+    let t: u64 = 1
+    if m >= 20000 && ni >= 200000 { t = std.num.max<u64>(std.num.min<u64>(std.tasks.Tasks.width(), LY_MAX_THREADS), 1) }
+    let chunk = (m + t - 1) / t
+    routed = std.tasks.run_workers(t) { w =>
+        let from = std.num.min<u64>(w * chunk, m)
+        let to = std.num.min<u64>((w + 1) * chunk, m)
+        let done: Vec<LyRouted> = Vec.with_capacity<LyRouted>(to - from)
+        let pts: Vec<Pt> = []
+        for e in from..to {
+            if is_loop[e] {
+                let v = ly(inp.from[e])
+                let bx = rt.xc[v] - g.w[v] * 0.5 + inp.sizes[v].x * 0.5 + sx
+                let by = rt.yc[v] + sy
+                let sw = inp.sizes[v].x
+                let sh = inp.sizes[v].y
+                let xr = bx + sw * 0.5
+                let k = std.num.max<u32>(loop_cnt[v], 1).to_f32()
+                let j = loop_idx[e].to_f32()
+                let d = loop_dist * (j + 1.0)
+                let hb = sh * 0.5 * (0.4 + 0.5 * j / k)
+                let loop_route: Vec<Pt> = [Pt { x: xr, y: by - hb }, Pt { x: xr + d, y: by - hb }, Pt { x: xr + d, y: by + hb }, Pt { x: xr, y: by + hb }]
+                let label: Option<Pt> = .None
+                if inp.elabel[e].is_some() { label = .Some(Pt { x: xr + loop_dist * loop_cnt[v].to_f32() + 4.0, y: by - loop_lh[v] * 0.5 + loop_lab_y[e] }) }
+                done.push(LyRouted { route: move loop_route, label })
+                continue
+            }
+            let le = ly(e_le[e])
+            let a = ly(le_a[le])
+            let b = ly(le_b[le])
+            let gs = le_gs[le]
+            let off: f32 = if gs > 1 { (e_mem[e].to_f32() - (gs - 1).to_f32() * 0.5) * p.fan } else { 0.0 }
+            let pa = Pt { x: rt.xc[a] - g.w[a] * 0.5 + inp.sizes[a].x * 0.5 + sx, y: rt.yc[a] + sy }
+            let pb = Pt { x: rt.xc[b] - g.w[b] * 0.5 + inp.sizes[b].x * 0.5 + sx, y: rt.yc[b] + sy }
+            let c0 = ly(chain_s[le])
+            let count = ly(chain_s[le + 1]) - c0
+            pts.clear()
+            pts.push(pa)
+            let prev_item = a
+            let prev_pt = pa
+            for step in 0..=count {
+                let t = b
+                let q = pb
+                if step < count {
+                    t = ly(chain[c0 + step])
+                    q = Pt { x: rt.xc[t] + off + sx, y: rt.yc[t] + sy }
+                }
+                if gs > 1 && count == 0 {
+                    let yb = rt.ytop[ly(g.rank[prev_item])] + rt.hmax[ly(g.rank[prev_item])] + sy
+                    let yt = rt.ytop[ly(g.rank[t])] + sy
+                    let mid = Pt { x: (prev_pt.x + q.x) * 0.5 + off, y: (yb + yt) * 0.5 }
+                    ly_push_seg(mut pts, g, rt, prev_pt, mid, .Some(prev_item), .None)
+                    ly_push_seg(mut pts, g, rt, mid, q, .None, .Some(t))
+                } else {
+                    ly_push_seg(mut pts, g, rt, prev_pt, q, .Some(prev_item), .Some(t))
+                }
+                prev_item = t
+                prev_pt = q
+            }
+            let w: u64 = 1
+            for i in 1..pts.len() - 1 {
+                let p0 = pts[w - 1]
+                let p1 = pts[i]
+                let p2 = pts[i + 1]
+                let cr = (p1.x - p0.x) * (p2.y - p1.y) - (p1.y - p0.y) * (p2.x - p1.x)
+                let dt = (p1.x - p0.x) * (p2.x - p1.x) + (p1.y - p0.y) * (p2.y - p1.y)
+                let scale = abs32(p1.x - p0.x) + abs32(p1.y - p0.y) + abs32(p2.x - p1.x) + abs32(p2.y - p1.y)
+                if !(abs32(cr) <= 1e-3 * scale && dt > 0.0) {
+                    pts[w] = p1
+                    w += 1
+                }
+            }
+            let last = pts[pts.len() - 1]
+            pts[w] = last
+            let route: Vec<Pt> = Vec.with_capacity<Pt>(w + 1)
+            for i in 0..=w { route.push(pts[i]) }
+            let np = route.len()
+            let first_end = ly_clip(pa, inp.sizes[a], route[1])
+            route[0] = first_end
+            let last_end = ly_clip(pb, inp.sizes[b], route[np - 2])
+            route[np - 1] = last_end
+            if ranks.rev[e] {
+                let turned: Vec<Pt> = Vec.with_capacity<Pt>(np)
+                for i in 0..np { turned.push(route[np - 1 - i]) }
+                route = move turned
+            }
+            let label: Option<Pt> = .None
+            let li = label_item[le]
+            if li != LY_NONE && inp.elabel[e].is_some() {
+                let i = ly(li)
+                label = .Some(Pt { x: rt.xc[i] - g.w[i] * 0.5 + sx, y: rt.yc[i] - g.h[i] * 0.5 + sy })
+            }
+            done.push(LyRouted { route: move route, label })
+        }
+        done
+    }
+    let next: u64 = 0
+    for w in 0..routed.len() {
+        for i in 0..routed[w].len() {
+            out.routes[next] = std.mem.take(mut routed[w][i].route)
+            out.labels[next] = routed[w][i].label
+            next += 1
+        }
+    }
+    out
+}

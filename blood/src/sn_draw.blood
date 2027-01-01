@@ -1,0 +1,376 @@
+namespace eel
+
+struct SnConfig {
+    width: f64
+    height: f64
+    node_width: f64
+    node_padding: f64
+    align: u8
+    show_values: bool
+    prefix: str
+    suffix: str
+    outlined: bool
+    link_color: str
+    one_color: str
+    node_colors: Map<str, str>
+}
+
+fn sn_length(s: Json, key: str, current: f64, mut notes: Vec<str>) -> f64 {
+    let .Some(v) = s.get(key) else { return current }
+    let n: f64 = match v {
+        .Int { v: i } => i.to_f64(),
+        .Float { v: f } => f,
+        .Str { v: t } => {
+            let t2 = trim(t)
+            if t2.is_empty() || t2.contains("x") || t2.contains("X") || t2.contains("o") || t2.contains("O") || t2.contains("b") || t2.contains("B") { std.f64.NAN } else { sk_js_number(t2) }
+        }
+        _ => std.f64.NAN,
+    }
+    if !std.f64.is_nan(n) && !std.f64.is_infinite(n) && n >= 0.0 {
+        if n <= 100000.0 { return n }
+        notes.push("sankey.$key is over 100000; drawn at 100000")
+        return 100000.0
+    }
+    notes.push("sankey.$key is ${v.to_text(false)}, not a number of 0 or more; using the default ${sk_js_num(current)}")
+    current
+}
+
+fn sn_name_order(a: str, b: str) -> Ordering {
+    let n = std.num.min<u64>(a.len(), b.len())
+    for i in 0..n {
+        if a.byte(i) < b.byte(i) { return Ordering.Less }
+        if a.byte(i) > b.byte(i) { return Ordering.Greater }
+    }
+    if a.len() < b.len() { return Ordering.Less }
+    if a.len() > b.len() { return Ordering.Greater }
+    Ordering.Equal
+}
+
+fn sn_config(src: str, mut notes: Vec<str>) -> SnConfig {
+    let c = SnConfig { width: 600.0, height: 400.0, node_width: 10.0, node_padding: 12.0, align: SN_JUSTIFY, show_values: true, prefix: "", suffix: "", outlined: false, link_color: "gradient", one_color: "", node_colors: Map.new() }
+    let s = sk_config(src, "sankey")
+    c.width = sn_length(s, "width", c.width, mut notes)
+    c.height = sn_length(s, "height", c.height, mut notes)
+    c.node_width = sn_length(s, "nodeWidth", c.node_width, mut notes)
+    c.node_padding = sn_length(s, "nodePadding", c.node_padding, mut notes)
+    if s.get("nodeAlignment") is .Some(v) {
+        let word = v.as_str() ?? ""
+        if word == "left" {
+            c.align = SN_LEFT
+        } else if word == "right" {
+            c.align = SN_RIGHT
+        } else if word == "center" {
+            c.align = SN_CENTER
+        } else if word == "justify" {
+            c.align = SN_JUSTIFY
+        } else {
+            notes.push("sankey.nodeAlignment is ${v.to_text(false)}, not one of left, right, center, justify; using justify")
+        }
+    }
+    if s.get("showValues") is .Some(v) {
+        if v is .Bool { v: b } {
+            c.show_values = b
+        } else {
+            notes.push("sankey.showValues is ${v.to_text(false)}, not true or false; using true")
+        }
+    }
+    if s.get("prefix") is .Some(v) {
+        match v.as_str() {
+            .Some(t) => c.prefix = t.clone(),
+            .None => notes.push("sankey.prefix is ${v.to_text(false)}, not a string; using none"),
+        }
+    }
+    if s.get("suffix") is .Some(v) {
+        match v.as_str() {
+            .Some(t) => c.suffix = t.clone(),
+            .None => notes.push("sankey.suffix is ${v.to_text(false)}, not a string; using none"),
+        }
+    }
+    if s.get("labelStyle") is .Some(v) {
+        let word = v.as_str() ?? ""
+        if word == "legacy" {
+            c.outlined = false
+        } else if word == "outlined" {
+            c.outlined = true
+        } else {
+            notes.push("sankey.labelStyle is ${v.to_text(false)}, not legacy or outlined; using legacy")
+        }
+    }
+    if s.get("linkColor") is .Some(v) {
+        match v.as_str() {
+            .Some(t) => {
+                if t == "gradient" || t == "source" || t == "target" {
+                    c.link_color = t.clone()
+                } else {
+                    match parse_color(t) {
+                        .Some(col) => {
+                            c.link_color = "one"
+                            c.one_color = col.clone()
+                        }
+                        .None => notes.push("sankey.linkColor ${v.to_text(false)} is not a colour; using the gradient"),
+                    }
+                }
+            }
+            .None => notes.push("sankey.linkColor is ${v.to_text(false)}, not a colour; using the gradient"),
+        }
+    }
+    if s.get("nodeColors") is .Some(v) {
+        if v is .Obj { keys, values } {
+            let order: Vec<str> = []
+            for i in 0..keys.len() { order.push(keys[i].clone()) }
+            order.sort_by(sn_name_order)
+            for id in order {
+                let .Some(value) = v.get(id) else { continue }
+                let found: Option<str> = .None
+                if value.as_str() is .Some(t) { found = parse_color(t) }
+                match found {
+                    .Some(col) => c.node_colors.insert(id.clone(), col.clone()),
+                    .None => notes.push("sankey.nodeColors.$id ${value.to_text(false)} is not a colour; the theme's colour is used"),
+                }
+            }
+        } else {
+            notes.push("sankey.nodeColors is ${v.to_text(false)}, not an object of colours; using none")
+        }
+    }
+    c
+}
+
+fn sn_label_text(name: str, markdown: bool, value: f64, c: SnConfig) -> str {
+    let written = if markdown && name.len() >= 2 { slice(name, 1, name.len() - 1) } else { name.clone() }
+    let t = kit_plain(written)
+    if c.show_values {
+        let r = std.f64.floor(value * 100.0 + 0.5) / 100.0
+        t.push(" ")
+        t.push(c.prefix)
+        t.push(sk_js_num(r))
+        t.push(c.suffix)
+    }
+    t
+}
+
+struct SnLabel {
+    text: str
+    x: f64
+    y: f64
+    end: bool
+    width: f64
+    lines: u64
+}
+
+struct SnExtent {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+fn sn_grow(mut e: SnExtent, a: f64, b: f64, c: f64, d: f64) {
+    e.x0 = sn_minf(e.x0, a)
+    e.y0 = sn_minf(e.y0, b)
+    e.x1 = sn_maxf(e.x1, c)
+    e.y1 = sn_maxf(e.y1, d)
+}
+
+fn sn_rect(mut o: std.bytes.Bytes, x: f64, y: f64, w: f64, h: f64) {
+    o.push_str("<rect x=\"")
+    sk_n2(mut o, x)
+    o.push_str("\" y=\"")
+    sk_n2(mut o, y)
+    o.push_str("\" width=\"")
+    sk_n2(mut o, w)
+    o.push_str("\" height=\"")
+    sk_n2(mut o, h)
+}
+
+fn sn_write_label(mut o: std.bytes.Bytes, l: SnLabel, extra: str, dy: f64) {
+    let anchor = if l.end { "end" } else { "start" }
+    if l.lines <= 1 {
+        o.push_str("<text x=\"")
+        sk_n2(mut o, l.x)
+        o.push_str("\" y=\"")
+        sk_n2(mut o, l.y + dy)
+        o.push_str("\" text-anchor=\"$anchor\"$extra>")
+        sk_esc(l.text, mut o)
+        o.push_str("</text>")
+        return
+    }
+    let left = if l.end { l.x - l.width } else { l.x }
+    let top = l.y - l.lines.to_f64() * 16.1 / 2.0
+    let lines = l.text.split("\n")
+    for k in 0..lines.len() {
+        o.push_str("<text x=\"")
+        sk_n2(mut o, left)
+        o.push_str("\" y=\"")
+        sk_n2(mut o, top + k.to_f64() * 16.1 + 12.67 + (16.1 - 12.67 - 2.97) / 2.0)
+        o.push_str("\" text-anchor=\"start\"$extra>")
+        sk_esc(lines[k], mut o)
+        o.push_str("</text>")
+    }
+}
+
+fn sn_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = sn_parse(src)?
+    let notes: Vec<str> = []
+    let cfg = sn_config(src, mut notes)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let tm = kit_tm(14.0)
+    let extra_padding: f64 = if cfg.show_values { 15.0 } else { 0.0 }
+    let g = sn_layout(doc.nodes.len(), doc.links, SnOptions { node_width: cfg.node_width, node_padding: cfg.node_padding + extra_padding, align: cfg.align, width: cfg.width, height: cfg.height })
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let top: f64 = 0.0
+    let central: u64 = 0
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].value > top {
+            top = g.nodes[i].value
+            central = g.nodes[i].layer
+        }
+    }
+    let dy: f64 = if cfg.show_values { 0.0 } else { 0.35 * 14.0 }
+    let fills: Vec<str> = []
+    let slot: u64 = 0
+    for i in 0..doc.nodes.len() {
+        match cfg.node_colors.lookup(doc.nodes[i].id.clone()) {
+            .Some(c) => fills.push(c.clone()),
+            .None => {
+                fills.push(look.series(slot))
+                slot += 1
+            }
+        }
+    }
+    let labels: Vec<SnLabel> = []
+    let e = SnExtent { x0: std.f64.INFINITY, y0: std.f64.INFINITY, x1: std.f64.NEG_INFINITY, y1: std.f64.NEG_INFINITY }
+    let halo: f64 = if cfg.outlined { 2.0 } else { 0.0 }
+    for i in 0..g.nodes.len() {
+        let text = sn_label_text(doc.nodes[i].id, doc.nodes[i].markdown, g.nodes[i].value / g.scale, cfg)
+        let end = if cfg.outlined { g.nodes[i].layer < central } else { g.nodes[i].x0 >= cfg.width / 2.0 }
+        let x = if end { g.nodes[i].x0 - 6.0 } else { g.nodes[i].x1 + 6.0 }
+        let y = (g.nodes[i].y0 + g.nodes[i].y1) / 2.0
+        let parts = text.split("\n")
+        let wide: f32 = 0.0
+        for part in parts { wide = max32(wide, kit_width(tm, part)) }
+        let width = wide.to_f64()
+        let lines = parts.len()
+        let ltop: f64 = if lines > 1 { y - lines.to_f64() * 16.1 / 2.0 } else { y + dy - 12.67 }
+        let h: f64 = if lines > 1 { lines.to_f64() * 16.1 } else { 12.67 + 2.97 }
+        let left = if end { x - width } else { x }
+        sn_grow(mut e, g.nodes[i].x0, g.nodes[i].y0, g.nodes[i].x1, g.nodes[i].y1)
+        sn_grow(mut e, left - halo, ltop - halo, left + width + halo, ltop + h + halo)
+        labels.push(SnLabel { text, x, y, end, width, lines })
+    }
+    for i in 0..g.links.len() {
+        let s = g.links[i].source
+        let t = g.links[i].target
+        let sw = sn_maxf(g.links[i].width, 1.0)
+        let ltop = sn_minf(g.links[i].y0, g.links[i].y1) - sw / 2.0
+        sn_grow(mut e, sn_minf(g.nodes[s].x1, g.nodes[t].x0), ltop, sn_maxf(g.nodes[s].x1, g.nodes[t].x0), sn_maxf(g.links[i].y0, g.links[i].y1) + sw / 2.0)
+    }
+    if std.f64.is_infinite(e.x0) || std.f64.is_nan(e.x0) {
+        e.x0 = 0.0
+        e.y0 = 0.0
+        e.x1 = 0.0
+        e.y1 = 0.0
+    }
+    let vx = e.x0 - 10.0
+    let vy = e.y0 - 10.0
+    let vw = e.x1 - e.x0 + 20.0
+    let vh = e.y1 - e.y0 + 20.0
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    sk_n2(mut o, vx)
+    o.push_str(" ")
+    sk_n2(mut o, vy)
+    o.push_str(" ")
+    sk_n2(mut o, vw)
+    o.push_str(" ")
+    sk_n2(mut o, vh)
+    o.push_str("\" width=\"")
+    sk_n2(mut o, vw)
+    o.push_str("\" height=\"")
+    sk_n2(mut o, vh)
+    o.push_str("\" font-family=\"${look.font}\" font-size=\"14\" role=\"img\" aria-roledescription=\"sankey\">")
+    if doc.title is .Some(t) {
+        o.push_str("<title>")
+        sk_esc(t, mut o)
+        o.push_str("</title>")
+    }
+    let grad: Map<str, u64> = Map.new()
+    let gradient = cfg.link_color == "gradient"
+    if gradient {
+        o.push_str("<defs>")
+        for i in 0..g.links.len() {
+            let s = g.links[i].source
+            let t = g.links[i].target
+            let key = "$s,$t"
+            if grad.contains(key.clone()) { continue }
+            let id = grad.len()
+            grad.insert(key, id)
+            o.push_str("<linearGradient id=\"sk$id\" gradientUnits=\"userSpaceOnUse\" x1=\"")
+            sk_n2(mut o, g.nodes[s].x1)
+            o.push_str("\" y1=\"0\" x2=\"")
+            sk_n2(mut o, g.nodes[t].x0)
+            o.push_str("\" y2=\"0\"><stop offset=\"0\" stop-color=\"${fills[s]}\"/><stop offset=\"1\" stop-color=\"${fills[t]}\"/></linearGradient>")
+        }
+        o.push_str("</defs>")
+    }
+    sn_rect(mut o, vx, vy, vw, vh)
+    o.push_str("\" fill=\"${look.bg}\"/>")
+    let opacity = if look.dark { "0.55" } else { "0.5" }
+    let blend = if look.dark { "" } else { " style=\"mix-blend-mode:multiply\"" }
+    o.push_str("<g class=\"links\" fill=\"none\" stroke-opacity=\"$opacity\"$blend>")
+    for i in 0..g.links.len() {
+        let s = g.links[i].source
+        let t = g.links[i].target
+        let xa = g.nodes[s].x1
+        let xb = g.nodes[t].x0
+        let mx = (xa + xb) / 2.0
+        let y0 = g.links[i].y0
+        let y1 = g.links[i].y1
+        o.push_str("<path d=\"M")
+        sk_n2(mut o, xa)
+        o.push_str(",")
+        sk_n2(mut o, y0)
+        o.push_str("C")
+        sk_n2(mut o, mx)
+        o.push_str(",")
+        sk_n2(mut o, y0)
+        o.push_str(" ")
+        sk_n2(mut o, mx)
+        o.push_str(",")
+        sk_n2(mut o, y1)
+        o.push_str(" ")
+        sk_n2(mut o, xb)
+        o.push_str(",")
+        sk_n2(mut o, y1)
+        o.push_str("\" stroke=\"")
+        if gradient {
+            let id = grad.lookup("$s,$t") ?? 0
+            o.push_str("url(#sk$id)")
+        } else if cfg.link_color == "source" {
+            o.push_str(fills[s])
+        } else if cfg.link_color == "target" {
+            o.push_str(fills[t])
+        } else {
+            o.push_str(cfg.one_color)
+        }
+        o.push_str("\" stroke-width=\"")
+        sk_n2(mut o, sn_maxf(g.links[i].width, 1.0))
+        o.push_str("\"/>")
+    }
+    o.push_str("</g><g class=\"nodes\">")
+    for i in 0..g.nodes.len() {
+        sn_rect(mut o, g.nodes[i].x0, g.nodes[i].y0, g.nodes[i].x1 - g.nodes[i].x0, g.nodes[i].y1 - g.nodes[i].y0)
+        o.push_str("\" fill=\"${fills[i]}\"/>")
+    }
+    o.push_str("</g><g class=\"node-labels\" fill=\"${look.text}\">")
+    if cfg.outlined {
+        let extra = " stroke=\"${look.bg}\" stroke-width=\"4\" stroke-linejoin=\"round\""
+        for i in 0..labels.len() { sn_write_label(mut o, labels[i], extra, dy) }
+    }
+    for i in 0..labels.len() { sn_write_label(mut o, labels[i], "", dy) }
+    o.push_str("</g></svg>")
+    let svg = o.to_str() catch { _ => fail failure("the drawing is not valid text") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+    Rendered { svg, notes, built_ms, layout_ms, draw_ms }
+}

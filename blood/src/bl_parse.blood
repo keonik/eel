@@ -1,0 +1,500 @@
+namespace eel
+
+const BL_MAX_SPAN: f64 = 1000.0
+const BL_MAX_SPACE_CELLS: f64 = 100000.0
+const BL_MAX_DEPTH: u64 = 100
+
+struct BlBlock {
+    id: str
+    typ: str
+    label: str
+    markdown: bool
+    span: f64
+    columns: Option<f64>
+    cells: Option<f64>
+    directions: Vec<str>
+    classes: Vec<str>
+    styles: Vec<str>
+    color_index: Option<u64>
+    kids: Vec<u64>
+}
+
+struct BlEdge {
+    start: str
+    end: str
+    label: str
+    markdown: bool
+    arrow_start: str
+    arrow_end: str
+    thick: bool
+    dotted: bool
+}
+
+struct BlDoc {
+    arena: Vec<BlBlock>
+    top: Vec<u64>
+    by_id: Map<str, u64>
+    pending: Map<str, u64>
+    pending_lists: Vec<Vec<str>>
+    class_ids: Vec<str>
+    class_styles: Vec<Vec<str>>
+    class_text_styles: Vec<Vec<str>>
+    class_ix: Map<str, u64>
+    style_names: Vec<Vec<str>>
+    style_css: Vec<str>
+    edges: Vec<BlEdge>
+    columns: f64
+    generated: u64
+    next_color: u64
+}
+
+struct BlParts {
+    name: str
+    typ: Option<str>
+    label: Option<str>
+    markdown: bool
+    directions: Vec<str>
+}
+
+struct BlParser {
+    text: str
+    toks: Vec<BlTok>
+    i: u64
+    doc: BlDoc
+    pending_open: u64
+}
+
+struct BlLink {
+    link: str
+    label: Option<str>
+    markdown: bool
+}
+
+fn bl_doc_new() -> BlDoc {
+    BlDoc { arena: [], top: [], by_id: Map.new(), pending: Map.new(), pending_lists: [], class_ids: [], class_styles: [], class_text_styles: [], class_ix: Map.new(), style_names: [], style_css: [], edges: [], columns: -1.0, generated: 0, next_color: 0 }
+}
+
+fn bl_shape_type(s: str) -> str {
+    match s {
+        "[]" => "square",
+        "()" => "round",
+        "(())" => "circle",
+        ">]" => "rect_left_inv_arrow",
+        "{}" => "diamond",
+        "{{}}" => "hexagon",
+        "([])" => "stadium",
+        "[[]]" => "subroutine",
+        "[()]" => "cylinder",
+        "((()))" => "doublecircle",
+        "[//]" => "lean_right",
+        "[\\\\]" => "lean_left",
+        "[/\\]" => "trapezoid",
+        "[\\/]" => "inv_trapezoid",
+        "<[]>" => "block_arrow",
+        _ => "na",
+    }
+}
+
+fn bl_once(s: str, from: str, to: str) -> str {
+    let .Some(at) = find_at(s, from, 0) else { return s.clone() }
+    let out = slice(s, 0, at).clone()
+    out.push(to)
+    out.push(tail(s, at + from.len()))
+    out
+}
+
+fn bl_next_id(mut d: BlDoc) -> str {
+    d.generated += 1
+    "id-${d.generated}"
+}
+
+fn bl_clamp_span(v: f64) -> f64 { if v == 0.0 { 1.0 } else if v > BL_MAX_SPAN { BL_MAX_SPAN } else { v } }
+
+fn bl_blank(mut d: BlDoc, id: str, typ: str, label: str, span: f64) -> BlBlock {
+    let classes: Vec<str> = []
+    if d.pending.remove(id) is .Some(at) {
+        for i in 0..d.pending_lists[at].len() { classes.push(d.pending_lists[at][i].clone()) }
+    }
+    BlBlock { id: id.clone(), typ: typ.clone(), label: label.clone(), markdown: false, span, columns: .None, cells: .None, directions: [], classes: move classes, styles: [], color_index: .None, kids: [] }
+}
+
+fn bl_register(mut d: BlDoc, move b: BlBlock, into: Option<u64>) -> u64 {
+    let ix = d.arena.len()
+    d.by_id.insert(b.id.clone(), ix)
+    d.arena.push(move b)
+    match into {
+        .Some(p) => d.arena[p].kids.push(ix),
+        .None => d.top.push(ix),
+    }
+    ix
+}
+
+fn bl_merge(mut d: BlDoc, ix: u64, typ: str, label: str, markdown: bool) {
+    if typ != "na" { d.arena[ix].typ = typ.clone() }
+    if label == d.arena[ix].id { return }
+    d.arena[ix].label = label.clone()
+    d.arena[ix].markdown = markdown
+}
+
+fn bl_dirs(p: BlParts) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..p.directions.len() { out.push(js_trim(p.directions[i])) }
+    out
+}
+
+fn bl_mention(mut d: BlDoc, p: BlParts, span: Option<f64>, into: Option<u64>) {
+    let typ = "na"
+    if p.typ is .Some(t) { typ = bl_shape_type(t) }
+    let label = p.name.clone()
+    if p.label is .Some(l) {
+        if !l.is_empty() { label = l.clone() }
+    }
+    if d.by_id.lookup(p.name) is .Some(ix) {
+        bl_merge(mut d, ix, typ, label, p.markdown)
+        return
+    }
+    let b = bl_blank(mut d, p.name, typ, label, span ?? 1.0)
+    b.directions = bl_dirs(p)
+    b.markdown = p.markdown
+    let _ = bl_register(mut d, move b, into)
+}
+
+fn bl_header(mut d: BlDoc, p: BlParts, span: Option<f64>, into: Option<u64>) -> u64 {
+    let label = ""
+    if p.label is .Some(l) { label = l.clone() }
+    if d.by_id.lookup(p.name) is .Some(ix) {
+        bl_merge(mut d, ix, "composite", label, p.markdown)
+        if d.arena[ix].color_index.is_none() {
+            d.arena[ix].color_index = .Some(d.next_color)
+            d.next_color += 1
+        }
+        return ix
+    }
+    let b = bl_blank(mut d, p.name, "composite", label, span ?? 1.0)
+    b.directions = bl_dirs(p)
+    b.markdown = p.markdown
+    b.color_index = .Some(d.next_color)
+    d.next_color += 1
+    bl_register(mut d, move b, into)
+}
+
+fn bl_edge(mut d: BlDoc, start: str, end: str, link: BlLink) {
+    let t = js_trim(link.link)
+    let arrow_start = "arrow_open"
+    let arrow_end = "arrow_point"
+    let thick = false
+    let dotted = false
+    if t != "-->" {
+        for i in 1..t.len() {
+            if t.byte(i - 1) == '=' && t.byte(i) == '=' {
+                thick = true
+            } else if t.byte(i - 1) == '.' && t.byte(i) == '-' {
+                dotted = true
+            }
+        }
+        arrow_end = ""
+        if !t.is_empty() {
+            let first = t.byte(0)
+            let last = t.byte(t.len() - 1)
+            if first == '<' { arrow_start = "arrow_point" }
+            if first == 'x' { arrow_start = "arrow_cross" }
+            if first == 'o' { arrow_start = "arrow_circle" }
+            if last == '>' { arrow_end = "arrow_point" }
+            if last == 'x' { arrow_end = "arrow_cross" }
+            if last == 'o' { arrow_end = "arrow_circle" }
+        }
+    }
+    let label = ""
+    if link.label is .Some(l) { label = l.clone() }
+    d.edges.push(BlEdge { start: start.clone(), end: end.clone(), label, markdown: link.markdown, arrow_start: arrow_start.clone(), arrow_end: arrow_end.clone(), thick, dotted })
+}
+
+fn bl_add_class(mut d: BlDoc, name: str, class: str) {
+    match d.by_id.lookup(name) {
+        .Some(ix) => d.arena[ix].classes.push(class.clone()),
+        .None => match d.pending.lookup(name) {
+            .Some(at) => d.pending_lists[at].push(class.clone()),
+            .None => {
+                d.pending.insert(name.clone(), d.pending_lists.len())
+                let first: Vec<str> = [class.clone()]
+                d.pending_lists.push(move first)
+            }
+        },
+    }
+}
+
+fn bl_kind(p: BlParser) -> u8 { p.toks[p.i].kind }
+
+fn bl_token_name(k: u8) -> str {
+    let n: u8 = 0
+    for name in BL_TOKEN_NAMES.split(" ") {
+        if n == k { return name.clone() }
+        n += 1
+    }
+    ""
+}
+
+fn bl_raw(p: BlParser, j: u64) -> str {
+    let kind = p.toks[j].kind
+    if kind == BL_ARROW_END { return "]>" }
+    let s = sk_cook(slice(p.text, p.toks[j].a, p.toks[j].b))
+    if kind == BL_COLUMNS {
+        let rest = js_trim(tail(s, 7))
+        return if rest == "auto" { "-1" } else { rest }
+    }
+    if kind == BL_SPACE { return if s == "space" { "1" } else { tail(s, 6).clone() } }
+    if kind == BL_SIZE { return tail(s, 1).clone() }
+    if kind == BL_DIR {
+        if s.starts_with(",") { return trim_matching(tail(s, 1), true, false, true) }
+    }
+    s
+}
+
+fn bl_int(p: BlParser, j: u64) -> f64 {
+    let r = bl_raw(p, j)
+    let neg = r.starts_with("-")
+    let i: u64 = if neg { 1 } else { 0 }
+    let v: f64 = 0.0
+    let any = false
+    while i < r.len() && bl_digit(r.byte(i)) {
+        v = v * 10.0 + (r.byte(i) - '0').to_f64()
+        any = true
+        i += 1
+    }
+    if !any { return std.f64.NAN }
+    if neg { 0.0 - v } else { v }
+}
+
+fn bl_eat(mut p: BlParser, k: u8, what: str) -> u64 fails { Fail } {
+    if bl_kind(p) != k { fail failure("Expected $what, got ${bl_token_name(bl_kind(p))}.") }
+    p.i += 1
+    p.i - 1
+}
+
+fn bl_label_token(mut p: BlParser) -> ReqText fails { Fail } {
+    let k = bl_kind(p)
+    if k != BL_STR && k != BL_MD_STR { fail failure("Expected a label in quotes, such as `\"text\"`.") }
+    let s = bl_raw(p, p.i)
+    p.i += 1
+    ReqText { text: s, quoted: k == BL_MD_STR }
+}
+
+fn bl_node_parts(mut p: BlParser) -> BlParts {
+    let name = bl_raw(p, p.i)
+    p.i += 1
+    BlParts { name, typ: .None, label: .None, markdown: false, directions: [] }
+}
+
+fn bl_with_shape(mut p: BlParser, mut parts: BlParts) fails { Fail } {
+    let k = bl_kind(p)
+    if k == BL_NODE_START {
+        let open = bl_raw(p, p.i)
+        p.i += 1
+        let label = bl_label_token(mut p)?
+        let close = bl_eat(mut p, BL_NODE_END, "the closing bracket of the shape")?
+        parts.markdown = label.quoted
+        parts.label = .Some(label.text.clone())
+        parts.typ = .Some("$open${bl_raw(p, close)}")
+    } else if k == BL_ARROW_START {
+        p.i += 1
+        let label = bl_label_token(mut p)?
+        if bl_kind(p) != BL_DIR { fail failure("Expected a direction: `right`, `left`, `up`, `down`, `x` or `y`.") }
+        while bl_kind(p) == BL_DIR {
+            parts.directions.push(bl_raw(p, p.i))
+            p.i += 1
+        }
+        bl_eat(mut p, BL_ARROW_END, "`)` to close the directions")?
+        parts.markdown = label.quoted
+        parts.label = .Some(label.text.clone())
+        parts.typ = .Some("<[]>")
+    }
+}
+
+fn bl_parse_link(mut p: BlParser) -> BlLink fails { Fail } {
+    let j = p.i
+    p.i += 1
+    if p.toks[j].kind == BL_LINK { return BlLink { link: bl_raw(p, j), label: .None, markdown: false } }
+    let md = bl_kind(p) == BL_MD_STR
+    if !md {
+        bl_eat(mut p, BL_LINK_LABEL, "a quoted edge label")?
+        if bl_kind(p) != BL_STR { fail failure("Expected the text of the edge label.") }
+    }
+    let label = bl_raw(p, p.i)
+    p.i += 1
+    let close = bl_eat(mut p, BL_LINK, "the end of the edge")?
+    BlLink { link: bl_raw(p, close), label: .Some(label), markdown: md }
+}
+
+fn bl_chain(mut p: BlParser, into: Option<u64>, header: bool) fails { Fail } {
+    let first = bl_node_parts(mut p)
+    bl_with_shape(mut p, mut first)?
+    let span: Option<f64> = .None
+    if bl_kind(p) == BL_SIZE {
+        span = .Some(bl_int(p, p.i))
+        p.i += 1
+    }
+    let links: Vec<BlLink> = []
+    let nexts: Vec<BlParts> = []
+    while bl_kind(p) == BL_LINK || bl_kind(p) == BL_START_LINK {
+        let link = bl_parse_link(mut p)?
+        if bl_kind(p) != BL_NODE_ID { fail failure("Expected a block.") }
+        let next = bl_node_parts(mut p)
+        bl_with_shape(mut p, mut next)?
+        links.push(move link)
+        nexts.push(move next)
+    }
+    let has_links = !links.is_empty()
+    let width: Option<f64> = .None
+    if span is .Some(s) { width = .Some(bl_clamp_span(s)) }
+    let prev = first.name.clone()
+    if header {
+        let existing = p.doc.by_id.contains(first.name)
+        let w: Option<f64> = .None
+        if !has_links && !existing { w = width }
+        p.pending_open = bl_header(mut p.doc, first, w, into)
+    } else {
+        let w: Option<f64> = .None
+        if !has_links { w = width }
+        bl_mention(mut p.doc, first, w, into)
+    }
+    for i in 0..links.len() {
+        bl_edge(mut p.doc, prev, nexts[i].name, links[i])
+        bl_mention(mut p.doc, nexts[i], .None, into)
+        prev = nexts[i].name.clone()
+    }
+}
+
+fn bl_split_names(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in s.split(",") {
+        let name = js_trim(part)
+        if !name.is_empty() { out.push(name) }
+    }
+    out
+}
+
+fn bl_class_def(mut p: BlParser) fails { Fail } {
+    p.i += 1
+    if bl_kind(p) != BL_CLASS_DEF_ID { fail failure("Expected a class name after `classDef`.") }
+    let name = js_trim(bl_raw(p, p.i))
+    p.i += 1
+    if bl_kind(p) != BL_CLASS_DEF_STYLES { fail failure("Expected styles after the class name.") }
+    let css = js_trim(bl_raw(p, p.i))
+    p.i += 1
+    let ix: u64 = 0
+    match p.doc.class_ix.lookup(name) {
+        .Some(found) => ix = found,
+        .None => {
+            ix = p.doc.class_ids.len()
+            p.doc.class_ix.insert(name.clone(), ix)
+            p.doc.class_ids.push(name.clone())
+            let a: Vec<str> = []
+            let b: Vec<str> = []
+            p.doc.class_styles.push(move a)
+            p.doc.class_text_styles.push(move b)
+        }
+    }
+    for attrib in css.split(",") {
+        let fixed_css = attrib.clone()
+        if find_at(attrib, ";", 0) is .Some(at) {
+            fixed_css = slice(attrib, 0, at).clone()
+            fixed_css.push(tail(attrib, at + 1))
+        }
+        fixed_css = js_trim(fixed_css)
+        if attrib.contains("color") { p.doc.class_text_styles[ix].push(bl_once(bl_once(fixed_css, "fill", "bgFill"), "color", "fill")) }
+        p.doc.class_styles[ix].push(fixed_css)
+    }
+}
+
+fn bl_parse(text: str) -> BlDoc fails { Fail } {
+    let p = BlParser { text: text.clone(), toks: bl_lex(text)?, i: 0, doc: bl_doc_new(), pending_open: 0 }
+    if bl_kind(p) != BL_BLOCK { fail failure("Expected `block-beta` or `block`: a block diagram starts with one of them.") }
+    p.i += 1
+    let blocks: Vec<Option<u64>> = [.None]
+    let counts: Vec<u64> = [0]
+    loop {
+        let k = bl_kind(p)
+        if k == BL_EOF {
+            if blocks.len() == 1 && counts[0] == 0 { fail failure("A block diagram needs at least one statement.") }
+            if blocks.len() > 1 { fail failure("A `block` is never closed with `end`.") }
+            break
+        }
+        if k == BL_END {
+            p.i += 1
+            if blocks.len() == 1 { fail failure("`end` closes nothing: no `block` is open.") }
+            if counts[counts.len() - 1] == 0 { fail failure("A `block` needs at least one statement before its `end`.") }
+            blocks.pop() catch { NotFound => .None }
+            counts.pop() catch { NotFound => 0 }
+            continue
+        }
+        let top = blocks.len() - 1
+        counts[top] += 1
+        let into = blocks[top]
+        if k == BL_NODE_ID {
+            bl_chain(mut p, into, false)?
+        } else if k == BL_COLUMNS {
+            let v = bl_int(p, p.i)
+            p.i += 1
+            let cols = if v == 0.0 { -1.0 } else { v }
+            if into is .Some(ix) {
+                p.doc.arena[ix].columns = .Some(cols)
+            } else if top == 0 {
+                p.doc.columns = cols
+            }
+        } else if k == BL_SPACE {
+            let written = bl_int(p, p.i)
+            p.i += 1
+            let id = bl_next_id(mut p.doc)
+            let b = bl_blank(mut p.doc, id, "space", "", 1.0)
+            b.cells = .Some(if written > BL_MAX_SPACE_CELLS { BL_MAX_SPACE_CELLS } else { written })
+            let _ = bl_register(mut p.doc, move b, into)
+        } else if k == BL_BLOCK {
+            p.i += 1
+            let id = bl_next_id(mut p.doc)
+            let b = bl_blank(mut p.doc, id, "composite", "", 1.0)
+            b.color_index = .Some(p.doc.next_color)
+            p.doc.next_color += 1
+            let ix = bl_register(mut p.doc, move b, into)
+            blocks.push(.Some(ix))
+            counts.push(0)
+        } else if k == BL_ID_BLOCK {
+            p.i += 1
+            if bl_kind(p) != BL_NODE_ID { fail failure("Expected a block id after `block:`.") }
+            bl_chain(mut p, into, true)?
+            blocks.push(.Some(p.pending_open))
+            counts.push(0)
+        } else if k == BL_CLASS_DEF {
+            bl_class_def(mut p)?
+        } else if k == BL_CLASS {
+            p.i += 1
+            let ids = bl_eat(mut p, BL_CLASS_IDS, "block ids after `class`")?
+            if bl_kind(p) != BL_STYLE_CLASS { fail failure("Expected a class name.") }
+            let class = js_trim(bl_raw(p, p.i))
+            p.i += 1
+            let names = bl_split_names(bl_raw(p, ids))
+            for i in 0..names.len() { bl_add_class(mut p.doc, names[i], class) }
+        } else if k == BL_STYLE {
+            p.i += 1
+            let ids = bl_eat(mut p, BL_STYLE_IDS, "block ids after `style`")?
+            if bl_kind(p) != BL_STYLE_DATA { fail failure("Expected styles.") }
+            let css = js_trim(bl_raw(p, p.i))
+            p.i += 1
+            p.doc.style_names.push(bl_split_names(bl_raw(p, ids)))
+            p.doc.style_css.push(css)
+        } else {
+            fail failure("Expected a block, `columns`, `space`, `block`, `classDef`, `class` or `style`, got ${bl_token_name(k)}.")
+        }
+        if blocks.len() - 1 > BL_MAX_DEPTH { fail failure("The diagram is nested more than $BL_MAX_DEPTH levels deep, the limit.") }
+    }
+    for s in 0..p.doc.style_css.len() {
+        if p.doc.style_css[s].is_empty() { continue }
+        for n in 0..p.doc.style_names[s].len() {
+            if p.doc.by_id.lookup(p.doc.style_names[s][n]) is .Some(ix) {
+                let parts: Vec<str> = []
+                for part in p.doc.style_css[s].split(",") { parts.push(part.clone()) }
+                p.doc.arena[ix].styles = move parts
+            }
+        }
+    }
+    std.mem.replace(mut p.doc, bl_doc_new())
+}

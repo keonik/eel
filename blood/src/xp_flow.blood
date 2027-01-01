@@ -1,0 +1,299 @@
+namespace eel
+
+const XP_SHAPE_DEBUG: str = "Rect Round Stadium Subroutine Cylinder Circle DoubleCircle Diamond Hexagon LeanRight LeanLeft Trapezoid InvTrapezoid Odd Ellipse Text SmallCircle FramedCircle FilledCircle Fork NotchRect LinRect Doc Delay HCyl Tri FlipTri CrossCirc Hourglass DivRect WinPane StRect SlRect NotchPent"
+
+fn xp_shape_debug(shape: u8) -> str {
+    let names = XP_SHAPE_DEBUG.split(" ")
+    names[shape.to_u64()].clone()
+}
+
+fn xp_drawio_shape(shape: u8) -> str {
+    if shape == SH_ROUND { return "rounded=1;arcSize=20;whiteSpace=wrap;html=1;" }
+    if shape == SH_STADIUM { return "rounded=1;arcSize=50;whiteSpace=wrap;html=1;" }
+    if shape == SH_SUBROUTINE { return "shape=process;whiteSpace=wrap;html=1;" }
+    if shape == SH_CYLINDER { return "shape=cylinder3;boundedLbl=1;whiteSpace=wrap;html=1;size=10;" }
+    if shape == SH_CIRCLE || shape == SH_ELLIPSE { return "ellipse;whiteSpace=wrap;html=1;" }
+    if shape == SH_DOUBLE_CIRCLE { return "ellipse;shape=doubleEllipse;whiteSpace=wrap;html=1;" }
+    if shape == SH_DIAMOND { return "rhombus;whiteSpace=wrap;html=1;" }
+    if shape == SH_HEXAGON { return "shape=hexagon;perimeter=hexagonPerimeter2;whiteSpace=wrap;html=1;size=0.25;" }
+    if shape == SH_LEAN_RIGHT { return "shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;size=0.25;" }
+    if shape == SH_LEAN_LEFT { return "shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;size=0.25;flipH=1;" }
+    if shape == SH_TRAPEZOID { return "shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;size=0.25;flipV=1;" }
+    if shape == SH_INV_TRAPEZOID { return "shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;size=0.25;" }
+    if shape == SH_SMALL_CIRCLE || shape == SH_FILLED_CIRCLE || shape == SH_FRAMED_CIRCLE { return "ellipse;html=1;" }
+    if shape == SH_FORK { return "rounded=1;html=1;arcSize=30;" }
+    if shape == SH_NOTCH_RECT { return "shape=card;whiteSpace=wrap;html=1;" }
+    if shape == SH_LIN_RECT { return "shape=process;whiteSpace=wrap;html=1;size=0.08;" }
+    if shape == SH_DOC { return "shape=document;whiteSpace=wrap;html=1;boundedLbl=1;" }
+    if shape == SH_DELAY { return "shape=delay;whiteSpace=wrap;html=1;" }
+    if shape == SH_HCYL { return "shape=cylinder3;direction=south;whiteSpace=wrap;html=1;boundedLbl=1;size=10;" }
+    if shape == SH_TRI { return "triangle;whiteSpace=wrap;html=1;" }
+    if shape == SH_FLIP_TRI { return "triangle;direction=south;whiteSpace=wrap;html=1;" }
+    if shape == SH_CROSS_CIRC { return "shape=sumEllipse;perimeter=ellipsePerimeter;whiteSpace=wrap;html=1;" }
+    if shape == SH_HOURGLASS { return "shape=collate;html=1;" }
+    if shape == SH_DIV_RECT || shape == SH_WIN_PANE || shape == SH_ST_RECT || shape == SH_SL_RECT || shape == SH_NOTCH_PENT { return "rounded=0;whiteSpace=wrap;html=1;" }
+    "rounded=0;whiteSpace=wrap;html=1;"
+}
+
+fn xp_flow_filled(shape: u8) -> bool { shape == SH_SMALL_CIRCLE || shape == SH_FILLED_CIRCLE || shape == SH_FRAMED_CIRCLE || shape == SH_FORK }
+
+fn xp_joined(sz: FlowSized) -> str { std.text.join(sz.lines, "\n") }
+
+fn xp_drawio_arrow(h: u8) -> str {
+    if h == HEAD_ARROW { "block" } else if h == HEAD_CIRCLE { "oval" } else if h == HEAD_CROSS { "cross" } else { "none" }
+}
+
+fn xp_ratio(lay: LyLayout, sized: [FlowSized], i: u64, q: Pt) -> Pt {
+    Pt { x: xp_unit((q.x - lay.pos[i].x) / sized[i].w), y: xp_unit((q.y - lay.pos[i].y) / sized[i].h) }
+}
+
+fn xp_flow_drawio(flow: Flow, sized: [FlowSized], lay: LyLayout, p: Look) -> str {
+    let w = lay.size.x + 40.0
+    let h = lay.size.y + 40.0
+    let o = ""
+    xp_drawio_open(mut o, "flow", "Flowchart", w, h, p.bg, false)
+    for i in 0..flow.boxes.len() {
+        if i >= lay.clusters.len() { continue }
+        let r = lay.clusters[i]
+        o.push("<mxCell id=\"c$i\" value=\"${xp_xml(flow.boxes[i].title, "&#xa;")}\" style=\"rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;fontStyle=1;fontSize=14;fillColor=${flow_or(flow.boxes[i].style.fill, p.cluster_fill)};strokeColor=${flow_or(flow.boxes[i].style.stroke, p.cluster_stroke)};fontColor=${flow_or(flow.boxes[i].style.color, p.text)};strokeWidth=${flow_or(flow.boxes[i].style.stroke_width, "1")};\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"${xp_r1(r.x)}\" y=\"${xp_r1(r.y)}\" width=\"${xp_r1(r.w)}\" height=\"${xp_r1(r.h)}\" as=\"geometry\"/></mxCell>")
+    }
+    for i in 0..flow.nodes.len() {
+        let filled = xp_flow_filled(flow.nodes[i].shape)
+        let stroke = flow_or(flow.nodes[i].style.stroke, p.node_stroke)
+        let fill = if filled { stroke.clone() } else { flow_or(flow.nodes[i].style.fill, p.node_fill) }
+        let style = "${xp_drawio_shape(flow.nodes[i].shape)}fillColor=$fill;strokeColor=$stroke;fontColor=${flow_or(flow.nodes[i].style.color, p.text)};strokeWidth=${flow_or(flow.nodes[i].style.stroke_width, "1.5")};fontSize=14;"
+        if flow.nodes[i].style.dash.is_some() { style.push("dashed=1;") }
+        let value = if filled { "" } else { xp_xml(xp_joined(sized[i]), "&#xa;") }
+        o.push("<mxCell id=\"n$i\" value=\"$value\" style=\"$style\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"${xp_r1(lay.pos[i].x)}\" y=\"${xp_r1(lay.pos[i].y)}\" width=\"${xp_r1(sized[i].w)}\" height=\"${xp_r1(sized[i].h)}\" as=\"geometry\"/></mxCell>")
+    }
+    for k in 0..flow.edges.len() {
+        if flow.edges[k].stroke == ST_INVISIBLE { continue }
+        let .Some(pts) = flow_route(flow, sized, lay, k) else { continue }
+        let from = flow.edges[k].from
+        let to = flow.edges[k].to
+        let color = flow_or(flow.edges[k].style.stroke, p.line)
+        let width = flow_or(flow.edges[k].style.stroke_width, if flow.edges[k].stroke == ST_THICK { "3.5" } else { "1.8" })
+        let style = "edgeStyle=none;html=1;rounded=0;strokeColor=$color;strokeWidth=$width;fontColor=${p.text};fontSize=13;labelBackgroundColor=${p.label_bg};startArrow=${xp_drawio_arrow(flow.edges[k].start)};endArrow=${xp_drawio_arrow(flow.edges[k].end)};startFill=1;endFill=1;"
+        if flow.edges[k].stroke == ST_DOTTED || flow.edges[k].style.dash.is_some() { style.push("dashed=1;dashPattern=3 4;") }
+        o.push("<mxCell id=\"e$k\" value=\"${xp_xml(flow.edges[k].label, "&#xa;")}\" style=\"$style")
+        if from != to {
+            let a = xp_ratio(lay, sized, from, pts[0])
+            let b = xp_ratio(lay, sized, to, pts[pts.len() - 1])
+            o.push("exitX=${xp_f4(a.x)};exitY=${xp_f4(a.y)};exitDx=0;exitDy=0;exitPerimeter=0;entryX=${xp_f4(b.x)};entryY=${xp_f4(b.y)};entryDx=0;entryDy=0;entryPerimeter=0;")
+        }
+        o.push("\" edge=\"1\" parent=\"1\" source=\"n$from\" target=\"n$to\"><mxGeometry relative=\"1\" as=\"geometry\">")
+        if pts.len() > 2 {
+            o.push("<Array as=\"points\">")
+            for j in 1..pts.len() - 1 { o.push("<mxPoint x=\"${xp_r1(pts[j].x)}\" y=\"${xp_r1(pts[j].y)}\"/>") }
+            o.push("</Array>")
+        }
+        o.push("</mxGeometry></mxCell>")
+    }
+    o.push(XP_DRAWIO_END)
+    o
+}
+
+fn xp_flow_base(id: str, kind: str, x: f32, y: f32, w: f32, h: f32, stroke: str, fill: str) -> Json {
+    let m = xp_ex_base(id, kind, x, y, w, h)
+    m.set("strokeColor", xj_s(stroke))
+    m.set("backgroundColor", xj_s(fill))
+    m.set("strokeWidth", xj_n(1.5))
+    m
+}
+
+fn xp_flow_text(id: str, x: f32, y: f32, w: f32, h: f32, body: str, size: f32, color: str, container: Option<str>) -> Json {
+    let m = xp_flow_base(id, "text", x, y, w, h, color, "transparent")
+    m.set("text", xj_s(body))
+    m.set("originalText", xj_s(body))
+    m.set("fontSize", xj_w(size))
+    m.set("fontFamily", xj_i(2))
+    m.set("textAlign", xj_s("center"))
+    m.set("verticalAlign", xj_s("middle"))
+    match container {
+        .Some(c) => m.set("containerId", xj_s(c)),
+        .None => m.set("containerId", .Null),
+    }
+    m.set("autoResize", xj_b(true))
+    m.set("lineHeight", xj_n(1.25))
+    m
+}
+
+fn xp_ex_head(h: u8) -> Json {
+    if h == HEAD_ARROW { xj_s("arrow") } else if h == HEAD_CIRCLE { xj_s("circle") } else if h == HEAD_CROSS { xj_s("bar") } else { .Null }
+}
+
+fn xp_flow_excalidraw(flow: Flow, sized: [FlowSized], lay: LyLayout, p: Look, m: Metrics) -> str {
+    let els: Vec<Json> = []
+    let bound_of: Vec<u64> = []
+    let bound_ref: Vec<str> = []
+    let arrows: Vec<Json> = []
+    let labels: Vec<Json> = []
+    for k in 0..flow.edges.len() {
+        if flow.edges[k].stroke == ST_INVISIBLE { continue }
+        let .Some(pts) = flow_route(flow, sized, lay, k) else { continue }
+        let id = "rel$k"
+        let p0 = pts[0]
+        let ext = xp_extent(pts)
+        let color = flow_or(flow.edges[k].style.stroke, p.line)
+        let a = xp_flow_base(id, "arrow", p0.x, p0.y, ext.w, ext.h, color, "transparent")
+        let from = flow.edges[k].from
+        let to = flow.edges[k].to
+        a.set("points", xj_arr(xp_rel_points(pts)))
+        a.set("lastCommittedPoint", xp_last_point(pts))
+        a.set("startBinding", xp_ex_bind("n$from"))
+        a.set("endBinding", xp_ex_bind("n$to"))
+        a.set("startArrowhead", xp_ex_head(flow.edges[k].start))
+        a.set("endArrowhead", xp_ex_head(flow.edges[k].end))
+        a.set("elbowed", xj_b(false))
+        a.set("strokeWidth", xj_n(if flow.edges[k].stroke == ST_THICK { 3.5 } else { 1.5 }))
+        a.set("strokeStyle", xj_s(if flow.edges[k].stroke == ST_DOTTED || flow.edges[k].style.dash.is_some() { "dotted" } else { "solid" }))
+        bound_of.push(from)
+        bound_ref.push(id.clone())
+        bound_of.push(to)
+        bound_ref.push(id.clone())
+        if !flow.edges[k].label.is_empty() && k < lay.labels.len() {
+            if lay.labels[k] is .Some(at) {
+                let size = flow_label_size(m, flow.edges[k].label)
+                let tid = "rel$k-label"
+                labels.push(xp_flow_text(tid, at.x, at.y, size.w, size.h, flow.edges[k].label, FLOW_FONT - 1.0, p.text, .Some(id.clone())))
+                let linked: Vec<Json> = [xp_ref(tid, "text")]
+                a.set("boundElements", xj_arr(move linked))
+            }
+        }
+        arrows.push(move a)
+    }
+    for i in 0..flow.boxes.len() {
+        if i >= lay.clusters.len() { continue }
+        let c = lay.clusters[i]
+        let r = xp_flow_base("c$i", "rectangle", c.x, c.y, c.w, c.h, flow_or(flow.boxes[i].style.stroke, p.cluster_stroke), flow_or(flow.boxes[i].style.fill, p.cluster_fill))
+        r.set("strokeWidth", xj_i(1))
+        let kind: Vec<Json> = [xj_i(3)]
+        r.set("roundness", xj_obj(["type"], move kind))
+        els.push(move r)
+        if !flow.boxes[i].title.is_empty() {
+            let tw = m.width(flow.boxes[i].title, FLOW_FONT)
+            els.push(xp_flow_text("c$i-title", c.x + (c.w - tw) / 2.0, c.y + 6.0, tw, 20.0, flow.boxes[i].title, FLOW_FONT, flow_or(flow.boxes[i].style.color, p.text), .None))
+        }
+    }
+    for i in 0..arrows.len() { els.push(arrows[i].clone()) }
+    for i in 0..flow.nodes.len() {
+        let x = lay.pos[i].x
+        let y = lay.pos[i].y
+        let shape = flow.nodes[i].shape
+        let kind = "rectangle"
+        let round = false
+        if shape == SH_DIAMOND {
+            kind = "diamond"
+        } else if shape == SH_CIRCLE || shape == SH_DOUBLE_CIRCLE || shape == SH_ELLIPSE || shape == SH_SMALL_CIRCLE || shape == SH_FILLED_CIRCLE || shape == SH_FRAMED_CIRCLE || shape == SH_CROSS_CIRC {
+            kind = "ellipse"
+        } else if shape == SH_ROUND || shape == SH_STADIUM {
+            round = true
+        }
+        let filled = xp_flow_filled(shape)
+        let stroke = flow_or(flow.nodes[i].style.stroke, p.node_stroke)
+        let fill = if filled { stroke.clone() } else { flow_or(flow.nodes[i].style.fill, p.node_fill) }
+        let id = "n$i"
+        let r = xp_flow_base(id, kind, x, y, sized[i].w, sized[i].h, stroke, fill)
+        if round {
+            let three: Vec<Json> = [xj_i(3)]
+            r.set("roundness", xj_obj(["type"], move three))
+        }
+        let held: Vec<Json> = []
+        for n in 0..bound_of.len() {
+            if bound_of[n] == i { held.push(xp_ref(bound_ref[n], "arrow")) }
+        }
+        let text = xp_joined(sized[i])
+        let has_text = !filled && !text.is_empty()
+        if has_text { held.push(xp_ref("$id-text", "text")) }
+        r.set("boundElements", xj_arr(move held))
+        let rx = xp_wide_tenth(x)
+        let ry = xp_wide_tenth(y)
+        let at: Vec<Json> = [xj_n(rx), xj_n(ry)]
+        let pin: Vec<Json> = [xj_s(flow.nodes[i].id), xj_n(rx), xj_n(ry), xj_arr(move at)]
+        let inner: Vec<Json> = [xj_s("node"), xj_s(flow.nodes[i].id), xj_obj(["id", "x", "y", "at"], move pin)]
+        let outer: Vec<Json> = [xj_obj(["role", "id", "pin"], move inner)]
+        r.set("customData", xj_obj(["eel"], move outer))
+        els.push(move r)
+        if has_text { els.push(xp_flow_text("$id-text", x, y, sized[i].w, sized[i].h, text, FLOW_FONT, flow_or(flow.nodes[i].style.color, p.text), .Some(id.clone()))) }
+    }
+    for i in 0..labels.len() { els.push(labels[i].clone()) }
+    xp_excalidraw_file(move els, p.bg, false)
+}
+
+fn xp_tl_geo_name(shape: u8) -> str {
+    if shape == SH_DIAMOND { return "diamond" }
+    if shape == SH_CIRCLE || shape == SH_DOUBLE_CIRCLE || shape == SH_ELLIPSE || shape == SH_SMALL_CIRCLE || shape == SH_FILLED_CIRCLE || shape == SH_FRAMED_CIRCLE || shape == SH_CROSS_CIRC { return "ellipse" }
+    if shape == SH_STADIUM { return "oval" }
+    if shape == SH_HEXAGON { return "hexagon" }
+    if shape == SH_LEAN_RIGHT || shape == SH_LEAN_LEFT { return "rhombus" }
+    if shape == SH_TRAPEZOID || shape == SH_INV_TRAPEZOID { return "trapezoid" }
+    if shape == SH_TRI || shape == SH_FLIP_TRI { return "triangle" }
+    if shape == SH_NOTCH_PENT { return "pentagon" }
+    "rectangle"
+}
+
+fn xp_tl_flow_head(h: u8) -> str {
+    if h == HEAD_ARROW { "arrow" } else if h == HEAD_CIRCLE { "dot" } else if h == HEAD_CROSS { "bar" } else { "none" }
+}
+
+fn xp_flow_tldraw(flow: Flow, sized: [FlowSized], lay: LyLayout, p: Look) -> str needs { Libm } {
+    let ids = XpIds { n: 0 }
+    let records = xp_file_header("Diagram")
+    let bindings: Vec<Json> = []
+    let line = xp_nearest(p.line)
+    let scale = FLOW_FONT / 18.0
+    for k in 0..flow.edges.len() {
+        if flow.edges[k].stroke == ST_INVISIBLE { continue }
+        let .Some(pts) = flow_route(flow, sized, lay, k) else { continue }
+        let n = pts.len() - 1
+        let color = line.clone()
+        if flow.edges[k].style.stroke is .Some(c) { color = xp_nearest(c) }
+        let longest: u64 = 0
+        let best: f32 = -1.0
+        for i in 0..n {
+            let len = Libm.hypotenuse_narrow(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
+            if len >= best {
+                best = len
+                longest = i
+            }
+        }
+        let from = flow.edges[k].from
+        let to = flow.edges[k].to
+        let dotted = flow.edges[k].stroke == ST_DOTTED || flow.edges[k].style.dash.is_some()
+        for i in 0..n {
+            let id = "shape:rel${k}s$i"
+            let sh = if i == 0 { xp_tl_flow_head(flow.edges[k].start) } else { "none" }
+            let eh = if i == n - 1 { xp_tl_flow_head(flow.edges[k].end) } else { "none" }
+            let label = if i == longest { flow.edges[k].label.clone() } else { "" }
+            let inner: Vec<Json> = [xj_s("relation"), xj_s(flow.nodes[from].id), xj_s(flow.nodes[to].id)]
+            let outer: Vec<Json> = [xj_obj(["role", "from", "to"], move inner)]
+            records.push(xp_arrow_shape(id, xp_next(mut ids), pts[i], pts[i + 1], sh, eh, label, color, xp_arrow_plain(dotted), xj_obj(["eel"], move outer)))
+            for end in 0..2 {
+                let start = end == 0
+                if (start && i != 0) || (!start && i != n - 1) || from == to { continue }
+                let node = if start { from } else { to }
+                let at = xp_ratio(lay, sized, node, if start { pts[i] } else { pts[i + 1] })
+                let terminal = if start { "start" } else { "end" }
+                bindings.push(xp_binding("binding:rel$k$terminal", id, "shape:n$node", at.x, at.y, terminal))
+            }
+        }
+    }
+    for i in 0..flow.boxes.len() {
+        if i >= lay.clusters.len() { continue }
+        let c = lay.clusters[i]
+        let stroke = xp_nearest(flow_or(flow.boxes[i].style.stroke, p.cluster_stroke))
+        let inner: Vec<Json> = [xj_s("subgraph")]
+        let outer: Vec<Json> = [xj_obj(["role"], move inner)]
+        records.push(xp_geo_shape("shape:c$i", XP_TL_PAGE, xp_next(mut ids), c.x, c.y, c.w, c.h, "rectangle", flow.boxes[i].title, stroke, "none", scale, "start", xj_obj(["eel"], move outer)))
+    }
+    for i in 0..flow.nodes.len() {
+        let shape = flow.nodes[i].shape
+        let filled = xp_flow_filled(shape)
+        let color = xp_nearest(flow_or(flow.nodes[i].style.stroke, p.node_stroke))
+        let label = if filled { "" } else { xp_joined(sized[i]) }
+        let inner: Vec<Json> = [xj_s("node"), xj_s(flow.nodes[i].id), xj_s(xp_shape_debug(shape))]
+        let outer: Vec<Json> = [xj_obj(["role", "id", "shape"], move inner)]
+        records.push(xp_geo_shape("shape:n$i", XP_TL_PAGE, xp_next(mut ids), lay.pos[i].x, lay.pos[i].y, sized[i].w, sized[i].h, xp_tl_geo_name(shape), label, color, if filled { "solid" } else { "semi" }, scale, "middle", xj_obj(["eel"], move outer)))
+    }
+    xp_tl_file(move records, move bindings)
+}

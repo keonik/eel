@@ -1,0 +1,534 @@
+namespace eel
+
+const AR_ROUTE_GAP: f64 = 60.0
+const AR_STUB: f64 = 12.0
+const AR_LABEL_CLEAR: f64 = 4.0
+
+@derive(Copy)
+struct ArRect {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+@derive(Copy)
+struct ArPort {
+    x: f64
+    y: f64
+    dx: f64
+    dy: f64
+    r: ArRect
+}
+
+fn ar_rect_hits(a: ArRect, b: ArRect) -> bool {
+    a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+}
+
+struct ArSpace {
+    cell: f64
+    rects: Vec<ArRect>
+    owners: Vec<u64>
+    slots: Map<i64, u64>
+    buckets: Vec<Vec<u64>>
+}
+
+fn ar_space(cell: f64) -> ArSpace {
+    let c = if cell > 0.0 && std.f64.is_finite(cell) { cell } else { 1.0 }
+    ArSpace { cell: c, rects: [], owners: [], slots: Map.new(), buckets: [] }
+}
+
+fn ar_floor_to(v: f64) -> i64 { std.f64.to_i64(std.f64.floor(v)) }
+
+fn ar_space_add(mut s: ArSpace, r: ArRect, owner: u64) {
+    let k = s.rects.len()
+    s.rects.push(r)
+    s.owners.push(owner)
+    let cx = ar_floor_to(r.x0 / s.cell)
+    let cx1 = ar_floor_to(r.x1 / s.cell)
+    let cy1 = ar_floor_to(r.y1 / s.cell)
+    while cx <= cx1 {
+        let cy = ar_floor_to(r.y0 / s.cell)
+        while cy <= cy1 {
+            let key = ar_cell_key(cx, cy)
+            match s.slots.lookup(key) {
+                .Some(i) => s.buckets[i].push(k),
+                .None => {
+                    s.slots.insert(key, s.buckets.len())
+                    let list: Vec<u64> = []
+                    list.push(k)
+                    s.buckets.push(move list)
+                },
+            }
+            cy += 1
+        }
+        cx += 1
+    }
+}
+
+struct ArBlock {
+    either: bool
+    a: u64
+    b: u64
+    s: ArPort
+    e: ArPort
+}
+
+struct ArWorld {
+    nodes: ArSpace
+    lines: ArSpace
+    paths: Vec<Vec<f64>>
+}
+
+fn ar_hit_nodes(s: ArSpace, r: ArRect, a: u64, b: u64) -> Option<ArRect> {
+    let best: u64 = std.u64.MAX
+    let cx = ar_floor_to(r.x0 / s.cell)
+    let cx1 = ar_floor_to(r.x1 / s.cell)
+    let cy1 = ar_floor_to(r.y1 / s.cell)
+    while cx <= cx1 {
+        let cy = ar_floor_to(r.y0 / s.cell)
+        while cy <= cy1 {
+            if s.slots.lookup(ar_cell_key(cx, cy)) is .Some(slot) {
+                for i in 0..s.buckets[slot].len() {
+                    let k = s.buckets[slot][i]
+                    if k >= best { break }
+                    if ar_rect_hits(s.rects[k], r) && s.owners[k] != a && s.owners[k] != b { best = k }
+                }
+            }
+            cy += 1
+        }
+        cx += 1
+    }
+    if best == std.u64.MAX { .None } else { .Some(s.rects[best]) }
+}
+
+fn ar_path_ends_at(q: [f64], p: ArPort) -> bool {
+    let n = q.len()
+    (q[0] == p.x && q[1] == p.y) || (q[n - 2] == p.x && q[n - 1] == p.y)
+}
+
+fn ar_hit_lines(w: ArWorld, r: ArRect, block: ArBlock) -> Option<ArRect> {
+    let wide = ArRect { x0: r.x0 - 0.5, y0: r.y0 - 0.5, x1: r.x1 + 0.5, y1: r.y1 + 0.5 }
+    let best: u64 = std.u64.MAX
+    let cx = ar_floor_to(wide.x0 / w.lines.cell)
+    let cx1 = ar_floor_to(wide.x1 / w.lines.cell)
+    let cy1 = ar_floor_to(wide.y1 / w.lines.cell)
+    while cx <= cx1 {
+        let cy = ar_floor_to(wide.y0 / w.lines.cell)
+        while cy <= cy1 {
+            if w.lines.slots.lookup(ar_cell_key(cx, cy)) is .Some(slot) {
+                for i in 0..w.lines.buckets[slot].len() {
+                    let k = w.lines.buckets[slot][i]
+                    if k >= best { break }
+                    let rect = w.lines.rects[k]
+                    if !ar_rect_hits(rect, wide) { continue }
+                    let owner = w.lines.owners[k]
+                    let skip = ar_path_ends_at(w.paths[owner], block.s) != ar_path_ends_at(w.paths[owner], block.e) || !ar_alongside(rect, r)
+                    if !skip { best = k }
+                }
+            }
+            cy += 1
+        }
+        cx += 1
+    }
+    if best == std.u64.MAX { .None } else { .Some(w.lines.rects[best]) }
+}
+
+fn ar_blocked(w: ArWorld, block: ArBlock, r: ArRect) -> Option<ArRect> {
+    let on_node = ar_hit_nodes(w.nodes, r, block.a, block.b)
+    if on_node.is_some() || !block.either { return on_node }
+    ar_hit_lines(w, r, block)
+}
+
+fn ar_alongside(a: ArRect, b: ArRect) -> bool {
+    let flat = a.y1 - a.y0 < 0.5 && b.y1 - b.y0 < 0.5 && std.f64.abs(a.y0 - b.y0) < 0.5
+    let upright = a.x1 - a.x0 < 0.5 && b.x1 - b.x0 < 0.5 && std.f64.abs(a.x0 - b.x0) < 0.5
+    if flat { return std.f64.min(a.x1, b.x1) - std.f64.max(a.x0, b.x0) > AR_STUB }
+    upright && std.f64.min(a.y1, b.y1) - std.f64.max(a.y0, b.y0) > AR_STUB
+}
+
+fn ar_floats(v: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..v.len() { out.push(v[i]) }
+    out
+}
+
+fn ar_turn(s: ArPort, e: ArPort) -> Vec<f64> {
+    let cx = if s.dx != 0.0 { e.x } else { s.x }
+    let cy = if s.dx != 0.0 { s.y } else { e.y }
+    let out: Vec<f64> = []
+    if (cx - s.x) * s.dx + (cy - s.y) * s.dy > 0.0 && (cx - e.x) * e.dx + (cy - e.y) * e.dy > 0.0 {
+        out.push(s.x)
+        out.push(s.y)
+        out.push(cx)
+        out.push(cy)
+        out.push(e.x)
+        out.push(e.y)
+        return out
+    }
+    let s1x = s.x + s.dx * AR_STUB
+    let s1y = s.y + s.dy * AR_STUB
+    let e1x = e.x + e.dx * AR_STUB
+    let e1y = e.y + e.dy * AR_STUB
+    out.push(s.x)
+    out.push(s.y)
+    out.push(s1x)
+    out.push(s1y)
+    if s.dx != 0.0 {
+        out.push(s1x)
+        out.push(e1y)
+    } else {
+        out.push(e1x)
+        out.push(s1y)
+    }
+    out.push(e1x)
+    out.push(e1y)
+    out.push(e.x)
+    out.push(e.y)
+    out
+}
+
+fn ar_four(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    out.push(a)
+    out.push(b)
+    out.push(c)
+    out.push(d)
+    out.push(e)
+    out.push(f)
+    out.push(g)
+    out.push(h)
+    out
+}
+
+fn ar_facing(s: ArPort, e: ArPort, offset: f64) -> Vec<f64> {
+    if std.f64.abs(offset) < 0.5 {
+        let out: Vec<f64> = []
+        out.push(s.x)
+        out.push(s.y)
+        out.push(e.x)
+        out.push(e.y)
+        return out
+    }
+    if s.dx != 0.0 {
+        let lo = if s.dx > 0.0 { s.r.x1 } else { e.r.x1 }
+        let hi = if s.dx > 0.0 { e.r.x0 } else { s.r.x0 }
+        let mx = if lo < hi { (lo + hi) / 2.0 } else { (s.x + e.x) / 2.0 }
+        return ar_four(s.x, s.y, mx, s.y, mx, e.y, e.x, e.y)
+    }
+    let lo = if s.dy > 0.0 { s.r.y1 } else { e.r.y1 }
+    let hi = if s.dy > 0.0 { e.r.y0 } else { s.r.y0 }
+    let my = if lo < hi { (lo + hi) / 2.0 } else { (s.y + e.y) / 2.0 }
+    ar_four(s.x, s.y, s.x, my, e.x, my, e.x, e.y)
+}
+
+fn ar_alike(s: ArPort, e: ArPort) -> Vec<f64> {
+    if s.dx != 0.0 {
+        let x = if s.dx > 0.0 { std.f64.max(s.x, e.x) + AR_STUB } else { std.f64.min(s.x, e.x) - AR_STUB }
+        return ar_four(s.x, s.y, x, s.y, x, e.y, e.x, e.y)
+    }
+    let y = if s.dy > 0.0 { std.f64.max(s.y, e.y) + AR_STUB } else { std.f64.min(s.y, e.y) - AR_STUB }
+    ar_four(s.x, s.y, s.x, y, e.x, y, e.x, e.y)
+}
+
+fn ar_lane(a0: f64, a1: f64, b0: f64, b1: f64) -> f64 {
+    if a1 + AR_STUB <= b0 { return (a1 + b0) / 2.0 }
+    if b1 + AR_STUB <= a0 { return (b1 + a0) / 2.0 }
+    std.f64.max(a1, b1) + AR_STUB
+}
+
+fn ar_around(s: ArPort, e: ArPort) -> Vec<f64> {
+    let s1x = s.x + s.dx * AR_STUB
+    let s1y = s.y + s.dy * AR_STUB
+    let e1x = e.x + e.dx * AR_STUB
+    let e1y = e.y + e.dy * AR_STUB
+    let out: Vec<f64> = []
+    out.push(s.x)
+    out.push(s.y)
+    if s.dx != 0.0 {
+        let y = ar_lane(s.r.y0, s.r.y1, e.r.y0, e.r.y1)
+        out.push(s1x)
+        out.push(s.y)
+        out.push(s1x)
+        out.push(y)
+        out.push(e1x)
+        out.push(y)
+        out.push(e1x)
+        out.push(e.y)
+    } else {
+        let x = ar_lane(s.r.x0, s.r.x1, e.r.x0, e.r.x1)
+        out.push(s.x)
+        out.push(s1y)
+        out.push(x)
+        out.push(s1y)
+        out.push(x)
+        out.push(e1y)
+        out.push(e.x)
+        out.push(e1y)
+    }
+    out.push(e.x)
+    out.push(e.y)
+    out
+}
+
+fn ar_route(s: ArPort, e: ArPort) -> Vec<f64> {
+    if s.dx * e.dx + s.dy * e.dy == 0.0 { return ar_turn(s, e) }
+    let offset = if s.dx != 0.0 { e.y - s.y } else { e.x - s.x }
+    if s.dx == 0.0 - e.dx && s.dy == 0.0 - e.dy {
+        if (e.x - s.x) * s.dx + (e.y - s.y) * s.dy > 0.0 { return ar_facing(s, e, offset) }
+    } else if std.f64.abs(offset) >= 1.0 {
+        return ar_alike(s, e)
+    }
+    ar_around(s, e)
+}
+
+fn ar_simplify(p: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    out.push(p[0])
+    out.push(p[1])
+    let i: u64 = 2
+    while i < p.len() {
+        let x = p[i]
+        let y = p[i + 1]
+        let n = out.len()
+        let same_x = std.f64.abs(x - out[n - 2]) < 0.01
+        let same_y = std.f64.abs(y - out[n - 1]) < 0.01
+        i += 2
+        if same_x && same_y { continue }
+        let straight = false
+        if n >= 4 { straight = (same_x && std.f64.abs(out[n - 4] - out[n - 2]) < 0.01) || (same_y && std.f64.abs(out[n - 3] - out[n - 1]) < 0.01) }
+        if straight {
+            out[n - 2] = x
+            out[n - 1] = y
+        } else {
+            out.push(x)
+            out.push(y)
+        }
+    }
+    out
+}
+
+fn ar_away(v: f64, lo: f64, hi: f64) -> f64 { if v >= (lo + hi) / 2.0 { 1.0 } else { -1.0 } }
+
+fn ar_box_at(x: f64, y: f64, w: f64, h: f64) -> ArRect {
+    ArRect { x0: x - w / 2.0, y0: y - h / 2.0, x1: x + w / 2.0, y1: y + h / 2.0 }
+}
+
+fn ar_clear_spot(points: [f64], at: WdPoint, w: f64, h: f64, upright: bool, nodes: ArSpace) -> WdPoint {
+    let none: u64 = std.u64.MAX
+    if ar_hit_nodes(nodes, ar_box_at(at.x, at.y, w, h), none, none).is_none() { return at }
+    let runs: Vec<u64> = []
+    let keys: Vec<f64> = []
+    let i: u64 = 0
+    while i + 3 < points.len() {
+        runs.push(i)
+        keys.push(0.0 - (std.f64.abs(points[i] - points[i + 2]) + std.f64.abs(points[i + 1] - points[i + 3])))
+        i += 2
+    }
+    let order = vn_rising(keys)
+    for k in 0..order.len() {
+        if ar_run_spot(points, runs[order[k]], w, h, nodes) is .Some(spot) { return spot }
+    }
+    let px = at.x
+    let py = at.y
+    let first = ar_hit_nodes(nodes, ar_box_at(px, py, w, h), none, none) ?? ar_box_at(px, py, w, h)
+    let dir = if upright { ar_away(px, first.x0, first.x1) } else { ar_away(py, first.y0, first.y1) }
+    let guard: u64 = 0
+    loop {
+        let .Some(n) = ar_hit_nodes(nodes, ar_box_at(px, py, w, h), none, none) else { break }
+        if upright {
+            px = if dir > 0.0 { n.x1 + w / 2.0 + AR_LABEL_CLEAR } else { n.x0 - w / 2.0 - AR_LABEL_CLEAR }
+        } else {
+            py = if dir > 0.0 { n.y1 + h / 2.0 + AR_LABEL_CLEAR } else { n.y0 - h / 2.0 - AR_LABEL_CLEAR }
+        }
+        guard += 1
+        if guard > 100000 { break }
+    }
+    WdPoint { x: px, y: py }
+}
+
+fn ar_run_spot(points: [f64], i: u64, w: f64, h: f64, nodes: ArSpace) -> Option<WdPoint> {
+    let none: u64 = std.u64.MAX
+    let vertical = std.f64.abs(points[i] - points[i + 2]) < 0.01
+    let off = (if vertical { w } else { h }) / 2.0 + AR_LABEL_CLEAR
+    for step in 0..5 {
+        let t = if step == 0 { 0.5 } else if step == 1 { 0.25 } else if step == 2 { 0.75 } else if step == 3 { 0.125 } else { 0.875 }
+        let px = points[i] + (points[i + 2] - points[i]) * t
+        let py = points[i + 1] + (points[i + 3] - points[i + 1]) * t
+        for n in 0..3 {
+            let side = if n == 0 { 0.0 } else if n == 1 { 1.0 } else { -1.0 }
+            let x = if vertical { px + side * off } else { px }
+            let y = if vertical { py } else { py + side * off }
+            if ar_hit_nodes(nodes, ar_box_at(x, y, w, h), none, none).is_none() { return .Some(WdPoint { x, y }) }
+        }
+    }
+    .None
+}
+
+fn ar_run_box(p: [f64], k: u64) -> ArRect {
+    let x0 = p[2 * k]
+    let x1 = p[2 * k + 2]
+    if !(x0 < x1) {
+        x0 = p[2 * k + 2]
+        x1 = p[2 * k]
+    }
+    let y0 = p[2 * k + 1]
+    let y1 = p[2 * k + 3]
+    if !(y0 < y1) {
+        y0 = p[2 * k + 3]
+        y1 = p[2 * k + 1]
+    }
+    ArRect { x0, y0, x1, y1 }
+}
+
+fn ar_fsign(v: f64) -> f64 { if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }
+
+fn ar_run_way(p: [f64], k: u64) -> f64 { ar_fsign(p[2 * k + 2] - p[2 * k] + p[2 * k + 3] - p[2 * k + 1]) }
+
+fn ar_kept(p: [f64], q: [f64], j: u64) -> bool { ar_run_way(p, j) == 0.0 || ar_run_way(q, j) == ar_run_way(p, j) }
+
+fn ar_elbows(p: [f64]) -> Vec<f64> {
+    let q = ar_floats(p)
+    for pass in 0..2 {
+        let i = if pass == 0 { p.len() - 2 } else { 0 }
+        let j = if pass == 0 { p.len() - 4 } else { 2 }
+        let ux = ar_fsign(q[j] - q[i])
+        let uy = ar_fsign(q[j + 1] - q[i + 1])
+        if std.f64.abs(q[j] - q[i]) + std.f64.abs(q[j + 1] - q[i + 1]) <= AR_STUB { continue }
+        let x = q[i] + ux * AR_STUB
+        let y = q[i + 1] + uy * AR_STUB
+        let at = std.num.max(i, j)
+        let next: Vec<f64> = []
+        for n in 0..at { next.push(q[n]) }
+        next.push(x)
+        next.push(y)
+        next.push(x)
+        next.push(y)
+        for n in at..q.len() { next.push(q[n]) }
+        q = move next
+    }
+    q
+}
+
+fn ar_is_clear(p: [f64], w: ArWorld, block: ArBlock) -> bool {
+    for k in 0..p.len() / 2 - 1 {
+        if ar_blocked(w, block, ar_run_box(p, k)).is_some() { return false }
+    }
+    true
+}
+
+fn ar_detour(p: [f64], w: ArWorld, block: ArBlock, partial: bool) -> Option<Vec<f64>> {
+    if ar_is_clear(p, w, block) { return .None }
+    let out = ar_elbows(p)
+    let moved = false
+    let k: u64 = 1
+    while k + 3 <= out.len() / 2 {
+        if ar_blocked(w, block, ar_run_box(out, k)) is .Some(b) {
+            if ar_slid(out, k, b, w, block, partial) is .Some(q) {
+                out = ar_floats(q)
+                moved = true
+            }
+        }
+        k += 1
+    }
+    if moved { .Some(move out) } else { .None }
+}
+
+fn ar_cleared(p: [f64], w: ArWorld, block: ArBlock, partial: bool) -> Vec<f64> {
+    match ar_detour(p, w, block, partial) {
+        .None => ar_floats(p),
+        .Some(moved) => {
+            let q = ar_simplify(moved)
+            if partial || ar_is_clear(q, w, block) { q } else { ar_floats(p) }
+        },
+    }
+}
+
+fn ar_fold_jog(mut p: Vec<f64>, port: ArPort, last: bool) {
+    if p.len() < 6 { return }
+    let i = if last { (p.len() - 2).to_i64() } else { 0 }
+    let d: i64 = if last { -2 } else { 2 }
+    let c: i64 = if port.dx != 0.0 { 1 } else { 0 }
+    let v = p[(i + 2 * d + c).to_u64()]
+    let stub_out = std.f64.abs(p[(i + d + c).to_u64()] - p[(i + c).to_u64()]) < 0.01
+    let jog_across = std.f64.abs(p[(i + 2 * d + 1 - c).to_u64()] - p[(i + d + 1 - c).to_u64()]) < 0.01
+    let lo = if c == 1 { port.r.y0 } else { port.r.x0 }
+    let hi = if c == 1 { port.r.y1 } else { port.r.x1 }
+    if !stub_out || !jog_across || v <= lo || v >= hi { return }
+    p[(i + c).to_u64()] = v
+    p[(i + d + c).to_u64()] = v
+}
+
+fn ar_past(r: ArRect, flat: bool, dir: f64, room: f64) -> f64 {
+    let lo = if flat { r.y0 } else { r.x0 }
+    let hi = if flat { r.y1 } else { r.x1 }
+    if dir > 0.0 { hi + room } else { lo - room }
+}
+
+fn ar_try_dir(i: u64) -> f64 { if i == 0 || i == 2 { 1.0 } else { -1.0 } }
+fn ar_try_room(i: u64) -> f64 { if i < 2 { AR_ROUTE_GAP / 2.0 } else { AR_STUB } }
+
+fn ar_slid(p: [f64], k: u64, b: ArRect, w: ArWorld, block: ArBlock, partial: bool) -> Option<Vec<f64>> {
+    let flat = std.f64.abs(p[2 * k + 1] - p[2 * k + 3]) < 0.01
+    let at = p[2 * k + (if flat { 1 } else { 0 })]
+    let keys: Vec<f64> = []
+    for i in 0..4 { keys.push(std.f64.abs(ar_past(b, flat, ar_try_dir(i), ar_try_room(i)) - at)) }
+    let order = vn_rising(keys)
+    let passes: u64 = if partial { 1 } else { 2 }
+    for pass in 0..passes {
+        let fix = partial || pass == 1
+        for n in 0..order.len() {
+            if ar_slide_run(p, k, b, w, block, ar_try_dir(order[n]), ar_try_room(order[n]), flat, fix) is .Some(q) { return .Some(ar_floats(q)) }
+        }
+    }
+    .None
+}
+
+fn ar_slide_run(p: [f64], k: u64, b: ArRect, w: ArWorld, block: ArBlock, dir: f64, room: f64, past_flat: bool, fix: bool) -> Option<Vec<f64>> {
+    let c: u64 = if std.f64.abs(p[2 * k + 1] - p[2 * k + 3]) < 0.01 { 1 } else { 0 }
+    let q = ar_floats(p)
+    let hit = b
+    let guard: u64 = 0
+    loop {
+        let v = ar_past(hit, past_flat, dir, room)
+        q[2 * k + c] = v
+        q[2 * k + 2 + c] = v
+        let next = ar_blocked(w, block, ar_run_box(q, k))
+        guard += 1
+        if guard > 100000 { return .None }
+        let .Some(n) = next else { break }
+        hit = n
+    }
+    if !ar_kept(p, q, k - 1) || !ar_kept(p, q, k + 1) { return .None }
+    if fix { q = ar_slid_neighbours(q, k, w, block) }
+    for n in 0..3 {
+        if ar_blocked(w, block, ar_run_box(q, k - 1 + n)).is_some() { return .None }
+    }
+    .Some(move q)
+}
+
+fn ar_slid_neighbours(p: [f64], k: u64, w: ArWorld, block: ArBlock) -> Vec<f64> {
+    let last = p.len() / 2 - 2
+    let q = ar_floats(p)
+    for n in 0..2 {
+        let j = if n == 0 { k - 1 } else { k + 1 }
+        if j > 0 && j < last {
+            if ar_blocked(w, block, ar_run_box(q, j)) is .Some(on) {
+                if ar_slid_once(q, j, on, w, block) is .Some(next) { q = ar_floats(next) }
+            }
+        }
+    }
+    q
+}
+
+fn ar_slid_once(p: [f64], k: u64, b: ArRect, w: ArWorld, block: ArBlock) -> Option<Vec<f64>> {
+    let flat = std.f64.abs(p[2 * k + 1] - p[2 * k + 3]) < 0.01
+    let at = p[2 * k + (if flat { 1 } else { 0 })]
+    let keys: Vec<f64> = []
+    for i in 0..4 { keys.push(std.f64.abs(ar_past(b, flat, ar_try_dir(i), ar_try_room(i)) - at)) }
+    let order = vn_rising(keys)
+    for n in 0..order.len() {
+        if ar_slide_run(p, k, b, w, block, ar_try_dir(order[n]), ar_try_room(order[n]), flat, false) is .Some(q) { return .Some(ar_floats(q)) }
+    }
+    .None
+}

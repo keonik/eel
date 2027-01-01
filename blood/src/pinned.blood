@@ -1,0 +1,1365 @@
+namespace eel
+
+const PIN_MARGIN: f32 = 8.0
+const PIN_GAP: f32 = 20.0
+const PIN_PORT_GAP: f32 = 14.0
+const PIN_BEND: f32 = 12.0
+const PIN_CROSS_COST: f32 = 15.0
+const PIN_ORTHO_CROSS: f32 = 60.0
+const PIN_NEAR: f32 = 200.0
+const PIN_MAX_OBSTACLES: u64 = 60
+const PIN_MAX_GRID: u64 = 1500000
+const PIN_LANE: f32 = 14.0
+const PIN_STUB: f32 = 10.0
+const PIN_MOVED: f32 = 0.5
+const PIN_HEAD_GAP: f32 = 18.0
+const PIN_LEG: f32 = 12.0
+
+const PIN_TOP: u8 = 0
+const PIN_RIGHT: u8 = 1
+const PIN_BOTTOM: u8 = 2
+const PIN_LEFT: u8 = 3
+
+pub struct PinIn {
+    pins: Vec<PinsAt>
+    vias: Vec<PinsVia>
+    direction: u8
+    port_stubs: bool
+    own: Vec<bool>
+    drawn_routes: Vec<Vec<Pt>>
+    drawn_labels: Vec<Option<Pt>>
+    has_drawn: bool
+}
+
+fn PinIn.plain(move pins: Vec<PinsAt>, move vias: Vec<PinsVia>, direction: u8, port_stubs: bool) -> PinIn {
+    PinIn { pins, vias, direction, port_stubs, own: [], drawn_routes: [], drawn_labels: [], has_drawn: false }
+}
+
+pub struct PinMarks {
+    fixed: Vec<bool>
+    via_used: Vec<bool>
+}
+
+@derive(Copy)
+struct PinSeg {
+    p: Pt
+    q: Pt
+}
+
+fn pin_order(a: f32, b: f32) -> std.Ordering {
+    let x = sd_total_key(a)
+    let y = sd_total_key(b)
+    if x < y { .Less } else if x > y { .Greater } else { .Equal }
+}
+
+fn pin_hyp(a: Pt, b: Pt) -> f32 { std.f32.hypot(b.x - a.x, b.y - a.y) }
+
+fn pin_rect(at: Pt, n: LyNode) -> PnRect { PnRect { x0: at.x, y0: at.y, x1: at.x + max32(n.w, 0.0), y1: at.y + max32(n.h, 0.0) } }
+
+fn pin_cx(r: PnRect) -> f32 { (r.x0 + r.x1) * 0.5 }
+
+fn pin_cy(r: PnRect) -> f32 { (r.y0 + r.y1) * 0.5 }
+
+fn pin_centre(r: PnRect) -> Pt { Pt { x: pin_cx(r), y: pin_cy(r) } }
+
+fn pin_contains(r: PnRect, p: Pt) -> bool { p.x >= r.x0 - 0.001 && p.x <= r.x1 + 0.001 && p.y >= r.y0 - 0.001 && p.y <= r.y1 + 0.001 }
+
+fn pin_grow(r: PnRect, by: f32) -> PnRect { PnRect { x0: r.x0 - by, y0: r.y0 - by, x1: r.x1 + by, y1: r.y1 + by } }
+
+fn pin_route_hits(route: [Pt], r: PnRect, shrink: f32) -> bool {
+    for i in 1..route.len() {
+        if pn_seg_hits(route[i - 1], route[i], r, shrink) { return true }
+    }
+    false
+}
+
+fn pin_pts(r: [Pt]) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    for i in 0..r.len() { out.push(r[i]) }
+    out
+}
+
+fn pin_segs_of(r: [Pt], mut out: Vec<PinSeg>) {
+    for i in 1..r.len() { out.push(PinSeg { p: r[i - 1], q: r[i] }) }
+}
+
+fn pin_copy_segs(s: [PinSeg]) -> Vec<PinSeg> {
+    let out: Vec<PinSeg> = []
+    for i in 0..s.len() { out.push(s[i]) }
+    out
+}
+
+fn pin_copy_ports(p: [Vec<Pt>]) -> Vec<Vec<Pt>> {
+    let out: Vec<Vec<Pt>> = []
+    for i in 0..p.len() { out.push(pin_pts(p[i])) }
+    out
+}
+
+fn pin_clash(p: Pt, q: Pt, taken: [PinSeg], cross: f32) -> f32 needs { Libm } {
+    let c: f32 = 0.0
+    for i in 0..taken.len() {
+        let s = taken[i].p
+        let t = taken[i].q
+        c += 2.0 * pn_alongside(p, q, s, t)
+        if pn_crossing(p, q, s, t) || (cross > PIN_CROSS_COST && pn_touching(p, q, s, t)) { c += cross }
+    }
+    c
+}
+
+fn pin_leave(r: PnRect, inside: Pt, outside: Pt) -> Pt {
+    let dx = outside.x - inside.x
+    let dy = outside.y - inside.y
+    let tx: f32 = if dx > 0.000000001 { (r.x1 - inside.x) / dx } else if dx < -0.000000001 { (r.x0 - inside.x) / dx } else { std.f32.INFINITY }
+    let ty: f32 = if dy > 0.000000001 { (r.y1 - inside.y) / dy } else if dy < -0.000000001 { (r.y0 - inside.y) / dy } else { std.f32.INFINITY }
+    let t = min32(max32(min32(tx, ty), 0.0), 1.0)
+    Pt { x: inside.x + dx * t, y: inside.y + dy * t }
+}
+
+fn pin_border(r: PnRect, toward: Pt) -> Pt { pin_leave(r, pin_centre(r), toward) }
+
+fn pin_near(a: PnRect, b: PnRect, obstacles: [PnRect]) -> Vec<PnRect> {
+    let ca = pin_centre(a)
+    let lx = min32(a.x0, b.x0) - PIN_NEAR
+    let hx = max32(a.x1, b.x1) + PIN_NEAR
+    let ly_lo = min32(a.y0, b.y0) - PIN_NEAR
+    let hy = max32(a.y1, b.y1) + PIN_NEAR
+    let near: Vec<PnRect> = []
+    for i in 0..obstacles.len() {
+        let o = obstacles[i]
+        if o.x1 > lx && o.x0 < hx && o.y1 > ly_lo && o.y0 < hy { near.push(o) }
+    }
+    near.sort_by { p, q => pin_order(std.f32.hypot(pin_cx(p) - ca.x, pin_cy(p) - ca.y), std.f32.hypot(pin_cx(q) - ca.x, pin_cy(q) - ca.y)) }
+    let out: Vec<PnRect> = []
+    for i in 0..near.len() {
+        if i >= PIN_MAX_OBSTACLES { break }
+        out.push(pin_grow(near[i], PIN_MARGIN))
+    }
+    out
+}
+
+fn pin_free(p: Pt, q: Pt, pad: [PnRect]) -> bool {
+    for i in 0..pad.len() {
+        if pn_seg_hits(p, q, pad[i], 0.5) { return false }
+    }
+    true
+}
+
+fn pin_drawn_clash(a: PnRect, b: PnRect, p: Pt, q: Pt, from_a: bool, to_b: bool, taken: [PinSeg]) -> f32 needs { Libm } {
+    let s = if from_a { pin_leave(a, pin_centre(a), q) } else { p }
+    let t = if to_b { pin_leave(b, pin_centre(b), p) } else { q }
+    pin_clash(s, t, taken, PIN_CROSS_COST)
+}
+
+fn pin_route_between(a: PnRect, b: PnRect, obstacles: [PnRect], taken: [PinSeg]) -> Vec<Pt> needs { Libm } {
+    let ca = pin_centre(a)
+    let cb = pin_centre(b)
+    let pad = pin_near(a, b, obstacles)
+    if pin_free(ca, cb, pad) && pin_drawn_clash(a, b, ca, cb, true, true, taken) == 0.0 { return [ca, cb] }
+    let v: Vec<Pt> = [ca, cb]
+    for i in 0..pad.len() {
+        let o = pad[i]
+        let corners: Vec<Pt> = [Pt { x: o.x0, y: o.y0 }, Pt { x: o.x1, y: o.y0 }, Pt { x: o.x1, y: o.y1 }, Pt { x: o.x0, y: o.y1 }]
+        for k in 0..4 {
+            let c = corners[k]
+            let buried = false
+            for j in 0..pad.len() {
+                let q = pad[j]
+                if c.x > q.x0 + 0.5 && c.x < q.x1 - 0.5 && c.y > q.y0 + 0.5 && c.y < q.y1 - 0.5 { buried = true }
+            }
+            if !buried { v.push(c) }
+        }
+    }
+    let n = v.len()
+    let best: Vec<f32> = []
+    let prev: Vec<u64> = []
+    let done = ly_flags(n)
+    for _i in 0..n {
+        best.push(std.f32.INFINITY)
+        prev.push(n)
+    }
+    best[0] = 0.0
+    while true {
+        let u = n
+        for i in 0..n {
+            if done[i] || !std.f32.is_finite(best[i]) { continue }
+            if u == n || sd_total_key(best[i]) < sd_total_key(best[u]) { u = i }
+        }
+        if u == n || u == 1 { break }
+        done[u] = true
+        for w in 1..n {
+            if done[w] || w == u || !pin_free(v[u], v[w], pad) { continue }
+            let len = std.f32.hypot(v[u].x - v[w].x, v[u].y - v[w].y)
+            let bend: f32 = if w != 1 { PIN_BEND } else { 0.0 }
+            let c = best[u] + len + pin_drawn_clash(a, b, v[u], v[w], u == 0, w == 1, taken) + bend
+            if c < best[w] {
+                best[w] = c
+                prev[w] = u
+            }
+        }
+    }
+    if prev[1] == n { return [ca, cb] }
+    let back: Vec<Pt> = [v[1]]
+    let i: u64 = 1
+    while prev[i] != n {
+        i = prev[i]
+        back.push(v[i])
+    }
+    let path: Vec<Pt> = []
+    for k in 0..back.len() { path.push(back[back.len() - 1 - k]) }
+    path
+}
+
+fn pin_perimeter_of(r: PnRect, p: Pt) -> f32 {
+    let w = r.x1 - r.x0
+    let h = r.y1 - r.y0
+    let dt = std.f32.abs(p.y - r.y0)
+    let dr = std.f32.abs(p.x - r.x1)
+    let db = std.f32.abs(p.y - r.y1)
+    let dl = std.f32.abs(p.x - r.x0)
+    let m = min32(min32(min32(dt, dr), db), dl)
+    if m == dt { p.x - r.x0 } else if m == dr { w + p.y - r.y0 } else if m == db { w + h + r.x1 - p.x } else { 2.0 * w + h + r.y1 - p.y }
+}
+
+fn pin_rem(a: f32, m: f32) -> f32 {
+    let r = a % m
+    if r < 0.0 { r + std.f32.abs(m) } else { r }
+}
+
+fn pin_at_perimeter(r: PnRect, at: f32) -> Pt {
+    let w = r.x1 - r.x0
+    let h = r.y1 - r.y0
+    let s = pin_rem(at, 2.0 * (w + h))
+    if s < w {
+        Pt { x: r.x0 + s, y: r.y0 }
+    } else if s < w + h {
+        Pt { x: r.x1, y: r.y0 + s - w }
+    } else if s < 2.0 * w + h {
+        Pt { x: r.x1 - (s - w - h), y: r.y1 }
+    } else {
+        Pt { x: r.x0, y: r.y1 - (s - 2.0 * w - h) }
+    }
+}
+
+@derive(Copy)
+struct PinSlot {
+    s: f32
+    movable: bool
+    route: u64
+    last: u64
+}
+
+struct PinCentre {
+    edge: u64
+    pts: Vec<Pt>
+}
+
+fn pin_stub(r: PnRect, p: Pt, next: Pt) -> Option<Pt> {
+    let dx = p.x - pin_cx(r)
+    let dy = p.y - pin_cy(r)
+    let l = std.f32.hypot(dx, dy)
+    let room = std.f32.hypot(next.x - p.x, next.y - p.y) * 0.4
+    if l > 0.001 && room > 4.0 {
+        return .Some(Pt { x: p.x + dx / l * min32(room, PIN_STUB), y: p.y + dy / l * min32(room, PIN_STUB) })
+    }
+    .None
+}
+
+fn pin_spread_ports(centres: [PinCentre], edges: [LyEdge], boxes: [PnRect], fixed: [Vec<Pt>], stubs: bool) -> Vec<Vec<Pt>> {
+    let per: Vec<Vec<PinSlot>> = []
+    for _v in 0..boxes.len() { per.push([]) }
+    for v in 0..fixed.len() {
+        for i in 0..fixed[v].len() { per[v].push(PinSlot { s: pin_perimeter_of(boxes[v], fixed[v][i]), movable: false, route: 0, last: 0 }) }
+    }
+    for i in 0..centres.len() {
+        let e = centres[i].edge
+        let m = centres[i].pts.len()
+        let from = edges[e].from
+        let to = edges[e].to
+        per[from].push(PinSlot { s: pin_perimeter_of(boxes[from], pin_border(boxes[from], centres[i].pts[1])), movable: true, route: i, last: 0 })
+        per[to].push(PinSlot { s: pin_perimeter_of(boxes[to], pin_border(boxes[to], centres[i].pts[m - 2])), movable: true, route: i, last: 1 })
+    }
+    let spot: Vec<Pt> = []
+    let shifted = ly_flags(centres.len() * 2)
+    for _i in 0..centres.len() * 2 { spot.push(Pt { x: 0.0, y: 0.0 }) }
+    for v in 0..per.len() {
+        let r = boxes[v]
+        let len = 2.0 * ((r.x1 - r.x0) + (r.y1 - r.y0))
+        per[v].sort_by { a, b => pin_order(a.s, b.s) }
+        let n = per[v].len()
+        let natural: Vec<f32> = []
+        let at: Vec<f32> = []
+        let movable = ly_flags(n)
+        for i in 0..n {
+            natural.push(per[v][i].s)
+            at.push(per[v][i].s)
+            movable[i] = per[v][i].movable
+        }
+        for _round in 0..60 {
+            let moved = false
+            for i in 0..n {
+                let j = (i + 1) % n
+                if i == j { continue }
+                let gap = pin_rem(at[j] - at[i], len)
+                if gap >= PIN_PORT_GAP || n.to_f32() * PIN_PORT_GAP > len { continue }
+                let need = PIN_PORT_GAP - gap
+                if movable[i] && movable[j] {
+                    at[i] -= need * 0.5
+                    at[j] += need * 0.5
+                } else if movable[i] {
+                    at[i] -= need
+                } else if movable[j] {
+                    at[j] += need
+                } else {
+                    continue
+                }
+                moved = true
+            }
+            if !moved { break }
+        }
+        for i in 0..n {
+            if !movable[i] { continue }
+            let slot = per[v][i].route * 2 + per[v][i].last
+            spot[slot] = pin_at_perimeter(r, at[i])
+            shifted[slot] = std.f32.abs(at[i] - natural[i]) > 0.5
+        }
+    }
+    let out: Vec<Vec<Pt>> = []
+    for i in 0..centres.len() {
+        let e = centres[i].edge
+        let m = centres[i].pts.len()
+        let p0 = spot[i * 2]
+        let p1 = spot[i * 2 + 1]
+        let route: Vec<Pt> = [p0]
+        if stubs && shifted[i * 2] {
+            if pin_stub(boxes[edges[e].from], p0, centres[i].pts[1]) is .Some(s) { route.push(s) }
+        }
+        for k in 1..m - 1 { route.push(centres[i].pts[k]) }
+        if stubs && shifted[i * 2 + 1] {
+            if pin_stub(boxes[edges[e].to], p1, centres[i].pts[m - 2]) is .Some(s) { route.push(s) }
+        }
+        route.push(p1)
+        out.push(move route)
+    }
+    out
+}
+
+fn pin_point_along(route: [Pt], start: f32) -> Pt {
+    let d = start
+    for i in 1..route.len() {
+        let a = route[i - 1]
+        let b = route[i]
+        let l = pin_hyp(a, b)
+        if d <= l && l > 0.0 { return Pt { x: a.x + (b.x - a.x) * d / l, y: a.y + (b.y - a.y) * d / l } }
+        d -= l
+    }
+    if route.len() == 0 { return Pt { x: 0.0, y: 0.0 } }
+    route[route.len() - 1]
+}
+
+fn pin_overlaps(r: PnRect, b: PnRect) -> bool { r.x0 < b.x1 && r.x1 > b.x0 && r.y0 < b.y1 && r.y1 > b.y0 }
+
+fn pin_spot_clear(c: Pt, w: f32, h: f32, taken: [PinSeg], boxes: [PnRect], placed: [PnRect]) -> bool {
+    let r = PnRect { x0: c.x - w * 0.5 - 2.0, y0: c.y - h * 0.5 - 2.0, x1: c.x + w * 0.5 + 2.0, y1: c.y + h * 0.5 + 2.0 }
+    for i in 0..boxes.len() {
+        if pin_overlaps(r, boxes[i]) { return false }
+    }
+    for i in 0..placed.len() {
+        if pin_overlaps(r, placed[i]) { return false }
+    }
+    for i in 0..taken.len() {
+        if pn_seg_hits(taken[i].p, taken[i].q, r, 0.0) { return false }
+    }
+    true
+}
+
+fn pin_label_spot(route: [Pt], w: f32, h: f32, taken: [PinSeg], boxes: [PnRect], placed: [PnRect]) -> Pt {
+    let total: f32 = 0.0
+    for i in 1..route.len() { total += pin_hyp(route[i - 1], route[i]) }
+    let first = min32(std.f32.hypot(w, h) * 0.5 + 8.0, total * 0.5)
+    let d = first
+    while d <= total * 0.6 {
+        let c = pin_point_along(route, d)
+        if pin_spot_clear(c, w, h, taken, boxes, placed) { return c }
+        d += 10.0
+    }
+    pin_point_along(route, first)
+}
+
+fn pin_lane_offset(lane: u64) -> f32 {
+    let k = ((lane + 1) / 2).to_f32() * PIN_LANE
+    if lane % 2 == 1 { k } else { 0.0 - k }
+}
+
+fn pin_clamp(v: f32, lo: f32, hi: f32) -> f32 { min32(max32(v, lo), hi) }
+
+fn pin_lane_centre(r: PnRect, off: f32) -> Pt {
+    Pt {
+        x: pin_cx(r) + pin_clamp(off, (0.0 - (r.x1 - r.x0)) * 0.5 + 3.0, (r.x1 - r.x0) * 0.5 - 3.0),
+        y: pin_cy(r) + pin_clamp(off, (0.0 - (r.y1 - r.y0)) * 0.5 + 3.0, (r.y1 - r.y0) * 0.5 - 3.0),
+    }
+}
+
+fn pin_dedup(mut v: Vec<f32>) -> Vec<f32> {
+    v.sort_by { a, b => pin_order(a, b) }
+    let out: Vec<f32> = []
+    for i in 0..v.len() {
+        if !std.f32.is_finite(v[i]) { continue }
+        if out.len() > 0 && std.f32.abs(v[i] - out[out.len() - 1]) < 0.01 { continue }
+        out.push(v[i])
+    }
+    out
+}
+
+fn pin_index(v: [f32], x: f32) -> u64 {
+    for i in 0..v.len() {
+        if std.f32.abs(v[i] - x) < 0.01 { return i }
+    }
+    0
+}
+
+fn pin_lower(v: [f32], x: f32) -> u64 {
+    let lo: u64 = 0
+    let hi = v.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if v[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn pin_locate(v: [f32], x: f32) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = v.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let key = sd_total_key(v[mid])
+        if key < sd_total_key(x) { lo = mid + 1 } else if key > sd_total_key(x) { hi = mid } else { return .Some(mid) }
+    }
+    let i = pin_lower(v, x - 0.01)
+    if i < v.len() && std.f32.abs(v[i] - x) < 0.01 { return .Some(i) }
+    .None
+}
+
+fn pin_heap_push(mut heap: Vec<u64>, item: u64) {
+    heap.push(item)
+    let i = heap.len() - 1
+    while i > 0 {
+        let up = (i - 1) / 2
+        if heap[up] <= heap[i] { break }
+        let t = heap[up]
+        heap[up] = heap[i]
+        heap[i] = t
+        i = up
+    }
+}
+
+fn pin_heap_pop(mut heap: Vec<u64>) -> u64 {
+    let top = heap[0]
+    let last = heap[heap.len() - 1]
+    heap[0] = last
+    let _gone = heap.pop() catch { _ => 0 }
+    let n = heap.len()
+    let i: u64 = 0
+    while true {
+        let l = 2 * i + 1
+        if l >= n { break }
+        let m = l
+        if l + 1 < n && heap[l + 1] < heap[l] { m = l + 1 }
+        if heap[i] <= heap[m] { break }
+        let t = heap[i]
+        heap[i] = heap[m]
+        heap[m] = t
+        i = m
+    }
+    top
+}
+
+fn pin_along(axis: u8, d: u64) -> bool {
+    if axis == 1 { return d >= 2 }
+    if axis == 2 { return d < 2 }
+    true
+}
+
+fn pin_straight(a: PnRect, b: PnRect, sa: Pt, sb: Pt) -> Vec<Pt> { [pin_leave(a, sa, sb), pin_leave(b, sb, sa)] }
+
+fn pin_route_grid(a: PnRect, b: PnRect, obstacles: [PnRect], taken: [PinSeg], lane: u64, axis: u8) -> Vec<Pt> {
+    let off = pin_lane_offset(lane)
+    let sa = pin_lane_centre(a, off)
+    let sb = pin_lane_centre(b, off)
+    let pad: Vec<PnRect> = []
+    for i in 0..obstacles.len() { pad.push(pin_grow(obstacles[i], PIN_MARGIN)) }
+    let xs: Vec<f32> = [sa.x, sb.x]
+    let ys: Vec<f32> = [sa.y, sb.y]
+    for i in 0..pad.len() {
+        xs.push(pad[i].x0)
+        xs.push(pad[i].x1)
+        ys.push(pad[i].y0)
+        ys.push(pad[i].y1)
+    }
+    let ends: Vec<PnRect> = [a, b]
+    for e in 0..2 {
+        let r = ends[e]
+        xs.push(r.x0 - PIN_MARGIN)
+        xs.push(r.x1 + PIN_MARGIN)
+        ys.push(r.y0 - PIN_MARGIN)
+        ys.push(r.y1 + PIN_MARGIN)
+        let sides: Vec<f32> = [-1.0, 1.0]
+        for s in 0..2 {
+            let lx = pin_cx(r) + sides[s] * PIN_LANE
+            let ly_at = pin_cy(r) + sides[s] * PIN_LANE
+            if lx > r.x0 + 2.0 && lx < r.x1 - 2.0 { xs.push(lx) }
+            if ly_at > r.y0 + 2.0 && ly_at < r.y1 - 2.0 { ys.push(ly_at) }
+        }
+    }
+    xs = pin_dedup(mut xs)
+    ys = pin_dedup(mut ys)
+    let nx = xs.len()
+    let ny = ys.len()
+    if nx * ny > PIN_MAX_GRID || (nx < 2 && ny < 2) { return pin_straight(a, b, sa, sb) }
+    let cells = nx * ny
+    let blocked = ly_flags(cells)
+    let hb = ly_flags(cells)
+    let vb = ly_flags(cells)
+    for k in 0..pad.len() {
+        let o = pad[k]
+        let i0 = pin_index(xs, o.x0)
+        let i1 = pin_index(xs, o.x1)
+        let j0 = pin_index(ys, o.y0)
+        let j1 = pin_index(ys, o.y1)
+        for j in j0..=j1 {
+            let inside_y = j > j0 && j < j1
+            for i in i0..=i1 {
+                let inside_x = i > i0 && i < i1
+                if inside_x && inside_y { blocked[j * nx + i] = true }
+                if inside_y && i < i1 { hb[j * nx + i] = true }
+                if inside_x && j < j1 { vb[j * nx + i] = true }
+            }
+        }
+    }
+    let ht = ly_flags(cells)
+    let vt = ly_flags(cells)
+    for k in 0..taken.len() {
+        let p = taken[k].p
+        let q = taken[k].q
+        if std.f32.abs(p.y - q.y) < 0.01 {
+            if pin_locate(ys, p.y) is .Some(j) {
+                let from = pin_lower(xs, min32(p.x, q.x) - 0.01)
+                let to = pin_lower(xs, max32(p.x, q.x) - 0.01)
+                for i in from..to { ht[j * nx + i] = true }
+            }
+        } else if std.f32.abs(p.x - q.x) < 0.01 {
+            if pin_locate(xs, p.x) is .Some(i) {
+                let from = pin_lower(ys, min32(p.y, q.y) - 0.01)
+                let to = pin_lower(ys, max32(p.y, q.y) - 0.01)
+                for j in from..to { vt[j * nx + i] = true }
+            }
+        }
+    }
+    let start = pin_index(ys, sa.y) * nx + pin_index(xs, sa.x)
+    let goal = pin_index(ys, sb.y) * nx + pin_index(xs, sb.x)
+    blocked[start] = false
+    blocked[goal] = false
+    let gx = xs[goal % nx]
+    let gy = ys[goal / nx]
+    let states = cells * 5
+    let best: Vec<f32> = []
+    let prev: Vec<u64> = []
+    for _s in 0..states {
+        best.push(std.f32.INFINITY)
+        prev.push(states)
+    }
+    let heap: Vec<u64> = []
+    best[start * 5 + 4] = 0.0
+    let h0 = std.f32.abs(xs[start % nx] - gx) + std.f32.abs(ys[start / nx] - gy)
+    pin_heap_push(mut heap, (sd_total_key(h0).to_u64() << 32) | (start * 5 + 4))
+    let found = states
+    while heap.len() > 0 {
+        let s = pin_heap_pop(mut heap) & 4294967295
+        let v = s / 5
+        let d = s % 5
+        let g = best[s]
+        if v == goal && pin_along(axis, d) {
+            found = s
+            break
+        }
+        let i = v % nx
+        let j = v / nx
+        for nd in 0..4 {
+            let has = if nd == 0 { i + 1 < nx } else if nd == 1 { i > 0 } else if nd == 2 { j + 1 < ny } else { j > 0 }
+            if !has { continue }
+            let w = if nd == 0 { v + 1 } else if nd == 1 { v - 1 } else if nd == 2 { v + nx } else { v - nx }
+            let seg = if nd == 0 || nd == 2 { v } else { w }
+            let wall = if nd < 2 { hb[seg] } else { vb[seg] }
+            let drawn = if nd < 2 { ht[seg] } else { vt[seg] }
+            if wall || blocked[w] { continue }
+            if d == 4 && !pin_along(axis, nd) && axis != 0 { continue }
+            let here = Pt { x: xs[i], y: ys[j] }
+            if d != 4 && d != nd && (pin_contains(a, here) || pin_contains(b, here)) { continue }
+            let len = (std.f32.abs(xs[w % nx] - xs[i]) + std.f32.abs(ys[w / nx] - ys[j])) * (if drawn { 4.0 } else { 1.0 })
+            let bend: f32 = if d != 4 && d != nd { 40.0 } else { 0.0 }
+            let ng = g + len + bend
+            let ns = w * 5 + nd
+            if ng < best[ns] {
+                best[ns] = ng
+                prev[ns] = s
+                let f = ng + (std.f32.abs(xs[w % nx] - gx) + std.f32.abs(ys[w / nx] - gy))
+                pin_heap_push(mut heap, (sd_total_key(f).to_u64() << 32) | ns)
+            }
+        }
+    }
+    if found == states { return pin_straight(a, b, sa, sb) }
+    let back: Vec<Pt> = []
+    let s = found
+    while true {
+        let v = s / 5
+        back.push(Pt { x: xs[v % nx], y: ys[v / nx] })
+        if prev[s] == states { break }
+        s = prev[s]
+    }
+    let path: Vec<Pt> = []
+    for k in 0..back.len() { path.push(back[back.len() - 1 - k]) }
+    let last_in_a: u64 = 0
+    for k in 0..path.len() {
+        if pin_contains(a, path[k]) { last_in_a = k }
+    }
+    let first_in_b = path.len() - 1
+    for k in 0..path.len() {
+        if pin_contains(b, path[k]) {
+            first_in_b = k
+            break
+        }
+    }
+    if last_in_a + 1 >= path.len() || first_in_b == 0 || last_in_a >= first_in_b { return pin_straight(a, b, sa, sb) }
+    let out: Vec<Pt> = [pin_leave(a, path[last_in_a], path[last_in_a + 1])]
+    for k in last_in_a + 1..first_in_b { out.push(path[k]) }
+    out.push(pin_leave(b, path[first_in_b], path[first_in_b - 1]))
+    let clean: Vec<Pt> = []
+    for k in 0..out.len() {
+        let q = out[k]
+        if clean.len() > 0 {
+            let l = clean[clean.len() - 1]
+            if std.f32.abs(l.x - q.x) < 0.01 && std.f32.abs(l.y - q.y) < 0.01 { continue }
+        }
+        while clean.len() >= 2 {
+            let p0 = clean[clean.len() - 2]
+            let p1 = clean[clean.len() - 1]
+            if std.f32.abs((p1.x - p0.x) * (q.y - p1.y) - (p1.y - p0.y) * (q.x - p1.x)) < 0.001 {
+                let _gone = clean.pop() catch { _ => q }
+            } else {
+                break
+            }
+        }
+        clean.push(q)
+    }
+    if clean.len() < 2 { return pin_straight(a, b, sa, sb) }
+    clean
+}
+
+fn pin_out(side: u8) -> Pt {
+    if side == PIN_TOP { return Pt { x: 0.0, y: -1.0 } }
+    if side == PIN_RIGHT { return Pt { x: 1.0, y: 0.0 } }
+    if side == PIN_BOTTOM { return Pt { x: 0.0, y: 1.0 } }
+    Pt { x: -1.0, y: 0.0 }
+}
+
+fn pin_along_x(side: u8) -> bool { side == PIN_RIGHT || side == PIN_LEFT }
+
+@derive(Copy)
+struct PinSpan {
+    lo: f32
+    hi: f32
+}
+
+fn pin_span(side: u8, r: PnRect, inset: f32) -> PinSpan {
+    let lo = if pin_along_x(side) { r.y0 } else { r.x0 }
+    let hi = if pin_along_x(side) { r.y1 } else { r.x1 }
+    if hi - lo > 24.0 { return PinSpan { lo: lo + inset, hi: hi - inset } }
+    PinSpan { lo: (lo + hi) * 0.5, hi: (lo + hi) * 0.5 }
+}
+
+fn pin_side_point(side: u8, r: PnRect, t: f32) -> Pt {
+    if side == PIN_TOP { return Pt { x: t, y: r.y0 } }
+    if side == PIN_BOTTOM { return Pt { x: t, y: r.y1 } }
+    if side == PIN_LEFT { return Pt { x: r.x0, y: t } }
+    Pt { x: r.x1, y: t }
+}
+
+fn pin_side_centre(side: u8, r: PnRect) -> f32 { if pin_along_x(side) { pin_cy(r) } else { pin_cx(r) } }
+
+fn pin_facing(dx: f32, dy: f32, vertical: bool) -> Vec<u8> {
+    let x = if dx > 0.0 { PIN_RIGHT } else { PIN_LEFT }
+    let y = if dy > 0.0 { PIN_BOTTOM } else { PIN_TOP }
+    let wide = std.f32.abs(dx) > 1.0
+    let tall = std.f32.abs(dy) > 1.0
+    if wide && tall {
+        if vertical { return [y, x] }
+        return [x, y]
+    }
+    if wide { return [x] }
+    if tall { return [y] }
+    [if vertical { y } else { x }]
+}
+
+@derive(Copy)
+struct PinPort {
+    t: f32
+    cost: f32
+}
+
+fn pin_port_free(r: PnRect, side: u8, t: f32, used: [Pt], gap: f32) -> bool {
+    let p = pin_side_point(side, r, t)
+    for i in 0..used.len() {
+        if std.f32.hypot(used[i].x - p.x, used[i].y - p.y) < gap - 0.01 { return false }
+    }
+    true
+}
+
+fn pin_port_slots(r: PnRect, side: u8, want: f32, used: [Pt], span: PinSpan) -> Vec<PinPort> {
+    let gap = min32(PIN_HEAD_GAP, 0.7 * min32(r.x1 - r.x0, r.y1 - r.y0))
+    let pref = max32(min32(want, span.hi), span.lo)
+    let out: Vec<PinPort> = []
+    let steps: Vec<f32> = [0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0]
+    for k in 0..7 {
+        let t = max32(min32(pref + steps[k] * PIN_HEAD_GAP, span.hi), span.lo)
+        let seen = false
+        for i in 0..out.len() {
+            if std.f32.abs(out[i].t - t) < 0.5 { seen = true }
+        }
+        if seen { continue }
+        if pin_port_free(r, side, t, used, gap) { out.push(PinPort { t, cost: 1.1 * std.f32.abs(t - pref) }) }
+    }
+    if out.len() == 0 { out.push(PinPort { t: pref, cost: 500.0 }) }
+    out
+}
+
+fn pin_shapes(pa: Pt, sa: u8, pb: Pt, sb: u8) -> Vec<Pt> {
+    let oa = pin_out(sa)
+    let ob = pin_out(sb)
+    let opposite = oa.x == 0.0 - ob.x && oa.y == 0.0 - ob.y
+    if opposite {
+        if pin_along_x(sa) {
+            let run = (pb.x - pa.x) * oa.x
+            if std.f32.abs(pa.y - pb.y) < 0.5 && run >= PIN_LEG { return [pa, pb] }
+            if run >= 2.0 * PIN_LEG {
+                let xm = (pa.x + pb.x) * 0.5
+                return [pa, Pt { x: xm, y: pa.y }, Pt { x: xm, y: pb.y }, pb]
+            }
+        } else {
+            let run = (pb.y - pa.y) * oa.y
+            if std.f32.abs(pa.x - pb.x) < 0.5 && run >= PIN_LEG { return [pa, pb] }
+            if run >= 2.0 * PIN_LEG {
+                let ym = (pa.y + pb.y) * 0.5
+                return [pa, Pt { x: pa.x, y: ym }, Pt { x: pb.x, y: ym }, pb]
+            }
+        }
+        return []
+    }
+    if pin_along_x(sa) != pin_along_x(sb) {
+        let corner = if pin_along_x(sa) { Pt { x: pb.x, y: pa.y } } else { Pt { x: pa.x, y: pb.y } }
+        let first = (corner.x - pa.x) * oa.x + (corner.y - pa.y) * oa.y
+        let last = 0.0 - ((pb.x - corner.x) * ob.x + (pb.y - corner.y) * ob.y)
+        if first >= PIN_LEG && last >= PIN_LEG { return [pa, corner, pb] }
+    }
+    []
+}
+
+fn pin_shape_clear(route: [Pt], pad: [PnRect], pa_box: PnRect, pb_box: PnRect) -> bool {
+    let m = route.len()
+    for i in 0..m - 1 {
+        let p = route[i]
+        let q = route[i + 1]
+        for k in 0..pad.len() {
+            if pn_seg_hits(p, q, pad[k], 0.5) { return false }
+        }
+        if i + 2 < m && pn_seg_hits(p, q, pb_box, 0.5) { return false }
+        if i != 0 && pn_seg_hits(p, q, pa_box, 0.5) { return false }
+    }
+    true
+}
+
+fn pin_ends_clear(p: Pt, used: [Pt]) -> bool {
+    for i in 0..used.len() {
+        if std.f32.hypot(used[i].x - p.x, used[i].y - p.y) < PIN_PORT_GAP - 0.01 { return false }
+    }
+    true
+}
+
+fn pin_route_ortho(a: PnRect, b: PnRect, obstacles: [PnRect], taken: [PinSeg], used_a: [Pt], used_b: [Pt], vertical: bool, lane: u64, lanes: u64, step: f32) -> Vec<Pt> needs { Libm } {
+    let ca = pin_centre(a)
+    let cb = pin_centre(b)
+    let pad = pin_near(a, b, obstacles)
+    let pa_box = pin_grow(a, PIN_MARGIN)
+    let pb_box = pin_grow(b, PIN_MARGIN)
+    let dx = cb.x - ca.x
+    let dy = cb.y - ca.y
+    let best: Vec<Pt> = []
+    let best_cost: f32 = 0.0
+    let from_sides = pin_facing(dx, dy, vertical)
+    let to_sides = pin_facing(0.0 - dx, 0.0 - dy, vertical)
+    for x in 0..from_sides.len() {
+        let sa = from_sides[x]
+        for y in 0..to_sides.len() {
+            let sb = to_sides[y]
+            let ta = pin_side_centre(sa, a)
+            let tb = pin_side_centre(sb, b)
+            let ra = pin_span(sa, a, 6.0)
+            let rb = pin_span(sb, b, 6.0)
+            if pin_out(sa).x == 0.0 - pin_out(sb).x && pin_out(sa).y == 0.0 - pin_out(sb).y {
+                let lo = if pin_along_x(sa) { max32(a.y0, b.y0) } else { max32(a.x0, b.x0) }
+                let hi = if pin_along_x(sa) { min32(a.y1, b.y1) } else { min32(a.x1, b.x1) }
+                if hi >= lo {
+                    let mid = (lo + hi) * 0.5 + (lane.to_f32() - (lanes.to_f32() - 1.0) * 0.5) * step
+                    let cl = max32(ra.lo, rb.lo)
+                    let ch = min32(ra.hi, rb.hi)
+                    if cl <= ch {
+                        ta = pin_clamp(mid, cl, ch)
+                        tb = ta
+                    } else {
+                        let ha = pin_span(sa, a, 2.5)
+                        let hb = pin_span(sb, b, 2.5)
+                        let near_lo = max32(ha.lo, hb.lo)
+                        let near_hi = min32(ha.hi, hb.hi)
+                        if near_lo <= near_hi {
+                            let t = pin_clamp(mid, near_lo, near_hi)
+                            ta = t
+                            tb = t
+                            ra = PinSpan { lo: t, hi: t }
+                            rb = PinSpan { lo: t, hi: t }
+                        }
+                    }
+                }
+            }
+            let slots_a = pin_port_slots(a, sa, ta, used_a, ra)
+            let slots_b = pin_port_slots(b, sb, tb, used_b, rb)
+            for i in 0..slots_a.len() {
+                for j in 0..slots_b.len() {
+                    let p0 = pin_side_point(sa, a, slots_a[i].t)
+                    let p1 = pin_side_point(sb, b, slots_b[j].t)
+                    let route = pin_shapes(p0, sa, p1, sb)
+                    let m = route.len()
+                    if m == 0 || !pin_shape_clear(route, pad, pa_box, pb_box) { continue }
+                    let len: f32 = 0.0
+                    for k in 1..m { len += pin_hyp(route[k - 1], route[k]) }
+                    let clashes: f32 = 0.0
+                    for k in 1..m { clashes += pin_clash(route[k - 1], route[k], taken, PIN_ORTHO_CROSS) }
+                    let cost = len + PIN_BEND * (m - 2).to_f32() + slots_a[i].cost + slots_b[j].cost + clashes
+                    if best.len() == 0 || cost < best_cost - 0.001 {
+                        best_cost = cost
+                        best = move route
+                    }
+                }
+            }
+        }
+    }
+    if best.len() > 0 { return best }
+    let out = pin_route_grid(a, b, obstacles, taken, lane, 0)
+    for l in 0..6 {
+        let r = pin_route_grid(a, b, obstacles, taken, lane + l, 0)
+        if pin_ends_clear(r[0], used_a) && pin_ends_clear(r[r.len() - 1], used_b) {
+            out = move r
+            break
+        }
+    }
+    out
+}
+
+struct PinFit {
+    state: Vec<u8>
+    has: Vec<bool>
+    dirty: Vec<bool>
+    rects: Vec<PnRect>
+}
+
+fn pin_fit_cluster(c: u64, cl: [LyCluster], boxes: [PnRect], moved: [bool], mut fit: PinFit) {
+    if fit.state[c] != 0 { return }
+    fit.state[c] = 1
+    let x0 = std.f32.INFINITY
+    let y0 = std.f32.INFINITY
+    let x1 = std.f32.NEG_INFINITY
+    let y1 = std.f32.NEG_INFINITY
+    let dirty = false
+    for i in 0..cl[c].nodes.len() {
+        let v = cl[c].nodes[i]
+        if v < boxes.len() {
+            let r = boxes[v]
+            x0 = min32(x0, r.x0)
+            y0 = min32(y0, r.y0)
+            x1 = max32(x1, r.x1)
+            y1 = max32(y1, r.y1)
+            if moved[v] { dirty = true }
+        }
+    }
+    for i in 0..cl[c].children.len() {
+        let d = cl[c].children[i]
+        if d < cl.len() && d != c {
+            pin_fit_cluster(d, cl, boxes, moved, mut fit)
+            if fit.has[d] && fit.state[d] == 2 {
+                let r = fit.rects[d]
+                x0 = min32(x0, r.x0)
+                y0 = min32(y0, r.y0)
+                x1 = max32(x1, r.x1)
+                y1 = max32(y1, r.y1)
+                if fit.dirty[d] { dirty = true }
+            }
+        }
+    }
+    fit.state[c] = 2
+    if !std.f32.is_finite(x0) { return }
+    let pad = cl[c].pad
+    let tw = cl[c].title.w
+    let th = cl[c].title.h
+    let r = PnRect { x0: x0 - pad, y0: y0 - pad - th, x1: x1 + pad, y1: y1 + pad }
+    let short = tw + 2.0 * pad - (r.x1 - r.x0)
+    if short > 0.0 {
+        r.x0 -= short * 0.5
+        r.x1 += short * 0.5
+    }
+    fit.rects[c] = r
+    fit.dirty[c] = dirty
+    fit.has[c] = true
+}
+
+struct PinBounds {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+}
+
+fn pin_stretch(mut b: PinBounds, x: f32, y: f32) {
+    b.x0 = min32(b.x0, x)
+    b.y0 = min32(b.y0, y)
+    b.x1 = max32(b.x1, x)
+    b.y1 = max32(b.y1, y)
+}
+
+fn pin_moved_far(a: Pt, b: Pt) -> bool { std.f32.abs(a.x - b.x) + std.f32.abs(a.y - b.y) > PIN_MOVED }
+
+fn pin_obstacles(boxes: [PnRect], a: u64, b: u64) -> Vec<PnRect> {
+    let out: Vec<PnRect> = []
+    for v in 0..boxes.len() {
+        if v != a && v != b { out.push(boxes[v]) }
+    }
+    out
+}
+
+fn pin_label_box(at: Pt, size: Size) -> PnRect { PnRect { x0: at.x, y0: at.y, x1: at.x + size.w, y1: at.y + size.h } }
+
+fn pin_pair_key(e: LyEdge, n: u64) -> u64 { std.num.min(e.from, e.to) * n + std.num.max(e.from, e.to) }
+
+fn pin_all_segs(lay: LyLayout, ok: [bool]) -> Vec<PinSegOwned> {
+    let out: Vec<PinSegOwned> = []
+    for k in 0..ok.len() {
+        if !ok[k] { continue }
+        for i in 1..lay.routes[k].len() { out.push(PinSegOwned { edge: k, seg: PinSeg { p: lay.routes[k][i - 1], q: lay.routes[k][i] } }) }
+    }
+    out
+}
+
+@derive(Copy)
+struct PinSegOwned {
+    edge: u64
+    seg: PinSeg
+}
+
+fn pin_others(all: [PinSegOwned], k: u64) -> Vec<PinSeg> {
+    let out: Vec<PinSeg> = []
+    for i in 0..all.len() {
+        if all[i].edge != k { out.push(all[i].seg) }
+    }
+    out
+}
+
+fn pin_place_label(mut lay: LyLayout, k: u64, size: Size, all: [PinSegOwned], boxes: [PnRect], mut placed: Vec<PnRect>) {
+    let others = pin_others(all, k)
+    let route = pin_pts(lay.routes[k])
+    let m = pin_label_spot(route, size.w, size.h, others, boxes, placed)
+    lay.labels[k] = .Some(Pt { x: m.x - size.w * 0.5, y: m.y - size.h * 0.5 })
+    placed.push(PnRect { x0: m.x - size.w * 0.5, y0: m.y - size.h * 0.5, x1: m.x + size.w * 0.5, y1: m.y + size.h * 0.5 })
+}
+
+fn pin_apply(nodes: [LyNode], edges: [LyEdge], clusters: [LyCluster], inp: PinIn, mut lay: LyLayout, mut marks: PinMarks) needs { Libm } {
+    let n = lay.pos.len()
+    let auto = pin_pts(lay.pos)
+    let pinned = ly_flags(n)
+    for p in 0..inp.pins.len() {
+        let i = inp.pins[p].index
+        let at = inp.pins[p].at
+        if i < n && std.f32.is_finite(at.x) && std.f32.is_finite(at.y) {
+            lay.pos[i] = at
+            pinned[i] = true
+        }
+    }
+    let moved = ly_flags(n)
+    let any = false
+    for i in 0..n {
+        moved[i] = pinned[i] && pin_moved_far(lay.pos[i], auto[i])
+        if moved[i] { any = true }
+    }
+    if !any {
+        for i in 0..n { lay.pos[i] = auto[i] }
+        return
+    }
+    for _round in 0..30 {
+        let changed = false
+        for i in 0..n {
+            if pinned[i] { continue }
+            for j in 0..n {
+                if j == i || !moved[j] { continue }
+                let a = pin_rect(lay.pos[i], nodes[i])
+                let b = pin_rect(lay.pos[j], nodes[j])
+                let dx = min32(a.x1, b.x1) - max32(a.x0, b.x0) + PIN_GAP
+                let dy = min32(a.y1, b.y1) - max32(a.y0, b.y0) + PIN_GAP
+                if dx > 0.0 && dy > 0.0 {
+                    if dx < dy {
+                        lay.pos[i].x += if pin_cx(a) >= pin_cx(b) { dx } else { 0.0 - dx }
+                    } else {
+                        lay.pos[i].y += if pin_cy(a) >= pin_cy(b) { dy } else { 0.0 - dy }
+                    }
+                    changed = true
+                }
+            }
+            if pin_moved_far(lay.pos[i], auto[i]) { moved[i] = true }
+        }
+        if !changed { break }
+    }
+
+    let boxes: Vec<PnRect> = []
+    for i in 0..n { boxes.push(pin_rect(lay.pos[i], nodes[i])) }
+    let n_e = edges.len()
+    let ok = ly_flags(n_e)
+    let stays = ly_flags(n_e)
+    for k in 0..n_e {
+        ok[k] = edges[k].from < n && edges[k].to < n && lay.routes[k].len() >= 2
+        if !ok[k] { continue }
+        let from = edges[k].from
+        let to = edges[k].to
+        if from == to {
+            stays[k] = true
+        } else if !moved[from] && !moved[to] {
+            let hit = false
+            let route = pin_pts(lay.routes[k])
+            for v in 0..n {
+                if v != from && v != to && pin_route_hits(route, boxes[v], 1.0) { hit = true }
+            }
+            stays[k] = !hit
+        }
+    }
+    if !inp.port_stubs && inp.has_drawn {
+        for k in 0..n_e {
+            if ok[k] && stays[k] && edges[k].from != edges[k].to && k < inp.drawn_routes.len() && inp.drawn_routes[k].len() >= 2 {
+                lay.routes[k] = pin_pts(inp.drawn_routes[k])
+                if k < lay.labels.len() && k < inp.drawn_labels.len() {
+                    if inp.drawn_labels[k] is .Some(dl) { lay.labels[k] = .Some(dl) }
+                }
+                marks.fixed[k] = true
+            }
+        }
+    }
+    for k in 0..n_e {
+        if ok[k] && edges[k].from == edges[k].to && moved[edges[k].from] {
+            let dx = lay.pos[edges[k].from].x - auto[edges[k].from].x
+            let dy = lay.pos[edges[k].from].y - auto[edges[k].from].y
+            for q in 0..lay.routes[k].len() {
+                let at = lay.routes[k][q]
+                lay.routes[k][q] = Pt { x: at.x + dx, y: at.y + dy }
+            }
+            if lay.labels[k] is .Some(l) { lay.labels[k] = .Some(Pt { x: l.x + dx, y: l.y + dy }) }
+        }
+    }
+    let taken: Vec<PinSeg> = []
+    let ports: Vec<Vec<Pt>> = []
+    for _v in 0..n { ports.push([]) }
+    let placed: Vec<PnRect> = []
+    for k in 0..n_e {
+        if ok[k] && stays[k] {
+            let route = pin_pts(lay.routes[k])
+            pin_segs_of(route, mut taken)
+            ports[edges[k].from].push(route[0])
+            ports[edges[k].to].push(route[route.len() - 1])
+            if lay.labels[k] is .Some(at) {
+                if edges[k].label is .Some(size) { placed.push(pin_label_box(at, size)) }
+            }
+        }
+    }
+    let todo: Vec<u64> = []
+    for k in 0..n_e {
+        if ok[k] && !stays[k] { todo.push(k) }
+    }
+    let spans: Vec<f32> = []
+    for k in 0..n_e {
+        spans.push(if ok[k] { std.f32.hypot(pin_cx(boxes[edges[k].from]) - pin_cx(boxes[edges[k].to]), pin_cy(boxes[edges[k].from]) - pin_cy(boxes[edges[k].to])) } else { 0.0 })
+    }
+    todo.sort_by { i, j => if sd_total_key(spans[j]) < sd_total_key(spans[i]) { .Less } else if sd_total_key(spans[j]) > sd_total_key(spans[i]) { .Greater } else if i < j { .Less } else if i > j { .Greater } else { .Equal } }
+    if !inp.port_stubs {
+        let vertical = inp.direction == LY_TB || inp.direction == LY_BT
+        let lanes: Map<u64, u64> = Map.new()
+        let pair_count: Map<u64, u64> = Map.new()
+        for t in 0..todo.len() {
+            let key = pin_pair_key(edges[todo[t]], n)
+            let count = (pair_count.lookup(key) ?? 0) + 1
+            pair_count.insert(key, count)
+        }
+        let base_taken = pin_copy_segs(taken)
+        let base_ports = pin_copy_ports(ports)
+        let lane_of: Map<u64, u64> = Map.new()
+        let routed: Vec<u64> = []
+        for t in 0..todo.len() {
+            let k = todo[t]
+            let from = edges[k].from
+            let to = edges[k].to
+            let obstacles = pin_obstacles(boxes, from, to)
+            let key = pin_pair_key(edges[k], n)
+            let lane = lanes.lookup(key) ?? 0
+            lanes.insert(key, lane + 1)
+            lane_of.insert(k, lane)
+            if k < inp.own.len() && inp.own[k] {
+                let r = pin_route_grid(boxes[from], boxes[to], obstacles, taken, lane, if vertical { 1 } else { 2 })
+                pin_segs_of(r, mut taken)
+                lay.routes[k] = move r
+            } else {
+                marks.fixed[k] = true
+                let step: f32 = PIN_HEAD_GAP
+                if edges[k].label is .Some(size) { step = max32(size.w + 8.0, PIN_HEAD_GAP) }
+                let r = pin_route_ortho(boxes[from], boxes[to], obstacles, taken, ports[from], ports[to], vertical, lane, pair_count.lookup(key) ?? 1, step)
+                let first = r[0]
+                let last = r[r.len() - 1]
+                ports[from].push(first)
+                ports[to].push(last)
+                pin_segs_of(r, mut taken)
+                lay.routes[k] = move r
+                routed.push(k)
+            }
+        }
+        if routed.len() > 1 && routed.len() <= 150 {
+            for t in 0..routed.len() {
+                let k = routed[t]
+                let from = edges[k].from
+                let to = edges[k].to
+                let again = pin_copy_segs(base_taken)
+                let pp = pin_copy_ports(base_ports)
+                for u in 0..todo.len() {
+                    let j = todo[u]
+                    if j == k || lay.routes[j].len() < 2 { continue }
+                    let route = pin_pts(lay.routes[j])
+                    pin_segs_of(route, mut again)
+                    if marks.fixed[j] {
+                        pp[edges[j].from].push(route[0])
+                        pp[edges[j].to].push(route[route.len() - 1])
+                    }
+                }
+                let obstacles = pin_obstacles(boxes, from, to)
+                let step: f32 = PIN_HEAD_GAP
+                if edges[k].label is .Some(size) { step = max32(size.w + 8.0, PIN_HEAD_GAP) }
+                let key = pin_pair_key(edges[k], n)
+                lay.routes[k] = pin_route_ortho(boxes[from], boxes[to], obstacles, again, pp[from], pp[to], vertical, lane_of.lookup(k) ?? 0, pair_count.lookup(key) ?? 1, step)
+            }
+        }
+        let all = pin_all_segs(lay, ok)
+        for t in 0..todo.len() {
+            let k = todo[t]
+            if edges[k].label is .Some(size) {
+                if k < lay.labels.len() { pin_place_label(mut lay, k, size, all, boxes, mut placed) }
+            }
+        }
+        todo.clear()
+    }
+    let centres: Vec<PinCentre> = []
+    for t in 0..todo.len() {
+        let k = todo[t]
+        let from = edges[k].from
+        let to = edges[k].to
+        let obstacles = pin_obstacles(boxes, from, to)
+        let centre = pin_route_between(boxes[from], boxes[to], obstacles, taken)
+        let m = centre.len()
+        let drawn = pin_pts(centre)
+        drawn[0] = pin_border(boxes[from], centre[1])
+        drawn[m - 1] = pin_border(boxes[to], centre[m - 2])
+        pin_segs_of(drawn, mut taken)
+        centres.push(PinCentre { edge: k, pts: move centre })
+    }
+    let finals = pin_spread_ports(centres, edges, boxes, ports, inp.port_stubs)
+    for c in 0..centres.len() { lay.routes[centres[c].edge] = pin_pts(finals[c]) }
+    let all = pin_all_segs(lay, ok)
+    for c in 0..centres.len() {
+        let k = centres[c].edge
+        if edges[k].label is .Some(size) {
+            if k < lay.labels.len() { pin_place_label(mut lay, k, size, all, boxes, mut placed) }
+        }
+    }
+
+    let nc = clusters.len()
+    if nc > 0 {
+        let fit = PinFit { state: [], has: ly_flags(nc), dirty: ly_flags(nc), rects: [] }
+        for _c in 0..nc {
+            fit.state.push(0)
+            fit.rects.push(PnRect { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 })
+        }
+        for c in 0..nc { pin_fit_cluster(c, clusters, boxes, moved, mut fit) }
+        for c in 0..nc {
+            if fit.has[c] && fit.dirty[c] {
+                let r = fit.rects[c]
+                lay.clusters[c] = LyRect { x: r.x0, y: r.y0, w: r.x1 - r.x0, h: r.y1 - r.y0 }
+            }
+        }
+    }
+
+    let b = PinBounds { x0: std.f32.INFINITY, y0: std.f32.INFINITY, x1: std.f32.NEG_INFINITY, y1: std.f32.NEG_INFINITY }
+    for i in 0..boxes.len() {
+        pin_stretch(mut b, boxes[i].x0, boxes[i].y0)
+        pin_stretch(mut b, boxes[i].x1, boxes[i].y1)
+    }
+    for k in 0..lay.routes.len() {
+        for q in 0..lay.routes[k].len() { pin_stretch(mut b, lay.routes[k][q].x, lay.routes[k][q].y) }
+    }
+    for k in 0..lay.labels.len() {
+        if lay.labels[k] is .Some(at) {
+            if edges[k].label is .Some(size) {
+                pin_stretch(mut b, at.x, at.y)
+                pin_stretch(mut b, at.x + size.w, at.y + size.h)
+            }
+        }
+    }
+    for c in 0..lay.clusters.len() {
+        let r = lay.clusters[c]
+        pin_stretch(mut b, r.x, r.y)
+        pin_stretch(mut b, r.x + r.w, r.y + r.h)
+    }
+    if !std.f32.is_finite(b.x0) { return }
+    let sx: f32 = if b.x0 < 0.0 { 0.0 - b.x0 } else { 0.0 }
+    let sy: f32 = if b.y0 < 0.0 { 0.0 - b.y0 } else { 0.0 }
+    if sx != 0.0 || sy != 0.0 {
+        for i in 0..lay.pos.len() {
+            let at = lay.pos[i]
+            lay.pos[i] = Pt { x: at.x + sx, y: at.y + sy }
+        }
+        for k in 0..lay.routes.len() {
+            for q in 0..lay.routes[k].len() {
+                let at = lay.routes[k][q]
+                lay.routes[k][q] = Pt { x: at.x + sx, y: at.y + sy }
+            }
+        }
+        for k in 0..lay.labels.len() {
+            if lay.labels[k] is .Some(at) { lay.labels[k] = .Some(Pt { x: at.x + sx, y: at.y + sy }) }
+        }
+        for c in 0..lay.clusters.len() {
+            let r = lay.clusters[c]
+            lay.clusters[c] = LyRect { x: r.x + sx, y: r.y + sy, w: r.w, h: r.h }
+        }
+    }
+    lay.size = Pt { x: b.x1 + sx, y: b.y1 + sy }
+}
+
+fn pin_long_mid(route: [Pt]) -> Pt {
+    let a = route[0]
+    let b = route[0]
+    let longest: f32 = -1.0
+    for i in 1..route.len() {
+        let l = pin_hyp(route[i - 1], route[i])
+        if l > longest {
+            a = route[i - 1]
+            b = route[i]
+            longest = l
+        }
+    }
+    Pt { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 }
+}
+
+fn pin_ortho_port(r: PnRect, c: Pt) -> Option<Pt> {
+    if pin_contains(r, c) { return .None }
+    if c.x > r.x0 + 4.0 && c.x < r.x1 - 4.0 { return .Some(Pt { x: c.x, y: if c.y < r.y0 { r.y0 } else { r.y1 } }) }
+    if c.y > r.y0 + 4.0 && c.y < r.y1 - 4.0 { return .Some(Pt { x: if c.x < r.x0 { r.x0 } else { r.x1 }, y: c.y }) }
+    .None
+}
+
+fn pin_via_route(a: PnRect, b: PnRect, via: [Pt], ortho: bool) -> Vec<Pt> {
+    if via.len() == 0 { return [] }
+    for i in 0..via.len() {
+        if !std.f32.is_finite(via[i].x) || !std.f32.is_finite(via[i].y) || pin_contains(a, via[i]) || pin_contains(b, via[i]) { return [] }
+    }
+    let pts = pin_pts(via)
+    let first = pts[0]
+    let last = pts[0]
+    if ortho {
+        for i in 1..pts.len() {
+            let dx = std.f32.abs(pts[i].x - pts[i - 1].x)
+            let dy = std.f32.abs(pts[i].y - pts[i - 1].y)
+            if dx <= 0.6 {
+                pts[i] = Pt { x: pts[i - 1].x, y: pts[i].y }
+            } else if dy <= 0.6 {
+                pts[i] = Pt { x: pts[i].x, y: pts[i - 1].y }
+            } else {
+                return []
+            }
+        }
+        let .Some(p) = pin_ortho_port(a, pts[0]) else { return [] }
+        let .Some(q) = pin_ortho_port(b, pts[pts.len() - 1]) else { return [] }
+        first = p
+        last = q
+    } else {
+        first = pin_border(a, pts[0])
+        last = pin_border(b, pts[pts.len() - 1])
+    }
+    let route: Vec<Pt> = [first]
+    for i in 0..pts.len() { route.push(pts[i]) }
+    route.push(last)
+    let out: Vec<Pt> = []
+    let kept = route[0]
+    for i in 0..route.len() {
+        let q = route[i]
+        if i > 0 && std.f32.abs(q.x - kept.x) < 0.05 && std.f32.abs(q.y - kept.y) < 0.05 { continue }
+        kept = q
+        while out.len() >= 2 {
+            let p0 = out[out.len() - 2]
+            let p1 = out[out.len() - 1]
+            let cross = (p1.x - p0.x) * (q.y - p1.y) - (p1.y - p0.y) * (q.x - p1.x)
+            if std.f32.abs(cross) < 0.01 && (p1.x - p0.x) * (q.x - p1.x) + (p1.y - p0.y) * (q.y - p1.y) > 0.0 {
+                let _gone = out.pop() catch { _ => q }
+            } else {
+                break
+            }
+        }
+        out.push(q)
+    }
+    if out.len() < 2 { return [] }
+    out
+}
+
+fn pin_apply_vias(nodes: [LyNode], edges: [LyEdge], inp: PinIn, mut lay: LyLayout, mut marks: PinMarks) {
+    let n_e = edges.len()
+    let boxes: Vec<PnRect> = []
+    for i in 0..lay.pos.len() { boxes.push(pin_rect(lay.pos[i], nodes[i])) }
+    let ortho = !inp.port_stubs
+    for v in 0..inp.vias.len() {
+        let k = inp.vias[v].index
+        if k >= n_e || edges[k].from == edges[k].to || edges[k].from >= boxes.len() || edges[k].to >= boxes.len() || lay.routes[k].len() < 2 { continue }
+        let route = pin_via_route(boxes[edges[k].from], boxes[edges[k].to], inp.vias[v].pts, ortho)
+        if route.len() == 0 { continue }
+        let bad = false
+        for i in 0..route.len() {
+            if !std.f32.is_finite(route[i].x) || !std.f32.is_finite(route[i].y) || route[i].x < 0.0 || route[i].y < 0.0 { bad = true }
+        }
+        if bad { continue }
+        for b in 0..boxes.len() {
+            if pin_route_hits(route, boxes[b], 1.0) { bad = true }
+        }
+        if bad { continue }
+        if edges[k].label is .Some(size) {
+            if k < lay.labels.len() {
+                let m = pin_long_mid(route)
+                lay.labels[k] = .Some(Pt { x: m.x - size.w * 0.5, y: m.y - size.h * 0.5 })
+            }
+        }
+        for i in 0..route.len() { lay.size = Pt { x: max32(lay.size.x, route[i].x), y: max32(lay.size.y, route[i].y) } }
+        lay.routes[k] = move route
+        marks.fixed[k] = true
+        marks.via_used[k] = true
+    }
+}
+
+fn pin_layout(nodes: [LyNode], edges: [LyEdge], clusters: [LyCluster], inp: PinIn, mut lay: LyLayout) -> PinMarks needs { Libm } {
+    let marks = PinMarks { fixed: ly_flags(edges.len()), via_used: ly_flags(edges.len()) }
+    if inp.pins.len() > 0 { pin_apply(nodes, edges, clusters, inp, mut lay, mut marks) }
+    if inp.vias.len() > 0 { pin_apply_vias(nodes, edges, inp, mut lay, mut marks) }
+    marks
+}

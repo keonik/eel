@@ -1,0 +1,434 @@
+namespace eel
+
+const KIT_NEWLINE: u8 = 0
+const KIT_ERROR: u8 = 1
+const KIT_TITLE: u8 = 2
+const KIT_ACC_TITLE: u8 = 3
+const KIT_ACC_DESCR: u8 = 4
+const KIT_STRING: u8 = 5
+const KIT_YAML: u8 = 6
+const KIT_DIRECTIVE: u8 = 7
+const KIT_COMMENT: u8 = 8
+const KIT_EOF: u8 = 9
+const KIT_OWN: u8 = 16
+const KIT_SKIP: u8 = 255
+
+@derive(Copy)
+struct KitTok {
+    kind: u8
+    s: u64
+    e: u64
+}
+
+@derive(Copy)
+struct KitHit {
+    kind: u8
+    e: u64
+}
+
+struct KitLx {
+    t: str
+    n: u64
+    double_fails: u64
+    single_fails: u64
+    yaml_fails: u64
+    directive_fails: u64
+}
+
+struct KitRun {
+    lx: KitLx
+    out: Vec<KitTok>
+    p: u64
+    error: Option<u64>
+}
+
+fn kit_at(lx: KitLx, p: u64) -> u8 { if p < lx.n { lx.t.byte(p) } else { 0 } }
+
+fn kit_hit(kind: u8, e: u64) -> Option<KitHit> { .Some(KitHit { kind, e }) }
+
+fn kit_is_word(c: u8) -> bool { is_word_b(c) }
+
+fn kit_space_len(lx: KitLx, p: u64) -> u64 {
+    if p >= lx.n { return 0 }
+    let c = lx.t.byte(p)
+    if c < 128 { return if c == ' ' || (c >= 9 && c <= 13) { 1 } else { 0 } }
+    let ch = char_at(lx.t, p) ?? 0
+    if is_js_space(ch) { utf8_width(ch) } else { 0 }
+}
+
+fn kit_blanks(lx: KitLx, from: u64) -> u64 {
+    let q = from
+    while q < lx.n && (lx.t.byte(q) == ' ' || lx.t.byte(q) == '\t') { q += 1 }
+    q
+}
+
+fn kit_spaces(lx: KitLx, from: u64) -> u64 {
+    let q = from
+    loop {
+        let l = kit_space_len(lx, q)
+        if l == 0 { return q }
+        q += l
+    }
+    q
+}
+
+fn kit_digits(lx: KitLx, from: u64) -> u64 {
+    let j = from
+    while j < lx.n && lx.t.byte(j) >= '0' && lx.t.byte(j) <= '9' { j += 1 }
+    j
+}
+
+fn kit_line_end(lx: KitLx, from: u64) -> u64 {
+    let q = from
+    while q < lx.n && lx.t.byte(q) != '\n' && lx.t.byte(q) != '\r' { q += 1 }
+    q
+}
+
+fn kit_line_tail(lx: KitLx, from: u64) -> u64 {
+    let q = from
+    while q < lx.n {
+        let c = lx.t.byte(q)
+        if c == '\n' || c == '\r' || (c == '%' && kit_at(lx, q + 1) == '%') { break }
+        q += 1
+    }
+    q
+}
+
+fn kit_boundary(lx: KitLx, q: u64) -> bool {
+    q >= lx.n || kit_space_len(lx, q) > 0 || (kit_at(lx, q) == '%' && kit_at(lx, q + 1) == '%')
+}
+
+fn kit_keyword(lx: KitLx, w: str, p: u64) -> Option<u64> {
+    if !lx.t.matches_at(p, w) { return .None }
+    let q = p + w.len()
+    if kit_boundary(lx, q) { .Some(q) } else { .None }
+}
+
+fn kit_newline(lx: KitLx, q: u64) -> u64 {
+    let c = kit_at(lx, q)
+    if c == '\n' { return 1 }
+    if c == '\r' { return if kit_at(lx, q + 1) == '\n' { 2 } else { 1 } }
+    0
+}
+
+fn kit_accessibility(lx: KitLx, p: u64) -> Option<KitHit> {
+    let q = if kit_at(lx, p) == ' ' || kit_at(lx, p) == '\t' { kit_blanks(lx, p) } else { p }
+    if lx.t.matches_at(q, "accDescr") {
+        if kit_acc_descr(lx, q + 8) is .Some(e) { return kit_hit(KIT_ACC_DESCR, e) }
+    }
+    if lx.t.matches_at(q, "accTitle") {
+        let r = kit_blanks(lx, q + 8)
+        if kit_at(lx, r) == ':' { return kit_hit(KIT_ACC_TITLE, kit_line_tail(lx, r + 1)) }
+    }
+    if lx.t.matches_at(q, "title") {
+        let r = q + 5
+        let e = if kit_at(lx, r) == ' ' || kit_at(lx, r) == '\t' { kit_line_tail(lx, r + 1) } else { r }
+        return kit_hit(KIT_TITLE, e)
+    }
+    .None
+}
+
+fn kit_acc_descr(lx: KitLx, r: u64) -> Option<u64> {
+    let colon = kit_blanks(lx, r)
+    if kit_at(lx, colon) == ':' { return .Some(kit_line_tail(lx, colon + 1)) }
+    let b = kit_spaces(lx, r)
+    if kit_at(lx, b) != '{' { return .None }
+    let .Some(c) = find_at(lx.t, "}", b + 1) else { return .None }
+    .Some(c + 1)
+}
+
+fn kit_line_end_at(lx: KitLx, p: u64) -> bool {
+    let b = lx.t.byte(p)
+    b == '\n' || b == '\r' || (b == 226 && (lx.t.matches_at(p, "\u{2028}") || lx.t.matches_at(p, "\u{2029}")))
+}
+
+fn kit_string(mut lx: KitLx, p: u64, quote: u8) -> Option<u64> {
+    let fails = if quote == '"' { lx.double_fails } else { lx.single_fails }
+    if p < fails { return .None }
+    let j = p + 1
+    while j < lx.n {
+        let c = lx.t.byte(j)
+        if c == quote { return .Some(j + 1) }
+        if c == '\\' {
+            if j + 1 >= lx.n || kit_line_end_at(lx, j + 1) { break }
+            j += 1 + step_at(lx.t, j + 1)
+        } else {
+            j += 1
+        }
+    }
+    if quote == '"' { lx.double_fails = j } else { lx.single_fails = j }
+    .None
+}
+
+fn kit_closer(lx: KitLx, q: u64) -> Option<u64> {
+    let nl = kit_newline(lx, q)
+    if nl > 0 { return .Some(q + nl) }
+    if q >= lx.n || kit_space_len(lx, q) > 0 { .Some(q) } else { .None }
+}
+
+fn kit_yaml(mut lx: KitLx, p: u64) -> Option<u64> {
+    if !lx.t.matches_at(p, "---") { return .None }
+    let b = kit_blanks(lx, p + 3)
+    let nl = kit_newline(lx, b)
+    if nl == 0 { return .None }
+    let body = b + nl
+    if body >= lx.yaml_fails { return .None }
+    let k = body + 1
+    while k < lx.n {
+        let before = lx.t.byte(k - 1)
+        if (before == '\n' || before == '\r') && lx.t.matches_at(k, "---") {
+            if kit_closer(lx, k + 3) is .Some(e) { return .Some(e) }
+        }
+        k += 1
+    }
+    if lx.t.matches_at(body, "---") {
+        if kit_closer(lx, body + 3) is .Some(e) { return .Some(e) }
+    }
+    lx.yaml_fails = body
+    .None
+}
+
+fn kit_directive(mut lx: KitLx, p: u64) -> Option<u64> {
+    if kit_at(lx, p + 2) != '{' { return .None }
+    let body = p + 3
+    if body >= lx.directive_fails { return .None }
+    let from = body
+    while find_at(lx.t, "}%%", from) is .Some(k) {
+        if kit_closer(lx, k + 3) is .Some(e) { return .Some(e) }
+        from = k + 1
+    }
+    lx.directive_fails = body
+    .None
+}
+
+fn kit_common(mut lx: KitLx, p: u64) -> Option<KitHit> {
+    let c = kit_at(lx, p)
+    if c == '\n' || c == '\r' { return kit_hit(KIT_NEWLINE, p + kit_newline(lx, p)) }
+    if c == ' ' || c == '\t' { return kit_hit(KIT_SKIP, kit_blanks(lx, p)) }
+    if c == '-' {
+        let .Some(e) = kit_yaml(mut lx, p) else { return .None }
+        return kit_hit(KIT_YAML, e)
+    }
+    if c == '%' && kit_at(lx, p + 1) == '%' {
+        if kit_directive(mut lx, p) is .Some(e) { return kit_hit(KIT_DIRECTIVE, e) }
+        return kit_hit(KIT_COMMENT, kit_line_end(lx, p + 2))
+    }
+    .None
+}
+
+fn kit_start(text: str) -> KitRun {
+    let n = text.len()
+    let lx = KitLx { t: text.clone(), n, double_fails: 0, single_fails: 0, yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX }
+    let lead = kit_spaces(lx, 0)
+    let last = if n > 0 { n - 1 } else { 0 }
+    KitRun { lx, out: [], p: if lead < last { lead } else { last }, error: .None }
+}
+
+fn kit_step(mut r: KitRun, hit: Option<KitHit>) {
+    if hit is .Some(h) {
+        if r.error is .Some(s) {
+            r.out.push(KitTok { kind: KIT_ERROR, s, e: r.p })
+            r.error = .None
+        }
+        if h.kind != KIT_SKIP && h.kind != KIT_YAML && h.kind != KIT_DIRECTIVE && h.kind != KIT_COMMENT {
+            r.out.push(KitTok { kind: h.kind, s: r.p, e: h.e })
+        }
+        let least = if h.e == r.p { r.p + 1 } else { r.p }
+        r.p = if h.e > least { h.e } else { least }
+    } else {
+        if r.error.is_none() { r.error = .Some(r.p) }
+        r.p += step_at(r.lx.t, r.p)
+    }
+}
+
+fn kit_finish(mut r: KitRun) -> Vec<KitTok> {
+    let n = r.lx.n
+    if r.error is .Some(s) { r.out.push(KitTok { kind: KIT_ERROR, s, e: n }) }
+    r.out.push(KitTok { kind: KIT_EOF, s: n, e: n })
+    r.out.clone()
+}
+
+fn kit_detect_start(text: str) -> str {
+    let i: u64 = 0
+    loop {
+        while i < text.len() {
+            let c = char_at(text, i) ?? 0
+            if !is_js_space(c) { break }
+            i += utf8_width(c)
+        }
+        if !text.matches_at(i, "%%") { return tail(text, i) }
+        match find_at(text, "\n", i) {
+            .Some(p) => i = p,
+            .None => return "",
+        }
+    }
+    ""
+}
+
+fn kit_string_value(image: str) -> str {
+    let body = slice(image, 1, image.len() - 1)
+    if !body.contains("\\") { return body }
+    let out = ""
+    let escaped = false
+    for c_char in body.chars() {
+        let c: u32 = c_char
+        if escaped {
+            escaped = false
+            let v: u32 = if c == 98 { 8 } else if c == 102 { 12 } else if c == 110 { 10 } else if c == 114 { 13 } else if c == 116 { 9 } else if c == 118 { 11 } else if c == 48 { 0 } else { c }
+            out.push_scalar(v)
+        } else if c == 92 {
+            escaped = true
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+fn kit_is_markdown_string(image: str) -> bool {
+    let n = image.len()
+    if n < 4 { return false }
+    let first = image.byte(0)
+    if !(first == '"' || first == '\'') || image.byte(n - 1) != first { return false }
+    cb_is_markdown(slice(image, 1, n - 1))
+}
+
+fn kit_collapse_blanks(t: str) -> str {
+    let out = ""
+    let run: u64 = 0
+    let first: u32 = 32
+    for c_char in t.chars() {
+        let c: u32 = c_char
+        if c == 32 || c == 9 {
+            if run == 0 { first = c }
+            run += 1
+            continue
+        }
+        if run == 1 { out.push_scalar(first) } else if run > 1 { out.push(" ") }
+        run = 0
+        out.push_scalar(c)
+    }
+    if run == 1 { out.push_scalar(first) } else if run > 1 { out.push(" ") }
+    out
+}
+
+fn kit_one_line(text: str) -> str { kit_collapse_blanks(js_trim(text)) }
+
+fn kit_title_value(image: str) -> str {
+    let i = (find(image, "title") ?? 0) + 5
+    kit_one_line(tail(image, i))
+}
+
+fn kit_acc_title_value(image: str) -> str {
+    let a = find(image, "accTitle") ?? 0
+    let colon = find_at(image, ":", a) ?? image.len() - 1
+    kit_one_line(tail(image, colon + 1))
+}
+
+fn kit_is_line_end_char(c: u32) -> bool { c == 10 || c == 13 || c == 8232 || c == 8233 }
+
+fn kit_drop_line_starts(cs: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    let n = cs.len()
+    loop {
+        while i < n && is_js_space(cs[i]) { i += 1 }
+        let hit = false
+        while i < n {
+            let c = cs[i]
+            out.push(c)
+            i += 1
+            if kit_is_line_end_char(c) {
+                hit = true
+                break
+            }
+        }
+        if !hit { return out }
+    }
+    out
+}
+
+fn kit_drop_line_ends(cs: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let n = cs.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && !is_js_space(cs[i]) {
+            out.push(cs[i])
+            i += 1
+        }
+        let a = i
+        while i < n && is_js_space(cs[i]) { i += 1 }
+        if i == n && a < n { break }
+        if a >= n { break }
+        let keep = a
+        let k = i
+        while k > a + 1 {
+            k -= 1
+            if kit_is_line_end_char(cs[k]) {
+                keep = k
+                break
+            }
+        }
+        for j in keep..i { out.push(cs[j]) }
+    }
+    out
+}
+
+fn kit_acc_descr_value(image: str) -> str {
+    let j = (find(image, "accDescr") ?? 0) + 8
+    while j < image.len() && (image.byte(j) == ' ' || image.byte(j) == '\t') { j += 1 }
+    if j < image.len() && image.byte(j) == ':' { return kit_one_line(tail(image, j + 1)) }
+    let open = (find_at(image, "{", j) ?? j) + 1
+    let close = rfind(image, "}") ?? image.len()
+    let body = if open <= close { slice(image, open, close) } else { "" }
+    let kept = kit_drop_line_ends(kit_drop_line_starts(chars_of(body)))
+    let s = kit_collapse_blanks(text_of(kept))
+    let out = ""
+    let run: u64 = 0
+    let first: u32 = 10
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if c == 10 || c == 13 {
+            if run == 0 { first = c }
+            run += 1
+            continue
+        }
+        if run == 1 { out.push_scalar(first) } else if run > 1 { out.push("\n") }
+        run = 0
+        out.push_scalar(c)
+    }
+    if run == 1 { out.push_scalar(first) } else if run > 1 { out.push("\n") }
+    out
+}
+
+fn kit_cook(s: str) -> str {
+    if !s.contains("#") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(s, "#", i) is .Some(at) {
+        let j = word_end(s, at + 1)
+        if j > at + 1 && byte_at(s, j) == ';' {
+            let name = slice(s, at + 1, j)
+            out.push(s[done..at])
+            let digits = true
+            for k in 0..name.len() {
+                if !(name.byte(k) >= '0' && name.byte(k) <= '9') { digits = false }
+            }
+            if digits {
+                out.push("&#$name;")
+            } else if known_entity(name) {
+                out.push("&$name;")
+            } else {
+                out.push(s[at..j + 1])
+            }
+            done = j + 1
+            i = j + 1
+        } else {
+            i = at + 1
+        }
+    }
+    out.push(s[done..s.len()])
+    out
+}

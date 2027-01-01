@@ -1,0 +1,749 @@
+namespace eel
+
+@derive(Copy)
+struct CyPt {
+    x: f64
+    y: f64
+}
+
+struct CyCurve {
+    from: CyPt
+    pts: Vec<CyPt>
+}
+
+struct CyText {
+    lines: Vec<str>
+    w: f64
+    h: f64
+    lh: f64
+    base: f64
+}
+
+struct CyPlaced {
+    x: f64
+    y: f64
+    name: u64
+    t: CyText
+}
+
+struct CyBadge {
+    domain: u64
+    id: str
+    more: bool
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    label: CyPlaced
+}
+
+struct CyArrow {
+    from: u64
+    to: u64
+    start: CyPt
+    ctl: CyPt
+    end: CyPt
+    head: Vec<CyPt>
+    label: Option<CyPlaced>
+}
+
+struct CyOpts {
+    width: f64
+    height: f64
+    padding: f64
+    descriptions: bool
+    amplitude: f64
+    seed: f64
+}
+
+fn cy_model_line(name: u64) -> str {
+    if name == 0 { return "Probe \u{2192} Sense \u{2192} Respond" }
+    if name == 1 { return "Sense \u{2192} Analyse \u{2192} Respond" }
+    if name == 2 { return "Sense \u{2192} Categorise \u{2192} Respond" }
+    "Act \u{2192} Sense \u{2192} Respond"
+}
+
+fn cy_practice(name: u64) -> str {
+    if name == 0 { return "Emergent Practices" }
+    if name == 1 { return "Good Practices" }
+    if name == 2 { return "Best Practices" }
+    "Novel Practices"
+}
+
+fn cy_title_of(name: u64) -> str {
+    if name == 0 { return "Complex" }
+    if name == 1 { return "Complicated" }
+    if name == 2 { return "Clear" }
+    if name == 3 { return "Chaotic" }
+    "Confusion"
+}
+
+fn cy_order(i: u64) -> u64 {
+    if i == 2 { return 3 }
+    if i == 3 { return 2 }
+    i
+}
+
+fn cy_paint(name: u64) -> u64 { cy_order(name) }
+
+fn cy_random(seed: f64) -> f64 {
+    let v = std.f64.trunc(seed + 1831565813.0)
+    let t: u64 = 0
+    if !std.f64.is_nan(v) && !std.f64.is_infinite(v) {
+        let wrapped = v - std.f64.floor(v / 4294967296.0) * 4294967296.0
+        if wrapped >= 0.0 && wrapped < 4294967296.0 { t = wrapped.to_u64() }
+    }
+    let mask: u64 = 4294967295
+    let a = ((t ^ (t >> 15)) * (t | 1)) & mask
+    a = a ^ ((a + (((a ^ (a >> 7)) * (a | 61)) & mask)) & mask)
+    (a ^ (a >> 14)).to_f64() / 4294967296.0
+}
+
+fn cy_fold(width: f64, height: f64, seed: f64, amp: f64) -> CyCurve {
+    let cx = width / 2.0
+    let step = height / 7.0
+    let pts: Vec<CyPt> = []
+    for i in 0..8 { pts.push(CyPt { x: cx + cy_random(seed + i.to_f64() * 17.0) * amp * 2.0 - amp, y: i.to_f64() * step }) }
+    let out: Vec<CyPt> = []
+    for i in 0..7 {
+        let p0 = pts[i]
+        let p1 = pts[i + 1]
+        let mid = (p0.y + p1.y) / 2.0
+        let dir: f64 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let off = amp * 1.5 * dir * cy_random(seed + i.to_f64() * 31.0 + 7.0)
+        out.push(CyPt { x: p0.x + off, y: mid })
+        out.push(CyPt { x: p1.x - off, y: mid })
+        out.push(p1)
+    }
+    CyCurve { from: pts[0], pts: move out }
+}
+
+fn cy_horizon(width: f64, height: f64, seed: f64, amp: f64) -> CyCurve {
+    let s = seed + 100.0
+    let cy = height / 2.0
+    let step = width / 7.0
+    let pts: Vec<CyPt> = []
+    for i in 0..8 { pts.push(CyPt { x: i.to_f64() * step, y: cy + cy_random(s + i.to_f64() * 23.0) * amp * 2.0 - amp }) }
+    let out: Vec<CyPt> = []
+    for i in 0..7 {
+        let p0 = pts[i]
+        let p1 = pts[i + 1]
+        let mid = (p0.x + p1.x) / 2.0
+        let dir: f64 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let off = amp * 1.5 * dir * cy_random(s + i.to_f64() * 37.0 + 11.0)
+        out.push(CyPt { x: mid, y: p0.y + off })
+        out.push(CyPt { x: mid, y: p1.y - off })
+        out.push(p1)
+    }
+    CyCurve { from: pts[0], pts: move out }
+}
+
+fn cy_cliff_at(cx: f64, amp: f64, top: f64, height: f64, fx: f64, fy: f64) -> CyPt {
+    CyPt { x: cx + amp * fx, y: top + (height - top) * fy }
+}
+
+fn cy_cliff(width: f64, height: f64) -> CyCurve {
+    let cx = width / 2.0
+    let top = height * 0.5
+    let amp = width * 0.03
+    let pts: Vec<CyPt> = []
+    pts.push(cy_cliff_at(cx, amp, top, height, 1.0, 0.2))
+    pts.push(cy_cliff_at(cx, amp, top, height, -1.5, 0.55))
+    pts.push(cy_cliff_at(cx, amp, top, height, 0.5, 0.75))
+    pts.push(cy_cliff_at(cx, amp, top, height, -1.0, 0.85))
+    pts.push(cy_cliff_at(cx, amp, top, height, 0.3, 0.95))
+    pts.push(cy_cliff_at(cx, amp, top, height, 0.0, 1.0))
+    CyCurve { from: CyPt { x: cx, y: top }, pts: move pts }
+}
+
+fn cy_point(mut b: IkBounds, x: f64, y: f64) {
+    if std.f64.is_nan(x) || std.f64.is_infinite(x) || std.f64.is_nan(y) || std.f64.is_infinite(y) { return }
+    ik_point(mut b, x, y)
+}
+
+fn cy_rect(mut b: IkBounds, x: f64, y: f64, w: f64, h: f64) {
+    cy_point(mut b, x, y)
+    cy_point(mut b, x + w, y + h)
+}
+
+fn cy_grown(mut b: IkBounds, x: f64, y: f64, w: f64, h: f64, d: f64) {
+    cy_rect(mut b, x - d, y - d, w + 2.0 * d, h + 2.0 * d)
+}
+
+fn cy_cubic_range(p0: f64, p1: f64, p2: f64, p3: f64) -> CyPt {
+    let lo = std.f64.min(p0, p3)
+    let hi = std.f64.max(p0, p3)
+    let a0 = 0.0 - p0 + 3.0 * p1 - 3.0 * p2 + p3
+    let b0 = 2.0 * (p0 - 2.0 * p1 + p2)
+    let c0 = p1 - p0
+    let scale = std.f64.max(std.f64.max(std.f64.abs(a0), std.f64.abs(b0)), std.f64.abs(c0))
+    let roots: Vec<f64> = []
+    if scale > 0.0 {
+        let a = a0 / scale
+        let b = b0 / scale
+        let c = c0 / scale
+        if a == 0.0 {
+            roots.push((0.0 - c) / b)
+        } else {
+            let disc = b * b - 4.0 * a * c
+            if disc >= 0.0 {
+                let s = std.f64.sqrt(disc)
+                roots.push((0.0 - b + s) / (2.0 * a))
+                roots.push((0.0 - b - s) / (2.0 * a))
+            }
+        }
+    }
+    for t in roots {
+        if !(t > 0.0 && t < 1.0) { continue }
+        let u = 1.0 - t
+        let v = u * u * u * p0 + 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t * p3
+        lo = std.f64.min(lo, v)
+        hi = std.f64.max(hi, v)
+    }
+    CyPt { x: lo, y: hi }
+}
+
+fn cy_quad_range(p0: f64, p1: f64, p2: f64) -> CyPt {
+    let lo = std.f64.min(p0, p2)
+    let hi = std.f64.max(p0, p2)
+    let d = p0 - 2.0 * p1 + p2
+    if d != 0.0 {
+        let t = (p0 - p1) / d
+        if t > 0.0 && t < 1.0 {
+            let u = 1.0 - t
+            let v = u * u * p0 + 2.0 * u * t * p1 + t * t * p2
+            lo = std.f64.min(lo, v)
+            hi = std.f64.max(hi, v)
+        }
+    }
+    CyPt { x: lo, y: hi }
+}
+
+fn cy_curve_box(mut b: IkBounds, curve: CyCurve, half: f64) {
+    let cb = IkBounds { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, any: false }
+    let p = curve.from
+    cy_point(mut cb, p.x, p.y)
+    let i: u64 = 0
+    while i + 2 < curve.pts.len() {
+        let c1 = curve.pts[i]
+        let c2 = curve.pts[i + 1]
+        let to = curve.pts[i + 2]
+        let xs = cy_cubic_range(p.x, c1.x, c2.x, to.x)
+        let ys = cy_cubic_range(p.y, c1.y, c2.y, to.y)
+        cy_point(mut cb, xs.x, ys.x)
+        cy_point(mut cb, xs.y, ys.y)
+        p = to
+        i += 3
+    }
+    cy_grown(mut b, cb.x0, cb.y0, cb.x1 - cb.x0, cb.y1 - cb.y0, half)
+}
+
+fn cy_measure(f: IkFonts, text: str, size: f64, bold: bool, markdown: bool, whole: bool) -> CyText {
+    let lines: Vec<str> = []
+    if whole { lines.push(text.clone()) } else { lines = ik_read_lines(text, markdown) }
+    if lines.is_empty() { lines.push("") }
+    let w: f64 = 0.0
+    for l in lines { w = std.f64.max(w, ik_text_width(f, l, size, bold)) }
+    let lh = size * 1.15
+    let h = lines.len().to_f64() * lh
+    CyText { h, lines: move lines, w, lh, base: size * 0.905 }
+}
+
+fn cy_extra(t: CyText) -> f64 { std.f64.max(t.h - t.lh, 0.0) }
+
+fn cy_centred(move t: CyText, name: u64, cx: f64, cy: f64) -> CyPlaced {
+    let x = cx - t.w / 2.0
+    let y = cy - t.h / 2.0
+    CyPlaced { x, y, name, t: move t }
+}
+
+fn cy_number(section: Json, key: str) -> Option<f64> {
+    let .Some(value) = section.get(key) else { return .None }
+    let v: f64 = match value {
+        .Int { v } => v.to_f64(),
+        .Float { v } => v,
+        _ => return .None,
+    }
+    if std.f64.is_nan(v) || std.f64.is_infinite(v) { return .None }
+    .Some(v)
+}
+
+fn cy_fits(w: f64, h: f64, p: f64) -> bool {
+    let a = (w + 2.0 * p) * 16.0
+    let b = (h + 2.0 * p) * 16.0
+    !std.f64.is_infinite(a) && !std.f64.is_nan(a) && !std.f64.is_infinite(b) && !std.f64.is_nan(b) && w + 2.0 * p <= 1000000.0 && h + 2.0 * p <= 1000000.0
+}
+
+fn cy_options(set: Json) -> CyOpts {
+    let o = CyOpts { width: 800.0, height: 600.0, padding: 40.0, descriptions: true, amplitude: 8.0, seed: 0.0 }
+    if cy_number(set, "width") is .Some(v) && v >= 1.0 && cy_fits(v, o.height, o.padding) { o.width = v }
+    if cy_number(set, "height") is .Some(v) && v >= 1.0 && cy_fits(o.width, v, o.padding) { o.height = v }
+    if cy_number(set, "padding") is .Some(v) && v >= 0.0 && cy_fits(o.width, o.height, v) { o.padding = v }
+    if cy_number(set, "boundaryAmplitude") is .Some(v) { o.amplitude = std.f64.min(std.f64.max(v, 0.0), 50.0) }
+    if cy_number(set, "seed") is .Some(v) { o.seed = v }
+    if set.get("showDomainDescriptions") is .Some(value) {
+        o.descriptions = match value {
+            .Bool { v } => v,
+            .Null => false,
+            .Int { v } => v != 0,
+            .Float { v } => v != 0.0 && !std.f64.is_nan(v),
+            .Str { v } => !v.is_empty(),
+            _ => true,
+        }
+    }
+    o
+}
+
+fn cy_first_top(name: u64, desc: bool) -> f64 {
+    if name == 4 { return if desc { 22.0 } else { 14.0 } }
+    if desc { 25.0 } else { 15.0 }
+}
+
+struct CyLayout {
+    padding: f64
+    descriptions: bool
+    quads: Vec<CyPt>
+    heights: Vec<f64>
+    half: f64
+    ex: f64
+    ey: f64
+    rx: f64
+    ry: f64
+    fold: CyCurve
+    horizon: CyCurve
+    cliff: CyCurve
+    labels: Vec<CyPlaced>
+    subtitles: Vec<CyPlaced>
+    items: Vec<CyBadge>
+    arrows: Vec<CyArrow>
+    title: Option<CyPlaced>
+    declared: Vec<bool>
+    vx: f64
+    vy: f64
+    vw: f64
+    vh: f64
+}
+
+fn cy_layout(doc: CyDoc, o: CyOpts, f: IkFonts) -> CyLayout needs { Libm } {
+    let hw = o.width / 2.0
+    let hh = o.height / 2.0
+    let declared: Vec<bool> = [false, false, false, false, false]
+    let lists: Vec<Vec<CyText>> = []
+    let found: Vec<Option<u64>> = [.None, .None, .None, .None, .None]
+    for b in 0..doc.domains.len() {
+        declared[doc.domains[b].name] = true
+        found[doc.domains[b].name] = .Some(b)
+    }
+    for name in 0..5 {
+        let texts: Vec<CyText> = []
+        if found[name] is .Some(b) {
+            let count = doc.domains[b].items.len()
+            let shown = if name == 4 { std.num.min<u64>(count, 3) } else { count }
+            for i in 0..shown { texts.push(cy_measure(f, doc.domains[b].items[i].label, 12.0, false, doc.domains[b].items[i].markdown, false)) }
+        }
+        lists.push(move texts)
+    }
+    let rows: Vec<f64> = []
+    for r in 0..2 {
+        let height = hh
+        for k in 0..2 {
+            let name = cy_order(r * 2 + k)
+            if lists[name].len() > 0 {
+                let end = hh / 2.0 + cy_first_top(name, o.descriptions)
+                for i in 0..lists[name].len() { end += 26.0 + cy_extra(lists[name][i]) + 4.0 }
+                height = std.f64.max(height, end)
+            }
+        }
+        rows.push(height)
+    }
+    let row0 = rows[0]
+    let row1 = rows[1]
+    let total_h = row0 + row1
+    let seed: f64 = if !std.f64.is_nan(o.seed) && !std.f64.is_infinite(o.seed) && o.seed != 0.0 { o.seed } else { 946387773.0 }
+    let fold = cy_fold(o.width, total_h, seed, o.amplitude)
+    let horizon = cy_horizon(o.width, o.height, seed, o.amplitude)
+    let cliff = cy_cliff(o.width, o.height)
+    if row0 != hh || row1 != hh {
+        horizon.from.y = horizon.from.y - hh + row0
+        for i in 0..horizon.pts.len() { horizon.pts[i] = CyPt { x: horizon.pts[i].x, y: horizon.pts[i].y - hh + row0 } }
+        cliff.from.y = row0 + (cliff.from.y - hh) * (row1 / hh)
+        for i in 0..cliff.pts.len() { cliff.pts[i] = CyPt { x: cliff.pts[i].x, y: row0 + (cliff.pts[i].y - hh) * (row1 / hh) } }
+    }
+    let quads: Vec<CyPt> = []
+    let heights: Vec<f64> = []
+    let centres: Vec<CyPt> = [CyPt { x: 0.0, y: 0.0 }, CyPt { x: 0.0, y: 0.0 }, CyPt { x: 0.0, y: 0.0 }, CyPt { x: 0.0, y: 0.0 }, CyPt { x: 0.0, y: 0.0 }]
+    for q in 0..4 {
+        let x: f64 = if q % 2 == 0 { 0.0 } else { hw }
+        let y: f64 = if q < 2 { 0.0 } else { row0 }
+        quads.push(CyPt { x, y })
+        heights.push(if q < 2 { row0 } else { row1 })
+        centres[cy_order(q)] = CyPt { x: x + hw / 2.0, y: y + hh / 2.0 }
+    }
+    let ex = o.width / 2.0
+    let ey = row0
+    let rx = o.width * 0.15
+    let ry = o.height * 0.15
+    centres[4] = CyPt { x: ex, y: ey }
+    let desc = o.descriptions
+    let labels: Vec<CyPlaced> = []
+    for q in 0..4 {
+        let name = cy_order(q)
+        let c = centres[name]
+        labels.push(cy_centred(cy_measure(f, cy_title_of(name), 16.0, true, false, true), name, c.x, c.y + if desc { -30.0 } else { 0.0 }))
+    }
+    labels.push(cy_centred(cy_measure(f, "Confusion", 16.0, true, false, true), 4, ex, ey + if desc { -10.0 } else { 0.0 }))
+    let subtitles: Vec<CyPlaced> = []
+    if desc {
+        for q in 0..4 {
+            let name = cy_order(q)
+            let c = centres[name]
+            subtitles.push(cy_centred(cy_measure(f, cy_model_line(name), 11.0, false, false, true), name, c.x, c.y + -10.0))
+            subtitles.push(cy_centred(cy_measure(f, cy_practice(name), 11.0, false, false, true), name, c.x, c.y + 5.0))
+        }
+        subtitles.push(cy_centred(cy_measure(f, "Disorder", 11.0, false, false, true), 4, ex, ey + 8.0))
+    }
+    let items: Vec<CyBadge> = []
+    for q in 0..5 {
+        let name = cy_order(q)
+        if lists[name].len() == 0 { continue }
+        let .Some(b) = found[name] else { continue }
+        let cx = centres[name].x
+        let top = centres[name].y + cy_first_top(name, desc)
+        let shown = lists[name].len()
+        let more = doc.domains[b].items.len() - shown
+        let total = if more > 0 { shown + 1 } else { shown }
+        for i in 0..total {
+            let extra_one = i == shown
+            let t = if extra_one { cy_measure(f, "+$more more", 12.0, false, false, true) } else { CyText { lines: lists[name][i].lines.clone(), w: lists[name][i].w, h: lists[name][i].h, lh: lists[name][i].lh, base: lists[name][i].base } }
+            let w = t.w + 20.0
+            let h = 26.0 + cy_extra(t)
+            let id: str = if extra_one { "" } else { doc.domains[b].items[i].label.clone() }
+            let label = cy_centred(move t, name, cx, top + h / 2.0)
+            items.push(CyBadge { domain: name, id, more: extra_one, x: cx - w / 2.0, y: top, w, h, label: move label })
+            top += h + 4.0
+        }
+    }
+    let arrows: Vec<CyArrow> = []
+    for i in 0..doc.transitions.len() {
+        let s = centres[doc.transitions[i].from]
+        let e = centres[doc.transitions[i].to]
+        let dx = e.x - s.x
+        let dy = e.y - s.y
+        let len = Libm.hypotenuse(dx, dy)
+        let bend = len * 0.15
+        let nx: f64 = if len == 0.0 { 0.0 } else { (0.0 - dy) / len }
+        let ny: f64 = if len == 0.0 { 0.0 } else { dx / len }
+        let ctl = CyPt { x: (s.x + e.x) / 2.0 + nx * bend, y: (s.y + e.y) / 2.0 + ny * bend }
+        let ux0 = e.x - ctl.x
+        let uy0 = e.y - ctl.y
+        let l = Libm.hypotenuse(ux0, uy0)
+        let ux: f64 = if l == 0.0 { 1.0 } else { ux0 / l }
+        let uy: f64 = if l == 0.0 { 0.0 } else { uy0 / l }
+        let unit: f64 = 6.0 * 2.0 / 10.0
+        let head: Vec<CyPt> = []
+        for k in 0..3 {
+            let mx: f64 = if k == 1 { 10.0 } else { 0.0 }
+            let my: f64 = if k == 0 { 0.0 } else if k == 1 { 5.0 } else { 10.0 }
+            let along = (mx - 9.0) * unit
+            let across = (my - 5.0) * unit
+            head.push(CyPt { x: e.x + along * ux - across * uy, y: e.y + along * uy + across * ux })
+        }
+        let label: Option<CyPlaced> = .None
+        if doc.transitions[i].label is .Some(text) {
+            let t = cy_measure(f, text, 11.0, false, doc.transitions[i].markdown, false)
+            let y = ctl.y + -6.0 - t.base - cy_extra(t)
+            let x = ctl.x - t.w / 2.0
+            label = .Some(CyPlaced { x, y, name: 0, t: move t })
+        }
+        arrows.push(CyArrow { from: doc.transitions[i].from, to: doc.transitions[i].to, start: s, ctl, end: e, head: move head, label: move label })
+    }
+    let title: Option<CyPlaced> = .None
+    if doc.title is .Some(text) {
+        let t = cy_measure(f, text, 16.0 + 2.0, true, false, false)
+        let last = o.padding * -0.5
+        let y = last + t.lh / 2.0 - t.h
+        let x = o.width / 2.0 - t.w / 2.0
+        title = .Some(CyPlaced { x, y, name: 0, t: move t })
+    }
+    let b = IkBounds { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, any: false }
+    cy_rect(mut b, 0.0 - o.padding, 0.0 - o.padding, o.width + 2.0 * o.padding, std.f64.max(total_h, o.height) + 2.0 * o.padding)
+    for q in 0..4 { cy_rect(mut b, quads[q].x, quads[q].y, hw, heights[q]) }
+    cy_grown(mut b, ex - rx, ey - ry, 2.0 * rx, 2.0 * ry, 1.5 / 2.0)
+    cy_curve_box(mut b, fold, 1.0)
+    cy_curve_box(mut b, horizon, 1.0)
+    cy_curve_box(mut b, cliff, 2.0)
+    for i in 0..labels.len() { cy_rect(mut b, labels[i].x, labels[i].y, labels[i].t.w, labels[i].t.h) }
+    for i in 0..subtitles.len() { cy_rect(mut b, subtitles[i].x, subtitles[i].y, subtitles[i].t.w, subtitles[i].t.h) }
+    for i in 0..items.len() {
+        cy_grown(mut b, items[i].x, items[i].y, items[i].w, items[i].h, 0.5)
+        cy_rect(mut b, items[i].label.x, items[i].label.y, items[i].label.t.w, items[i].label.t.h)
+    }
+    for i in 0..arrows.len() {
+        let xs = cy_quad_range(arrows[i].start.x, arrows[i].ctl.x, arrows[i].end.x)
+        let ys = cy_quad_range(arrows[i].start.y, arrows[i].ctl.y, arrows[i].end.y)
+        cy_grown(mut b, xs.x, ys.x, xs.y - xs.x, ys.y - ys.x, 1.0)
+        for k in 0..3 { cy_point(mut b, arrows[i].head[k].x, arrows[i].head[k].y) }
+        if arrows[i].label is .Some(l) { cy_rect(mut b, l.x, l.y, l.t.w, l.t.h) }
+    }
+    if title is .Some(t) { cy_rect(mut b, t.x, t.y, t.t.w, t.t.h) }
+    CyLayout {
+        padding: o.padding,
+        descriptions: o.descriptions,
+        quads: move quads,
+        heights: move heights,
+        half: hw,
+        ex,
+        ey,
+        rx,
+        ry,
+        fold: move fold,
+        horizon: move horizon,
+        cliff: move cliff,
+        labels: move labels,
+        subtitles: move subtitles,
+        items: move items,
+        arrows: move arrows,
+        title: move title,
+        declared: move declared,
+        vx: b.x0 + o.padding,
+        vy: b.y0 + o.padding,
+        vw: b.x1 - b.x0,
+        vh: b.y1 - b.y0,
+    }
+}
+
+fn cy_xy(mut o: std.bytes.Bytes, p: CyPt) {
+    ik_num(mut o, p.x)
+    o.push_str(",")
+    ik_num(mut o, p.y)
+}
+
+fn cy_curve_d(mut o: std.bytes.Bytes, c: CyCurve) {
+    o.push_str("M")
+    cy_xy(mut o, c.from)
+    for i in 0..c.pts.len() {
+        o.push_str(if i == 0 { "C" } else { " " })
+        cy_xy(mut o, c.pts[i])
+    }
+}
+
+fn cy_text_el(mut o: std.bytes.Bytes, p: CyPlaced, class: str, id: str, fill: str, size: f64, bold: bool, italic: bool, dx: f64, dy: f64) {
+    let blank = true
+    for line in p.t.lines {
+        if !line.is_empty() { blank = false }
+    }
+    if blank { return }
+    o.push_str("<text class=\"$class\"")
+    if !id.is_empty() {
+        o.push_str(" data-id=\"")
+        ik_esc(id, mut o)
+        o.push_str("\"")
+    }
+    o.push_str(" fill=\"$fill\" font-size=\"${num(size)}\"")
+    if bold { o.push_str(" font-weight=\"bold\"") }
+    if italic { o.push_str(" font-style=\"italic\"") }
+    o.push_str(" text-anchor=\"middle\">")
+    let cx = p.x + p.t.w / 2.0 - dx
+    for i in 0..p.t.lines.len() {
+        if p.t.lines[i].is_empty() { continue }
+        o.push_str("<tspan")
+        ik_attr(mut o, "x", cx)
+        ik_attr(mut o, "y", p.y - dy + p.t.base + i.to_f64() * p.t.lh)
+        o.push_str(">")
+        ik_esc(p.t.lines[i], mut o)
+        o.push_str("</tspan>")
+    }
+    o.push_str("</text>")
+}
+
+fn cy_write(l: CyLayout, look: Look, title: str, desc: str) -> std.bytes.Bytes {
+    let series: Vec<str> = []
+    let tints: Vec<str> = []
+    let badges: Vec<str> = []
+    for i in 0..5 {
+        let at: u64 = if i == 0 { 1 } else if i == 1 { 6 } else if i == 2 { 2 } else if i == 3 { 4 } else { 3 }
+        let c = look.series(at)
+        tints.push(mix(c, look.bg, 0.16))
+        badges.push(mix(c, look.bg, 0.26))
+        series.push(c)
+    }
+    let cliff = readable(if look.dark { "#ff6b6b" } else { "#8b0000" }, look.bg, 3.0)
+    let o = std.bytes.Bytes.new()
+    let vw = std.f64.ceil(l.vw)
+    let vh = std.f64.ceil(l.vh)
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    ik_num(mut o, l.vx)
+    o.push_str(" ")
+    ik_num(mut o, l.vy)
+    o.push_str(" ")
+    ik_num(mut o, vw)
+    o.push_str(" ")
+    ik_num(mut o, vh)
+    o.push_str("\" width=\"")
+    ik_num(mut o, vw)
+    o.push_str("\" height=\"")
+    ik_num(mut o, vh)
+    o.push_str("\" font-family=\"${look.font}\" role=\"img\" aria-roledescription=\"cynefin\">")
+    if !title.is_empty() {
+        o.push_str("<title>")
+        ik_esc(title, mut o)
+        o.push_str("</title>")
+    }
+    if !desc.is_empty() {
+        o.push_str("<desc>")
+        ik_esc(desc, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect")
+    ik_attr(mut o, "x", l.vx)
+    ik_attr(mut o, "y", l.vy)
+    ik_attr(mut o, "width", vw)
+    ik_attr(mut o, "height", vh)
+    o.push_str(" fill=\"${look.bg}\"/>")
+    o.push_str("<g transform=\"translate(")
+    ik_num(mut o, l.padding)
+    o.push_str(",")
+    ik_num(mut o, l.padding)
+    o.push_str(")\"><g class=\"cynefin-backgrounds\">")
+    for q in 0..4 {
+        let name = cy_order(q)
+        let word = cy_domain_name(name)
+        o.push_str("<rect class=\"cynefinDomain\" data-id=\"$word\"")
+        if l.declared[name] { o.push_str(" data-ast=\"d:$word\"") }
+        ik_attr(mut o, "x", l.quads[q].x)
+        ik_attr(mut o, "y", l.quads[q].y)
+        ik_attr(mut o, "width", l.half)
+        ik_attr(mut o, "height", l.heights[q])
+        let fill: str = series[cy_paint(name)].clone()
+        o.push_str(" fill=\"$fill\" fill-opacity=\"0.16\" stroke=\"none\"/>")
+    }
+    o.push_str("</g><g class=\"cynefin-boundaries\">")
+    for i in 0..2 {
+        o.push_str("<path class=\"cynefinBoundary\" fill=\"none\" stroke=\"${look.line}\" stroke-width=\"2\" stroke-dasharray=\"6 3\" d=\"")
+        if i == 0 { cy_curve_d(mut o, l.fold) } else { cy_curve_d(mut o, l.horizon) }
+        o.push_str("\"/>")
+    }
+    o.push_str("<path class=\"cynefinCliff\" d=\"")
+    cy_curve_d(mut o, l.cliff)
+    o.push_str("\" fill=\"none\" stroke=\"$cliff\" stroke-width=\"4\"/></g>")
+    o.push_str("<path class=\"cynefinConfusion\" data-id=\"confusion\"")
+    if l.declared[4] { o.push_str(" data-ast=\"d:confusion\"") }
+    o.push_str(" d=\"M")
+    ik_num(mut o, l.ex - l.rx)
+    o.push_str(",")
+    ik_num(mut o, l.ey)
+    for i in 0..2 {
+        let to: f64 = if i == 0 { l.ex + l.rx } else { l.ex - l.rx }
+        o.push_str("A")
+        ik_num(mut o, l.rx)
+        o.push_str(",")
+        ik_num(mut o, l.ry)
+        o.push_str(" 0 1,1 ")
+        ik_num(mut o, to)
+        o.push_str(",")
+        ik_num(mut o, l.ey)
+    }
+    let purple: str = series[4].clone()
+    o.push_str("Z\" fill=\"$purple\" fill-opacity=\"0.2\" stroke=\"${look.line}\" stroke-width=\"1.5\" stroke-dasharray=\"4 2\"/>")
+    o.push_str("<g class=\"cynefin-labels\">")
+    for i in 0..l.labels.len() {
+        let d = l.labels[i].name
+        let ink = readable(look.text, mix(tints[cy_paint(d)], look.bg, 1.0), 4.5)
+        cy_text_el(mut o, l.labels[i], "cynefinDomainLabel", cy_domain_name(d), ink, 16.0, true, false, 0.0, 0.0)
+    }
+    o.push_str("</g>")
+    if l.descriptions {
+        o.push_str("<g class=\"cynefin-subtitles\">")
+        for i in 0..l.subtitles.len() {
+            let d = l.subtitles[i].name
+            let ink = readable(look.text, mix(tints[cy_paint(d)], look.bg, 1.0), 4.5)
+            cy_text_el(mut o, l.subtitles[i], "cynefinSubtitle", cy_domain_name(d), ink, 11.0, false, true, 0.0, 0.0)
+        }
+        o.push_str("</g>")
+    }
+    o.push_str("<g class=\"cynefin-items\">")
+    for i in 0..l.items.len() {
+        let is_more = l.items[i].more
+        let fill: str = badges[cy_paint(l.items[i].domain)].clone()
+        o.push_str("<g")
+        if !is_more {
+            o.push_str(" data-id=\"")
+            ik_esc(l.items[i].id, mut o)
+            let word = cy_domain_name(l.items[i].domain)
+            o.push_str("\" data-ast=\"i:$word/")
+            ik_esc(l.items[i].id, mut o)
+            o.push_str("\"")
+        }
+        o.push_str(" transform=\"translate(")
+        ik_num(mut o, l.items[i].x)
+        o.push_str(",")
+        ik_num(mut o, l.items[i].y)
+        let class = if is_more { "cynefinItemOverflow" } else { "cynefinItem" }
+        o.push_str(")\"><rect class=\"$class\"")
+        ik_attr(mut o, "x", 0.0)
+        ik_attr(mut o, "y", 0.0)
+        ik_attr(mut o, "width", l.items[i].w)
+        ik_attr(mut o, "height", l.items[i].h)
+        o.push_str(" rx=\"4\" ry=\"4\" fill=\"$fill\" stroke=\"${look.line}\" stroke-width=\"1\"")
+        if is_more { o.push_str(" stroke-dasharray=\"3 2\"") }
+        o.push_str("/>")
+        let ink = readable(look.text, fill, 4.5)
+        cy_text_el(mut o, l.items[i].label, "cynefinItemText", "", ink, 12.0, false, false, l.items[i].x, l.items[i].y)
+        o.push_str("</g>")
+    }
+    o.push_str("</g>")
+    if !l.arrows.is_empty() {
+        o.push_str("<g class=\"cynefin-arrows\">")
+        for i in 0..l.arrows.len() {
+            let from = cy_domain_name(l.arrows[i].from)
+            let to = cy_domain_name(l.arrows[i].to)
+            let id = "$from-$to"
+            o.push_str("<path class=\"cynefinArrowLine\" data-id=\"$id\" d=\"M")
+            cy_xy(mut o, l.arrows[i].start)
+            o.push_str("Q")
+            cy_xy(mut o, l.arrows[i].ctl)
+            o.push_str(" ")
+            cy_xy(mut o, l.arrows[i].end)
+            o.push_str("\" fill=\"none\" stroke=\"${look.line}\" stroke-width=\"2\"/><path class=\"cynefinArrowHead\" data-id=\"$id\" d=\"M")
+            for k in 0..3 {
+                if k > 0 { o.push_str("L") }
+                cy_xy(mut o, l.arrows[i].head[k])
+            }
+            o.push_str("Z\" fill=\"${look.line}\" stroke=\"none\"/>")
+            if l.arrows[i].label is .Some(lb) { cy_text_el(mut o, lb, "cynefinArrowLabel", id, look.text, 11.0, false, false, 0.0, 0.0) }
+        }
+        o.push_str("</g>")
+    }
+    if l.title is .Some(t) { cy_text_el(mut o, t, "cynefinTitle", "title", look.text, 18.0, true, false, 0.0, 0.0) }
+    o.push_str("</g></svg>")
+    o
+}
+
+fn cy_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let prepared = prepare(src)?
+    if !cy_detects(src) { fail failure("No diagram type detected: a cynefin diagram starts with `cynefin-beta`") }
+    let doc = cy_parse(prepared.text, prepared.title)?
+    let settings = kit_settings(src, "cynefin")
+    let opts = cy_options(settings.section)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let fonts = IkFonts { m: Metrics.new(), hvar: font_hvar() }
+    let lay = cy_layout(doc, opts, fonts)
+    let layout_at = timer.elapsed_ns().to_f64() / 1000000.0
+    let out = cy_write(lay, look, doc.acc_title, doc.acc_descr)
+    let svg = out.to_str() catch { Malformed => "" }
+    let notes: Vec<str> = []
+    let marked = false
+    for b in 0..doc.domains.len() {
+        for i in 0..doc.domains[b].items.len() {
+            if doc.domains[b].items[i].markdown { marked = true }
+        }
+    }
+    for i in 0..doc.transitions.len() {
+        if doc.transitions[i].markdown { marked = true }
+    }
+    if marked { notes.push("markdown strings are drawn as plain text") }
+    let draw_at = timer.elapsed_ns().to_f64() / 1000000.0
+    Rendered { svg, notes, built_ms, layout_ms: layout_at - built_ms, draw_ms: draw_at - layout_at }
+}

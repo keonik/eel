@@ -1,0 +1,237 @@
+namespace eel
+
+const KIT_MAX_SOURCE: u64 = 50000
+
+fn kit_check_source(src: str) fails { Fail } { over_limit(src, KIT_MAX_SOURCE)? }
+
+fn kit_merge(mut into: Json, from: Json) {
+    if from is .Obj { keys, values } {
+        for i in 0..keys.len() {
+            let value = values[i].clone()
+            if into.get(keys[i]) is .Some(have) {
+                if have.is_object() && value.is_object() {
+                    let merged = have.clone()
+                    kit_merge(mut merged, value)
+                    into.set(keys[i], merged.clone())
+                    continue
+                }
+            }
+            into.set(keys[i], value.clone())
+        }
+    }
+}
+
+fn kit_merged_config(src: str) -> Json {
+    let out = Json.object()
+    for c in configs(src) { kit_merge(mut out, c) }
+    out
+}
+
+fn kit_cfg(cfg: Json, section: str, key: str) -> Option<Json> {
+    let .Some(s) = cfg.get(section) else { return .None }
+    s.get(key)
+}
+
+fn kit_cfg_num(cfg: Json, section: str, key: str) -> Option<f64> {
+    let .Some(v) = kit_cfg(cfg, section, key) else { return .None }
+    match v {
+        .Int { v: n } => .Some(n.to_f64()),
+        .Float { v: n } => if std.f64.is_nan(n) || std.f64.is_infinite(n) { .None } else { .Some(n) },
+        _ => .None,
+    }
+}
+
+fn kit_cfg_str(cfg: Json, section: str, key: str) -> Option<str> {
+    let .Some(v) = kit_cfg(cfg, section, key) else { return .None }
+    v.as_str()
+}
+
+struct KitTm {
+    asc: Vec<f32>
+    m: Metrics
+    size: f32
+}
+
+fn kit_tm(size: f32) -> KitTm {
+    let m = Metrics.new()
+    let asc: Vec<f32> = []
+    for i in 0..128 {
+        let width: f32 = 0.0
+        if i >= 32 {
+            let c: u32 = i.to_u32()
+            width = m.width(text_of([c]), size)
+        }
+        asc.push(width)
+    }
+    KitTm { asc, m, size }
+}
+
+fn kit_width(tm: KitTm, s: str) -> f32 {
+    let t: f32 = 0.0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if c < 128 {
+            t += tm.asc[c.to_u64()]
+        } else {
+            t += tm.m.width(text_of([c]), tm.size)
+        }
+    }
+    t
+}
+
+fn kit_esc(s: str, mut out: std.bytes.Bytes) {
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b = s.byte(i)
+        if b == '&' {
+            out.push_str("&amp;")
+        } else if b == '<' {
+            out.push_str("&lt;")
+        } else if b == '>' {
+            out.push_str("&gt;")
+        } else if b == '"' {
+            out.push_str("&quot;")
+        } else if b <= 8 || (b >= 11 && b <= 31) || b == 127 {
+            i += 1
+            continue
+        } else if b == 239 && i + 2 < n && s.byte(i + 1) == 191 && (s.byte(i + 2) == 190 || s.byte(i + 2) == 191) {
+            i += 3
+            continue
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+}
+
+fn kit_num(mut o: std.bytes.Bytes, v: f32) {
+    let x = if std.f32.is_nan(v) || std.f32.is_infinite(v) { 0.0 } else { min32(max32(v, -1000000000.0), 1000000000.0) }
+    let t = std.f32.round(x * 100.0).to_i64()
+    if t < 0 { o.push_str("-") }
+    let a = if t < 0 { (0 - t).to_u64() } else { t.to_u64() }
+    let whole = a / 100
+    let frac = a % 100
+    o.push_u64(whole)
+    if frac != 0 {
+        o.push_str(".")
+        if frac % 10 == 0 {
+            o.push_u64(frac / 10)
+        } else {
+            if frac < 10 { o.push_str("0") }
+            o.push_u64(frac)
+        }
+    }
+}
+
+fn kit_plain(s: str) -> str {
+    if s.contains("<") || s.contains("&") || s.contains("\\") { return flow_plain_label(s.replace("\\n", "\n"), FL_TEXT) }
+    s.clone()
+}
+
+fn kit_one_line_label(s: str) -> str {
+    let p = kit_plain(s)
+    if p.contains("\n") { p.replace("\n", " ") } else { p }
+}
+
+fn kit_attr(mut o: std.bytes.Bytes, name: str, v: f32) {
+    o.push_str(" $name=\"")
+    kit_num(mut o, v)
+    o.push_str("\"")
+}
+
+fn kit_open(mut o: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, font: str, size: f32, bg: str, acc_title: str, acc_descr: str, name: str) {
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-roledescription=\"$name\" viewBox=\"")
+    kit_num(mut o, x)
+    o.push_str(" ")
+    kit_num(mut o, y)
+    o.push_str(" ")
+    kit_num(mut o, w)
+    o.push_str(" ")
+    kit_num(mut o, h)
+    o.push_str("\"")
+    kit_attr(mut o, "width", w)
+    kit_attr(mut o, "height", h)
+    o.push_str(" font-family=\"")
+    kit_esc(font, mut o)
+    o.push_str("\"")
+    kit_attr(mut o, "font-size", size)
+    o.push_str(">")
+    if !acc_title.is_empty() {
+        o.push_str("<title>")
+        kit_esc(acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !acc_descr.is_empty() {
+        o.push_str("<desc>")
+        kit_esc(acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect")
+    kit_attr(mut o, "x", x)
+    kit_attr(mut o, "y", y)
+    kit_attr(mut o, "width", w)
+    kit_attr(mut o, "height", h)
+    o.push_str(" fill=\"$bg\"/>")
+}
+
+fn kit_text(mut o: std.bytes.Bytes, x: f32, y: f32, fill: str, anchor: str, extra: str, s: str) {
+    o.push_str("<text")
+    kit_attr(mut o, "x", x)
+    kit_attr(mut o, "y", y)
+    o.push_str(" fill=\"$fill\"")
+    if anchor != "start" { o.push_str(" text-anchor=\"$anchor\"") }
+    if !extra.is_empty() { o.push_str(" $extra") }
+    o.push_str(">")
+    kit_esc(s, mut o)
+    o.push_str("</text>")
+}
+
+struct KitSettings {
+    theme: Option<str>
+    section: Json
+}
+
+fn kit_take_settings(mut theme: Option<str>, mut into: Json, value: Json, section: str) {
+    if value.get("theme") is .Some(t) && t.as_str() is .Some(s) { theme = .Some(s.clone()) }
+    if value.get(section) is .Some(found) && found is .Obj { keys, values } {
+        for i in 0..keys.len() { into.set(keys[i], values[i].clone()) }
+    }
+}
+
+fn kit_settings(src: str, section: str) -> KitSettings {
+    let theme: Option<str> = .None
+    let into = Json.object()
+    if !src.contains("theme") && !src.contains(section) { return KitSettings { theme, section: into } }
+    let body_start: u64 = 0
+    match try front_matter(src) {
+        .Ok(front) => {
+            if front.value is .Some(v) {
+                body_start = front.body_start
+                if v.get("config") is .Some(c) { kit_take_settings(mut theme, mut into, c, section) }
+            }
+        }
+        .Err(_) => {}
+    }
+    let from = std.num.min<u64>(body_start, src.len())
+    while find_at(src, "%%{", from) is .Some(p) {
+        from = p + 3
+        let .Some(end) = find_at(src, "}%%", from) else { break }
+        let body: str = trim(slice(src, from, end + 1)).clone()
+        if find_at(body, ":", 0) is .Some(c) {
+            let name: str = trim(slice(body, 0, c)).clone()
+            if name == "init" || name == "initialize" {
+                let text: str = trim(tail(body, c + 1)).clone()
+                match try Json.parse(text) {
+                    .Ok(v) => kit_take_settings(mut theme, mut into, v, section),
+                    .Err(_) => match try Json.parse(text.replace("'", "\"")) {
+                        .Ok(v) => kit_take_settings(mut theme, mut into, v, section),
+                        .Err(_) => {}
+                    }
+                }
+            }
+        }
+        from = end
+    }
+    KitSettings { theme, section: into }
+}

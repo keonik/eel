@@ -1,0 +1,286 @@
+namespace eel
+
+fn bk_detects(src: str, word: str) -> bool fails { Fail } {
+    let front = front_matter(src)?
+    let directives: Map<u64, u64> = Map.new()
+    let starts: Vec<u64> = []
+    let at = front.body_start
+    while find_at(src, "%%{", at) is .Some(open) {
+        match directive_end(src, open) {
+            .Some(end) => {
+                directives.insert(open, end)
+                starts.push(open)
+                at = end
+            }
+            .None => at = open + 3,
+        }
+    }
+    let start = std.num.min<u64>(cb_diagram_start(src, front.body_start, directives, starts), src.len())
+    let body = tail(src, start)
+    if bk_starts(body, word) { return true }
+    body.contains("%%") && bk_starts(cb_detect_text(src, start, directives, starts), word)
+}
+
+fn bk_starts(text: str, word: str) -> bool {
+    let at = spaces(text, 0)
+    at < text.len() && text.matches_at(at, word)
+}
+
+fn bk_lit_ci(s: str, i: u64, word: str) -> bool {
+    if i + word.len() > s.len() { return false }
+    for k in 0..word.len() {
+        let c = s.byte(i + k)
+        if c >= 'A' && c <= 'Z' { c += 32 }
+        if c != word.byte(k) { return false }
+    }
+    true
+}
+
+fn bk_space_len(s: str, i: u64) -> u64 {
+    let .Some(c) = char_at(s, i) else { return 0 }
+    if is_js_space(c) { utf8_width(c) } else { 0 }
+}
+
+fn bk_line_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != '\n' { i += 1 }
+    i
+}
+
+fn bk_collapse_indents(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '\n' {
+            let e = spaces(s, i + 1)
+            if e > i + 1 {
+                out.push("\n")
+                i = e
+                continue
+            }
+        }
+        let n = step_at(s, i)
+        out.push(s[i..i + n])
+        i += n
+    }
+    out
+}
+
+fn bk_skip_keyword(s: str, ascii: u64) -> str {
+    let w: u64 = 0
+    if char_at(s, ascii) is .Some(c) { w = utf8_width(c) }
+    tail(s, std.num.min<u64>(ascii + w, s.len()))
+}
+
+fn bk_describe(source: str) -> str {
+    let s = js_trim(source)
+    let cs = chars_of(s)
+    let cut: Vec<u32> = []
+    for i in 0..cs.len() {
+        if cs[i] == 10 || cut.len() >= 24 { break }
+        cut.push(cs[i])
+    }
+    let shown = text_of(cut)
+    if shown.len() < s.len() { "`$shown…`" } else { "`$s`" }
+}
+
+fn bk_config_of(src: str) -> Json {
+    let all = Json.object()
+    if !src.contains("config") && !src.contains("init") { return all }
+    for c in configs(src) {
+        if c is .Obj { keys, values } {
+            for i in 0..keys.len() {
+                let value = values[i].clone()
+                if all.get(keys[i]) is .Some(have) {
+                    if have.is_object() && value is .Obj { keys: inner, values: items } {
+                        let merged = have.clone()
+                        for k in 0..inner.len() { merged.set(inner[k], items[k].clone()) }
+                        all.set(keys[i], merged.clone())
+                        continue
+                    }
+                }
+                all.set(keys[i], values[i].clone())
+            }
+        }
+    }
+    all
+}
+
+fn bk_setting(section: Json, key: str, fallback: f32) -> f32 {
+    let .Some(v) = section.get(key) else { return fallback }
+    let .Some(n) = cb_num_only(v) else { return fallback }
+    if n >= 0.0 && n <= 10000.0 { n.to_f32() } else { fallback }
+}
+
+fn cb_num_only(v: Json) -> Option<f64> {
+    match v {
+        .Int { v: n } => .Some(n.to_f64()),
+        .Float { v: n } => .Some(n),
+        _ => .None,
+    }
+}
+
+fn bk_widest(tm: KitTm, lines: [str], bold: bool) -> f32 {
+    let w: f32 = 0.0
+    for i in 0..lines.len() { w = max32(w, kit_width(tm, lines[i])) }
+    if bold { w * 1.05 } else { w }
+}
+
+fn bk_wrap(tm: KitTm, bold: bool, text: str, max: f32) -> Vec<str> { bk_wrap_with(tm, bold, text, max, false) }
+
+fn bk_wrap_with(tm: KitTm, bold: bool, text: str, max: f32, break_words: bool) -> Vec<str> {
+    let k: f32 = if bold { 1.05 } else { 1.0 }
+    let lines: Vec<str> = []
+    let space = kit_width(tm, " ") * k
+    let any = false
+    for hard in text.split("\n") {
+        let cur = ""
+        let cur_w: f32 = 0.0
+        for piece in hard.split(" ") {
+            if piece.is_empty() { continue }
+            let word = piece.clone()
+            let ww = kit_width(tm, word) * k
+            if break_words && ww > max && max > 0.0 {
+                if !cur.is_empty() {
+                    lines.push(cur.clone())
+                    cur = ""
+                    any = true
+                }
+                loop {
+                    let end: u64 = 0
+                    let acc: f32 = 0.0
+                    let i: u64 = 0
+                    while i < word.len() {
+                        let n = step_at(word, i)
+                        let cw = kit_width(tm, slice(word, i, i + n)) * k
+                        if acc + cw > max && end > 0 { break }
+                        acc += cw
+                        end = i + n
+                        i += n
+                    }
+                    if end >= word.len() {
+                        ww = acc
+                        break
+                    }
+                    lines.push(slice(word, 0, end))
+                    any = true
+                    word = tail(word, end)
+                }
+            }
+            if cur.is_empty() {
+                cur.push(word)
+                cur_w = ww
+            } else if cur_w + space + ww <= max {
+                cur.push(" ")
+                cur.push(word)
+                cur_w += space + ww
+            } else {
+                lines.push(cur.clone())
+                cur = word.clone()
+                cur_w = ww
+            }
+        }
+        if !cur.is_empty() { any = true }
+        lines.push(cur)
+    }
+    if !any { lines.clear() }
+    lines
+}
+
+struct BkBounds {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+}
+
+struct BkView {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+fn bk_bounds() -> BkBounds { BkBounds { x0: std.f32.INFINITY, y0: std.f32.INFINITY, x1: std.f32.NEG_INFINITY, y1: std.f32.NEG_INFINITY } }
+
+fn bk_add(mut b: BkBounds, x: f32, y: f32, w: f32, h: f32) {
+    b.x0 = min32(b.x0, x)
+    b.y0 = min32(b.y0, y)
+    b.x1 = max32(b.x1, x + w)
+    b.y1 = max32(b.y1, y + h)
+}
+
+fn bk_fixed(b: BkBounds) -> BkView {
+    if std.f32.is_infinite(b.x0) || std.f32.is_nan(b.x0) { return BkView { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }
+    BkView { x: b.x0, y: b.y0, w: max32(b.x1 - b.x0, 1.0), h: max32(b.y1 - b.y0, 1.0) }
+}
+
+fn bk_open(mut o: std.bytes.Bytes, look: Look, x: f32, y: f32, w: f32, h: f32, font_size: u64, acc_title: str, acc_descr: str) {
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    kit_num(mut o, x)
+    o.push_str(" ")
+    kit_num(mut o, y)
+    o.push_str(" ")
+    kit_num(mut o, w)
+    o.push_str(" ")
+    kit_num(mut o, h)
+    o.push_str("\" width=\"")
+    kit_num(mut o, std.f32.ceil(w))
+    o.push_str("\" height=\"")
+    kit_num(mut o, std.f32.ceil(h))
+    o.push_str("\" font-family=\"")
+    sk_esc(look.font, mut o)
+    o.push_str("\" font-size=\"$font_size\">")
+    if !acc_title.is_empty() {
+        o.push_str("<title>")
+        sk_esc(acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !acc_descr.is_empty() {
+        o.push_str("<desc>")
+        sk_esc(acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect")
+    kit_attr(mut o, "x", x)
+    kit_attr(mut o, "y", y)
+    kit_attr(mut o, "width", w)
+    kit_attr(mut o, "height", h)
+    o.push_str(" fill=\"${look.bg}\"/>")
+}
+
+fn bk_tint(look: Look, color: str, amount: f32) -> str {
+    let a = amount
+    loop {
+        let fill = mix(color, look.bg, a)
+        if a <= 0.04 || contrast(look.text, fill) >= 7.0 { return fill }
+        a *= 0.8
+    }
+}
+
+fn bk_text_block(mut o: std.bytes.Bytes, lines: [str], cx: f32, cy: f32, size: f32, lh: f32, anchor: str, fill: str, bold: bool) {
+    let n = lines.len().to_f32()
+    let top = cy - n * lh / 2.0
+    for i in 0..lines.len() {
+        if lines[i].is_empty() { continue }
+        o.push_str("<text")
+        kit_attr(mut o, "x", cx)
+        kit_attr(mut o, "y", top + (i.to_f32() + 0.5) * lh + size * 0.35)
+        o.push_str(" text-anchor=\"$anchor\" fill=\"$fill\"")
+        if bold { o.push_str(" font-weight=\"bold\"") }
+        o.push_str(">")
+        sk_esc(lines[i], mut o)
+        o.push_str("</text>")
+    }
+}
+
+fn bk_dot_end(s: str, from: u64) -> u64 {
+    let j = from
+    while j < s.len() {
+        let b = s.byte(j)
+        if b == '\n' || b == '\r' { return j }
+        if b == 226 && byte_at(s, j + 1) == 128 && (byte_at(s, j + 2) == 168 || byte_at(s, j + 2) == 169) { return j }
+        j += 1
+    }
+    j
+}

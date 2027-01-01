@@ -1,0 +1,831 @@
+namespace eel
+
+const TR_SECTION_LABEL: f64 = 12.0
+const TR_SECTION_VALUE: f64 = 10.0
+const TR_TITLE_SIZE: f64 = 14.0
+const TR_TITLE_BAND: f64 = 30.0
+const TR_LINE: f64 = 1.15
+const TR_STROKE: f64 = 1.5
+
+@derive(Copy)
+struct TrFit {
+    label_size: f64
+    value_size: f64
+    min_label: f64
+    min_value: f64
+    padding: f64
+    min_box: f64
+    gap: f64
+}
+
+struct TrConfig {
+    node_width: f64
+    node_height: f64
+    padding: f64
+    diagram_padding: f64
+    show_values: bool
+    value_format: str
+    always: bool
+    title_size: f64
+}
+
+struct TrTm {
+    m: Metrics
+    bold: Vec<f64>
+}
+
+struct TrTxt {
+    lines: Vec<str>
+    x: f64
+    y: f64
+    size: f64
+    anchor: u8
+    hanging: bool
+    w: f64
+    h: f64
+}
+
+@derive(Copy)
+struct TrRect {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+struct TrClass {
+    shape_keys: Vec<str>
+    shape_values: Vec<str>
+    text_keys: Vec<str>
+    text_values: Vec<str>
+    font_size: Option<f64>
+}
+
+struct TrPart {
+    tile: u64
+    index: u64
+    slot: u64
+    bx: TrRect
+    label: Option<TrTxt>
+    value: Option<TrTxt>
+}
+
+struct TrCtx {
+    tm: TrTm
+    fmt: TrFormat
+    show_values: bool
+    always: bool
+    band: f64
+    class_names: Vec<str>
+    classes: Vec<TrClass>
+}
+
+struct TrBounds {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+struct TrCut {
+    text: str
+    w: f64
+}
+
+fn tr_tm() -> TrTm {
+    let widths = "278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584"
+    let bold: Vec<f64> = []
+    for w in widths.split(" ") { bold.push(std.num.parse_f64(w) catch { _ => 0.0 }) }
+    TrTm { m: Metrics.new(), bold: move bold }
+}
+
+fn tr_w(tm: TrTm, s: str, size: f64) -> f64 { tm.m.width(s, size.to_f32()).to_f64() }
+
+fn tr_wb(tm: TrTm, s: str, size: f64) -> f64 {
+    let t: f64 = 0.0
+    for k in s.chars() {
+        let c: u32 = k
+        if c >= 32 && c <= 126 {
+            t += tm.bold[(c - 32).to_u64()] * size / 1000.0
+        } else {
+            t += tr_w(tm, text_of([c]), size) * 1.08
+        }
+    }
+    t
+}
+
+fn tr_json_number(v: Json) -> Option<f64> {
+    match v {
+        .Int { v: i } => .Some(i.to_f64()),
+        .Float { v: f } => .Some(f),
+        _ => .None,
+    }
+}
+
+fn tr_finite(v: f64) -> bool { !std.f64.is_nan(v) && !std.f64.is_infinite(v) }
+
+fn tr_length(sec: Json, key: str, current: f64, mut notes: Vec<str>) -> f64 {
+    let .Some(v) = sec.get(key) else { return current }
+    let n: Option<f64> = match v {
+        .Null => return current,
+        .Str { v: s } => .Some(std.num.parse_f64(trim_matching(s, true, true, false)) catch { _ => std.f64.NAN }),
+        _ => tr_json_number(v),
+    }
+    if n is .Some(x) {
+        if tr_finite(x) && x >= 0.0 { return x }
+    }
+    notes.push("treemap.$key is ${v.to_text(false)}, not a number of 0 or more; using the default ${sk_js_num(current)}")
+    current
+}
+
+fn tr_config(src: str, mut notes: Vec<str>) -> TrConfig {
+    let c = TrConfig { node_width: 100.0, node_height: 40.0, padding: 10.0, diagram_padding: 8.0, show_values: true, value_format: ",", always: false, title_size: TR_TITLE_SIZE }
+    if !src.contains("treemap") { return c }
+    let all = configs(src)
+    for i in 0..all.len() {
+        if all[i].get("markdownAlwaysOn") is .Some(v) {
+            let off = match v {
+                .Null => true,
+                .Bool { v: b } => !b,
+                _ => false,
+            }
+            c.always = !off
+        }
+        if all[i].get("themeVariables") is .Some(tv) {
+            let size: Option<Json> = .None
+            if tv.get("treemap") is .Some(t) {
+                if t.get("titleFontSize") is .Some(x) { size = .Some(x.clone()) }
+            }
+            if size.is_none() {
+                if tv.get("treemapTitleFontSize") is .Some(x) { size = .Some(x.clone()) }
+            }
+            if size is .Some(v) {
+                let n = tr_json_number(v)
+                if v is .Str { v: s } {
+                    let t = trim_matching(s, true, true, false)
+                    while t.ends_with("px") { t = slice(t, 0, t.len() - 2).clone() }
+                    n = .Some(std.num.parse_f64(trim_matching(t, true, true, false)) catch { _ => std.f64.NAN })
+                }
+                if n is .Some(x) {
+                    if x > 0.0 && tr_finite(x) { c.title_size = x }
+                }
+            }
+        }
+        let .Some(sec) = all[i].get("treemap") else { continue }
+        if !sec.is_object() { continue }
+        c.node_width = tr_length(sec, "nodeWidth", c.node_width, mut notes)
+        c.node_height = tr_length(sec, "nodeHeight", c.node_height, mut notes)
+        c.padding = tr_length(sec, "padding", c.padding, mut notes)
+        c.diagram_padding = tr_length(sec, "diagramPadding", c.diagram_padding, mut notes)
+        if sec.get("showValues") is .Some(v) {
+            c.show_values = match v {
+                .Bool { v: b } => b,
+                _ => true,
+            }
+        }
+        if sec.get("valueFormat") is .Some(v) {
+            match v {
+                .Str { v: s } => c.value_format = if s.is_empty() { "," } else { s.clone() },
+                .Null => {}
+                _ => notes.push("treemap.valueFormat is ${v.to_text(false)}, not a d3-format specifier; using the default ,"),
+            }
+        }
+    }
+    c
+}
+
+fn tr_word_char(c: u32) -> bool {
+    if c < 128 { return is_alnum(c) }
+    !is_js_space(c) && !(c >= 8192 && c <= 11263) && !(c >= 12288 && c <= 12351) && c != 65533
+}
+
+fn tr_unemphasize(s: str) -> str {
+    if !s.contains("_") { return s.clone() }
+    let cs = chars_of(s)
+    let out = ""
+    for i in 0..cs.len() {
+        if cs[i] == '_' {
+            let before = i > 0 && tr_word_char(cs[i - 1])
+            let after = i + 1 < cs.len() && tr_word_char(cs[i + 1])
+            if before != after { continue }
+        }
+        out.push_scalar(cs[i])
+    }
+    out
+}
+
+fn tr_known_tag(inner: str) -> bool {
+    let tag = trim_matching(inner, true, true, false)
+    while tag.starts_with("/") { tag = tail(tag, 1).clone() }
+    while tag.ends_with("/") { tag = slice(tag, 0, tag.len() - 1).clone() }
+    tag = trim_matching(tag, true, true, false)
+    let name = ""
+    for k in tag.chars() {
+        let c: u32 = k
+        if is_js_space(c) { break }
+        name.push_scalar(if c >= 65 && c <= 90 { c + 32 } else { c })
+    }
+    name == "br" || name == "b" || name == "strong" || name == "i" || name == "em" || name == "u" || name == "s" || name == "del" || name == "sub" || name == "sup" || name == "code"
+}
+
+fn tr_squash(line: str) -> str {
+    let out = ""
+    let pending = false
+    for k in line.chars() {
+        let c: u32 = k
+        if is_js_space(c) && c != 65279 {
+            pending = !out.is_empty()
+            continue
+        }
+        if pending { out.push(" ") }
+        pending = false
+        out.push_scalar(c)
+    }
+    out
+}
+
+fn tr_lines_of(name: str, markdown: bool, always: bool) -> Vec<str> {
+    let t = if markdown && name.len() >= 2 { slice(name, 1, name.len() - 1).clone() } else { name.clone() }
+    let md = markdown || always
+    t = t.replace("\\n", "\n")
+    let mark = ""
+    mark.push_byte(1)
+    let hidden = ""
+    let from: u64 = 0
+    while find_at(t, "<", from) is .Some(i) {
+        hidden.push(slice(t, from, i))
+        let known = false
+        if find_at(t, ">", i + 1) is .Some(e) { known = tr_known_tag(slice(t, i + 1, e)) }
+        hidden.push(if known { "<" } else { mark })
+        from = i + 1
+    }
+    hidden.push(tail(t, from))
+    let plain_text = flow_plain_label(hidden, if md { FL_MARKDOWN } else { FL_TEXT })
+    if md { plain_text = tr_unemphasize(plain_text) }
+    plain_text = plain_text.replace(mark, "<")
+    let all: Vec<str> = []
+    for line in plain_text.split("\n") { all.push(tr_squash(line)) }
+    let first: u64 = 0
+    let last = all.len()
+    while last > 0 && all[last - 1].is_empty() { last -= 1 }
+    while first < last && all[first].is_empty() { first += 1 }
+    let out: Vec<str> = []
+    for i in first..last { out.push(all[i].clone()) }
+    out
+}
+
+fn tr_truncate(tm: TrTm, text: str, size: f64, space: f64, bold: bool) -> Option<TrCut> {
+    let full = if bold { tr_wb(tm, text, size) } else { tr_w(tm, text, size) }
+    if full <= space { return .Some(TrCut { text: text.clone(), w: full }) }
+    let ew = if bold { tr_wb(tm, "...", size) } else { tr_w(tm, "...", size) }
+    let best: u64 = 0
+    let best_w: f64 = 0.0
+    let w: f64 = 0.0
+    let cs = chars_of(text)
+    let end: u64 = 0
+    for k in 0..cs.len() {
+        if k + 2 > cs.len() { break }
+        let ch = text_of([cs[k]])
+        w += if bold { tr_wb(tm, ch, size) } else { tr_w(tm, ch, size) }
+        end += ch.len()
+        if w + ew <= space {
+            best = end
+            best_w = w + ew
+        }
+    }
+    if best > 0 {
+        let out = slice(text, 0, best).clone()
+        out.push("...")
+        return .Some(TrCut { text: out, w: best_w })
+    }
+    if ew <= space { return .Some(TrCut { text: "...", w: ew }) }
+    .None
+}
+
+fn tr_safe_value(v: str) -> bool {
+    if v.is_empty() || v.len() >= 200 { return false }
+    let low = ""
+    for i in 0..v.len() {
+        let c = v.byte(i)
+        if !(is_word_b(c) || c == ' ' || c == '#' || c == '.' || c == '%' || c == ',' || c == '(' || c == ')' || c == '-' || c == '/' || c == '+') { return false }
+        low.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    !low.contains("url(")
+}
+
+fn tr_put(mut keys: Vec<str>, mut values: Vec<str>, key: str, value: str) {
+    let out: u64 = 0
+    for i in 0..keys.len() {
+        if keys[i] != key {
+            if out != i {
+                keys[out] = keys[i].clone()
+                values[out] = values[i].clone()
+            }
+            out += 1
+        }
+    }
+    keys.truncate(out)
+    values.truncate(out)
+    keys.push(key.clone())
+    values.push(value.clone())
+}
+
+fn tr_class_style(styles: [str], mut skipped: Vec<u64>) -> TrClass {
+    let cs = TrClass { shape_keys: [], shape_values: [], text_keys: [], text_values: [], font_size: .None }
+    for i in 0..styles.len() {
+        let .Some(at) = find_at(styles[i], ":", 0) else {
+            if !trim_matching(styles[i], true, true, false).is_empty() { skipped[0] += 1 }
+            continue
+        }
+        let k = trim_matching(slice(styles[i], 0, at), true, true, false)
+        let v = trim_matching(tail(styles[i], at + 1), true, true, false)
+        if !tr_safe_value(v) {
+            skipped[0] += 1
+            continue
+        }
+        if k == "fill" || k == "stroke" || k == "stroke-width" || k == "stroke-dasharray" || k == "stroke-opacity" || k == "fill-opacity" || k == "opacity" || k == "rx" || k == "ry" {
+            tr_put(mut cs.shape_keys, mut cs.shape_values, k, v)
+        } else if k == "color" {
+            tr_put(mut cs.text_keys, mut cs.text_values, "fill", v)
+        } else if k == "font-weight" || k == "font-style" {
+            tr_put(mut cs.text_keys, mut cs.text_values, k, v)
+        } else if k == "font-size" {
+            let t = v.clone()
+            while t.ends_with("px") { t = slice(t, 0, t.len() - 2).clone() }
+            let n = std.num.parse_f64(trim_matching(t, true, true, false)) catch { _ => std.f64.NAN }
+            if n > 0.0 && tr_finite(n) {
+                cs.font_size = .Some(n)
+            } else {
+                skipped[0] += 1
+            }
+        } else {
+            skipped[0] += 1
+        }
+    }
+    cs
+}
+
+fn tr_class_at(cx: TrCtx, class: Option<str>) -> Option<u64> {
+    let .Some(c) = class else { return .None }
+    for i in 0..cx.class_names.len() {
+        if cx.class_names[i] == c { return .Some(i) }
+    }
+    .None
+}
+
+fn tr_font_size(cx: TrCtx, class: Option<str>) -> Option<f64> {
+    let .Some(i) = tr_class_at(cx, class) else { return .None }
+    cx.classes[i].font_size
+}
+
+fn tr_shows(cx: TrCtx, v: f64) -> bool { cx.show_values && v != 0.0 && tr_finite(v) }
+
+fn tr_txt(move lines: Vec<str>, x: f64, y: f64, size: f64, anchor: u8, hanging: bool, w: f64, h: f64) -> TrTxt { TrTxt { lines: move lines, x, y, size, anchor, hanging, w, h } }
+
+fn tr_box(t: TrTxt) -> TrRect {
+    let shift: f64 = if t.anchor == 0 { 0.0 } else if t.anchor == 1 { 0.5 } else { 1.0 }
+    let top = if t.hanging { t.y } else { t.y - t.h / 2.0 }
+    TrRect { x: t.x - shift * t.w, y: top, w: t.w, h: t.h }
+}
+
+fn tr_inside(a: TrRect, o: TrRect) -> bool { a.x >= o.x && a.y >= o.y && a.x + a.w <= o.x + o.w && a.y + a.h <= o.y + o.h }
+
+fn tr_rect_of(t: TrTile, band: f64) -> TrRect { TrRect { x: t.x0, y: t.y0 + band, w: t.x1 - t.x0, h: t.y1 - t.y0 } }
+
+fn tr_section(cx: TrCtx, doc: TrDoc, tiles: [TrTile], ti: u64, index: u64, slot: u64) -> TrPart needs { Libm } {
+    let n = tiles[ti].node ?? 0
+    let bx = tr_rect_of(tiles[ti], cx.band)
+    let total = tiles[ti].value
+    let header_y = bx.y + TR_HEADER / 2.0
+    let fs = tr_font_size(cx, doc.nodes[n].class)
+    let lsize = fs ?? TR_SECTION_LABEL
+    let vsize = fs ?? TR_SECTION_VALUE
+    let show = tr_shows(cx, total)
+    let space = std.f64.max(if show { bx.w - 10.0 - 30.0 - 10.0 - 6.0 } else { bx.w - 6.0 - 6.0 }, 15.0)
+    let lines = tr_lines_of(doc.nodes[n].name, doc.nodes[n].markdown, cx.always)
+    let label: Option<TrTxt> = .None
+    if !lines.is_empty() {
+        let first = lines[0].clone()
+        if lines.len() > 1 { first.push("...") }
+        if tr_truncate(cx.tm, first, lsize, space, true) is .Some(cut) {
+            if !cut.text.is_empty() {
+                let one: Vec<str> = [cut.text.clone()]
+                let tx = tr_txt(move one, bx.x + 6.0, header_y, lsize, 0, false, cut.w, lsize)
+                if tr_inside(tr_box(tx), bx) { label = .Some(move tx) }
+            }
+        }
+    }
+    let value: Option<TrTxt> = .None
+    if show {
+        let text = tr_format(cx.fmt, total)
+        let w = tr_w(cx.tm, text, vsize)
+        let one: Vec<str> = [text.clone()]
+        let tx = tr_txt(move one, bx.x + bx.w - 10.0, header_y, vsize, 2, false, w, vsize)
+        if tr_inside(tr_box(tx), bx) { value = .Some(move tx) }
+    }
+    TrPart { tile: ti, index, slot, bx, label: move label, value: move value }
+}
+
+fn tr_value_size(size: f64, fit: TrFit) -> f64 { std.f64.max(fit.min_value, std.f64.min(fit.value_size, tr_js_round(size * 0.6))) }
+
+fn tr_widest(tm: TrTm, lines: [str], size: f64) -> f64 {
+    let widest: f64 = 0.0
+    for i in 0..lines.len() { widest = std.f64.max(widest, tr_w(tm, lines[i], size)) }
+    widest
+}
+
+fn tr_fit_width(tm: TrTm, lines: [str], fit: TrFit, avail: f64, hi: f64) -> f64 {
+    if tr_widest(tm, lines, hi) <= avail || hi <= fit.min_label { return hi }
+    let w1: f64 = 0.0
+    for i in 0..lines.len() { w1 = std.f64.max(w1, tr_w(tm, lines[i], 1000.0) / 1000.0) }
+    let s = std.f64.floor(avail / w1)
+    if s < fit.min_label { s = fit.min_label }
+    if s > hi { s = hi }
+    while s > fit.min_label && tr_widest(tm, lines, s) > avail { s -= 1.0 }
+    while s < hi && tr_widest(tm, lines, s + 1.0) <= avail { s += 1.0 }
+    s
+}
+
+fn tr_leaf(cx: TrCtx, doc: TrDoc, tiles: [TrTile], ti: u64, index: u64, slot: u64, fit: TrFit) -> TrPart needs { Libm } {
+    let n = tiles[ti].node ?? 0
+    let bx = tr_rect_of(tiles[ti], cx.band)
+    let total = tiles[ti].value
+    let leaf = TrPart { tile: ti, index, slot, bx, label: .None, value: .None }
+    let avail_w = bx.w - 2.0 * fit.padding
+    let avail_h = bx.h - 2.0 * fit.padding
+    if avail_w < fit.min_box || avail_h < fit.min_box { return leaf }
+    let start = fit.label_size
+    if tr_font_size(cx, doc.nodes[n].class) is .Some(s) { start = std.f64.trunc(s) }
+    let lines = tr_lines_of(doc.nodes[n].name, doc.nodes[n].markdown, cx.always)
+    if lines.is_empty() { lines.push("") }
+    if start < fit.min_label { return leaf }
+    let complex = fit.label_size < 20.0
+    if complex && avail_h < fit.min_label { return leaf }
+    let count = lines.len().to_f64()
+    let lh: f64 = if lines.len() == 1 { 1.0 } else { TR_LINE }
+    let size: f64 = 0.0
+    if lines.len() == 1 {
+        let max_size = std.f64.max(fit.min_label, std.f64.min(start, std.f64.floor(avail_h - fit.gap - fit.min_value)))
+        while max_size > fit.min_label && max_size + fit.gap + tr_value_size(max_size, fit) > avail_h { max_size -= 1.0 }
+        size = tr_fit_width(cx.tm, lines, fit, avail_w, max_size)
+    } else {
+        size = tr_fit_width(cx.tm, lines, fit, avail_w, start)
+        while size > fit.min_label && size * lh * count + fit.gap + tr_value_size(size, fit) > avail_h { size -= 1.0 }
+        if size < fit.min_label { return leaf }
+    }
+    let width = tr_widest(cx.tm, lines, size)
+    let height = size * lh * count
+    let cx0 = bx.x + bx.w / 2.0
+    let cy0 = bx.y + bx.h / 2.0
+    let w_final = width
+    let h_final = if lines.len() == 1 { size } else { height }
+    if width > avail_w {
+        if !complex { return leaf }
+        if lines.len() == 1 {
+            match tr_truncate(cx.tm, lines[0], size, avail_w, false) {
+                .Some(cut) => {
+                    lines[0] = cut.text.clone()
+                    w_final = cut.w
+                }
+                .None => return leaf,
+            }
+        } else {
+            for i in 0..lines.len() {
+                match tr_truncate(cx.tm, lines[i], size, avail_w, false) {
+                    .Some(cut) => lines[i] = cut.text.clone(),
+                    .None => return leaf,
+                }
+            }
+            w_final = avail_w
+        }
+    } else if !complex && avail_h < size {
+        return leaf
+    }
+    if complex && h_final > avail_h { return leaf }
+    if lines.len() > 1 { h_final = height }
+    leaf.label = .Some(tr_txt(move lines, cx0, cy0, size, 1, false, w_final, h_final))
+    if tr_shows(cx, total) {
+        let vs = tr_value_size(size, fit)
+        let top = bx.h / 2.0 + h_final / 2.0 + fit.gap
+        if top + vs <= bx.h - 4.0 && vs >= fit.min_value {
+            let text = tr_format(cx.fmt, total)
+            let w = tr_w(cx.tm, text, vs)
+            if w <= avail_w {
+                let one: Vec<str> = [text.clone()]
+                leaf.value = .Some(tr_txt(move one, cx0, bx.y + top, vs, 1, true, w, vs))
+            }
+        }
+    }
+    leaf
+}
+
+fn tr_has(keys: [str], key: str) -> bool {
+    for i in 0..keys.len() {
+        if keys[i] == key { return true }
+    }
+    false
+}
+
+fn tr_value_of(keys: [str], values: [str], key: str) -> Option<str> {
+    for i in 0..keys.len() {
+        if keys[i] == key { return .Some(values[i].clone()) }
+    }
+    .None
+}
+
+fn tr_esc(s: str, mut out: std.bytes.Bytes) {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' {
+            out.push_str("&amp;")
+        } else if c == '<' {
+            out.push_str("&lt;")
+        } else if c == '>' {
+            out.push_str("&gt;")
+        } else if c == '"' {
+            out.push_str("&quot;")
+        } else if c < 32 && c != '\t' {
+            continue
+        } else {
+            out.push_byte(c)
+        }
+    }
+}
+
+fn tr_num(mut o: std.bytes.Bytes, v: f64) {
+    let x = if tr_finite(v) { v } else { 0.0 }
+    let r = std.f64.round(x * 100.0) / 100.0
+    if r == std.f64.trunc(r) {
+        if r >= 9223372036854775807.0 {
+            o.push_str("9223372036854775807")
+        } else if r <= -9223372036854775808.0 {
+            o.push_str("-9223372036854775808")
+        } else {
+            o.push_i64(r.to_i64())
+        }
+    } else {
+        let s = fixed(r, 2)
+        while s.ends_with("0") { s = slice(s, 0, s.len() - 1).clone() }
+        o.push_str(s)
+    }
+}
+
+fn tr_attr(mut o: std.bytes.Bytes, k: str, v: f64) {
+    o.push_str(" $k=\"")
+    tr_num(mut o, v)
+    o.push_str("\"")
+}
+
+fn tr_baseline(t: TrTxt, line: u64) -> f64 {
+    let n = t.lines.len().to_f64()
+    let lh: f64 = if t.lines.len() == 1 { 1.0 } else { TR_LINE }
+    if t.hanging { return t.y + 0.72 * t.size + line.to_f64() * lh * t.size }
+    t.y + 0.2585 * t.size + (line.to_f64() - (n - 1.0) / 2.0) * lh * t.size
+}
+
+fn tr_text_el(mut o: std.bytes.Bytes, class: str, t: TrTxt, fill: str, keys: [str], values: [str], bold: bool, italic: bool) {
+    let all_empty = true
+    for i in 0..t.lines.len() {
+        if !t.lines[i].is_empty() { all_empty = false }
+    }
+    if all_empty { return }
+    let anchor = if t.anchor == 0 { "start" } else if t.anchor == 1 { "middle" } else { "end" }
+    let paint = tr_value_of(keys, values, "fill") ?? fill.clone()
+    o.push_str("<text class=\"$class\" fill=\"$paint\" text-anchor=\"$anchor\"")
+    let weight = tr_value_of(keys, values, "font-weight")
+    if weight.is_none() && bold { weight = .Some("bold") }
+    if weight is .Some(w) { o.push_str(" font-weight=\"$w\"") }
+    let style = tr_value_of(keys, values, "font-style")
+    if style.is_none() && italic { style = .Some("italic") }
+    if style is .Some(w) { o.push_str(" font-style=\"$w\"") }
+    tr_attr(mut o, "font-size", t.size)
+    if t.lines.len() == 1 {
+        tr_attr(mut o, "x", t.x)
+        tr_attr(mut o, "y", tr_baseline(t, 0))
+        o.push_str(">")
+        tr_esc(t.lines[0], mut o)
+    } else {
+        o.push_str(">")
+        for i in 0..t.lines.len() {
+            o.push_str("<tspan")
+            tr_attr(mut o, "x", t.x)
+            tr_attr(mut o, "y", tr_baseline(t, i))
+            o.push_str(">")
+            tr_esc(t.lines[i], mut o)
+            o.push_str("</tspan>")
+        }
+    }
+    o.push_str("</text>")
+}
+
+fn tr_paint_rect(mut o: std.bytes.Bytes, fill: str, stroke: str, keys: [str], values: [str]) {
+    if !tr_has(keys, "fill") { o.push_str(" fill=\"$fill\"") }
+    if !tr_has(keys, "stroke") { o.push_str(" stroke=\"$stroke\"") }
+    if !tr_has(keys, "stroke-width") { o.push_str(" stroke-width=\"1.5\"") }
+    for i in 0..keys.len() { o.push_str(" ${keys[i]}=\"${values[i]}\"") }
+    o.push_str("/>")
+}
+
+struct TrOrdinal {
+    index: Map<str, u64>
+}
+
+fn tr_slot(mut o: TrOrdinal, key: str) -> u64 {
+    let i = o.index.len()
+    match o.index.lookup(key) {
+        .Some(found) => i = found,
+        .None => o.index.insert(key.clone(), i),
+    }
+    if i < 1 { i } else { 1 + (i - 1) % 12 }
+}
+
+fn tr_name(doc: TrDoc, tiles: [TrTile], i: u64) -> str {
+    let .Some(n) = tiles[i].node else { return "" }
+    doc.nodes[n].name.clone()
+}
+
+fn tr_add(mut b: TrBounds, r: TrRect, grow: f64) {
+    b.x0 = std.f64.min(b.x0, r.x - grow)
+    b.y0 = std.f64.min(b.y0, r.y - grow)
+    b.x1 = std.f64.max(b.x1, r.x + r.w + grow)
+    b.y1 = std.f64.max(b.y1, r.y + r.h + grow)
+}
+
+fn tr_add_part(mut b: TrBounds, part: TrPart) {
+    tr_add(mut b, part.bx, TR_STROKE / 2.0)
+    if part.label is .Some(t) { tr_add(mut b, tr_box(t), 0.0) }
+    if part.value is .Some(t) { tr_add(mut b, tr_box(t), 0.0) }
+}
+
+fn tr_ink(look: Look, fill: str) -> str {
+    let base = if fill == "none" { look.bg.clone() } else { fill.clone() }
+    if contrast(look.text, base) >= 4.5 { look.text.clone() } else { readable(look.text, base, 4.5) }
+}
+
+fn tr_tint(look: Look, slot: u64, t: f32) -> str {
+    if slot == 0 { return "none" }
+    mix(look.series(slot - 1), look.bg, t)
+}
+
+fn tr_draw_part(mut o: std.bytes.Bytes, cx: TrCtx, doc: TrDoc, tiles: [TrTile], part: TrPart, look: Look, section: bool) {
+    let n = tiles[part.tile].node ?? 0
+    let fill = tr_tint(look, part.slot, if section { 0.10 } else { 0.26 })
+    let stroke = if part.slot == 0 { "none" } else { look.series(part.slot - 1) }
+    let keys: Vec<str> = []
+    let values: Vec<str> = []
+    let tkeys: Vec<str> = []
+    let tvalues: Vec<str> = []
+    if tr_class_at(cx, doc.nodes[n].class) is .Some(c) {
+        for i in 0..cx.classes[c].shape_keys.len() {
+            keys.push(cx.classes[c].shape_keys[i].clone())
+            values.push(cx.classes[c].shape_values[i].clone())
+        }
+        for i in 0..cx.classes[c].text_keys.len() {
+            tkeys.push(cx.classes[c].text_keys[i].clone())
+            tvalues.push(cx.classes[c].text_values[i].clone())
+        }
+    }
+    if section {
+        o.push_str("<g class=\"treemapSection\"><rect class=\"treemapSection section${part.index}\"")
+    } else {
+        o.push_str("<g class=\"treemapNode treemapLeafGroup leaf${part.index}")
+        if doc.nodes[n].class is .Some(c) { o.push_str(" $c") }
+        o.push_str("\"><rect class=\"treemapLeaf\"")
+    }
+    tr_attr(mut o, "x", part.bx.x)
+    tr_attr(mut o, "y", part.bx.y)
+    tr_attr(mut o, "width", part.bx.w)
+    tr_attr(mut o, "height", part.bx.h)
+    tr_paint_rect(mut o, fill, stroke, keys, values)
+    let ink = tr_ink(look, fill)
+    if part.label is .Some(t) { tr_text_el(mut o, if section { "treemapSectionLabel" } else { "treemapLabel" }, t, ink, tkeys, tvalues, section, false) }
+    if part.value is .Some(t) { tr_text_el(mut o, if section { "treemapSectionValue" } else { "treemapValue" }, t, ink, tkeys, tvalues, false, section) }
+    o.push_str("</g>")
+}
+
+fn tr_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let prepared = ph_prepare(src)?
+    let orig: Option<str> = .None
+    let mark = ""
+    mark.push_byte(1)
+    if prepared.text.contains("classDef") && src.contains("=\"") && !src.contains(mark) {
+        let marked = "="
+        marked.push(mark)
+        match try ph_prepare(src.replace("=\"", marked)) {
+            .Ok(p) => orig = .Some(p.text.clone()),
+            .Err(_) => {}
+        }
+    }
+    let doc = tr_parse(prepared.text, orig, prepared.title)?
+    let notes: Vec<str> = []
+    let cfg = tr_config(src, mut notes)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+
+    let tm = tr_tm()
+    let fmt = tr_value_format(cfg.value_format)
+    let width = if cfg.node_width > 0.0 { cfg.node_width * 10.0 } else { 960.0 }
+    let height = if cfg.node_height > 0.0 { cfg.node_height * 10.0 } else { 500.0 }
+    let title_lines: Vec<str> = []
+    if !doc.title.is_empty() { title_lines = tr_lines_of(doc.title, false, cfg.always) }
+    let band: f64 = if title_lines.is_empty() { 0.0 } else { TR_TITLE_BAND + (title_lines.len() - 1).to_f64() * TR_LINE * cfg.title_size }
+    let skipped: Vec<u64> = [0]
+    let class_names: Vec<str> = []
+    let classes: Vec<TrClass> = []
+    for i in 0..doc.class_names.len() {
+        class_names.push(doc.class_names[i].clone())
+        classes.push(tr_class_style(doc.class_styles[i], mut skipped))
+    }
+    let cx = TrCtx { tm: move tm, fmt: move fmt, show_values: cfg.show_values, always: cfg.always, band, class_names: move class_names, classes: move classes }
+
+    let tiled = tr_tile(doc, width, height, cfg.padding)
+    let real: u64 = 0
+    for i in 0..tiled.leaves.len() {
+        if tiled.tiles[tiled.leaves[i]].node.is_some() { real += 1 }
+    }
+    let fit = if real > 20 {
+        TrFit { label_size: 16.0, value_size: 14.0, min_label: 4.0, min_value: 4.0, padding: 2.0, min_box: 8.0, gap: 1.0 }
+    } else {
+        TrFit { label_size: 38.0, value_size: 28.0, min_label: 8.0, min_value: 6.0, padding: 4.0, min_box: 10.0, gap: 2.0 }
+    }
+    let fills = TrOrdinal { index: Map.new() }
+    for i in 0..tiled.branches.len() { let _ = tr_slot(mut fills, tr_name(doc, tiled.tiles, tiled.branches[i])) }
+    let sections: Vec<TrPart> = []
+    for index in 0..tiled.branches.len() {
+        let b = tiled.branches[index]
+        if tiled.tiles[b].node.is_none() { continue }
+        let slot = tr_slot(mut fills, tr_name(doc, tiled.tiles, b))
+        sections.push(tr_section(cx, doc, tiled.tiles, b, index, slot))
+    }
+    let leaves: Vec<TrPart> = []
+    for index in 0..tiled.leaves.len() {
+        let l = tiled.leaves[index]
+        if tiled.tiles[l].node.is_none() { continue }
+        let slot = tr_slot(mut fills, tr_name(doc, tiled.tiles, tiled.tiles[l].parent))
+        leaves.push(tr_leaf(cx, doc, tiled.tiles, l, index, slot, fit))
+    }
+
+    let area = TrBounds { x0: std.f64.INFINITY, y0: std.f64.INFINITY, x1: std.f64.NEG_INFINITY, y1: std.f64.NEG_INFINITY }
+    for i in 0..sections.len() { tr_add_part(mut area, sections[i]) }
+    for i in 0..leaves.len() { tr_add_part(mut area, leaves[i]) }
+    if sections.is_empty() && leaves.is_empty() { tr_add(mut area, TrRect { x: 0.0, y: 0.0, w: width, h: height + band }, 0.0) }
+    let title: Option<TrTxt> = .None
+    if !title_lines.is_empty() {
+        let w = tr_widest(cx.tm, title_lines, cfg.title_size)
+        let h = if title_lines.len() == 1 { cfg.title_size } else { title_lines.len().to_f64() * TR_LINE * cfg.title_size }
+        let tx = tr_txt(move title_lines, width / 2.0, band / 2.0, cfg.title_size, 1, false, w, h)
+        tr_add(mut area, tr_box(tx), 0.0)
+        title = .Some(move tx)
+    }
+    let pad = cfg.diagram_padding
+    let vx = area.x0 - pad
+    let vy = area.y0 - pad
+    let vw = (area.x1 - area.x0) + 2.0 * pad
+    let vh = (area.y1 - area.y0) + 2.0 * pad
+
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    tr_num(mut o, vx)
+    o.push_str(" ")
+    tr_num(mut o, vy)
+    o.push_str(" ")
+    tr_num(mut o, vw)
+    o.push_str(" ")
+    tr_num(mut o, vh)
+    o.push_str("\" width=\"")
+    tr_num(mut o, vw)
+    o.push_str("\" height=\"")
+    tr_num(mut o, vh)
+    o.push_str("\" font-family=\"${look.font}\" role=\"graphics-document document\" aria-roledescription=\"treemap\">")
+    if !doc.acc_title.is_empty() {
+        o.push_str("<title>")
+        tr_esc(doc.acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push_str("<desc>")
+        tr_esc(doc.acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect")
+    tr_attr(mut o, "x", vx)
+    tr_attr(mut o, "y", vy)
+    tr_attr(mut o, "width", vw)
+    tr_attr(mut o, "height", vh)
+    o.push_str(" fill=\"${look.bg}\"/>")
+    if title is .Some(t) {
+        let none: Vec<str> = []
+        let no_values: Vec<str> = []
+        tr_text_el(mut o, "treemapTitle", t, look.text, none, no_values, false, false)
+    }
+    if !sections.is_empty() || !leaves.is_empty() { o.push_str("<g class=\"treemapContainer\">") }
+    for i in 0..sections.len() { tr_draw_part(mut o, cx, doc, tiled.tiles, sections[i], look, true) }
+    for i in 0..leaves.len() { tr_draw_part(mut o, cx, doc, tiled.tiles, leaves[i], look, false) }
+    if !sections.is_empty() || !leaves.is_empty() { o.push_str("</g>") }
+    o.push_str("</svg>")
+    if skipped[0] > 0 { notes.push("${skipped[0]} classDef style(s) are not drawn (only fill, stroke, stroke-width, opacity, color, font-size and font-weight are)") }
+    let svg = o.to_str() catch { _ => fail failure("the drawing is not valid text") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}

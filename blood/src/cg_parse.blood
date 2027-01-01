@@ -1,0 +1,1227 @@
+namespace eel
+
+const CG_DIR: u8 = 0
+const CG_TITLE: u8 = 1
+const CG_ACC_DESCRIPTION: u8 = 2
+const CG_ACC_TITLE: u8 = 3
+const CG_ACC_TITLE_VALUE: u8 = 4
+const CG_ACC_DESCR: u8 = 5
+const CG_ACC_DESCR_VALUE: u8 = 6
+const CG_BLOCK_START: u8 = 7
+const CG_BLOCK_VALUE: u8 = 8
+const CG_BLOCK_END: u8 = 9
+const CG_HEADER: u8 = 10
+const CG_MACRO: u8 = 11
+const CG_EOF_IN_STRUCT: u8 = 12
+const CG_ATTRIBUTE_EMPTY: u8 = 13
+const CG_STR: u8 = 14
+const CG_STR_KEY: u8 = 15
+const CG_STR_VALUE: u8 = 16
+const CG_LBRACE: u8 = 17
+const CG_RBRACE: u8 = 18
+const CG_EOF: u8 = 19
+const CG_END: u8 = 20
+const CG_ARGS_OPEN: u8 = 21
+const CG_ARGS_CLOSE: u8 = 22
+const CG_COMMA: u8 = 23
+const CG_QUOTE_OPEN: u8 = 24
+const CG_QUOTE_CLOSE: u8 = 25
+const CG_KEY_START: u8 = 26
+const CG_KEY_EQUALS: u8 = 27
+const CG_VALUE_CLOSE: u8 = 28
+const CG_NEWLINE: u8 = 29
+const CG_COMMENT: u8 = 30
+const CG_SPACE: u8 = 31
+const CG_ERROR: u8 = 32
+
+const CG_INITIAL: u8 = 0
+const CG_IN_MACRO: u8 = 1
+const CG_ATTRIBUTE: u8 = 2
+const CG_STRING: u8 = 3
+const CG_STRING_KV: u8 = 4
+const CG_KV_KEY: u8 = 5
+const CG_KV_VALUE: u8 = 6
+const CG_IN_ACC_TITLE: u8 = 7
+const CG_IN_ACC_DESCR: u8 = 8
+const CG_ACC_MULTI: u8 = 9
+
+const CG_KEYWORD_MAX: u64 = 19
+
+@derive(Copy)
+struct CgTok {
+    k: u8
+    v: u8
+    s: u64
+    e: u64
+}
+
+struct CgLexer {
+    len: u64
+    n: u64
+    p: u64
+    state: u8
+    stack: Vec<u8>
+    toks: Vec<CgTok>
+}
+
+fn cg_kind_name(i: u64) -> str {
+    let all = "person external_person system system_db system_queue external_system external_system_db external_system_queue container container_db container_queue external_container external_container_db external_container_queue component component_db component_queue external_component external_component_db external_component_queue"
+    let words = all.split(" ")
+    words[i].clone()
+}
+
+fn cg_rel_kind(i: u64) -> str {
+    let words = "rel birel rel_u rel_d rel_l rel_r rel_b".split(" ")
+    words[i].clone()
+}
+
+fn cg_keyword(w: str) -> Option<u8> {
+    match w {
+        "Person" => .Some(0), "Person_Ext" => .Some(1), "System" => .Some(2), "SystemDb" => .Some(3), "SystemQueue" => .Some(4),
+        "System_Ext" => .Some(5), "SystemDb_Ext" => .Some(6), "SystemQueue_Ext" => .Some(7), "Container" => .Some(8),
+        "ContainerDb" => .Some(9), "ContainerQueue" => .Some(10), "Container_Ext" => .Some(11), "ContainerDb_Ext" => .Some(12),
+        "ContainerQueue_Ext" => .Some(13), "Component" => .Some(14), "ComponentDb" => .Some(15), "ComponentQueue" => .Some(16),
+        "Component_Ext" => .Some(17), "ComponentDb_Ext" => .Some(18), "ComponentQueue_Ext" => .Some(19),
+        "Boundary" => .Some(20), "Enterprise_Boundary" => .Some(21), "System_Boundary" => .Some(22), "Container_Boundary" => .Some(23),
+        "Deployment_Node" => .Some(24), "Node" => .Some(24), "Node_L" => .Some(25), "Node_R" => .Some(26),
+        "Rel" => .Some(27), "BiRel" => .Some(28), "Rel_Up" => .Some(29), "Rel_U" => .Some(29), "Rel_Down" => .Some(30), "Rel_D" => .Some(30),
+        "Rel_Left" => .Some(31), "Rel_L" => .Some(31), "Rel_Right" => .Some(32), "Rel_R" => .Some(32), "Rel_Back" => .Some(33),
+        "RelIndex" => .Some(34), "UpdateElementStyle" => .Some(35), "UpdateRelStyle" => .Some(36), "UpdateLayoutConfig" => .Some(37),
+        _ => .None,
+    }
+}
+
+fn cg_header(w: str) -> Option<u8> {
+    if w == "C4Context" { return .Some(0) }
+    if w == "C4Container" { return .Some(1) }
+    if w == "C4Component" { return .Some(2) }
+    if w == "C4Dynamic" { return .Some(3) }
+    if w == "C4Deployment" { return .Some(4) }
+    .None
+}
+
+fn cg_space_len(t: str, i: u64) -> u64 {
+    if i >= t.len() { return 0 }
+    let b = t.byte(i)
+    if b == ' ' || (b >= 9 && b <= 13) { return 1 }
+    if b < 128 { return 0 }
+    mm_space_width(t, i)
+}
+
+fn cg_emit_to(mut l: CgLexer, k: u8, v: u8, s: u64, end: u64, next: u64) {
+    let a = std.num.min<u64>(s, l.len)
+    let last = std.num.min<u64>(end, l.len)
+    let b = if last > s { last } else { a }
+    l.toks.push(CgTok { k, v, s: a, e: b })
+    l.p = next
+}
+
+fn cg_emit(mut l: CgLexer, k: u8, s: u64, end: u64) { cg_emit_to(mut l, k, 0, s, end, end) }
+
+fn cg_begin(mut l: CgLexer, k: u8, v: u8, end: u64, state: u8) {
+    let p = l.p
+    cg_emit_to(mut l, k, v, p, end, end)
+    l.stack.push(l.state)
+    l.state = state
+}
+
+fn cg_pop_state(mut l: CgLexer) {
+    l.state = l.stack.pop() catch { NotFound => CG_INITIAL }
+}
+
+fn cg_pop(mut l: CgLexer, k: u8, end: u64) {
+    let p = l.p
+    cg_emit(mut l, k, p, end)
+    cg_pop_state(mut l)
+}
+
+fn cg_line_end(t: str, q: u64) -> u64 {
+    let i = std.num.min<u64>(q, t.len())
+    while i < t.len() && t.byte(i) != '\n' { i += 1 }
+    i
+}
+
+fn cg_find(t: str, c: u8, q: u64) -> u64 {
+    let i = std.num.min<u64>(q, t.len())
+    while i < t.len() && t.byte(i) != c { i += 1 }
+    i
+}
+
+fn cg_blanks(t: str, from: u64) -> u64 {
+    let q = from
+    while sq_at(t, q) == ' ' || sq_at(t, q) == '\t' { q += 1 }
+    q
+}
+
+fn cg_spaces(t: str, from: u64) -> u64 {
+    let q = from
+    loop {
+        let n = cg_space_len(t, q)
+        if n == 0 { break }
+        q += n
+    }
+    q
+}
+
+fn cg_space_run(t: str, from: u64) -> u64 {
+    let q = from
+    while sq_at(t, q) == ' ' { q += 1 }
+    q
+}
+
+fn cg_starts(t: str, w: str, q: u64) -> bool { mm_starts_at(t, q, w) }
+
+fn cg_error_one(mut l: CgLexer, t: str) {
+    let p = l.p
+    let e = p + 1
+    while e < l.n && t.byte(e) >= 128 && t.byte(e) < 192 { e += 1 }
+    cg_emit(mut l, CG_ERROR, p, e)
+}
+
+fn cg_direction(mut l: CgLexer, t: str) -> bool {
+    let p = l.p
+    if !cg_starts(t, "direction", p) { return false }
+    let after = p + 9
+    let value = cg_blanks(t, after)
+    if value == after || sq_is_word(sq_at(t, value + 2)) { return false }
+    let c = sq_at(t, value)
+    let d = sq_at(t, value + 1)
+    let v: u8 = 0
+    if c == 'T' && d == 'B' {
+        v = 1
+    } else if c == 'B' && d == 'T' {
+        v = 2
+    } else if c == 'L' && d == 'R' {
+        v = 3
+    } else if c == 'R' && d == 'L' {
+        v = 4
+    } else {
+        return false
+    }
+    cg_emit_to(mut l, CG_DIR, v, p, value + 2, value + 2)
+    true
+}
+
+fn cg_title_word(mut l: CgLexer, t: str, word: str, k: u8) -> bool {
+    let p = l.p
+    let q = p + word.len()
+    if k == CG_TITLE && sq_at(t, q) == '\n' && cg_starts(t, word, p) {
+        cg_emit(mut l, k, p, q)
+        return true
+    }
+    if cg_starts(t, word, p) {
+        let n = cg_space_len(t, q)
+        if n > 0 {
+            let e = q + n
+            while e < l.n && t.byte(e) != '\n' && t.byte(e) != ';' { e += 1 }
+            if e > q + n {
+                cg_emit(mut l, k, p, e)
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn cg_accessibility(mut l: CgLexer, t: str) -> bool {
+    let p = l.p
+    let title = cg_starts(t, "accTitle", p)
+    if !title && !cg_starts(t, "accDescr", p) { return false }
+    let b = cg_spaces(t, p + 8)
+    let c = sq_at(t, b)
+    if c == ':' {
+        let e = cg_spaces(t, b + 1)
+        cg_begin(mut l, if title { CG_ACC_TITLE } else { CG_ACC_DESCR }, 0, e, if title { CG_IN_ACC_TITLE } else { CG_IN_ACC_DESCR })
+        return true
+    }
+    if c == '{' && !title {
+        let e = cg_spaces(t, b + 1)
+        cg_begin(mut l, CG_BLOCK_START, 0, e, CG_ACC_MULTI)
+        return true
+    }
+    false
+}
+
+fn cg_initial(mut l: CgLexer, t: str) {
+    let p = l.p
+    let c = sq_at(t, p)
+    if c == 'd' && cg_direction(mut l, t) { return }
+    if (c == 't' || c == 'a') && (cg_title_word(mut l, t, "title", CG_TITLE) || cg_title_word(mut l, t, "accDescription", CG_ACC_DESCRIPTION)) { return }
+    if c == 'a' && cg_starts(t, "acc", p) && cg_accessibility(mut l, t) { return }
+    if c == '%' && sq_at(t, p + 1) == '%' {
+        cg_emit(mut l, CG_COMMENT, p, cg_line_end(t, p + 2))
+        return
+    }
+    if cg_space_len(t, p) > 0 {
+        let b = cg_spaces(t, p)
+        let at = b
+        while at > p {
+            at -= 1
+            if t.byte(at) == '\n' {
+                cg_emit(mut l, CG_NEWLINE, p, at + 1)
+                return
+            }
+        }
+        cg_emit(mut l, CG_SPACE, p, b)
+        return
+    }
+    if sq_is_word(c) {
+        let e = p + 1
+        while e < l.n && e <= p + CG_KEYWORD_MAX && sq_is_word(t.byte(e)) { e += 1 }
+        let word = slice(t, p, e)
+        if cg_keyword(word) is .Some(v) {
+            cg_begin(mut l, CG_MACRO, v, e, CG_IN_MACRO)
+            return
+        }
+        if cg_header(word) is .Some(v) {
+            cg_emit_to(mut l, CG_HEADER, v, p, e, e)
+            return
+        }
+    }
+    if c == '{' {
+        cg_emit(mut l, CG_LBRACE, p, p + 1)
+    } else if c == '}' {
+        cg_emit(mut l, CG_RBRACE, p, p + 1)
+    } else {
+        cg_error_one(mut l, t)
+    }
+}
+
+fn cg_error(mut l: CgLexer, t: str, c: u8) {
+    if c != '\n' {
+        cg_error_one(mut l, t)
+        return
+    }
+    let p = l.p
+    cg_emit(mut l, CG_ERROR, p, p)
+    l.stack.clear()
+    l.state = CG_INITIAL
+}
+
+fn cg_close(mut l: CgLexer) {
+    let p = l.p
+    cg_pop(mut l, CG_ARGS_CLOSE, p + 1)
+    cg_pop_state(mut l)
+}
+
+fn cg_leave(mut l: CgLexer) {
+    l.stack.clear()
+    l.state = CG_INITIAL
+}
+
+fn cg_attribute(mut l: CgLexer, t: str) {
+    let p = l.p
+    let c = sq_at(t, p)
+    if c == ')' {
+        cg_close(mut l)
+        return
+    }
+    if c == ',' {
+        if sq_at(t, p + 1) == ',' { cg_emit(mut l, CG_ATTRIBUTE_EMPTY, p, p + 2) } else { cg_emit(mut l, CG_COMMA, p, p + 1) }
+        return
+    }
+    let q = cg_blanks(t, p)
+    if sq_at(t, q) == '"' {
+        if sq_at(t, q + 1) == '"' { cg_emit(mut l, CG_ATTRIBUTE_EMPTY, p, q + 2) } else { cg_begin(mut l, CG_QUOTE_OPEN, 0, q + 1, CG_STRING) }
+        return
+    }
+    let e = cg_space_run(t, p)
+    if sq_at(t, e) == '$' {
+        cg_begin(mut l, CG_KEY_START, 0, e + 1, CG_STRING_KV)
+        return
+    }
+    if c == '\n' {
+        cg_leave(mut l)
+        return
+    }
+    let j = p + 1
+    while j < l.n && t.byte(j) != ',' && t.byte(j) != ')' && t.byte(j) != '\n' { j += 1 }
+    cg_emit(mut l, CG_STR, p, j)
+}
+
+fn cg_starts_macro(t: str, q: u64) -> bool {
+    let s = cg_blanks(t, q)
+    let e = s
+    while e <= s + CG_KEYWORD_MAX && e < t.len() && sq_is_word(t.byte(e)) { e += 1 }
+    if cg_keyword(slice(t, s, e)).is_none() { return false }
+    sq_at(t, e) == '('
+}
+
+fn cg_string_end(t: str, q: u64, end: u64) -> u64 {
+    let at = cg_find(t, '\n', q)
+    while at < end {
+        if cg_starts_macro(t, at + 1) { return at }
+        at = cg_find(t, '\n', at + 1)
+    }
+    end
+}
+
+fn cg_string(mut l: CgLexer, t: str) {
+    let p = l.p
+    if sq_at(t, p) == '"' {
+        cg_pop(mut l, CG_QUOTE_CLOSE, p + 1)
+        return
+    }
+    let end = cg_string_end(t, p, cg_find(t, '"', p))
+    if end > p { cg_emit(mut l, CG_STR, p, end) }
+    if sq_at(t, end) == '\n' { cg_leave(mut l) }
+}
+
+fn cg_kv_key(mut l: CgLexer, t: str) {
+    let p = l.p
+    let c = sq_at(t, p)
+    let e = if c == '=' { cg_space_run(t, p + 1) } else { p }
+    if c == '=' && sq_at(t, e) == '"' {
+        cg_emit(mut l, CG_KEY_EQUALS, p, e + 1)
+        l.state = CG_KV_VALUE
+        return
+    }
+    cg_error(mut l, t, c)
+}
+
+fn cg_kv_value(mut l: CgLexer, t: str) {
+    let p = l.p
+    if sq_at(t, p) == '"' {
+        cg_pop(mut l, CG_VALUE_CLOSE, p + 1)
+        cg_pop_state(mut l)
+    } else {
+        let end = cg_string_end(t, p, cg_find(t, '"', p))
+        if end > p { cg_emit(mut l, CG_STR_VALUE, p, end) }
+        if sq_at(t, end) == '\n' { cg_leave(mut l) }
+    }
+}
+
+fn cg_step(mut l: CgLexer, t: str) {
+    let p = l.p
+    if l.state == CG_INITIAL {
+        cg_initial(mut l, t)
+    } else if l.state == CG_IN_MACRO {
+        let c = sq_at(t, p)
+        if c == '(' {
+            let e = cg_space_run(t, p + 1)
+            if sq_at(t, e) == ',' { cg_begin(mut l, CG_ATTRIBUTE_EMPTY, 0, e + 1, CG_ATTRIBUTE) } else { cg_begin(mut l, CG_ARGS_OPEN, 0, p + 1, CG_ATTRIBUTE) }
+        } else if c == ')' {
+            cg_close(mut l)
+        } else {
+            cg_error(mut l, t, c)
+        }
+    } else if l.state == CG_ATTRIBUTE {
+        cg_attribute(mut l, t)
+    } else if l.state == CG_STRING {
+        cg_string(mut l, t)
+    } else if l.state == CG_STRING_KV {
+        cg_begin(mut l, CG_STR_KEY, 0, cg_find(t, '=', p), CG_KV_KEY)
+    } else if l.state == CG_KV_KEY {
+        cg_kv_key(mut l, t)
+    } else if l.state == CG_KV_VALUE {
+        cg_kv_value(mut l, t)
+    } else if l.state == CG_IN_ACC_TITLE {
+        cg_pop(mut l, CG_ACC_TITLE_VALUE, cg_line_end(t, p))
+    } else if l.state == CG_IN_ACC_DESCR {
+        cg_pop(mut l, CG_ACC_DESCR_VALUE, cg_line_end(t, p))
+    } else {
+        if sq_at(t, p) == '}' { cg_pop(mut l, CG_BLOCK_END, p + 1) } else { cg_emit(mut l, CG_BLOCK_VALUE, p, cg_find(t, '}', p)) }
+    }
+}
+
+fn cg_lex(text: str) -> Vec<CgTok> {
+    let l = CgLexer { len: text.len() - 1, n: text.len(), p: 0, state: CG_INITIAL, stack: [], toks: [] }
+    while l.p < l.n { cg_step(mut l, text) }
+    let kind: u8 = 255
+    if l.state == CG_INITIAL { kind = CG_EOF }
+    if l.state == CG_IN_MACRO { kind = CG_EOF_IN_STRUCT }
+    if l.state == CG_STRING { kind = CG_STR }
+    if l.state == CG_IN_ACC_TITLE { kind = CG_ACC_TITLE_VALUE }
+    if l.state == CG_IN_ACC_DESCR { kind = CG_ACC_DESCR_VALUE }
+    if l.state == CG_ACC_MULTI { kind = CG_BLOCK_VALUE }
+    if kind != 255 { l.toks.push(CgTok { k: kind, v: 0, s: l.len, e: l.len }) }
+    l.toks.clone()
+}
+
+struct CgArg {
+    name: Option<str>
+    value: str
+    markdown: bool
+}
+
+struct CgFields {
+    label: str
+    descr: Option<str>
+    techn: Option<str>
+    kind: Option<str>
+    sprite: Option<str>
+    tags: Option<str>
+    bg: Option<str>
+    font: Option<str>
+    border: Option<str>
+    shape: Option<str>
+    text_color: Option<str>
+    line_color: Option<str>
+    markdown: Vec<str>
+}
+
+struct CgElement {
+    alias: str
+    kind: str
+    parent: i64
+    f: CgFields
+}
+
+struct CgBoundary {
+    alias: str
+    node_kind: str
+    parent: i64
+    direction: u8
+    f: CgFields
+}
+
+struct CgRelation {
+    kind: str
+    from: str
+    to: str
+    offset_x: Option<f64>
+    offset_y: Option<f64>
+    f: CgFields
+}
+
+struct CgDoc {
+    c4_type: str
+    elements: Vec<CgElement>
+    boundaries: Vec<CgBoundary>
+    relations: Vec<CgRelation>
+    shape_in_row: Option<f64>
+    boundary_in_row: Option<f64>
+    direction: u8
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+struct CgBuild {
+    doc: CgDoc
+    element_index: Map<str, u64>
+    boundary_index: Map<str, u64>
+    relation_index: Map<str, Vec<u64>>
+}
+
+const CG_ELEMENT: u8 = 0
+const CG_BOUNDARY: u8 = 1
+const CG_RELATION: u8 = 2
+
+const CG_LAST_NONE: u8 = 0
+const CG_LAST_ELEMENT: u8 = 1
+const CG_LAST_BOUNDARY: u8 = 2
+const CG_LAST_NODE: u8 = 3
+const CG_LAST_RELATION: u8 = 4
+
+const CG_ROUTE_OFFSET: u8 = 0
+const CG_ROUTE_STRUCTURE: u8 = 1
+const CG_ROUTE_AGAIN: u8 = 2
+const CG_ROUTE_FIELD: u8 = 3
+const CG_ROUTE_EXTRA: u8 = 4
+
+@derive(Copy)
+struct CgItem {
+    what: u8
+    at: u64
+}
+
+fn cg_no_fields() -> CgFields {
+    CgFields { label: "", descr: .None, techn: .None, kind: .None, sprite: .None, tags: .None, bg: .None, font: .None, border: .None, shape: .None, text_color: .None, line_color: .None, markdown: [] }
+}
+
+fn cg_to_int(text: str) -> f64 {
+    let t: str = trim_matching(text, true, false, true).clone()
+    let i: u64 = 0
+    let neg = false
+    if t.starts_with("-") {
+        neg = true
+        i = 1
+    } else if t.starts_with("+") {
+        i = 1
+    }
+    let radix: f64 = 10.0
+    let base: u8 = 10
+    if t.len() >= i + 2 && t.byte(i) == '0' && (t.byte(i + 1) == 'x' || t.byte(i + 1) == 'X') {
+        radix = 16.0
+        base = 16
+        i += 2
+    }
+    let v: f64 = 0.0
+    let any = false
+    while i < t.len() {
+        let c = t.byte(i)
+        let d: u8 = 99
+        if c >= '0' && c <= '9' { d = c - '0' }
+        if c >= 'a' && c <= 'z' { d = c - 'a' + 10 }
+        if c >= 'A' && c <= 'Z' { d = c - 'A' + 10 }
+        if d >= base { break }
+        v = v * radix + d.to_f64()
+        any = true
+        i += 1
+    }
+    if !any { return std.f64.sqrt(0.0 - 1.0) }
+    if neg && v != 0.0 { return 0.0 - v }
+    v
+}
+
+fn cg_last_has(last: u8, name: str) -> bool {
+    if last == CG_LAST_ELEMENT { return name == "typeC4Shape" || name == "parentBoundary" || name == "wrap" }
+    if last == CG_LAST_BOUNDARY { return name == "parentBoundary" || name == "wrap" }
+    if last == CG_LAST_NODE { return name == "parentBoundary" || name == "wrap" || name == "nodeType" }
+    if last == CG_LAST_RELATION { return name == "wrap" }
+    false
+}
+
+const CG_ELEMENT_FIELDS: str = " label descr techn type sprite tags link bgColor fontColor borderColor shadowing shape legendText legendSprite "
+const CG_RELATION_FIELDS: str = " label descr techn sprite tags link textColor lineColor "
+
+fn cg_name_route(what: u8, name: str, last: u8) -> u8 {
+    let rel = what == CG_RELATION
+    if rel && (name == "offsetX" || name == "offsetY") { return CG_ROUTE_OFFSET }
+    let structural = false
+    if what == CG_ELEMENT { structural = name == "alias" || name == "parentBoundary" || name == "typeC4Shape" || name == "wrap" }
+    if what == CG_BOUNDARY { structural = name == "alias" || name == "parentBoundary" || name == "nodeType" || name == "wrap" }
+    if what == CG_RELATION { structural = name == "type" || name == "from" || name == "to" || name == "wrap" }
+    if structural { return if cg_last_has(last, name) { CG_ROUTE_AGAIN } else { CG_ROUTE_STRUCTURE } }
+    let known = !name.is_empty() && !name.contains(" ") && (if rel { CG_RELATION_FIELDS } else { CG_ELEMENT_FIELDS }).contains(" $name ")
+    if known { CG_ROUTE_FIELD } else { CG_ROUTE_EXTRA }
+}
+
+fn cg_put(mut f: CgFields, name: str, value: str) {
+    if name == "label" { f.label = value.clone() }
+    if name == "descr" { f.descr = .Some(value.clone()) }
+    if name == "techn" { f.techn = .Some(value.clone()) }
+    if name == "type" { f.kind = .Some(value.clone()) }
+    if name == "sprite" { f.sprite = .Some(value.clone()) }
+    if name == "tags" { f.tags = .Some(value.clone()) }
+    if name == "bgColor" { f.bg = .Some(value.clone()) }
+    if name == "fontColor" { f.font = .Some(value.clone()) }
+    if name == "borderColor" { f.border = .Some(value.clone()) }
+    if name == "shape" { f.shape = .Some(value.clone()) }
+    if name == "textColor" { f.text_color = .Some(value.clone()) }
+    if name == "lineColor" { f.line_color = .Some(value.clone()) }
+}
+
+fn cg_mark(mut f: CgFields, name: str, md: bool) {
+    if f.markdown.is_empty() && !md { return }
+    let next: Vec<str> = []
+    for i in 0..f.markdown.len() {
+        if f.markdown[i] != name { next.push(f.markdown[i].clone()) }
+    }
+    if md { next.push(name.clone()) }
+    f.markdown = move next
+}
+
+fn cg_field_put(mut b: CgBuild, item: CgItem, name: str, value: str, md: bool) {
+    if item.what == CG_ELEMENT {
+        cg_put(mut b.doc.elements[item.at].f, name, value)
+        cg_mark(mut b.doc.elements[item.at].f, name, md)
+    } else if item.what == CG_BOUNDARY {
+        cg_put(mut b.doc.boundaries[item.at].f, name, value)
+        cg_mark(mut b.doc.boundaries[item.at].f, name, md)
+    } else {
+        cg_put(mut b.doc.relations[item.at].f, name, value)
+        cg_mark(mut b.doc.relations[item.at].f, name, md)
+    }
+}
+
+fn cg_pair_key(from: str, to: str) -> str { "$from\u{0}$to" }
+
+fn cg_relation_ends(mut b: CgBuild, i: u64, from: str, to: str) {
+    let old = cg_pair_key(b.doc.relations[i].from, b.doc.relations[i].to)
+    if b.relation_index.lookup(old) is .Some(list) {
+        let kept: Vec<u64> = []
+        for k in 0..list.len() {
+            if list[k] != i { kept.push(list[k]) }
+        }
+        b.relation_index.insert(old.clone(), move kept)
+    }
+    b.doc.relations[i].from = from.clone()
+    b.doc.relations[i].to = to.clone()
+    let key = cg_pair_key(from, to)
+    let next: Vec<u64> = []
+    let placed = false
+    if b.relation_index.lookup(key) is .Some(list) {
+        for k in 0..list.len() {
+            if !placed && list[k] > i {
+                next.push(i)
+                placed = true
+            }
+            next.push(list[k])
+        }
+    }
+    if !placed { next.push(i) }
+    b.relation_index.insert(key, move next)
+}
+
+fn cg_rename(mut b: CgBuild, item: CgItem, alias: str) {
+    let idx = item.at
+    if item.what == CG_ELEMENT {
+        let old: str = b.doc.elements[idx].alias.clone()
+        if b.element_index.lookup(old) is .Some(v) && v == idx { let _ = b.element_index.remove(old) }
+        let keep = false
+        if b.element_index.lookup(alias) is .Some(other) { keep = other <= idx }
+        if !keep { b.element_index.insert(alias.clone(), idx) }
+        b.doc.elements[idx].alias = alias.clone()
+    } else if item.what == CG_BOUNDARY {
+        let old: str = b.doc.boundaries[idx].alias.clone()
+        if b.boundary_index.lookup(old) is .Some(v) && v == idx { let _ = b.boundary_index.remove(old) }
+        let keep = false
+        if b.boundary_index.lookup(alias) is .Some(other) { keep = other <= idx }
+        if !keep { b.boundary_index.insert(alias.clone(), idx) }
+        b.doc.boundaries[idx].alias = alias.clone()
+    }
+}
+
+fn cg_set_parent(mut b: CgBuild, item: CgItem, parent: i64) {
+    if item.what == CG_ELEMENT { b.doc.elements[item.at].parent = parent }
+    if item.what == CG_BOUNDARY { b.doc.boundaries[item.at].parent = parent }
+}
+
+fn cg_structure(mut b: CgBuild, item: CgItem, name: str, value: str) {
+    let i = item.at
+    if item.what == CG_RELATION {
+        if name == "wrap" {
+        } else if name == "type" {
+            b.doc.relations[i].kind = value.clone()
+        } else {
+            let from: str = if name == "from" { value.clone() } else { b.doc.relations[i].from.clone() }
+            let to: str = if name == "to" { value.clone() } else { b.doc.relations[i].to.clone() }
+            cg_relation_ends(mut b, i, from, to)
+        }
+        return
+    }
+    if name == "wrap" { return }
+    if name == "alias" {
+        cg_rename(mut b, item, value)
+    } else if name == "parentBoundary" {
+        if b.boundary_index.lookup(value) is .Some(p) {
+            cg_set_parent(mut b, item, p.to_i64())
+        } else if value == "global" {
+            cg_set_parent(mut b, item, 0 - 1)
+        }
+    } else if item.what == CG_ELEMENT {
+        for k in 0..20 {
+            if cg_kind_name(k) == value { b.doc.elements[i].kind = value.clone() }
+        }
+    } else {
+        if value == "node" || value == "nodeL" || value == "nodeR" { b.doc.boundaries[i].node_kind = value.clone() }
+    }
+}
+
+fn cg_offset(mut b: CgBuild, i: u64, field: str, text: str) {
+    let n = cg_to_int(text)
+    if std.f64.is_nan(n) { n = 0.0 }
+    if field == "offsetX" { b.doc.relations[i].offset_x = .Some(n) } else { b.doc.relations[i].offset_y = .Some(n) }
+}
+
+fn cg_named(mut b: CgBuild, item: CgItem, arg: CgArg, last: u8) {
+    let name: str = ""
+    if arg.name is .Some(n) { name = n.clone() }
+    let route = cg_name_route(item.what, name, last)
+    if route == CG_ROUTE_OFFSET {
+        cg_offset(mut b, item.at, name, arg.value)
+    } else if route == CG_ROUTE_STRUCTURE {
+        cg_structure(mut b, item, name, arg.value)
+    } else if route == CG_ROUTE_FIELD {
+        cg_field_put(mut b, item, name, arg.value, arg.markdown)
+    }
+}
+
+fn cg_slot(mut b: CgBuild, item: CgItem, field: str, arg: CgArg, last: u8) {
+    if arg.name.is_none() { cg_field_put(mut b, item, field, arg.value, arg.markdown) } else { cg_named(mut b, item, arg, last) }
+}
+
+fn cg_label(mut b: CgBuild, item: CgItem, args: [CgArg], at: u64, last: u8) {
+    cg_field_put(mut b, item, "label", "", false)
+    if at >= args.len() { return }
+    if args[at].name.is_none() { cg_field_put(mut b, item, "label", args[at].value, args[at].markdown) } else { cg_named(mut b, item, args[at], last) }
+}
+
+fn cg_blank_default(mut f: CgFields, name: str) {
+    if name == "descr" && f.descr.is_none() { f.descr = .Some("") }
+    if name == "techn" && f.techn.is_none() { f.techn = .Some("") }
+}
+
+fn cg_rest(mut b: CgBuild, item: CgItem, args: [CgArg], slots: str, from: u64, limit: u64, last: u8) {
+    let names = slots.split(" ")
+    let end = std.num.min<u64>(limit, names.len())
+    let k = from
+    while k < end {
+        let name: str = names[k].clone()
+        let at = k
+        k += 1
+        if name.starts_with("-") { continue }
+        let blank = name.starts_with("+")
+        if blank { name = tail(name, 1).clone() }
+        if at < args.len() {
+            cg_slot(mut b, item, name, args[at], last)
+        } else if blank {
+            if item.what == CG_ELEMENT { cg_blank_default(mut b.doc.elements[item.at].f, name) }
+            if item.what == CG_BOUNDARY { cg_blank_default(mut b.doc.boundaries[item.at].f, name) }
+            if item.what == CG_RELATION { cg_blank_default(mut b.doc.relations[item.at].f, name) }
+        }
+    }
+}
+
+const CG_ELEMENT_SLOTS: str = "alias label +descr sprite tags link"
+const CG_TECHN_SLOTS: str = "alias label +techn +descr sprite tags link"
+const CG_BOUNDARY_SLOTS: str = "alias label type tags link"
+const CG_NODE_SLOTS: str = "alias label type +descr -sprite tags link"
+const CG_REL_SLOTS: str = "from to label +techn +descr sprite tags link"
+const CG_ELEMENT_STYLE_SLOTS: str = "elementName bgColor fontColor borderColor shadowing shape sprite techn legendText legendSprite"
+const CG_REL_STYLE_SLOTS: str = "from to textColor lineColor offsetX offsetY"
+
+fn cg_alias_of(args: [CgArg], at: u64) -> Option<str> {
+    if at >= args.len() { return .Some("") }
+    if args[at].name.is_none() { return .Some(args[at].value.clone()) }
+    .None
+}
+
+fn cg_element(mut b: CgBuild, kind: str, techn: bool, args: [CgArg], parent: i64) {
+    let written = cg_alias_of(args, 0)
+    let alias: str = ""
+    if written is .Some(w) { alias = w.clone() }
+    let found: Option<u64> = .None
+    if written.is_some() { found = b.element_index.lookup(alias) }
+    let i: u64 = 0
+    if found is .Some(v) {
+        i = v
+    } else {
+        i = b.doc.elements.len()
+        b.doc.elements.push(CgElement { alias: alias.clone(), kind: kind.clone(), parent: 0 - 1, f: cg_no_fields() })
+        if written.is_some() { b.element_index.insert(alias.clone(), i) }
+    }
+    let item = CgItem { what: CG_ELEMENT, at: i }
+    if written.is_none() && args.len() > 0 { cg_named(mut b, item, args[0], CG_LAST_ELEMENT) }
+    cg_label(mut b, item, args, 1, CG_LAST_ELEMENT)
+    cg_rest(mut b, item, args, if techn { CG_TECHN_SLOTS } else { CG_ELEMENT_SLOTS }, 2, 100, CG_LAST_ELEMENT)
+    b.doc.elements[i].kind = kind.clone()
+    cg_set_parent(mut b, item, parent)
+}
+
+fn cg_boundary(mut b: CgBuild, kind: str, splice: str, node_kind: str, args: [CgArg], parent: i64) -> u64 {
+    let list: Vec<CgArg> = []
+    let at = std.num.min<u64>(2, args.len())
+    for i in 0..=args.len() {
+        if i == at && !splice.is_empty() { list.push(CgArg { name: .None, value: splice.clone(), markdown: false }) }
+        if i < args.len() {
+            let name: Option<str> = .None
+            if args[i].name is .Some(n) { name = .Some(n.clone()) }
+            list.push(CgArg { name, value: args[i].value.clone(), markdown: args[i].markdown })
+        }
+    }
+    let last = if node_kind.is_empty() { CG_LAST_BOUNDARY } else { CG_LAST_NODE }
+    let written = cg_alias_of(list, 0)
+    let alias: str = ""
+    if written is .Some(w) { alias = w.clone() }
+    let found: Option<u64> = .None
+    if written.is_some() { found = b.boundary_index.lookup(alias) }
+    let i: u64 = 0
+    if found is .Some(v) {
+        i = v
+    } else {
+        i = b.doc.boundaries.len()
+        b.doc.boundaries.push(CgBoundary { alias: alias.clone(), node_kind: "", parent: 0 - 1, direction: 0, f: cg_no_fields() })
+        if written.is_some() { b.boundary_index.insert(alias.clone(), i) }
+    }
+    let item = CgItem { what: CG_BOUNDARY, at: i }
+    if written.is_none() && list.len() > 0 { cg_named(mut b, item, list[0], last) }
+    cg_label(mut b, item, list, 1, last)
+    if list.len() <= 2 {
+        b.doc.boundaries[i].f.kind = .Some(kind.clone())
+        cg_mark(mut b.doc.boundaries[i].f, "type", false)
+    }
+    cg_rest(mut b, item, list, if node_kind.is_empty() { CG_BOUNDARY_SLOTS } else { CG_NODE_SLOTS }, 2, 100, last)
+    if !node_kind.is_empty() { b.doc.boundaries[i].node_kind = node_kind.clone() }
+    cg_set_parent(mut b, item, parent)
+    i
+}
+
+fn cg_relation(mut b: CgBuild, kind: str, args: [CgArg]) {
+    if args.len() < 3 { return }
+    let from_w = cg_alias_of(args, 0)
+    let to_w = cg_alias_of(args, 1)
+    let from: str = ""
+    let to: str = ""
+    if from_w is .Some(v) { from = v.clone() }
+    if to_w is .Some(v) { to = v.clone() }
+    let known = from_w.is_some() && to_w.is_some()
+    let i = b.doc.relations.len()
+    b.doc.relations.push(CgRelation { kind: kind.clone(), from: from.clone(), to: to.clone(), offset_x: .None, offset_y: .None, f: cg_no_fields() })
+    if known {
+        let key = cg_pair_key(from, to)
+        let list: Vec<u64> = b.relation_index.get_cloned(key) ?? []
+        list.push(i)
+        b.relation_index.insert(key, move list)
+    }
+    let item = CgItem { what: CG_RELATION, at: i }
+    if from_w.is_none() { cg_named(mut b, item, args[0], CG_LAST_RELATION) }
+    if to_w.is_none() { cg_named(mut b, item, args[1], CG_LAST_RELATION) }
+    cg_label(mut b, item, args, 2, CG_LAST_RELATION)
+    cg_rest(mut b, item, args, CG_REL_SLOTS, 3, 100, CG_LAST_RELATION)
+}
+
+fn cg_element_style(mut b: CgBuild, args: [CgArg]) {
+    if args.len() == 0 || args[0].name.is_some() { return }
+    let item = CgItem { what: CG_ELEMENT, at: 0 }
+    if b.element_index.lookup(args[0].value) is .Some(i) {
+        item.at = i
+    } else if b.boundary_index.lookup(args[0].value) is .Some(j) {
+        item = CgItem { what: CG_BOUNDARY, at: j }
+    } else {
+        return
+    }
+    cg_rest(mut b, item, args, CG_ELEMENT_STYLE_SLOTS, 1, 100, CG_LAST_NONE)
+}
+
+fn cg_rel_style(mut b: CgBuild, args: [CgArg]) {
+    if args.len() < 2 || args[0].name.is_some() || args[1].name.is_some() { return }
+    let list: Vec<u64> = b.relation_index.get_cloned(cg_pair_key(args[0].value, args[1].value)) ?? []
+    for x in 0..list.len() {
+        let i = list[x]
+        let item = CgItem { what: CG_RELATION, at: i }
+        cg_rest(mut b, item, args, CG_REL_STYLE_SLOTS, 2, 4, CG_LAST_NONE)
+        for k in 4..6 {
+            if k >= args.len() { continue }
+            if args[k].name is .Some(n) {
+                if n != "offsetX" && n != "offsetY" { cg_named(mut b, item, args[k], CG_LAST_NONE) } else { cg_offset(mut b, i, n, args[k].value) }
+            } else {
+                cg_offset(mut b, i, if k == 4 { "offsetX" } else { "offsetY" }, args[k].value)
+            }
+        }
+    }
+}
+
+fn cg_layout_value(args: [CgArg], at: u64) -> f64 {
+    let nan = std.f64.sqrt(0.0 - 1.0)
+    if at >= args.len() { return nan }
+    if args[at].name is .Some(n) && n == "__proto__" { return nan }
+    cg_to_int(args[at].value)
+}
+
+fn cg_skipped(k: u8) -> bool { k == CG_COMMENT || k == CG_SPACE || k == CG_COMMA || k == CG_BLOCK_START || k == CG_BLOCK_END }
+
+fn cg_is_end(k: u8) -> bool { k == CG_EOF || k == CG_END }
+
+struct CgFrame {
+    boundary: i64
+    count: u64
+}
+
+struct CgParser {
+    toks: Vec<CgTok>
+    i: u64
+    frames: Vec<CgFrame>
+}
+
+const CG_AFTER_DIAGRAM: u8 = 0
+const CG_AFTER_OTHER: u8 = 1
+const CG_AFTER_OPENED: u8 = 2
+
+fn cg_settle(mut p: CgParser) {
+    while p.i < p.toks.len() && cg_skipped(p.toks[p.i].k) { p.i += 1 }
+}
+
+fn cg_k(p: CgParser) -> u8 { p.toks[std.num.min<u64>(p.i, p.toks.len() - 1)].k }
+
+fn cg_next(mut p: CgParser) {
+    if p.i < p.toks.len() - 1 { p.i += 1 }
+    cg_settle(mut p)
+}
+
+fn cg_peek(p: CgParser) -> u8 {
+    let j = p.i + 1
+    while j < p.toks.len() && cg_skipped(p.toks[j].k) { j += 1 }
+    if j < p.toks.len() { p.toks[j].k } else { CG_END }
+}
+
+fn cg_cook(p: CgParser, text: str, j: u64) -> str {
+    decode_placeholders(slice(text, p.toks[j].s, p.toks[j].e))
+}
+
+fn cg_raw_next(p: CgParser, j: u64) -> u8 {
+    let k = j + 1
+    while k < p.toks.len() {
+        if p.toks[k].k != CG_COMMENT { return p.toks[k].k }
+        k += 1
+    }
+    CG_END
+}
+
+fn cg_comment_between(p: CgParser, a: u64, b: u64) -> bool {
+    let comment = false
+    let k = a + 1
+    while k < b {
+        if p.toks[k].k == CG_COMMENT {
+            comment = true
+        } else if p.toks[k].k != CG_SPACE {
+            return false
+        }
+        k += 1
+    }
+    comment
+}
+
+fn cg_line_breaks(mut p: CgParser) -> bool {
+    if cg_k(p) != CG_NEWLINE { return false }
+    let from = p.i
+    cg_next(mut p)
+    while cg_k(p) == CG_NEWLINE && cg_comment_between(p, from, p.i) {
+        from = p.i
+        cg_next(mut p)
+    }
+    true
+}
+
+fn cg_first_chars(s: str, count: u64) -> str {
+    let i: u64 = 0
+    let n: u64 = 0
+    while i < s.len() && n < count {
+        i += step_at(s, i)
+        n += 1
+    }
+    slice(s, 0, i).clone()
+}
+
+fn cg_want(p: CgParser, text: str, what: str) -> str {
+    let at = std.num.min<u64>(p.i, p.toks.len() - 1)
+    let found = cg_first_chars(slice(text, p.toks[at].s, p.toks[at].e), 40)
+    let got = "a line break"
+    if cg_is_end(p.toks[at].k) {
+        got = "the end of the text"
+    } else if !found.is_empty() {
+        got = "`$found`"
+    }
+    "Expected $what, got $got"
+}
+
+fn cg_after_first(t: str, from: u64) -> str {
+    if from > t.len() { return "" }
+    if from == t.len() { return "" }
+    tail(t, from + step_at(t, from)).clone()
+}
+
+fn cg_acc_text(s: str) -> str {
+    if !s.contains("\n") { return s.clone() }
+    sq_collapse_indent(s)
+}
+
+fn cg_is_markdown(v: str) -> bool {
+    v.len() >= 2 && v.starts_with("`") && v.ends_with("`") && !slice(v, 1, v.len() - 1).contains("`")
+}
+
+fn cg_value(p: CgParser, text: str) -> str { js_trim(cg_cook(p, text, p.i)).clone() }
+
+fn cg_args(mut p: CgParser, text: str, name: str) -> Vec<CgArg> fails { Fail } {
+    let out: Vec<CgArg> = []
+    if cg_k(p) == CG_ATTRIBUTE_EMPTY {
+        out.push(CgArg { name: .None, value: "", markdown: false })
+        cg_next(mut p)
+    } else if cg_k(p) == CG_ARGS_OPEN {
+        cg_next(mut p)
+    } else {
+        fail failure(cg_want(p, text, "`(` after `$name`"))
+    }
+    loop {
+        let k = cg_k(p)
+        if k == CG_ARGS_CLOSE {
+            if out.is_empty() { fail failure(cg_want(p, text, "an argument")) }
+            cg_next(mut p)
+            break
+        } else if k == CG_STR {
+            out.push(CgArg { name: .None, value: cg_value(p, text), markdown: false })
+            cg_next(mut p)
+        } else if k == CG_ATTRIBUTE_EMPTY {
+            out.push(CgArg { name: .None, value: "", markdown: false })
+            cg_next(mut p)
+        } else if k == CG_QUOTE_OPEN {
+            cg_next(mut p)
+            let value = ""
+            if cg_k(p) == CG_STR {
+                value = cg_value(p, text)
+                cg_next(mut p)
+            }
+            if cg_k(p) != CG_QUOTE_CLOSE { fail failure("Unclosed string") }
+            cg_next(mut p)
+            let markdown = cg_is_markdown(value)
+            out.push(CgArg { name: .None, value, markdown })
+        } else if k == CG_KEY_START {
+            cg_next(mut p)
+            if cg_k(p) != CG_STR_KEY { fail failure(cg_want(p, text, "a name")) }
+            let key = cg_value(p, text)
+            cg_next(mut p)
+            if cg_k(p) != CG_KEY_EQUALS { fail failure(cg_want(p, text, "`=\"`")) }
+            cg_next(mut p)
+            if cg_k(p) == CG_VALUE_CLOSE { fail failure(cg_want(p, text, "a value")) }
+            if cg_k(p) != CG_STR_VALUE { fail failure("Unclosed named argument") }
+            let value = cg_value(p, text)
+            cg_next(mut p)
+            if cg_k(p) != CG_VALUE_CLOSE { fail failure("Unclosed named argument") }
+            cg_next(mut p)
+            let markdown = cg_is_markdown(value)
+            out.push(CgArg { name: .Some(key), value, markdown })
+        } else if k == CG_NEWLINE || cg_is_end(k) {
+            fail failure("Unclosed `$name(`: add a closing `)`")
+        } else {
+            fail failure(cg_want(p, text, "an argument or `)`"))
+        }
+    }
+    out
+}
+
+fn cg_open(mut p: CgParser, index: u64) {
+    p.frames.push(CgFrame { boundary: index.to_i64(), count: 0 })
+}
+
+fn cg_macro(mut p: CgParser, mut b: CgBuild, text: str, m: u8) -> u8 fails { Fail } {
+    let at = p.i
+    let name: str = slice(text, p.toks[at].s, p.toks[at].e).clone()
+    cg_next(mut p)
+    let args = cg_args(mut p, text, name)?
+    let parent: i64 = 0 - 1
+    if p.frames.len() > 0 { parent = p.frames[p.frames.len() - 1].boundary }
+    let code = m.to_u64()
+    if code < 20 {
+        cg_element(mut b, cg_kind_name(code), code >= 8, args, parent)
+        return CG_AFTER_DIAGRAM
+    }
+    if code < 27 {
+        let index: u64 = 0
+        if code == 20 { index = cg_boundary(mut b, "system", "", "", args, parent) }
+        if code == 21 { index = cg_boundary(mut b, "system", "ENTERPRISE", "", args, parent) }
+        if code == 22 { index = cg_boundary(mut b, "system", "SYSTEM", "", args, parent) }
+        if code == 23 { index = cg_boundary(mut b, "container", "CONTAINER", "", args, parent) }
+        if code == 24 { index = cg_boundary(mut b, "node", "", "node", args, parent) }
+        if code == 25 { index = cg_boundary(mut b, "node", "", "nodeL", args, parent) }
+        if code == 26 { index = cg_boundary(mut b, "node", "", "nodeR", args, parent) }
+        if cg_k(p) == CG_LBRACE {
+            cg_next(mut p)
+            cg_open(mut p, index)
+            if !cg_line_breaks(mut p) { fail failure(cg_want(p, text, "a line break")) }
+            return CG_AFTER_OPENED
+        }
+        if cg_k(p) == CG_NEWLINE && cg_peek(p) == CG_LBRACE {
+            cg_next(mut p)
+            cg_next(mut p)
+            cg_open(mut p, index)
+            let _ = cg_line_breaks(mut p)
+            return CG_AFTER_OPENED
+        }
+        fail failure(cg_want(p, text, "`{`"))
+    }
+    if code < 34 {
+        cg_relation(mut b, cg_rel_kind(code - 27), args)
+    } else if code == 34 {
+        let rest: Vec<CgArg> = []
+        for i in 1..args.len() {
+            let key: Option<str> = .None
+            if args[i].name is .Some(n) { key = .Some(n.clone()) }
+            rest.push(CgArg { name: key, value: args[i].value.clone(), markdown: args[i].markdown })
+        }
+        cg_relation(mut b, "rel", rest)
+    } else if code == 35 {
+        cg_element_style(mut b, args)
+    } else if code == 36 {
+        cg_rel_style(mut b, args)
+    } else {
+        let shapes = cg_layout_value(args, 0)
+        let bounds = cg_layout_value(args, 1)
+        if shapes >= 1.0 { b.doc.shape_in_row = .Some(shapes) }
+        if bounds >= 1.0 { b.doc.boundary_in_row = .Some(bounds) }
+    }
+    CG_AFTER_DIAGRAM
+}
+
+fn cg_other(mut p: CgParser, mut b: CgBuild, text: str) fails { Fail } {
+    let j = p.i
+    let k = cg_k(p)
+    if k == CG_TITLE {
+        let t = cg_cook(p, text, j)
+        b.doc.title = .Some(js_trim(cg_after_first(t, 5)).clone())
+        cg_next(mut p)
+    } else if k == CG_ACC_DESCRIPTION {
+        let t = cg_cook(p, text, j)
+        b.doc.acc_descr = cg_acc_text(cg_after_first(t, 14))
+        cg_next(mut p)
+    } else if k == CG_BLOCK_VALUE {
+        if cg_raw_next(p, j) != CG_BLOCK_END { fail failure("Unclosed `accDescr {`: add a closing `}`") }
+        b.doc.acc_descr = cg_acc_text(js_trim(cg_cook(p, text, j)))
+        cg_next(mut p)
+    } else {
+        cg_next(mut p)
+        let want = if k == CG_ACC_TITLE { CG_ACC_TITLE_VALUE } else { CG_ACC_DESCR_VALUE }
+        if cg_k(p) != want || cg_raw_next(p, p.i) == CG_END { fail failure(cg_want(p, text, "the text of the line")) }
+        let value = cg_value(p, text)
+        if k == CG_ACC_TITLE { b.doc.acc_title = value.clone() } else { b.doc.acc_descr = cg_acc_text(value) }
+        cg_next(mut p)
+    }
+}
+
+fn cg_statement(mut p: CgParser, mut b: CgBuild, text: str) -> u8 fails { Fail } {
+    let k = cg_k(p)
+    if k == CG_RBRACE && p.frames.len() > 0 {
+        if p.frames[p.frames.len() - 1].count == 0 { fail failure("Empty boundary: a boundary holds at least one element, relation or style.") }
+        let _ = p.frames.pop() catch { NotFound => CgFrame { boundary: 0, count: 0 } }
+        cg_next(mut p)
+        return CG_AFTER_DIAGRAM
+    }
+    if k == CG_DIR {
+        let dir = p.toks[p.i].v
+        if p.frames.len() == 0 {
+            b.doc.direction = dir
+        } else {
+            let at = p.frames[p.frames.len() - 1].boundary.to_u64()
+            if at < b.doc.boundaries.len() { b.doc.boundaries[at].direction = dir }
+        }
+        cg_next(mut p)
+        return CG_AFTER_DIAGRAM
+    }
+    if p.frames.len() > 0 { p.frames[p.frames.len() - 1].count += 1 }
+    if k == CG_TITLE || k == CG_ACC_DESCRIPTION || k == CG_ACC_TITLE || k == CG_ACC_DESCR || k == CG_BLOCK_VALUE {
+        if p.frames.len() > 0 && p.frames[p.frames.len() - 1].count == 1 { fail failure("A boundary starts with an element, a relation or a style; move this line below one.") }
+        cg_other(mut p, mut b, text)?
+        return CG_AFTER_OTHER
+    }
+    if k == CG_MACRO {
+        let m = p.toks[std.num.min<u64>(p.i, p.toks.len() - 1)].v
+        return cg_macro(mut p, mut b, text, m)?
+    }
+    fail failure(cg_want(p, text, "an element, a relation, a boundary or a title"))
+}
+
+fn cg_parse(text: str, front_title: Option<str>) -> CgDoc fails { Fail } {
+    let toks = cg_lex(text)
+    let end = if text.len() > 0 { text.len() - 1 } else { 0 }
+    toks.push(CgTok { k: CG_END, v: 0, s: end, e: end })
+    let p = CgParser { toks: move toks, i: 0, frames: [] }
+    cg_settle(mut p)
+    let b = CgBuild { doc: CgDoc { c4_type: "", elements: [], boundaries: [], relations: [], shape_in_row: .None, boundary_in_row: .None, direction: 0, title: .None, acc_title: "", acc_descr: "" }, element_index: Map.new(), boundary_index: Map.new(), relation_index: Map.new() }
+    while cg_k(p) == CG_NEWLINE { cg_next(mut p) }
+    if cg_k(p) != CG_HEADER { fail failure(cg_want(p, text, "`C4Context`, `C4Container`, `C4Component`, `C4Dynamic` or `C4Deployment`")) }
+    let header = p.toks[p.i].v
+    b.doc.c4_type = if header == 3 { "C4Dynamic" } else { "C4" }
+    cg_next(mut p)
+    if !cg_line_breaks(mut p) { fail failure(cg_want(p, text, "a line break")) }
+    if cg_is_end(cg_k(p)) { fail failure(cg_want(p, text, "an element, a relation, a boundary or a title")) }
+    while !cg_is_end(cg_k(p)) {
+        let after = cg_statement(mut p, mut b, text)?
+        let k = cg_k(p)
+        if after == CG_AFTER_OPENED || cg_line_breaks(mut p) { continue }
+        if cg_is_end(k) || (k == CG_RBRACE && p.frames.len() > 0) { continue }
+        if after == CG_AFTER_OTHER && k == CG_MACRO { continue }
+        fail failure(cg_want(p, text, "a line break"))
+    }
+    if cg_k(p) == CG_END { fail failure(cg_want(p, text, "a line break")) }
+    if p.frames.len() > 0 { fail failure("Unclosed boundary: a `{` has no closing `}`") }
+    for i in 0..b.doc.relations.len() {
+        let from: str = b.doc.relations[i].from.clone()
+        let to: str = b.doc.relations[i].to.clone()
+        let known_from = b.element_index.contains(from) || b.boundary_index.contains(from)
+        let known_to = b.element_index.contains(to) || b.boundary_index.contains(to)
+        if !known_from || !known_to { fail failure("C4 rel \"$from\" -> \"$to\" references an unknown shape or boundary") }
+    }
+    if b.doc.title.is_none() && front_title is .Some(t) { b.doc.title = .Some(t.clone()) }
+    b.doc.clone()
+}

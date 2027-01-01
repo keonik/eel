@@ -1,0 +1,1226 @@
+namespace eel
+
+const FK_EOS: u8 = 0
+const FK_NEWLINE: u8 = 1
+const FK_STR: u8 = 2
+const FK_MD_STR: u8 = 3
+const FK_ACC_TITLE: u8 = 4
+const FK_ACC_TITLE_VALUE: u8 = 5
+const FK_ACC_DESCR: u8 = 6
+const FK_ACC_DESCR_VALUE: u8 = 7
+const FK_ACC_DESCR_MULTI: u8 = 8
+const FK_SHAPE_DATA: u8 = 9
+const FK_SHAPE_DATA_END: u8 = 10
+const FK_CALLBACK_NAME: u8 = 11
+const FK_CALLBACK_ARGS: u8 = 12
+const FK_STYLE: u8 = 13
+const FK_DEFAULT: u8 = 14
+const FK_LINK_STYLE: u8 = 15
+const FK_INTERPOLATE: u8 = 16
+const FK_CLASS_DEF: u8 = 17
+const FK_CLASS: u8 = 18
+const FK_HREF: u8 = 19
+const FK_CLICK: u8 = 20
+const FK_GRAPH: u8 = 21
+const FK_SUBGRAPH: u8 = 22
+const FK_END: u8 = 23
+const FK_LINK_TARGET: u8 = 24
+const FK_NO_DIR: u8 = 25
+const FK_DIR: u8 = 26
+const FK_DIRECTION_TB: u8 = 27
+const FK_DIRECTION_BT: u8 = 28
+const FK_DIRECTION_RL: u8 = 29
+const FK_DIRECTION_LR: u8 = 30
+const FK_DIRECTION_TD: u8 = 31
+const FK_LINK_ID: u8 = 32
+const FK_NUM: u8 = 33
+const FK_BRKT: u8 = 34
+const FK_STYLE_SEP: u8 = 35
+const FK_COLON: u8 = 36
+const FK_AMP: u8 = 37
+const FK_SEMI: u8 = 38
+const FK_COMMA: u8 = 39
+const FK_MULT: u8 = 40
+const FK_LINK: u8 = 41
+const FK_START_LINK: u8 = 42
+const FK_EDGE_TEXT: u8 = 43
+const FK_ELLIPSE_END: u8 = 44
+const FK_TEXT: u8 = 45
+const FK_ELLIPSE_START: u8 = 46
+const FK_STADIUM_END: u8 = 47
+const FK_STADIUM_START: u8 = 48
+const FK_SUBROUTINE_END: u8 = 49
+const FK_SUBROUTINE_START: u8 = 50
+const FK_PROPS_START: u8 = 51
+const FK_TAG_END: u8 = 52
+const FK_CYLINDER_END: u8 = 53
+const FK_CYLINDER_START: u8 = 54
+const FK_DOUBLE_CIRCLE_END: u8 = 55
+const FK_DOUBLE_CIRCLE_START: u8 = 56
+const FK_TRAP_END: u8 = 57
+const FK_INV_TRAP_END: u8 = 58
+const FK_TRAP_START: u8 = 59
+const FK_INV_TRAP_START: u8 = 60
+const FK_TAG_START: u8 = 61
+const FK_UP: u8 = 62
+const FK_SEP: u8 = 63
+const FK_DOWN: u8 = 64
+const FK_NODE_STRING: u8 = 65
+const FK_MINUS: u8 = 66
+const FK_UNICODE_TEXT: u8 = 67
+const FK_PIPE: u8 = 68
+const FK_PE: u8 = 69
+const FK_PS: u8 = 70
+const FK_SQE: u8 = 71
+const FK_SQS: u8 = 72
+const FK_DIAMOND_STOP: u8 = 73
+const FK_DIAMOND_START: u8 = 74
+const FK_SPACE: u8 = 75
+const FK_EOF: u8 = 76
+const FK_EMBED: u8 = 77
+const FK_EMBED_OPEN: u8 = 78
+const FK_EMBED_BODY: u8 = 79
+const FK_EMBED_END: u8 = 80
+
+@derive(Copy)
+pub struct FcTok {
+    k: u8
+    s: u32
+    e: u32
+}
+
+const FS_INITIAL: u8 = 0
+const FS_STRING: u8 = 1
+const FS_MD_STRING: u8 = 2
+const FS_ACC_TITLE: u8 = 3
+const FS_ACC_DESCR: u8 = 4
+const FS_ACC_ML: u8 = 5
+const FS_DIR: u8 = 6
+const FS_TEXT: u8 = 7
+const FS_ELLIPSE: u8 = 8
+const FS_TRAP: u8 = 9
+const FS_EDGE: u8 = 10
+const FS_THICK: u8 = 11
+const FS_DOTTED: u8 = 12
+const FS_CLICK: u8 = 13
+const FS_CBNAME: u8 = 14
+const FS_CBARGS: u8 = 15
+const FS_SDATA: u8 = 16
+const FS_SDSTR: u8 = 17
+
+const FC_NONE: u64 = 18446744073709551615
+
+const STOP_TEXT: u8 = 0
+const STOP_TRAP: u8 = 1
+
+struct FcLexer {
+    text: str
+    len: u64
+    n: u64
+    p: u64
+    state: u8
+    stack: Vec<u8>
+    toks: Vec<FcTok>
+    first_graph: bool
+    dir_next: u64
+    at_next: u64
+    line_end_at: u64
+    dir_failed: u64
+    run_end: u64
+    run_at: u64
+    ws_from: u64
+    ws_to: u64
+    embed_brace: u64
+}
+
+fn fc_is_word(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }
+
+fn fc_is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+fn fc_is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+fn fc_is_nl(b: u8) -> bool { b == '\n' || b == '\r' }
+
+fn fc_is_text_stop(b: u8) -> bool { b == '[' || b == ']' || b == '(' || b == ')' || b == '{' || b == '}' || b == '|' }
+
+fn fc_is_trap_stop(b: u8) -> bool { b == '\\' || b == '[' || b == ']' || b == '(' || b == ')' || b == '{' || b == '}' || b == '/' }
+
+fn fc_is_ellipse_stop(b: u8) -> bool { b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}' }
+
+fn fc_keyword_start(b: u8) -> bool {
+    b == 'a' || b == '@' || b == 'c' || b == '"' || b == 'h' || b == '_' || b == 's' || b == 'd' || b == 'l' || b == 'i' || b == 'f' || b == 'g' || b == 'e'
+}
+
+fn fc_punct_start(b: u8) -> bool {
+    fc_is_digit(b) || b == '#' || b == ':' || b == '&' || b == ';' || b == ',' || b == '*' || b == '^' || b == 'x' || b == 'o' || b == '.' || b == '<' || b == '-' || b == '=' || b == '~' || b == '[' || b == '(' || b == '|' || b == '{' || b == '>' || b == '\\' || b == 'v'
+}
+
+fn fc_blankish(b: u8) -> bool { b >= 128 || b == ' ' || (b >= 9 && b <= 13) }
+
+fn fc_node_char(b: u8) -> bool {
+    fc_is_word(b) || b == '!' || b == '"' || b == '#' || b == '$' || b == '%' || b == '&' || b == '\'' || b == '*' || b == '+' || b == '.' || b == '`' || b == '?' || b == '\\' || b == '/'
+}
+
+pub fn fc_lex(s: str) -> Vec<FcTok> fails { Fail } {
+    if s.len() >= 4294967295 { fail failure("the diagram text is too large") }
+    let lx = FcLexer {
+        text: s.clone(),
+        len: s.len() - 1,
+        n: s.len(),
+        p: 0,
+        state: FS_INITIAL,
+        stack: [],
+        toks: Vec.with_capacity(s.len() / 4 + 8),
+        first_graph: true,
+        dir_next: FC_NONE,
+        at_next: FC_NONE,
+        line_end_at: FC_NONE,
+        dir_failed: 0,
+        run_end: 0,
+        run_at: FC_NONE,
+        ws_from: FC_NONE,
+        ws_to: FC_NONE,
+        embed_brace: FC_NONE,
+    }
+    lx.dir_next = find_at(s, "direction", 0) ?? FC_NONE
+    lx.at_next = find_at(s, "@", 0) ?? FC_NONE
+    lx.lex_all()?
+    let toks: Vec<FcTok> = []
+    std.mem.swap(mut toks, mut lx.toks)
+    toks
+}
+
+fn FcLexer.at(l: FcLexer, i: u64) -> u8 { if i < l.n { l.text.byte(i) } else { 0 } }
+
+fn FcLexer.sp(l: FcLexer, i: u64) -> u64 {
+    if i >= l.n { return 0 }
+    let b = l.text.byte(i)
+    if b < 128 { return if b == ' ' || (b >= 9 && b <= 13) { 1 } else { 0 } }
+    match char_at(l.text, i) {
+        .Some(c) => if is_js_space(c) { utf8_width(c) } else { 0 },
+        .None => 0,
+    }
+}
+
+fn FcLexer.clen(l: FcLexer, i: u64) -> u64 {
+    let b = l.at(i)
+    if b <= 0x7f { return 1 }
+    if b >= 0xc0 && b <= 0xdf { return 2 }
+    if b >= 0xe0 && b <= 0xef { return 3 }
+    4
+}
+
+fn FcLexer.lex_all(mut l: FcLexer) fails { Fail } {
+    while l.p < l.len && l.sp(l.p) > 0 { l.p += l.sp(l.p) }
+    while l.p < l.n {
+        let before = l.p
+        let c = l.text.byte(l.p)
+        if !l.step(c) || l.p == before { fail failure("Unexpected character at offset $before") }
+    }
+    let tail_kind: u8 = if l.state == FS_ACC_TITLE {
+        FK_ACC_TITLE_VALUE
+    } else if l.state == FS_ACC_DESCR {
+        FK_ACC_DESCR_VALUE
+    } else if l.state == FS_ACC_ML {
+        FK_ACC_DESCR_MULTI
+    } else if l.state == FS_CLICK {
+        FK_CLICK
+    } else if l.state == FS_CBNAME {
+        FK_CALLBACK_NAME
+    } else if l.state == FS_CBARGS {
+        FK_CALLBACK_ARGS
+    } else {
+        FK_EOS
+    }
+    if tail_kind != FK_EOS { l.put(tail_kind, l.len, l.len) }
+    if l.state == FS_INITIAL { l.put(FK_EOF, l.len, l.len) }
+}
+
+fn FcLexer.put(mut l: FcLexer, k: u8, s: u64, e: u64) {
+    l.toks.push(FcTok { k, s: s.to_u32(), e: e.to_u32() })
+}
+
+fn FcLexer.emit(mut l: FcLexer, k: u8, s: u64, end: u64) {
+    let a = std.num.min<u64>(s, l.len)
+    let last = std.num.min<u64>(end, l.len)
+    let b = if last > s { last } else { a }
+    l.put(k, a, b)
+    l.p = end
+}
+
+fn FcLexer.token(mut l: FcLexer, k: u8, length: u64) -> bool {
+    l.emit(k, l.p, l.p + length)
+    true
+}
+
+fn FcLexer.push_state(mut l: FcLexer, st: u8) {
+    l.stack.push(l.state)
+    l.state = st
+}
+
+fn FcLexer.pop_state(mut l: FcLexer) {
+    l.state = l.stack.pop() catch { NotFound => FS_INITIAL }
+}
+
+fn FcLexer.open(mut l: FcLexer, st: u8, k: u8, length: u64) -> bool {
+    l.push_state(st)
+    l.token(k, length)
+}
+
+fn FcLexer.find_byte(l: FcLexer, ch: u8, start: u64) -> u64 {
+    let i = start
+    while i < l.n {
+        if l.text.byte(i) == ch { return i }
+        i += 1
+    }
+    l.n
+}
+
+fn FcLexer.skip_ws(mut l: FcLexer, q: u64) -> u64 {
+    if l.ws_from != FC_NONE && q >= l.ws_from && q <= l.ws_to { return l.ws_to }
+    let j = q
+    if l.sp(q) > 0 {
+        loop {
+            let w = l.sp(j)
+            if w == 0 { break }
+            j += w
+        }
+        l.ws_from = q
+        l.ws_to = j
+    }
+    j
+}
+
+fn FcLexer.blank_run_end(l: FcLexer, q: u64) -> u64 {
+    let j = q
+    loop {
+        let next = j + std.num.max<u64>(l.sp(j), 1)
+        if next < l.n && l.sp(next) > 0 { j = next } else { return j }
+    }
+}
+
+fn FcLexer.entity_at(l: FcLexer, q: u64) -> bool {
+    let j = q + 1
+    while fc_is_word(l.at(j)) { j += 1 }
+    j > q + 1 && l.at(j) == ';'
+}
+
+fn FcLexer.starts(l: FcLexer, word: str) -> bool { l.text.matches_at(l.p, word) }
+
+fn FcLexer.kw(l: FcLexer, word: str) -> bool { l.text.matches_at(l.p, word) && !fc_is_word(l.at(l.p + word.len())) }
+
+fn FcLexer.link_char(mut l: FcLexer, q: u64) -> u8 {
+    let j = l.skip_ws(q)
+    let d = l.at(j)
+    if d == 'x' || d == 'o' || d == '<' { l.at(j + 1) } else { d }
+}
+
+fn FcLexer.lead_end(mut l: FcLexer, q: u64) -> u64 {
+    let i = l.skip_ws(q)
+    let c = l.at(i)
+    if c == 'x' || c == 'o' || c == '<' { i + 1 } else { i }
+}
+
+fn FcLexer.m_link(mut l: FcLexer, q: u64, ch: u8) -> Option<u64> {
+    let i = l.lead_end(q)
+    if l.at(i) != ch || l.at(i + 1) != ch { return .None }
+    let j = i + 2
+    while l.at(j) == ch { j += 1 }
+    let c = l.at(j)
+    let end = if c == 'x' || c == 'o' || c == '>' {
+        j + 1
+    } else if j - i >= 3 {
+        j
+    } else {
+        return .None
+    }
+    .Some(l.skip_ws(end))
+}
+
+fn FcLexer.m_start(mut l: FcLexer, q: u64, ch: u8) -> Option<u64> {
+    let i = l.lead_end(q)
+    if l.at(i) != ch || l.at(i + 1) != ch { return .None }
+    .Some(l.skip_ws(i + 2))
+}
+
+fn FcLexer.m_dotted(mut l: FcLexer, q: u64) -> Option<u64> {
+    let i = l.lead_end(q)
+    if l.at(i) == '-' { i += 1 }
+    if l.at(i) != '.' { return .None }
+    let j = i
+    while l.at(j) == '.' { j += 1 }
+    if l.at(j) != '-' { return .None }
+    j += 1
+    let c = l.at(j)
+    if c == 'x' || c == 'o' || c == '>' { j += 1 }
+    .Some(l.skip_ws(j))
+}
+
+fn FcLexer.m_dotted_start(mut l: FcLexer, q: u64) -> Option<u64> {
+    let i = l.lead_end(q)
+    if l.at(i) == '-' && l.at(i + 1) == '.' { .Some(l.skip_ws(i + 2)) } else { .None }
+}
+
+fn FcLexer.m_invis(mut l: FcLexer, q: u64) -> Option<u64> {
+    let i = l.skip_ws(q)
+    let j = i
+    while l.at(j) == '~' { j += 1 }
+    if j - i >= 3 { .Some(l.skip_ws(j)) } else { .None }
+}
+
+fn FcLexer.invis_ahead(mut l: FcLexer, q: u64) -> bool {
+    let j = l.skip_ws(q)
+    l.at(j) == '~'
+}
+
+fn FcLexer.invis_link(mut l: FcLexer) -> bool {
+    let p = l.p
+    if !l.invis_ahead(p) { return false }
+    match l.m_invis(p) {
+        .Some(e) => {
+            l.emit(FK_LINK, p, e)
+            true
+        }
+        .None => false,
+    }
+}
+
+fn FcLexer.step(mut l: FcLexer, c: u8) -> bool {
+    let s = l.state
+    if s == FS_INITIAL { return l.initial(c) }
+    if s == FS_STRING { return l.string(c) }
+    if s == FS_MD_STRING { return l.md_string(c) }
+    if s == FS_ACC_TITLE || s == FS_ACC_DESCR { return l.acc_value() }
+    if s == FS_ACC_ML { return l.acc_descr_multiline(c) }
+    if s == FS_DIR { return l.dir(c) }
+    if s == FS_TEXT { return l.text_state(c) }
+    if s == FS_ELLIPSE { return l.ellipse_text(c) }
+    if s == FS_TRAP { return l.trap_text(c) }
+    if s == FS_EDGE { return l.edge_text_of(c, '-', 0) }
+    if s == FS_THICK { return l.edge_text_of(c, '=', 0) }
+    if s == FS_DOTTED { return l.edge_text_of(c, '.', '-') }
+    if s == FS_CLICK { return l.click(c) }
+    if s == FS_CBNAME { return l.callback_name(c) }
+    if s == FS_CBARGS { return l.callback_args(c) }
+    if s == FS_SDATA { return l.shape_data(c) }
+    if s == FS_SDSTR { return l.shape_data_str(c) }
+    false
+}
+
+fn FcLexer.initial(mut l: FcLexer, c: u8) -> bool {
+    if l.embed_brace != FC_NONE && l.p >= l.embed_brace {
+        if l.p == l.embed_brace { return l.embed_body() }
+        l.embed_brace = FC_NONE
+    }
+    if c == 'm' && l.embed_opener() { return true }
+    if fc_keyword_start(c) && l.keyword(c) { return true }
+    if l.dir_next != FC_NONE && l.direction() { return true }
+    if l.at_next != FC_NONE && l.link_id(c) { return true }
+    if fc_punct_start(c) && l.punctuation(c) { return true }
+    if fc_blankish(c) && l.blank_rule(c) { return true }
+    l.word(c)
+}
+
+fn FcLexer.keyword(mut l: FcLexer, c: u8) -> bool {
+    if c == 'a' { return l.acc_keyword() }
+    if c == '@' {
+        if l.at(l.p + 1) != '{' { return false }
+        l.push_state(FS_SDATA)
+        return l.token(FK_SHAPE_DATA, 2)
+    }
+    if c == 'c' { return l.c_keyword() }
+    if c == '"' {
+        l.quote()
+        return true
+    }
+    if c == 'h' {
+        let p = l.p
+        if !l.starts("href") { return false }
+        let w = l.sp(p + 4)
+        if w == 0 { return false }
+        l.emit(FK_HREF, p, p + 4 + w)
+        return true
+    }
+    if c == '_' {
+        if l.kw("_self") { return l.token(FK_LINK_TARGET, 5) }
+        if l.kw("_blank") { return l.token(FK_LINK_TARGET, 6) }
+        if l.kw("_parent") { return l.token(FK_LINK_TARGET, 7) }
+        if l.kw("_top") { return l.token(FK_LINK_TARGET, 4) }
+        return false
+    }
+    l.own_keyword(c)
+}
+
+fn FcLexer.graph_keyword(mut l: FcLexer, length: u64) -> bool {
+    if l.first_graph {
+        l.first_graph = false
+        l.push_state(FS_DIR)
+    }
+    l.token(FK_GRAPH, length)
+}
+
+fn FcLexer.own_keyword(mut l: FcLexer, c: u8) -> bool {
+    if c == 's' {
+        if l.kw("style") { return l.token(FK_STYLE, 5) }
+        if l.kw("swimlane-beta") { return l.graph_keyword(13) }
+        if l.kw("subgraph") { return l.token(FK_SUBGRAPH, 8) }
+    } else if c == 'd' {
+        if l.kw("default") { return l.token(FK_DEFAULT, 7) }
+    } else if c == 'l' {
+        if l.kw("linkStyle") { return l.token(FK_LINK_STYLE, 9) }
+    } else if c == 'i' {
+        if l.kw("interpolate") { return l.token(FK_INTERPOLATE, 11) }
+    } else if c == 'f' {
+        if l.kw("flowchart-elk") { return l.graph_keyword(13) }
+        if l.kw("flowchart") { return l.graph_keyword(9) }
+    } else if c == 'g' {
+        if l.kw("graph") { return l.graph_keyword(5) }
+    } else if c == 'e' {
+        if l.kw("end") {
+            let e = l.skip_ws(l.p + 3)
+            l.emit(FK_END, l.p, e)
+            return true
+        }
+    }
+    false
+}
+
+fn FcLexer.acc_match(mut l: FcLexer, word: str, opener: u8) -> Option<u64> {
+    let p = l.p
+    if !l.starts(word) { return .None }
+    let i = l.skip_ws(p + word.len())
+    if l.at(i) != opener { return .None }
+    .Some(l.skip_ws(i + 1))
+}
+
+fn FcLexer.acc_keyword(mut l: FcLexer) -> bool {
+    if !l.starts("acc") { return false }
+    if l.acc_match("accTitle", ':') is .Some(e) {
+        l.push_state(FS_ACC_TITLE)
+        l.emit(FK_ACC_TITLE, l.p, e)
+        return true
+    }
+    if l.acc_match("accDescr", ':') is .Some(e) {
+        l.push_state(FS_ACC_DESCR)
+        l.emit(FK_ACC_DESCR, l.p, e)
+        return true
+    }
+    if l.acc_match("accDescr", '{') is .Some(e) {
+        l.push_state(FS_ACC_ML)
+        l.p = e
+        return true
+    }
+    false
+}
+
+fn FcLexer.c_keyword(mut l: FcLexer) -> bool {
+    let p = l.p
+    if l.starts("call") {
+        let e = l.skip_ws(p + 4)
+        if e > p + 4 {
+            l.push_state(FS_CBNAME)
+            l.p = e
+            return true
+        }
+    }
+    if l.kw("classDef") { return l.token(FK_CLASS_DEF, 8) }
+    if l.kw("class") { return l.token(FK_CLASS, 5) }
+    if l.starts("click") {
+        let e = l.skip_ws(p + 5)
+        if e > p + 5 {
+            l.push_state(FS_CLICK)
+            l.p = e
+            return true
+        }
+    }
+    false
+}
+
+fn FcLexer.line_break_at(l: FcLexer, from: u64) -> u64 {
+    let i = from
+    while i < l.n {
+        let b = l.text.byte(i)
+        if b == '\n' || b == '\r' { return i }
+        if b == 0xe2 && l.at(i + 1) == 0x80 && (l.at(i + 2) == 0xa8 || l.at(i + 2) == 0xa9) { return i }
+        i += 1
+    }
+    l.n
+}
+
+fn FcLexer.direction(mut l: FcLexer) -> bool {
+    let p = l.p
+    if l.dir_next == FC_NONE || p < l.dir_failed { return false }
+    if l.dir_next < p { l.dir_next = find_at(l.text, "direction", p) ?? FC_NONE }
+    if l.dir_next == FC_NONE { return false }
+    if l.line_end_at == FC_NONE || l.line_end_at < p { l.line_end_at = l.line_break_at(p) }
+    if l.dir_next >= l.line_end_at { return false }
+    for i in 0..5 {
+        let found = if i == 0 {
+            l.m_direction(p, "TB")
+        } else if i == 1 {
+            l.m_direction(p, "BT")
+        } else if i == 2 {
+            l.m_direction(p, "RL")
+        } else if i == 3 {
+            l.m_direction(p, "LR")
+        } else {
+            l.m_direction(p, "TD")
+        }
+        if found is .Some(e) {
+            let k = if i == 0 {
+                FK_DIRECTION_TB
+            } else if i == 1 {
+                FK_DIRECTION_BT
+            } else if i == 2 {
+                FK_DIRECTION_RL
+            } else if i == 3 {
+                FK_DIRECTION_LR
+            } else {
+                FK_DIRECTION_TD
+            }
+            l.emit(k, p, e)
+            return true
+        }
+    }
+    l.dir_failed = l.line_end_at
+    false
+}
+
+fn FcLexer.m_direction(l: FcLexer, p: u64, word: str) -> Option<u64> {
+    let at = l.line_end_at
+    while at >= p + 9 {
+        let start = at - 9
+        if l.text.matches_at(start, "direction") {
+            let j = start + 9
+            let ws = j
+            loop {
+                let w = l.sp(j)
+                if w == 0 { break }
+                j += w
+            }
+            if j > ws && l.text.matches_at(j, word) {
+                let e = j + 2
+                while e < l.n && !fc_is_nl(l.text.byte(e)) { e += 1 }
+                return .Some(e)
+            }
+        }
+        at -= 1
+    }
+    .None
+}
+
+fn FcLexer.is_run_break(l: FcLexer, ch: u8, q: u64) -> bool { fc_is_text_stop(ch) || ch == '"' || l.sp(q) > 0 }
+
+fn FcLexer.link_id(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    if l.at_next == FC_NONE || l.is_run_break(c, p) { return false }
+    if p >= l.run_end { l.scan_run(p) }
+    if l.run_at == FC_NONE || l.run_at <= p { return false }
+    l.emit(FK_LINK_ID, p, l.run_at + 1)
+    true
+}
+
+fn FcLexer.scan_run(mut l: FcLexer, p: u64) {
+    if l.at_next != FC_NONE && l.at_next < p { l.at_next = find_at(l.text, "@", p) ?? FC_NONE }
+    let q = p
+    while q < l.n && !l.is_run_break(l.text.byte(q), q) { q += 1 }
+    l.run_end = q
+    l.run_at = FC_NONE
+    if l.at_next != FC_NONE && l.at_next < q {
+        let k = std.num.min<u64>(q, l.n - 1)
+        while k > l.at_next {
+            k -= 1
+            if l.text.byte(k) == '@' {
+                let after = l.at(k + 1)
+                if after != '{' && after != '"' {
+                    l.run_at = k
+                    return
+                }
+            }
+        }
+    }
+}
+
+fn FcLexer.punctuation(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    if fc_is_digit(c) {
+        let e = p + 1
+        while fc_is_digit(l.at(e)) { e += 1 }
+        l.emit(FK_NUM, p, e)
+        return true
+    }
+    if c == '#' {
+        if l.entity_at(p) { return false }
+        return l.token(FK_BRKT, 1)
+    }
+    if c == ':' {
+        return if l.at(p + 1) == ':' && l.at(p + 2) == ':' { l.token(FK_STYLE_SEP, 3) } else { l.token(FK_COLON, 1) }
+    }
+    if c == '&' { return l.token(FK_AMP, 1) }
+    if c == ';' { return l.token(FK_SEMI, 1) }
+    if c == ',' { return l.token(FK_COMMA, 1) }
+    if c == '*' { return l.token(FK_MULT, 1) }
+    if c == '^' { return l.token(FK_UP, 1) }
+    l.shape_or_link(c)
+}
+
+fn FcLexer.shape_or_link(mut l: FcLexer, c: u8) -> bool {
+    if c == 'x' || c == 'o' || c == '.' { return l.link(c) || l.node_string() }
+    if c == '<' { return l.link(c) || l.token(FK_TAG_START, 1) }
+    if c == '-' { return l.link(c) || l.node_string() || l.token(FK_MINUS, 1) }
+    if c == '=' || c == '~' { return l.link(c) }
+    l.shape_lex(c)
+}
+
+fn FcLexer.shape_lex(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    if c == '[' {
+        if l.at(p + 1) == '|' { return l.token(FK_PROPS_START, 2) }
+        return l.opener(c)
+    }
+    if c == '(' || c == '|' || c == '{' { return l.opener(c) }
+    if c == '>' {
+        l.push_state(FS_TEXT)
+        return l.token(FK_TAG_END, 1)
+    }
+    if c == '\\' {
+        if l.at(p + 1) == '|' { return l.token(FK_SEP, 2) }
+        return l.node_string()
+    }
+    if c == 'v' {
+        if !fc_is_word(l.at(p + 1)) { return l.token(FK_DOWN, 1) }
+        return l.node_string()
+    }
+    false
+}
+
+fn FcLexer.opener(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    if c == '(' {
+        let d = l.at(p + 1)
+        if d == '-' { return l.open(FS_ELLIPSE, FK_ELLIPSE_START, 2) }
+        if d == '[' { return l.open(FS_TEXT, FK_STADIUM_START, 2) }
+        if d == '(' && l.at(p + 2) == '(' { return l.open(FS_TEXT, FK_DOUBLE_CIRCLE_START, 3) }
+        return l.open(FS_TEXT, FK_PS, 1)
+    }
+    if c == '[' {
+        let d = l.at(p + 1)
+        if d == '[' { return l.open(FS_TEXT, FK_SUBROUTINE_START, 2) }
+        if d == '(' { return l.open(FS_TEXT, FK_CYLINDER_START, 2) }
+        if d == '/' { return l.open(FS_TRAP, FK_TRAP_START, 2) }
+        if d == '\\' { return l.open(FS_TRAP, FK_INV_TRAP_START, 2) }
+        return l.open(FS_TEXT, FK_SQS, 1)
+    }
+    if c == '|' { return l.open(FS_TEXT, FK_PIPE, 1) }
+    if c == '{' { return l.open(FS_TEXT, FK_DIAMOND_START, 1) }
+    false
+}
+
+fn FcLexer.node_string(mut l: FcLexer) -> bool {
+    let p = l.p
+    let q = p
+    while q < l.n {
+        let ch = l.text.byte(q)
+        if ch == '#' && l.entity_at(q) { break }
+        if fc_node_char(ch) {
+            q += 1
+        } else if ch == '-' && q + 1 < l.n {
+            let d = l.text.byte(q + 1)
+            if d == '>' || d == '-' || d == '.' { break }
+            q += 1
+        } else {
+            break
+        }
+    }
+    if q == p { return false }
+    l.emit(FK_NODE_STRING, p, q)
+    true
+}
+
+fn FcLexer.word(mut l: FcLexer, c: u8) -> bool {
+    if c < 128 { return l.node_string() }
+    let .Some(ch) = char_at(l.text, l.p) else { return false }
+    if !fc_unicode_letter(ch) { return false }
+    l.token(FK_UNICODE_TEXT, utf8_width(ch))
+}
+
+fn FcLexer.link(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    let d = l.link_char(p)
+    if d == '-' {
+        if l.m_link(p, '-') is .Some(e) {
+            l.emit(FK_LINK, p, e)
+            return true
+        }
+        if l.m_start(p, '-') is .Some(e) {
+            l.push_state(FS_EDGE)
+            l.emit(FK_START_LINK, p, e)
+            return true
+        }
+        if l.m_dotted(p) is .Some(e) {
+            l.emit(FK_LINK, p, e)
+            return true
+        }
+        if l.m_dotted_start(p) is .Some(e) {
+            l.push_state(FS_DOTTED)
+            l.emit(FK_START_LINK, p, e)
+            return true
+        }
+    } else if d == '=' {
+        if l.m_link(p, '=') is .Some(e) {
+            l.emit(FK_LINK, p, e)
+            return true
+        }
+        if l.m_start(p, '=') is .Some(e) {
+            l.push_state(FS_THICK)
+            l.emit(FK_START_LINK, p, e)
+            return true
+        }
+    } else if d == '.' {
+        if l.m_dotted(p) is .Some(e) {
+            l.emit(FK_LINK, p, e)
+            return true
+        }
+    }
+    c != '-' && c != '=' && c != '.' && l.invis_link()
+}
+
+fn FcLexer.blank_rule(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    if l.sp(p) == 0 { return false }
+    if l.link(c) { return true }
+    let e = p
+    while l.at(e) == '\n' { e += 1 }
+    if e > p {
+        l.emit(FK_NEWLINE, p, e)
+        return true
+    }
+    e = p
+    loop {
+        let w = l.sp(e)
+        if w == 0 || fc_is_nl(l.text.byte(e)) { break }
+        e += w
+    }
+    if e > p {
+        l.emit(FK_SPACE, p, e)
+        return true
+    }
+    false
+}
+
+fn FcLexer.quote(mut l: FcLexer) {
+    if l.at(l.p + 1) == '`' {
+        l.push_state(FS_MD_STRING)
+        l.p += 2
+    } else {
+        l.push_state(FS_STRING)
+        l.p += 1
+    }
+}
+
+fn FcLexer.string(mut l: FcLexer, c: u8) -> bool {
+    if c == '"' {
+        if l.at(l.p + 1) == '`' {
+            l.push_state(FS_MD_STRING)
+            l.p += 2
+        } else {
+            l.pop_state()
+            l.p += 1
+        }
+    } else {
+        let e = l.find_byte('"', l.p)
+        l.emit(FK_STR, l.p, e)
+    }
+    true
+}
+
+fn FcLexer.md_string(mut l: FcLexer, c: u8) -> bool {
+    if c == '`' {
+        if l.at(l.p + 1) != '"' { return false }
+        l.pop_state()
+        l.p += 2
+        return true
+    }
+    if c == '"' {
+        l.quote()
+        return true
+    }
+    let q = l.p + l.clen(l.p)
+    while q < l.n {
+        let ch = l.text.byte(q)
+        if ch == '`' || ch == '"' { break }
+        q += 1
+    }
+    l.emit(FK_MD_STR, l.p, q)
+    true
+}
+
+fn FcLexer.acc_value(mut l: FcLexer) -> bool {
+    let k = if l.state == FS_ACC_TITLE { FK_ACC_TITLE_VALUE } else { FK_ACC_DESCR_VALUE }
+    let e = l.p
+    while e < l.n && !fc_is_nl(l.text.byte(e)) { e += 1 }
+    l.pop_state()
+    l.emit(k, l.p, e)
+    true
+}
+
+fn FcLexer.acc_descr_multiline(mut l: FcLexer, c: u8) -> bool {
+    if c == '}' {
+        l.pop_state()
+        l.p += 1
+    } else {
+        let e = l.find_byte('}', l.p)
+        l.emit(FK_ACC_DESCR_MULTI, l.p, e)
+    }
+    true
+}
+
+fn FcLexer.dir(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    if c == '"' {
+        l.quote()
+        return true
+    }
+    let j = p
+    let last = FC_NONE
+    loop {
+        let w = l.sp(j)
+        if w == 0 { break }
+        if l.text.byte(j) == '\n' { last = j }
+        j += w
+    }
+    if last != FC_NONE {
+        l.pop_state()
+        l.emit(FK_NO_DIR, p, last + 1)
+        return true
+    }
+    let i = l.skip_ws(p)
+    let d = l.at(i)
+    let second = l.at(i + 1)
+    let paired = (d == 'L' && second == 'R') || (d == 'R' && second == 'L') || (d == 'T' && second == 'B') || (d == 'B' && second == 'T') || (d == 'T' && second == 'D') || (d == 'B' && second == 'R')
+    let found: u64 = if paired && !fc_is_word(l.at(i + 2)) {
+        i + 2
+    } else if d == '<' || d == '>' || d == '^' {
+        i + 1
+    } else if d == 'v' && !fc_is_word(l.at(i + 1)) {
+        i + 1
+    } else {
+        FC_NONE
+    }
+    if found != FC_NONE {
+        l.pop_state()
+        l.emit(FK_DIR, p, found)
+        return true
+    }
+    if l.label_token(c) is .Some(r) { return r }
+    l.opener(c)
+}
+
+fn FcLexer.label_token(mut l: FcLexer, c: u8) -> Option<bool> {
+    if (c == '~' || l.sp(l.p) > 0) && l.invis_link() { .Some(true) } else { .None }
+}
+
+fn FcLexer.run_end_at(l: FcLexer, from: u64, stop: u8, quotes: bool) -> u64 {
+    let q = from
+    while q < l.n {
+        let ch = l.text.byte(q)
+        let stops = if stop == STOP_TEXT { fc_is_text_stop(ch) } else { fc_is_trap_stop(ch) }
+        if stops || (quotes && ch == '"') { break }
+        q += 1
+    }
+    q
+}
+
+fn FcLexer.text_state(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    let d = l.at(p + 1)
+    if c == '(' || c == '[' || c == '{' { return l.opener(c) }
+    if c == ']' {
+        l.pop_state()
+        if d == ')' { return l.token(FK_STADIUM_END, 2) }
+        if d == ']' { return l.token(FK_SUBROUTINE_END, 2) }
+        return l.token(FK_SQE, 1)
+    }
+    if c == ')' {
+        l.pop_state()
+        if d == ']' { return l.token(FK_CYLINDER_END, 2) }
+        if d == ')' && l.at(p + 2) == ')' { return l.token(FK_DOUBLE_CIRCLE_END, 3) }
+        return l.token(FK_PE, 1)
+    }
+    if c == '|' {
+        l.pop_state()
+        return l.token(FK_PIPE, 1)
+    }
+    if c == '}' {
+        l.pop_state()
+        return l.token(FK_DIAMOND_STOP, 1)
+    }
+    if c == '"' {
+        l.quote()
+        return true
+    }
+    if l.label_token(c) is .Some(r) { return r }
+    let e = l.run_end_at(p + l.clen(p), STOP_TEXT, true)
+    l.emit(FK_TEXT, p, e)
+    true
+}
+
+fn FcLexer.ellipse_run(mut l: FcLexer, from: u64) -> u64 {
+    let q = from
+    while q < l.n {
+        let ch = l.text.byte(q)
+        if fc_is_ellipse_stop(ch) || ch == '"' { break }
+        if (ch == '-' || ch == '/') && l.at(q + 1) == ')' { break }
+        let sp = l.sp(q)
+        if (ch == '~' || sp > 0) && l.invis_ahead(q) && l.m_invis(q).is_some() { break }
+        if sp > 0 { q = l.blank_run_end(q) }
+        q += l.clen(q)
+    }
+    q
+}
+
+fn FcLexer.ellipse_text(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    let d = l.at(p + 1)
+    if c == '"' {
+        l.quote()
+        return true
+    }
+    if l.label_token(c) is .Some(r) { return r }
+    if (c == '-' || c == '/' || c == ')') && d == ')' {
+        l.pop_state()
+        return l.token(FK_ELLIPSE_END, 2)
+    }
+    if c == '(' || c == '[' || c == '{' { return l.opener(c) }
+    if c == ')' || c == ']' || c == '}' { return false }
+    let e = l.ellipse_run(p + l.clen(p))
+    l.emit(FK_TEXT, p, e)
+    true
+}
+
+fn FcLexer.close_state(mut l: FcLexer, k: u8) -> bool {
+    l.pop_state()
+    l.token(k, 2)
+}
+
+fn FcLexer.trap_text(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    let d = l.at(p + 1)
+    if c == '"' {
+        l.quote()
+        return true
+    }
+    if l.label_token(c) is .Some(r) { return r }
+    let end = d == ']'
+    if c == '(' {
+        if !end { return l.opener(c) }
+        return l.close_state(FK_TRAP_END)
+    }
+    if c == '[' || c == '{' { return l.opener(c) }
+    if c == '\\' {
+        if !end { return l.token(FK_TEXT, 1) }
+        return l.close_state(FK_TRAP_END)
+    }
+    if c == '/' {
+        if !end { return l.token(FK_TEXT, 1) }
+        return l.close_state(FK_INV_TRAP_END)
+    }
+    if c == ']' || c == ')' {
+        if !end { return false }
+        return l.close_state(FK_TRAP_END)
+    }
+    if c == '}' { return false }
+    if (c == '?' || c == '=') && end { return l.close_state(FK_TRAP_END) }
+    let e = l.run_end_at(p + l.clen(p), STOP_TRAP, false)
+    l.emit(FK_TEXT, p, e)
+    true
+}
+
+fn FcLexer.edge_re(mut l: FcLexer, q: u64, a: u8) -> Option<u64> {
+    if a == '=' { return l.m_link(q, '=') }
+    if a == '.' { return l.m_dotted(q) }
+    l.m_link(q, '-')
+}
+
+fn FcLexer.edge_text_of(mut l: FcLexer, c: u8, a: u8, b: u8) -> bool {
+    let p = l.p
+    if c == '"' {
+        l.quote()
+        return true
+    }
+    let d = l.link_char(p)
+    if d == a || (b != 0 && d == b) {
+        if l.edge_re(p, a) is .Some(e) {
+            l.pop_state()
+            l.emit(FK_LINK, p, e)
+            return true
+        }
+    }
+    if c == a && (a != '-' || l.at(p + 1) == '-') { return false }
+    let q = p + l.clen(p)
+    while q < l.n {
+        let ch = l.text.byte(q)
+        if ch == '"' { break }
+        if ch == a {
+            if a != '-' || l.at(q + 1) == '-' { break }
+        } else if ch == 'x' || ch == 'o' || ch == '<' || (b != 0 && ch == b) || l.sp(q) > 0 {
+            let dd = l.link_char(q)
+            if (dd == a || (b != 0 && dd == b)) && l.edge_re(q, a).is_some() { break }
+            if l.sp(q) > 0 { q = l.blank_run_end(q) }
+        }
+        q += l.clen(q)
+    }
+    l.emit(FK_EDGE_TEXT, p, q)
+    true
+}
+
+fn FcLexer.click(mut l: FcLexer, c: u8) -> bool {
+    if c == '"' {
+        l.quote()
+    } else if l.sp(l.p) > 0 {
+        l.pop_state()
+        l.p += l.sp(l.p)
+    } else {
+        let q = l.p + l.clen(l.p)
+        while q < l.n && l.sp(q) == 0 { q += 1 }
+        l.emit(FK_CLICK, l.p, q)
+    }
+    true
+}
+
+fn FcLexer.callback_name(mut l: FcLexer, c: u8) -> bool {
+    if c == '(' {
+        let i = l.skip_ws(l.p + 1)
+        let closed = l.at(i) == ')'
+        l.pop_state()
+        if closed {
+            l.p = i + 1
+        } else {
+            l.push_state(FS_CBARGS)
+            l.p += 1
+        }
+    } else {
+        let e = l.find_byte('(', l.p)
+        l.emit(FK_CALLBACK_NAME, l.p, e)
+    }
+    true
+}
+
+fn FcLexer.callback_args(mut l: FcLexer, c: u8) -> bool {
+    if c == ')' {
+        l.pop_state()
+        l.p += 1
+    } else {
+        let e = l.find_byte(')', l.p)
+        l.emit(FK_CALLBACK_ARGS, l.p, e)
+    }
+    true
+}
+
+fn FcLexer.shape_data(mut l: FcLexer, c: u8) -> bool {
+    let p = l.p
+    if c == '"' {
+        l.push_state(FS_SDSTR)
+        return l.token(FK_SHAPE_DATA, 1)
+    }
+    if c == '}' {
+        l.pop_state()
+        return l.token(FK_SHAPE_DATA_END, 1)
+    }
+    if c == '^' { return false }
+    let q = p + l.clen(p)
+    while q < l.n {
+        let ch = l.text.byte(q)
+        if ch == '}' || ch == '^' || ch == '"' { break }
+        q += 1
+    }
+    l.emit(FK_SHAPE_DATA, p, q)
+    true
+}
+
+fn FcLexer.shape_data_str(mut l: FcLexer, c: u8) -> bool {
+    if c == '"' {
+        l.pop_state()
+        return l.token(FK_SHAPE_DATA, 1)
+    }
+    let e = l.find_byte('"', l.p)
+    l.emit(FK_SHAPE_DATA, l.p, e)
+    true
+}
+
+fn FcLexer.embed_opener(mut l: FcLexer) -> bool {
+    let p = l.p
+    if !l.starts("mermaid") { return false }
+    let b = p
+    while b > 0 && fc_is_blank(l.text.byte(b - 1)) { b -= 1 }
+    if b > 0 && !fc_is_nl(l.text.byte(b - 1)) && l.text.byte(b - 1) != ';' { return false }
+    let e = p
+    while e < l.n && !fc_is_nl(l.text.byte(e)) { e += 1 }
+    let brace = l.opener_brace(p, e)
+    if brace == FC_NONE { return false }
+    l.embed_brace = brace
+    l.token(FK_EMBED, 7)
+}
+
+fn FcLexer.opener_brace(l: FcLexer, p: u64, end: u64) -> u64 {
+    if !l.text.matches_at(p, "mermaid") || !fc_is_blank(l.at(p + 7)) { return FC_NONE }
+    let last = end - 1
+    while last > p + 7 && fc_is_blank(l.text.byte(last)) { last -= 1 }
+    if l.text.byte(last) != '{' { return FC_NONE }
+    let id = p + 7
+    while id < last && fc_is_blank(l.text.byte(id)) { id += 1 }
+    if id == last { FC_NONE } else { last }
+}
+
+fn FcLexer.ends_in_brace(l: FcLexer, a: u64, e: u64) -> bool {
+    let quoted = false
+    let last: u8 = 0
+    let last_quoted = false
+    for j in a..e {
+        let c = l.text.byte(j)
+        if c == '"' { quoted = !quoted }
+        if !fc_is_blank(c) {
+            last = c
+            last_quoted = quoted
+        }
+    }
+    last == '{' && !last_quoted
+}
+
+fn FcLexer.closing_line(l: FcLexer, s: u64, end: u64) -> Option<u64> {
+    let depth: u64 = 1
+    let line = s
+    while line < end {
+        let e = line
+        while e < end && !fc_is_nl(l.text.byte(e)) { e += 1 }
+        let a = line
+        while a < e && fc_is_blank(l.text.byte(a)) { a += 1 }
+        if l.at(a) == '}' {
+            depth -= 1
+            if depth == 0 { return .Some(line) }
+        }
+        if l.ends_in_brace(a, e) { depth += 1 }
+        line = e + (if l.at(e) == '\r' && l.at(e + 1) == '\n' { 2 } else { 1 })
+    }
+    .None
+}
+
+fn FcLexer.embed_body(mut l: FcLexer) -> bool {
+    let p = l.p
+    l.embed_brace = FC_NONE
+    l.emit(FK_EMBED_OPEN, p, p + 1)
+    let s = p + 1
+    while s < l.len && !fc_is_nl(l.text.byte(s)) { s += 1 }
+    if l.at(s) == '\r' && l.at(s + 1) == '\n' { s += 1 }
+    s = std.num.min<u64>(s + 1, l.len)
+    match l.closing_line(s, l.len) {
+        .None => l.emit(FK_EMBED_BODY, s, l.len),
+        .Some(line) => {
+            l.emit(FK_EMBED_BODY, s, line)
+            let a = line
+            while a < l.len && fc_is_blank(l.text.byte(a)) { a += 1 }
+            l.emit(FK_EMBED_END, a, a + 1)
+        }
+    }
+    true
+}

@@ -1,0 +1,47 @@
+namespace eel
+
+pub const CARD_ONE: u8 = 0
+pub const CARD_ZERO_ONE: u8 = 1
+pub const CARD_ONE_MANY: u8 = 2
+pub const CARD_ZERO_MANY: u8 = 3
+pub const CARD_NONE: u8 = 4
+pub const CARD_ARROW: u8 = 5
+
+pub struct Attr {
+    ty: str
+    name: str
+    marks: str
+    comment: str
+}
+
+pub struct Style {
+    fill: Option<str>
+    stroke: Option<str>
+    stroke_width: Option<str>
+    color: Option<str>
+}
+
+pub struct Entity {
+    name: str
+    attrs: Vec<Attr>
+    style: Style
+}
+
+pub struct Rel {
+    a: u64
+    b: u64
+    ca: u8
+    cb: u8
+    dashed: bool
+    label: str
+}
+
+pub struct Model {
+    entities: Vec<Entity>
+    rels: Vec<Rel>
+    notes: Vec<str>
+}
+
+pub fn Style.plain() -> Style { Style { fill: .None, stroke: .None, stroke_width: .None, color: .None } }
+
+pub fn Model.empty() -> Model { Model { entities: [], rels: [], notes: [] } }

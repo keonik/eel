@@ -1,0 +1,90 @@
+namespace eel
+
+pub enum Kind {
+    Er
+    Flowchart
+    Class
+    State
+    Other { name: str }
+}
+
+pub const DIAGRAM_NAMES: str = "c4, c4beta, requirement, sequence, gitgraph, info, json, yaml, zenuml, architecture, eventmodeling, agentflow, mindmap, treemap, treeview, journey, timeline, kanban, pie, quadrant, xychart, radar, sankey, packet, block, gantt, venn, ishikawa, wardley, railroad, cynefin, usecase"
+
+fn word_is(first: str, w: str) -> bool {
+    if !first.starts_with(w) { return false }
+    if first.len() == w.len() { return true }
+    let b = first.byte(w.len())
+    !(is_word_b(b) || b == '-')
+}
+
+fn diagram_of(h: str) -> Option<str> {
+    if word_is(h, "C4Context") || word_is(h, "C4Container") || word_is(h, "C4Component") || word_is(h, "C4Dynamic") || word_is(h, "C4Deployment") { return .Some("c4") }
+    if word_is(h, "c4-beta") { return .Some("c4beta") }
+    if word_is(h, "requirementDiagram") || word_is(h, "requirement") { return .Some("requirement") }
+    if word_is(h, "sequenceDiagram") { return .Some("sequence") }
+    if h.starts_with("gitGraph") { return .Some("gitgraph") }
+    if word_is(h, "info") { return .Some("info") }
+    if word_is(h, "json") || word_is(h, "json-beta") { return .Some("json") }
+    if word_is(h, "yaml") || word_is(h, "yaml-beta") { return .Some("yaml") }
+    if word_is(h, "zenuml") { return .Some("zenuml") }
+    if h.starts_with("architecture") { return .Some("architecture") }
+    if h.starts_with("eventmodeling") { return .Some("eventmodeling") }
+    if word_is(h, "agentflow") || word_is(h, "agentflow-beta") { return .Some("agentflow") }
+    if h.starts_with("mindmap") { return .Some("mindmap") }
+    if h.starts_with("treemap") { return .Some("treemap") }
+    if h.starts_with("treeView-beta") { return .Some("treeview") }
+    if h.starts_with("journey") { return .Some("journey") }
+    if h.starts_with("timeline") { return .Some("timeline") }
+    if h.starts_with("kanban") { return .Some("kanban") }
+    if word_is(h, "pie") { return .Some("pie") }
+    if h.starts_with("quadrantChart") { return .Some("quadrant") }
+    if h.starts_with("xychart") { return .Some("xychart") }
+    if word_is(h, "radar-beta") { return .Some("radar") }
+    if h.starts_with("sankey") { return .Some("sankey") }
+    if h.starts_with("packet") { return .Some("packet") }
+    if h.starts_with("block") { return .Some("block") }
+    if h.starts_with("gantt") { return .Some("gantt") }
+    if h.starts_with("venn-beta") { return .Some("venn") }
+    if word_is(h, "ishikawa") || word_is(h, "ishikawa-beta") { return .Some("ishikawa") }
+    if lower(h).starts_with("wardley-beta") { return .Some("wardley") }
+    let l = lower(h)
+    if word_is(l, "railroad-beta") || word_is(l, "railroad-ebnf-beta") || word_is(l, "railroad-abnf-beta") || word_is(l, "railroad-peg-beta") { return .Some("railroad") }
+    if h.starts_with("cynefin-beta") {
+        let at: u64 = 12
+        if at >= h.len() || h.byte(at) == ':' || is_unicode_space(char_at(h, at) ?? 0) { return .Some("cynefin") }
+    }
+    if word_is(h, "usecase-beta") { return .Some("usecase") }
+    .None
+}
+
+pub fn detect(source: str) -> Kind fails { Fail } {
+    let src = if source.starts_with("\u{feff}") { tail(source, 3) } else { source.clone() }
+    let in_front = false
+    let first: Option<str> = .None
+    let only_prelude = true
+    for raw in lines(src) {
+        let l = trim(raw)
+        let prelude_before = only_prelude
+        if !(l.len() == 0 || l.starts_with("%%")) { only_prelude = false }
+        if l == "---" && (in_front || prelude_before) {
+            in_front = !in_front
+            continue
+        }
+        if in_front || l.len() == 0 || l.starts_with("%%") { continue }
+        first = .Some(l.clone())
+        break
+    }
+    let line = ""
+    if first is .Some(found) { line = found.clone() } else { fail failure("the diagram is empty") }
+    let n: u64 = 0
+    while n < line.len() && ((is_word_b(line.byte(n)) && line.byte(n) != '_') || line.byte(n) == '-') { n += 1 }
+    let word = lower(slice(line, 0, n))
+    if word == "erdiagram" { return .Er }
+    if word == "graph" || word == "flowchart" || word == "flowchart-elk" || word == "swimlane-beta" { return .Flowchart }
+    if word == "classdiagram" || word == "classdiagram-v2" { return .Class }
+    if (word == "statediagram" || word == "statediagram-v2") && line.starts_with("stateDiagram") { return .State }
+    match diagram_of(line) {
+        .Some(name) => .Other { name: name.clone() },
+        .None => fail failure("`$word` diagrams are not supported yet (erDiagram, flowchart, classDiagram, stateDiagram and $DIAGRAM_NAMES are)"),
+    }
+}

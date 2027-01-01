@@ -1,0 +1,1909 @@
+namespace eel
+
+const GT_TICK_FONT: f64 = 10.0
+const GT_TITLE_FONT: f64 = 18.0
+const GT_VERT_FONT: f64 = 15.0
+const GT_LABEL_GAP: f64 = 5.0
+const GT_LABEL_RIGHT_ROOM: f64 = 1.5
+const GT_SECTION_X: f64 = 10.0
+const GT_AXIS_BOTTOM_GAP: f64 = 50.0
+const GT_TICK_PADDING: f64 = 3.0
+const GT_ASCENT: f64 = 0.905
+const GT_LINE_HEIGHT: f64 = 1.15
+const GT_SMALLER: f64 = 1.2
+
+const GT_REGULAR: str = "7q7q9vfgfgopij5b9999atg87q997q7qfgfgfgfgfgfgfgfgfgfg7q7qg8g8g8fgs7ijijk2k2ijgzlmk27qdwijfgn5k2lmijlmk2ijgzk2ijq8ijijgz7q7q7qd1fg99fgfgdwfgfg7qfgfg6666dw66n5fgfgfgfg99dw7qfgdwk2dwdwdw9a789ag87q99fgfgfgfg78fg99khaafgg800khfcb4f9999999g0ex999999a5fgn6n6n6gzijijijijijijrsk2ijijijij7q7q7q7qk2k2lmlmlmlmlmg8lmk2k2k2k2ijijgzfgfgfgfgfgfgopdwfgfgfgfg7q7q7q7qfgfgfgfgfgfgfgf9gzfgfgfgfgdwfgdw"
+const GT_BOLD: str = "7q99d6fgfgopk26m9999atg87q997q7qfgfgfgfgfgfgfgfgfgfg9999g8g8g8gzr3k2k2k2k2ijgzlmk27qfgk2gzn5k2lmijlmk2ijgzk2ijq8ijijgz997q99g8fg99fggzfggzfg99gzgz7q7qfg7qopgzgzgzgzatfg99gzfglmfgfgdwat7satg87q99fgfgfgfg7sfg99khaafgg800khfcb4f9999999gofg999999a5fgn6n6n6gzk2k2k2k2k2k2rsk2ijijijij7q7q7q7qk2k2lmlmlmlmlmg8lmk2k2k2k2ijijgzfgfgfgfgfgfgopfgfgfgfgfg7q7q7q7qgzgzgzgzgzgzgzf9gzgzgzgzgzfggzfg"
+
+struct GtCfg {
+    title_top_margin: f64
+    bar_height: f64
+    bar_gap: f64
+    top_padding: f64
+    right_padding: f64
+    left_padding: f64
+    grid_start: f64
+    font_size: f64
+    section_font_size: f64
+    section_styles: u64
+    axis_format: Option<str>
+    tick_interval: Option<str>
+    weekday: Option<str>
+    top_axis: bool
+    compact: bool
+    width: f64
+    markdown: bool
+}
+
+fn gt_length(conf: Map<str, Json>, name: str, fallback: f64, mut notes: Vec<str>) -> f64 {
+    let n: f64 = std.f64.NAN
+    match conf.lookup(name.clone()) {
+        .None => return fallback,
+        .Some(v) => match v {
+            .Int { v: whole } => n = whole.to_f64(),
+            .Float { v: real } => n = real,
+            _ => {
+                if v.as_str() is .Some(t) {
+                    let bare = trim(t)
+                    while bare.ends_with("px") { bare = slice(bare, 0, bare.len() - 2) }
+                    n = std.num.parse_f64(trim(bare)) catch { _ => std.f64.NAN }
+                }
+            }
+        },
+    }
+    if !gt_bad(n) { return n }
+    notes.push("Ignored gantt.$name: it is not a length; using ${num(fallback)}")
+    fallback
+}
+
+fn gt_size(conf: Map<str, Json>, name: str, fallback: f64, mut notes: Vec<str>) -> f64 {
+    let v = gt_length(conf, name, fallback, mut notes)
+    if v > 0.0 { v } else { fallback }
+}
+
+fn gt_merge_conf(mut conf: Map<str, Json>, c: Json) {
+    let .Some(g) = c.get("gantt") else { return }
+    match g {
+        .Obj { keys, values } => {
+            for i in 0..keys.len() { conf.insert(keys[i].clone(), values[i].clone()) }
+        }
+        _ => {}
+    }
+}
+
+fn gt_conf_text(conf: Map<str, Json>, name: str) -> Option<str> {
+    if conf.lookup(name.clone()) is .Some(v) {
+        if v.as_str() is .Some(s) {
+            if s.len() > 0 { return .Some(s.clone()) }
+        }
+    }
+    .None
+}
+
+fn gt_is_true(v: Option<Json>) -> bool {
+    if v is .Some(j) {
+        match j {
+            .Bool { v: b } => return b,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn gt_config(src: str, mut notes: Vec<str>) -> GtCfg {
+    let conf: Map<str, Json> = Map.new()
+    if src.contains("gantt") || src.contains("config") || src.contains("displayMode") {
+        let found = configs(src)
+        let fm = Json.object()
+        let fm_config = false
+        match try front_matter(src) {
+            .Ok(front) => {
+                if front.value is .Some(v) { fm = v.clone() }
+            }
+            .Err(_) => {}
+        }
+        if fm.get("config") is .Some(_) { fm_config = true }
+        let split: u64 = 0
+        if fm_config && found.len() > 0 { split = 1 }
+        for i in 0..split { gt_merge_conf(mut conf, found[i]) }
+        if fm.get("displayMode") is .Some(d) {
+            if js_truthy(d) { conf.insert("displayMode", Json.text(js_string(d))) }
+        }
+        for i in split..found.len() { gt_merge_conf(mut conf, found[i]) }
+    }
+    let title_top_margin = gt_length(conf, "titleTopMargin", 25.0, mut notes)
+    let bar_height = gt_length(conf, "barHeight", 20.0, mut notes)
+    let bar_gap = gt_length(conf, "barGap", 4.0, mut notes)
+    let top_padding = gt_length(conf, "topPadding", 50.0, mut notes)
+    let right_padding = gt_length(conf, "rightPadding", 75.0, mut notes)
+    let left_padding = gt_length(conf, "leftPadding", 75.0, mut notes)
+    let grid_start = gt_length(conf, "gridLineStartPadding", 35.0, mut notes)
+    let font_size = gt_size(conf, "fontSize", 11.0, mut notes)
+    let section_font_size = gt_size(conf, "sectionFontSize", 11.0, mut notes)
+    let styles = std.f64.max(std.f64.floor(gt_length(conf, "numberSectionStyles", 4.0, mut notes)), 1.0)
+    let section_styles = std.f64.to_i64(std.f64.min(styles, 1.0e15)).to_u64()
+    let markdown = false
+    for c in configs(src) {
+        if gt_is_true(c.get("markdownAlwaysOn")) { markdown = true }
+    }
+    let compact = false
+    if conf.lookup("displayMode") is .Some(v) {
+        if v.as_str() is .Some(s) { compact = s == "compact" }
+    }
+    let width = gt_length(conf, "useWidth", 1200.0, mut notes)
+    if !(width > 0.0) { width = 1200.0 }
+    GtCfg { title_top_margin, bar_height, bar_gap, top_padding, right_padding, left_padding, grid_start, font_size, section_font_size, section_styles, axis_format: gt_conf_text(conf, "axisFormat"), tick_interval: gt_conf_text(conf, "tickInterval"), weekday: gt_conf_text(conf, "weekday"), top_axis: gt_is_true(conf.lookup("topAxis")), compact, width, markdown }
+}
+
+struct GtTm {
+    m: Metrics
+    regular: Vec<f32>
+    bold: Vec<f32>
+}
+
+fn gt_base36(b: u8) -> u32 {
+    if b >= '0' && b <= '9' { (b - '0').to_u32() } else { (b - 'a').to_u32() + 10 }
+}
+
+fn gt_table(s: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let i: u64 = 0
+    while i + 1 < s.len() {
+        let v = gt_base36(s.byte(i)) * 36 + gt_base36(s.byte(i + 1))
+        out.push(v.to_f32() / 1000.0)
+        i += 2
+    }
+    out
+}
+
+fn gt_char_width(tm: GtTm, s: str, at: u64, c: u32, bold: bool) -> f64 {
+    let i: u64 = 100000
+    if c >= 32 && c <= 126 {
+        i = c.to_u64() - 32
+    } else if c >= 160 && c <= 255 {
+        i = c.to_u64() - 160 + 95
+    }
+    if bold {
+        if i < tm.bold.len() { return tm.bold[i].to_f64() }
+    } else if i < tm.regular.len() {
+        return tm.regular[i].to_f64()
+    }
+    let w = tm.m.width(slice(s, at, at + utf8_width(c)), 1.0).to_f64()
+    let factor = if bold { 1.05 } else { 1.0 }
+    w * factor
+}
+
+fn gt_width(tm: GtTm, s: str, size: f64, bold: bool) -> f64 {
+    let sum: f64 = 0.0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = char_at(s, i) ?? 0
+        sum += gt_char_width(tm, s, i, c, bold)
+        i += utf8_width(c)
+    }
+    sum * size
+}
+
+const GT_BOLD_BIT: u8 = 1
+const GT_ITALIC_BIT: u8 = 2
+const GT_MONO_BIT: u8 = 4
+const GT_SUB_BIT: u8 = 8
+const GT_SUP_BIT: u8 = 16
+const GT_UNDER_BIT: u8 = 32
+const GT_STRIKE_BIT: u8 = 64
+
+struct GtRun {
+    text: str
+    style: u8
+}
+
+struct GtLabel {
+    lines: Vec<Vec<GtRun>>
+    width: f64
+    line_height: f64
+    height: f64
+    baseline: f64
+}
+
+fn gt_tag_style(name: str) -> u8 {
+    if name == "b" || name == "strong" { return GT_BOLD_BIT }
+    if name == "i" || name == "em" { return GT_ITALIC_BIT }
+    if name == "sub" { return GT_SUB_BIT }
+    if name == "sup" { return GT_SUP_BIT }
+    if name == "u" || name == "ins" { return GT_UNDER_BIT }
+    if name == "s" || name == "strike" || name == "del" { return GT_STRIKE_BIT }
+    0
+}
+
+struct GtTag {
+    len: u64
+    name: str
+    closing: bool
+}
+
+fn gt_is_alpha(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+fn gt_is_ascii_ws(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 12 }
+
+fn gt_tag_at(s: str, at: u64) -> Option<GtTag> {
+    if byte_at(s, at) != '<' { return .None }
+    let i = at + 1
+    let closing = byte_at(s, i) == '/'
+    if closing { i += 1 }
+    let start = i
+    while i < s.len() && gt_is_alpha(s.byte(i)) { i += 1 }
+    let name = std.text.ascii_lower_str(slice(s, start, i))
+    if name != "br" && name != "a" && gt_tag_style(name) == 0 { return .None }
+    if i < s.len() && gt_is_ascii_ws(s.byte(i)) {
+        while i < s.len() && s.byte(i) != '<' && s.byte(i) != '>' { i += 1 }
+        if byte_at(s, i) == '>' && s.byte(i - 1) == '/' { return .Some(GtTag { len: i + 1 - at, name, closing }) }
+    } else if byte_at(s, i) == '/' {
+        i += 1
+    }
+    if byte_at(s, i) != '>' { return .None }
+    .Some(GtTag { len: i + 1 - at, name, closing })
+}
+
+fn gt_plain_text(raw: str) -> str {
+    if raw.contains("<") || raw.contains("&") { flow_plain_label(raw.replace("<", "&lt;"), FL_TEXT) } else { raw.clone() }
+}
+
+fn gt_emphasis_at(source: str, i: u64, ch: u8, marked: u8) -> u64 {
+    let double = byte_at(source, i + 1) == ch
+    let len: u64 = if double { 2 } else { 1 }
+    let prev: u32 = 32
+    if i > 0 {
+        let p = i - 1
+        while p > 0 && (source.byte(p) & 192) == 128 { p -= 1 }
+        prev = char_at(source, p) ?? 32
+    }
+    let next: u32 = 32
+    if i + len < source.len() { next = char_at(source, i + len) ?? 32 }
+    let bit = if double { GT_BOLD_BIT } else { GT_ITALIC_BIT }
+    let opening = (marked & bit) == 0
+    let can = false
+    if opening {
+        if !is_unicode_space(next) && i + len + 1 <= source.len() {
+            let single = if ch == '*' { "*" } else { "_" }
+            let both = if ch == '*' { "**" } else { "__" }
+            let mark = if double { both } else { single }
+            can = find_at(source, mark, i + len + 1).is_some()
+        }
+    } else {
+        can = !is_unicode_space(prev)
+    }
+    let intra = ch == '_' && prev < 128 && next < 128 && is_word_b(prev.to_u8()) && is_word_b(next.to_u8())
+    if can && !intra { len } else { 0 }
+}
+
+fn gt_trim_low_end(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) <= 32 { end -= 1 }
+    slice(s, 0, end)
+}
+
+fn gt_break_len(s: str, at: u64) -> u64 {
+    if at + 2 >= s.len() { return 0 }
+    let b1 = s.byte(at + 1)
+    let b2 = s.byte(at + 2)
+    if !((b1 == 'b' || b1 == 'B') && (b2 == 'r' || b2 == 'R')) { return 0 }
+    let j = at + 3
+    while j < s.len() && gt_is_ascii_ws(s.byte(j)) { j += 1 }
+    if byte_at(s, j) == '/' { j += 1 }
+    if byte_at(s, j) == '>' { j + 1 - at } else { 0 }
+}
+
+fn gt_source_lines(text: str) -> Vec<str> {
+    let t = ""
+    let i: u64 = 0
+    let kept: u64 = 0
+    while i < text.len() {
+        if text.matches_at(i, "$$") {
+            if find_at(text, "$$", i + 2) is .Some(e) {
+                i = e + 2
+                continue
+            }
+        }
+        if text.byte(i) == '\\' && (byte_at(text, i + 1) == 'n' || byte_at(text, i + 1) == 'N') {
+            t.push(text[kept..i])
+            t.push("\n")
+            i += 2
+            kept = i
+            continue
+        }
+        i += step_at(text, i)
+    }
+    if kept < text.len() { t.push(text[kept..text.len()]) }
+    let collapsed = ""
+    i = 0
+    kept = 0
+    while i < t.len() {
+        if t.byte(i) == '\n' {
+            let j = i + 1
+            while j < t.len() {
+                let c = char_at(t, j) ?? 0
+                if !is_js_space(c) { break }
+                j += utf8_width(c)
+            }
+            let last: u64 = 0
+            for k in i + 1..j {
+                if t.byte(k) == '\n' { last = k }
+            }
+            if last > 0 {
+                collapsed.push(t[kept..i])
+                collapsed.push("\n")
+                i = last + 1
+                kept = i
+                continue
+            }
+        }
+        i += step_at(t, i)
+    }
+    if kept < t.len() { collapsed.push(t[kept..t.len()]) }
+    let end = gt_trim_low_end(collapsed)
+    loop {
+        let lower = std.text.ascii_lower_str(end)
+        let open = lower.len()
+        while open > 0 && lower.byte(open - 1) != '<' { open -= 1 }
+        if open == 0 { break }
+        open -= 1
+        let last = trim_end(tail(lower, open))
+        if !(last.starts_with("<br") && last.len() >= 4 && last.ends_with(">")) { break }
+        let inner = trim(slice(last, 3, last.len() - 1))
+        let at: u64 = 0
+        while at < inner.len() && inner.byte(at) == '/' { at += 1 }
+        if trim(tail(inner, at)).len() > 0 { break }
+        end = gt_trim_low_end(slice(end, 0, open))
+    }
+    let lines_out: Vec<str> = []
+    let cur = ""
+    i = 0
+    kept = 0
+    while i < end.len() {
+        let c = end.byte(i)
+        if c == '<' {
+            let n = gt_break_len(end, i)
+            if n > 0 {
+                cur.push(end[kept..i])
+                lines_out.push(cur.clone())
+                cur = ""
+                i += n
+                kept = i
+                continue
+            }
+        }
+        if c == '\n' || c == '\r' {
+            cur.push(end[kept..i])
+            lines_out.push(cur.clone())
+            cur = ""
+            i += 1
+            if c == '\r' && byte_at(end, i) == '\n' { i += 1 }
+            kept = i
+            continue
+        }
+        i += step_at(end, i)
+    }
+    if kept < end.len() { cur.push(end[kept..end.len()]) }
+    lines_out.push(cur)
+    lines_out
+}
+
+fn gt_replace_close_br(s: str) -> str {
+    let out = ""
+    let rest = s.clone()
+    while find(rest, "</") is .Some(p) {
+        out.push(rest[0..p])
+        let after = tail(rest, p + 2)
+        if after.len() >= 2 && (after.byte(0) == 'b' || after.byte(0) == 'B') && (after.byte(1) == 'r' || after.byte(1) == 'R') {
+            let t = trim_start(tail(after, 2))
+            if t.starts_with("/") { t = trim_start(tail(t, 1)) }
+            if t.starts_with(">") {
+                out.push("<br>")
+                rest = tail(t, 1)
+                continue
+            }
+        }
+        out.push("</")
+        rest = move after
+    }
+    out.push(rest)
+    out
+}
+
+fn gt_style_of(counts: Vec<i64>, marked: u8) -> u8 {
+    let st = marked
+    if counts[0] > 0 { st = st | GT_BOLD_BIT }
+    if counts[1] > 0 { st = st | GT_ITALIC_BIT }
+    if counts[2] > 0 { st = st | GT_SUB_BIT }
+    if counts[3] > 0 { st = st | GT_SUP_BIT }
+    if counts[4] > 0 { st = st | GT_UNDER_BIT }
+    if counts[5] > 0 { st = st | GT_STRIKE_BIT }
+    st
+}
+
+fn gt_count_slot(bit: u8) -> u64 {
+    if bit == GT_BOLD_BIT { return 0 }
+    if bit == GT_ITALIC_BIT { return 1 }
+    if bit == GT_SUB_BIT { return 2 }
+    if bit == GT_SUP_BIT { return 3 }
+    if bit == GT_UNDER_BIT { return 4 }
+    5
+}
+
+fn gt_flush(mut pending: str, mut runs: Vec<GtRun>, style: u8) {
+    if pending.len() == 0 { return }
+    let t = gt_plain_text(pending)
+    if t.len() > 0 { runs.push(GtRun { text: t, style }) }
+    pending = ""
+}
+
+fn gt_tidy(runs: Vec<GtRun>) -> Vec<GtRun> {
+    let space = true
+    let tidy: Vec<GtRun> = []
+    for r in runs {
+        let t = ""
+        let blank = false
+        let i: u64 = 0
+        let kept: u64 = 0
+        while i < r.text.len() {
+            let ch = r.text.byte(i)
+            if ch == ' ' || ch == '\t' {
+                t.push(r.text[kept..i])
+                if !blank && !space { t.push(" ") }
+                blank = true
+                space = true
+                i += 1
+                kept = i
+            } else {
+                blank = false
+                space = false
+                i += step_at(r.text, i)
+            }
+        }
+        if kept < r.text.len() { t.push(r.text[kept..r.text.len()]) }
+        if t.len() == 0 { continue }
+        space = t.ends_with(" ")
+        tidy.push(GtRun { text: t, style: r.style })
+    }
+    let n = tidy.len()
+    if n > 0 && tidy[n - 1].text.ends_with(" ") {
+        let shorter = slice(tidy[n - 1].text, 0, tidy[n - 1].text.len() - 1)
+        tidy[n - 1].text = shorter
+    }
+    let kept_runs: Vec<GtRun> = []
+    for r in tidy {
+        if r.text.len() > 0 { kept_runs.push(GtRun { text: r.text.clone(), style: r.style }) }
+    }
+    kept_runs
+}
+
+fn gt_md_escapable(b: u8) -> bool { b < 128 && (b == '\\' || b == '`' || b == '*' || b == '_' || b == '{' || b == '}' || b == '[' || b == ']' || b == '(' || b == ')' || b == '#' || b == '+' || b == '-' || b == '.' || b == '!' || b == '|' || b == '~' || b == '<' || b == '>' || b == '&' || b == '"' || b == '\'') }
+
+fn gt_label_runs(source_raw: str, section: bool, markdown_on: bool) -> Vec<Vec<GtRun>> {
+    let raw = if section && source_raw.contains("</") { gt_replace_close_br(source_raw) } else { source_raw.clone() }
+    let text = js_trim(raw)
+    let out: Vec<Vec<GtRun>> = []
+    if text.len() == 0 { return out }
+    let source = text.clone()
+    let quoted = false
+    if text.len() >= 4 && text.starts_with("\"`") && text.ends_with("`\"") {
+        let inner = slice(text, 2, text.len() - 2)
+        if !inner.contains("`") {
+            source = inner
+            quoted = true
+        }
+    }
+    let markdown = quoted || markdown_on
+    let counts: Vec<i64> = [0, 0, 0, 0, 0, 0]
+    let source_lines = gt_source_lines(source)
+    let all_blank = true
+    for l in source_lines {
+        if trim(l).len() > 0 { all_blank = false }
+    }
+    if all_blank { return out }
+    for line in source_lines {
+        let runs: Vec<GtRun> = []
+        let marked: u8 = 0
+        let pending = ""
+        let cur: u8 = 0
+        let i: u64 = 0
+        while i < line.len() {
+            let c = line.byte(i)
+            if c == '<' {
+                if gt_tag_at(line, i) is .Some(tag) {
+                    gt_flush(mut pending, mut runs, cur)
+                    let bit = gt_tag_style(tag.name)
+                    if bit != 0 {
+                        let k = gt_count_slot(bit)
+                        let step: i64 = if tag.closing { -1 } else { 1 }
+                        let next = counts[k] + step
+                        counts[k] = if next < 0 { 0 } else { next }
+                    }
+                    cur = gt_style_of(counts, marked)
+                    i += tag.len
+                    continue
+                }
+            }
+            if markdown && c == '`' {
+                if find_at(line, "`", i + 1) is .Some(close) {
+                    if close > i + 1 {
+                        gt_flush(mut pending, mut runs, cur)
+                        runs.push(GtRun { text: slice(line, i + 1, close), style: cur | GT_MONO_BIT })
+                        i = close + 1
+                        continue
+                    }
+                }
+            }
+            if markdown && c == '\\' && i + 1 < line.len() && gt_md_escapable(line.byte(i + 1)) {
+                gt_flush(mut pending, mut runs, cur)
+                runs.push(GtRun { text: slice(line, i + 1, i + 2), style: cur })
+                i += 2
+                continue
+            }
+            if markdown && (c == '*' || c == '_') {
+                let len = gt_emphasis_at(line, i, c, marked)
+                if len > 0 {
+                    gt_flush(mut pending, mut runs, cur)
+                    let bit = if len == 2 { GT_BOLD_BIT } else { GT_ITALIC_BIT }
+                    marked = marked ^ bit
+                    cur = gt_style_of(counts, marked)
+                    i += len
+                    continue
+                }
+            }
+            let w = step_at(line, i)
+            pending.push(line[i..i + w])
+            i += w
+        }
+        gt_flush(mut pending, mut runs, cur)
+        out.push(gt_tidy(runs))
+    }
+    out
+}
+
+fn gt_run_width(tm: GtTm, r: GtRun, size: f64, base_bold: bool) -> f64 {
+    let sz = if (r.style & (GT_SUB_BIT | GT_SUP_BIT)) != 0 { size / GT_SMALLER } else { size }
+    if (r.style & GT_MONO_BIT) != 0 {
+        let n: u64 = 0
+        for c in r.text.chars() {
+            let _ = c
+            n += 1
+        }
+        return n.to_f64() * 0.6 * sz
+    }
+    gt_width(tm, r.text, sz, base_bold || (r.style & GT_BOLD_BIT) != 0)
+}
+
+fn gt_measure(tm: GtTm, raw: str, size: f64, bold: bool, section: bool, md: bool) -> GtLabel {
+    let found = gt_label_runs(raw, section, md)
+    let width: f64 = 0.0
+    for l in found {
+        let w: f64 = 0.0
+        for r in l { w += gt_run_width(tm, r, size, bold) }
+        width = std.f64.max(width, w)
+    }
+    let line_height = GT_LINE_HEIGHT * size
+    let height = found.len().to_f64() * line_height
+    GtLabel { lines: found, width, line_height, height, baseline: GT_ASCENT * size }
+}
+
+struct GtBounds {
+    min_x: f64
+    min_y: f64
+    max_x: f64
+    max_y: f64
+    any: bool
+}
+
+fn gt_point(mut b: GtBounds, x: f64, y: f64) {
+    if gt_bad(x) || gt_bad(y) { return }
+    if !b.any {
+        b.min_x = x
+        b.min_y = y
+        b.max_x = x
+        b.max_y = y
+        b.any = true
+    } else {
+        b.min_x = std.f64.min(b.min_x, x)
+        b.min_y = std.f64.min(b.min_y, y)
+        b.max_x = std.f64.max(b.max_x, x)
+        b.max_y = std.f64.max(b.max_y, y)
+    }
+}
+
+fn gt_rect(mut b: GtBounds, x: f64, y: f64, w: f64, h: f64) {
+    gt_point(mut b, x, y)
+    gt_point(mut b, x + w, y + h)
+}
+
+fn gt_text_bounds(mut b: GtBounds, x: f64, y: f64, anchor: u8, l: GtLabel) {
+    let shift: f64 = 0.0
+    if anchor == 1 {
+        shift = l.width / 2.0
+    } else if anchor == 2 {
+        shift = l.width
+    }
+    gt_rect(mut b, x - shift, y - l.baseline, l.width, l.height)
+}
+
+struct GtBar {
+    task: u64
+    vert: bool
+    milestone: bool
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    active: bool
+    done: bool
+    crit: bool
+    clickable: bool
+    href: Option<str>
+    slot: u64
+    pivot: bool
+    pivot_x: f64
+    pivot_y: f64
+    label: GtLabel
+    lx: f64
+    ly: f64
+    side: u8
+    anchor: u8
+}
+
+@derive(Copy)
+struct GtBand {
+    y: f64
+    w: f64
+    slot: u64
+}
+
+struct GtTitle {
+    slot: u64
+    y: f64
+    label: GtLabel
+    line_height: f64
+}
+
+struct GtTickMark {
+    x: f64
+    label: str
+}
+
+@derive(Copy)
+struct GtAxisLine {
+    y1: f64
+    y2: f64
+    label_y: f64
+}
+
+@derive(Copy)
+struct GtBox {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+struct GtChart {
+    bounds: GtBounds
+    excludes: Vec<GtBox>
+    ticks: Vec<GtTickMark>
+    bottom: GtAxisLine
+    top: Option<GtAxisLine>
+    bands: Vec<GtBand>
+    bars: Vec<GtBar>
+    sections: Vec<GtTitle>
+    has_today: bool
+    today_x: f64
+    today_y1: f64
+    today_y2: f64
+    title: Option<GtLabel>
+    title_x: f64
+    title_y: f64
+}
+
+@derive(Copy)
+struct GtDomain {
+    a: i64
+    b: i64
+    plot_w: f64
+}
+
+fn gt_scale(d: GtDomain, t: i64) -> f64 {
+    if d.b != d.a { return gt_js_round(d.plot_w * ((t - d.a).to_f64() / (d.b - d.a).to_f64())) }
+    gt_js_round(d.plot_w / 2.0)
+}
+
+fn gt_is_index(k: str) -> bool {
+    if k.len() == 0 || k.len() > 10 { return false }
+    if k != "0" && k.byte(0) == '0' { return false }
+    if !gt_all_digits(k) { return false }
+    (std.num.parse_u64(k) catch { _ => std.u64.MAX }) <= 4294967294
+}
+
+fn gt_key_order(keys: Vec<str>) -> Vec<str> {
+    let indexes: Vec<u64> = []
+    for k in keys {
+        if gt_is_index(k) { indexes.push(std.num.parse_u64(k) catch { _ => 0 }) }
+    }
+    indexes.sort()
+    let out: Vec<str> = []
+    for n in indexes { out.push("$n") }
+    for k in keys {
+        if !gt_is_index(k) { out.push(k.clone()) }
+    }
+    out
+}
+
+struct GtRows {
+    row_of: Map<u64, u64>
+    names: Vec<str>
+    counts: Vec<u64>
+    total: u64
+}
+
+fn gt_resolved(plan: GtPlan, i: u64) -> bool { plan.tasks[i].start.is_some() && plan.tasks[i].end.is_some() }
+
+fn gt_rows(plan: GtPlan, cfg: GtCfg, names: Vec<str>, plain: Vec<u64>) -> GtRows {
+    let row_of: Map<u64, u64> = Map.new()
+    let index: Map<str, u64> = Map.new()
+    let order: Vec<str> = []
+    let groups: Vec<Vec<u64>> = []
+    let counts: Vec<u64> = []
+    for i in plain {
+        let at: u64 = 0
+        match index.lookup(names[i].clone()) {
+            .Some(found) => at = found,
+            .None => {
+                at = order.len()
+                index.insert(names[i].clone(), at)
+                order.push(names[i].clone())
+                groups.push([])
+                counts.push(0)
+            }
+        }
+        counts[at] = counts[at] + 1
+        if gt_resolved(plan, i) { groups[at].push(i) }
+    }
+    let out_names: Vec<str> = []
+    let out_counts: Vec<u64> = []
+    let total: u64 = 0
+    if !cfg.compact {
+        for i in plain { row_of.insert(i, plan.tasks[i].order.to_u64()) }
+        for k in gt_key_order(order) {
+            let at = index.lookup(k.clone()) ?? 0
+            out_names.push(k.clone())
+            out_counts.push(counts[at])
+        }
+        total = plain.len()
+    } else {
+        for name in gt_key_order(order) {
+            let at = index.lookup(name.clone()) ?? 0
+            let sorted = groups[at].clone()
+            sorted.sort_by { a, b =>
+                let x = plan.tasks[a].start ?? 0
+                let y = plan.tasks[b].start ?? 0
+                if x < y {
+                    Ordering.Less
+                } else if x > y {
+                    Ordering.Greater
+                } else if plan.tasks[a].order < plan.tasks[b].order {
+                    Ordering.Less
+                } else {
+                    Ordering.Greater
+                }
+            }
+            let lanes: Vec<i64> = []
+            let max: u64 = 0
+            for t in sorted {
+                let st = plan.tasks[t].start ?? 0
+                let lane = lanes.len()
+                for l in 0..lanes.len() {
+                    if st >= lanes[l] {
+                        lane = l
+                        break
+                    }
+                }
+                if lane == lanes.len() { lanes.push(0) }
+                lanes[lane] = plan.tasks[t].end ?? 0
+                row_of.insert(t, lane + total)
+                if lane > max { max = lane }
+            }
+            out_names.push(name.clone())
+            out_counts.push(max + 1)
+            total += max + 1
+        }
+    }
+    GtRows { row_of, names: out_names, counts: out_counts, total }
+}
+
+fn gt_slot_of(categories: Map<str, u64>, name: str, styles: u64) -> u64 {
+    match categories.lookup(name.clone()) {
+        .Some(i) => i % styles,
+        .None => 0,
+    }
+}
+
+fn gt_before(plan: GtPlan, a: u64, b: u64) -> bool {
+    if plan.tasks[a].start is .Some(x) && plan.tasks[b].start is .Some(y) { return x < y }
+    false
+}
+
+fn gt_by_start(plan: GtPlan) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let all = true
+    for i in 0..plan.tasks.len() {
+        out.push(i)
+        if plan.tasks[i].start.is_none() { all = false }
+    }
+    if all {
+        out.sort_by { a, b =>
+            let x = plan.tasks[a].start ?? 0
+            let y = plan.tasks[b].start ?? 0
+            if x < y {
+                Ordering.Less
+            } else if x > y {
+                Ordering.Greater
+            } else if a < b {
+                Ordering.Less
+            } else if a > b {
+                Ordering.Greater
+            } else {
+                Ordering.Equal
+            }
+        }
+        return out
+    }
+    for i in 1..out.len() {
+        let value = out[i]
+        let j = i
+        while j > 0 && gt_before(plan, value, out[j - 1]) {
+            out[j] = out[j - 1]
+            j -= 1
+        }
+        out[j] = value
+    }
+    out
+}
+
+fn gt_exclude_ranges(doc: GtDoc, plan: GtPlan, cfg: GtCfg, dom: GtDomain, h: f64, mut bounds: GtBounds, mut steps: GtSteps, mut notes: Vec<str>) -> Vec<GtBox> fails { Fail } {
+    let out: Vec<GtBox> = []
+    if doc.excludes.len() == 0 && doc.includes.len() == 0 { return out }
+    let start: Option<i64> = .None
+    let end: Option<i64> = .None
+    for i in 0..plan.tasks.len() {
+        if plan.tasks[i].start is .Some(a) {
+            let best = start ?? a
+            start = .Some(if a < best { a } else { best })
+        }
+        if plan.tasks[i].end is .Some(b) {
+            let best = end ?? b
+            end = .Some(if b > best { b } else { best })
+        }
+    }
+    if start.is_none() || end.is_none() { return out }
+    let from = start ?? 0
+    let last = end ?? 0
+    if gt_add(from, 72.0, 6) is .Some(x) {
+        if x <= last {
+            notes.push("The chart spans more than 5 years, so excluded days are not drawn (they still push task ends out).")
+            return out
+        }
+    }
+    let rules = gt_rules(doc)
+    let cost = gt_day_cost(doc.date_format)
+    let y = cfg.grid_start
+    let height = h - cfg.top_padding - cfg.grid_start
+    let plot_left = cfg.left_padding
+    let plot_right = cfg.left_padding + dom.plot_w
+    let open = false
+    let run_a: i64 = 0
+    let run_b: i64 = 0
+    let d = from
+    while d <= last {
+        gt_take(mut steps, cost)?
+        if gt_is_excluded(d, rules) {
+            if !open { run_a = d }
+            run_b = d
+            open = true
+        } else if open {
+            open = false
+            let a = gt_start_of_day(run_a)
+            let b = gt_start_of_day(run_b) + GT_DAY - 1
+            let left = std.f64.max(gt_scale(dom, a) + cfg.left_padding, plot_left)
+            let right = std.f64.min(gt_scale(dom, b) + cfg.left_padding, plot_right)
+            if right > left {
+                gt_rect(mut bounds, left, y, right - left, height)
+                out.push(GtBox { x: left, y, w: right - left, h: height })
+            }
+        }
+        match gt_add_days(d, 1) {
+            .Some(n) => d = n,
+            .None => break,
+        }
+    }
+    out
+}
+
+fn gt_has(t: GtTask, tag: str) -> bool { t.tags.contains(tag) }
+
+fn gt_outside(end_x: f64, tw: f64, cfg: GtCfg) -> u8 {
+    if end_x + tw + GT_LABEL_RIGHT_ROOM * cfg.left_padding > cfg.width { 2 } else { 1 }
+}
+
+fn gt_bars(doc: GtDoc, plan: GtPlan, cfg: GtCfg, tm: GtTm, by_start: Vec<u64>, row_of: Map<u64, u64>, names: Vec<str>, dom: GtDomain, gap: f64, plain_count: u64, categories: Map<str, u64>, mut bounds: GtBounds) -> Vec<GtBar> needs { Libm } {
+    let lp = cfg.left_padding
+    let clickable: Set<u64> = Set.new()
+    let links: Map<str, str> = Map.new()
+    let latest: Map<str, u64> = Map.new()
+    let seen_tasks: u64 = 0
+    for ci in 0..doc.clicks.len() {
+        let upto = doc.clicks[ci].after_tasks
+        while seen_tasks < upto {
+            latest.insert(doc.tasks[seen_tasks].id.clone(), seen_tasks)
+            seen_tasks += 1
+        }
+        for id in doc.clicks[ci].ids {
+            if id == "__proto__" { continue }
+            if latest.lookup(id.clone()) is .Some(at) {
+                let _ = clickable.insert(at)
+                if doc.clicks[ci].href is .Some(h) { links.insert(id.clone(), h.clone()) }
+            }
+        }
+    }
+    let ordered: Vec<u64> = []
+    for i in by_start {
+        if gt_resolved(plan, i) { ordered.push(i) }
+    }
+    let out: Vec<GtBar> = []
+    for pass in 0..2 {
+        for t in ordered {
+            let vert = gt_is_vert(doc.tasks[t])
+            if vert != (pass == 1) { continue }
+            let found_row = row_of.lookup(t)
+            if !vert && found_row.is_none() { continue }
+            let row = (found_row ?? 0).to_f64()
+            let start = gt_scale(dom, plan.tasks[t].start ?? 0)
+            let end_at = plan.tasks[t].end ?? 0
+            let end = gt_scale(dom, end_at)
+            let render_end = gt_scale(dom, plan.tasks[t].render_end ?? end_at)
+            let milestone = gt_has(doc.tasks[t], "milestone")
+            let is_click = clickable.contains(t)
+            let shift = 0.5 * (end - start) - 0.5 * cfg.bar_height
+            let x = if milestone { start + lp + shift } else { start + lp }
+            let rx = x
+            let ry: f64 = 0.0
+            let rw: f64 = 0.0
+            let rh: f64 = 0.0
+            if vert {
+                ry = cfg.grid_start
+                rw = if milestone { cfg.bar_height } else { 0.08 * cfg.bar_height }
+                rh = plain_count.to_f64() * gap + 2.0 * cfg.bar_height
+            } else {
+                ry = row * gap + cfg.top_padding
+                rh = cfg.bar_height
+                if milestone {
+                    rw = cfg.bar_height
+                } else {
+                    rx = start + lp
+                    rw = std.f64.max(render_end - start, 0.0)
+                }
+            }
+            let font = if vert { GT_VERT_FONT } else { cfg.font_size }
+            let label = gt_measure(tm, doc.tasks[t].text, font, is_click, false, cfg.markdown)
+            let tw = label.width
+            let class_end = if milestone { start + cfg.bar_height } else if vert { end } else { render_end }
+            let side: u8 = 0
+            if tw > class_end - start { side = gt_outside(class_end, tw, cfg) }
+            let lx: f64 = 0.0
+            let ly: f64 = 0.0
+            let anchor: u8 = 1
+            if vert {
+                lx = start + lp
+                ly = cfg.grid_start + plain_count.to_f64() * gap + 60.0
+            } else {
+                let sx = start
+                let ex = render_end
+                if milestone {
+                    sx += 0.5 * (end - start) - 0.5 * cfg.bar_height
+                    ex = sx + cfg.bar_height
+                }
+                let px = (ex - sx) / 2.0 + sx + lp
+                if tw > ex - sx {
+                    px = if gt_outside(ex, tw, cfg) == 2 { sx + lp - GT_LABEL_GAP } else { ex + lp + GT_LABEL_GAP }
+                }
+                let count: u64 = if label.lines.len() > 1 { label.lines.len() } else { 1 }
+                let lift = (count.to_f64() - 1.0) * label.line_height / 2.0
+                ly = row * gap + cfg.bar_height / 2.0 + (cfg.font_size / 2.0 - 2.0) + cfg.top_padding - lift
+                lx = px
+                if side == 1 {
+                    anchor = 0
+                } else if side == 2 {
+                    anchor = 2
+                }
+            }
+            gt_rect(mut bounds, rx, ry, rw, rh)
+            let pivot = false
+            let ox: f64 = 0.0
+            let oy: f64 = 0.0
+            if milestone {
+                let prow = if vert { -1.0 } else { row }
+                ox = start + lp + 0.5 * (end - start)
+                oy = prow * gap + cfg.top_padding + cfg.bar_height / 2.0
+                pivot = true
+                let a = (45.0 / 180.0) * 3.141592653589793
+                let cs = Libm.cosine_wide(a)
+                let sn = Libm.sine_wide(a)
+                for corner in 0..4 {
+                    let px = if corner % 2 == 0 { rx } else { rx + rw }
+                    let py = if corner < 2 { ry } else { ry + rh }
+                    let dx = px - ox
+                    let dy = py - oy
+                    gt_point(mut bounds, ox + 0.8 * (dx * cs - dy * sn), oy + 0.8 * (dx * sn + dy * cs))
+                }
+            }
+            gt_text_bounds(mut bounds, lx, ly, anchor, label)
+            let href: Option<str> = .None
+            if is_click { href = links.lookup(doc.tasks[t].id.clone()) }
+            out.push(GtBar { task: t, vert, milestone, x: rx, y: ry, w: rw, h: rh, active: gt_has(doc.tasks[t], "active"), done: gt_has(doc.tasks[t], "done"), crit: gt_has(doc.tasks[t], "crit"), clickable: is_click, href, slot: gt_slot_of(categories, names[t], cfg.section_styles), pivot, pivot_x: ox, pivot_y: oy, label: move label, lx, ly, side, anchor })
+        }
+    }
+    out
+}
+
+@derive(Copy)
+struct GtInterval {
+    every: i64
+    unit: u8
+}
+
+fn gt_parse_interval(s: str) -> Option<GtInterval> {
+    let digits: u64 = 0
+    while digits < s.len() && s.byte(digits) >= '0' && s.byte(digits) <= '9' { digits += 1 }
+    if digits == 0 || s.byte(0) == '0' { return .None }
+    let n = std.num.parse_i64(slice(s, 0, digits)) catch { _ => return .None }
+    match gt_tick_unit(tail(s, digits)) {
+        .Some(unit) => .Some(GtInterval { every: n, unit }),
+        .None => .None,
+    }
+}
+
+fn gt_unit_name(u: u8) -> str {
+    if u == 0 { return "millisecond" }
+    if u == 1 { return "second" }
+    if u == 2 { return "minute" }
+    if u == 3 { return "hour" }
+    if u == 4 { return "day" }
+    if u == 5 { return "week" }
+    if u == 6 { return "month" }
+    "year"
+}
+
+fn gt_collapse_spaces(s: str) -> str {
+    let out = ""
+    for w in js_trim(s).split(" ") {
+        if w.len() == 0 { continue }
+        if out.len() > 0 { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+fn gt_axis_bounds(ax: GtAxisLine, ticks: Vec<GtTickMark>, tm: GtTm, mut bounds: GtBounds) {
+    let ascent = GT_ASCENT * GT_TICK_FONT
+    let lh = GT_LINE_HEIGHT * GT_TICK_FONT
+    for i in 0..ticks.len() {
+        gt_point(mut bounds, ticks[i].x, ax.y1)
+        gt_point(mut bounds, ticks[i].x, ax.y2)
+        let tw = gt_width(tm, gt_collapse_spaces(ticks[i].label), GT_TICK_FONT, false)
+        gt_rect(mut bounds, ticks[i].x - tw / 2.0, ax.label_y - ascent, tw, lh)
+    }
+}
+
+fn gt_tick_marks(doc: GtDoc, cfg: GtCfg, dom: GtDomain, mut notes: Vec<str>) -> Vec<GtTickMark> needs { Libm } {
+    let start = dom.a
+    let end = dom.b
+    let weekday = "sunday"
+    if doc.weekday is .Some(w) {
+        weekday = w.clone()
+    } else if cfg.weekday is .Some(w) {
+        weekday = w.clone()
+    }
+    let interval: Option<str> = .None
+    if doc.tick_interval is .Some(s) {
+        if s.len() > 0 { interval = .Some(s.clone()) }
+    }
+    if interval.is_none() {
+        if cfg.tick_interval is .Some(s) { interval = .Some(s.clone()) }
+    }
+    let times: Vec<i64> = []
+    let have = false
+    if interval is .Some(iv) {
+        if gt_parse_interval(iv) is .Some(step) {
+            let estimate: f64 = std.f64.INFINITY
+            if start <= end { estimate = std.f64.ceil((end - start).to_f64() / (gt_unit_ms(step.unit) * step.every.to_f64())) }
+            if estimate <= 10000.0 {
+                if gt_interval_ticks(step.every, step.unit, weekday, start, end, 10000) is .Some(found) {
+                    times = found.clone()
+                    have = true
+                }
+            }
+            if !have {
+                if !std.f64.is_infinite(estimate) {
+                    notes.push("tickInterval ${step.every}${gt_unit_name(step.unit)} would draw more than 10000 ticks (about ${num(estimate)}), so automatic ticks are drawn instead.")
+                } else {
+                    notes.push("tickInterval ${step.every}${gt_unit_name(step.unit)} is not used: the chart starts after it ends, so automatic ticks are drawn instead.")
+                }
+            }
+        }
+    }
+    if !have {
+        if start > end {
+            let found = gt_auto_ticks(end, start, 10)
+            let n = found.len()
+            for i in 0..n { times.push(found[n - 1 - i]) }
+        } else {
+            times = gt_auto_ticks(start, end, 10)
+        }
+    }
+    let format = "%Y-%m-%d"
+    if doc.axis_format.len() > 0 {
+        format = doc.axis_format.clone()
+    } else if doc.date_format == "D" {
+        format = "%d"
+    } else if cfg.axis_format is .Some(f) {
+        format = f.clone()
+    }
+    let ticks: Vec<GtTickMark> = []
+    for t in times { ticks.push(GtTickMark { x: gt_scale(dom, t) + cfg.left_padding, label: gt_time_format(format, t) }) }
+    ticks
+}
+
+fn gt_layout(doc: GtDoc, plan: GtPlan, cfg: GtCfg, tm: GtTm, mut steps: GtSteps, now: i64, mut notes: Vec<str>) -> GtChart needs { Libm } fails { Fail } {
+    let lp = cfg.left_padding
+    let names: Vec<str> = []
+    let plain: Vec<u64> = []
+    for i in 0..doc.tasks.len() {
+        let name = ""
+        if doc.tasks[i].section is .Some(s) { name = doc.sections[s].clone() }
+        names.push(name)
+        if !gt_is_vert(doc.tasks[i]) { plain.push(i) }
+    }
+    let rows = gt_rows(plan, cfg, names, plain)
+    let gap = cfg.bar_height + cfg.bar_gap
+    let w = cfg.width
+    let h = 2.0 * cfg.top_padding + rows.total.to_f64() * gap
+    let plot_w = w - lp - cfg.right_padding
+    let categories: Map<str, u64> = Map.new()
+    for i in plain {
+        if categories.lookup(names[i].clone()).is_none() { categories.insert(names[i].clone(), categories.len()) }
+    }
+    let any_resolved = false
+    for i in plain {
+        if gt_resolved(plan, i) { any_resolved = true }
+    }
+    let low = std.i64.MAX
+    let high = std.i64.MIN
+    for i in 0..plan.tasks.len() {
+        if plan.tasks[i].start is .Some(a) {
+            if a < low { low = a }
+        }
+        if plan.tasks[i].end is .Some(b) {
+            if b > high { high = b }
+        }
+    }
+    let dom = GtDomain { a: if any_resolved { low } else { 0 }, b: if any_resolved { high } else { 0 }, plot_w }
+    let bounds = GtBounds { min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0, any: false }
+    gt_point(mut bounds, 0.0, 0.0)
+    gt_point(mut bounds, w, h)
+
+    let sections: Vec<GtTitle> = []
+    let before: u64 = 0
+    for s in 0..rows.names.len() {
+        let n = rows.counts[s]
+        let y = (n.to_f64() * gap) / 2.0 + before.to_f64() * gap + cfg.top_padding
+        before += n
+        let label = gt_measure(tm, rows.names[s], cfg.section_font_size, false, true, cfg.markdown)
+        let line_height = cfg.section_font_size
+        let count: u64 = if label.lines.len() > 1 { label.lines.len() } else { 1 }
+        let pitch = (count.to_f64() - 1.0) * line_height
+        let top = y - pitch / 2.0 - label.line_height / 2.0
+        gt_rect(mut bounds, GT_SECTION_X, top, label.width, pitch + label.line_height)
+        sections.push(GtTitle { slot: gt_slot_of(categories, rows.names[s], cfg.section_styles), y, label: move label, line_height })
+    }
+
+    let by_start = gt_by_start(plan)
+    let seen_rows: Set<u64> = Set.new()
+    let bands: Vec<GtBand> = []
+    for t in by_start {
+        if gt_is_vert(doc.tasks[t]) { continue }
+        if rows.row_of.lookup(t) is .Some(row) {
+            if !seen_rows.insert(row) { continue }
+            let y = row.to_f64() * gap + cfg.top_padding - 2.0
+            let bw = w - cfg.right_padding * 0.5
+            gt_point(mut bounds, 0.0, y)
+            gt_point(mut bounds, bw, y + gap)
+            bands.push(GtBand { y, w: bw, slot: gt_slot_of(categories, names[t], cfg.section_styles) })
+        }
+    }
+
+    let excludes: Vec<GtBox> = []
+    if any_resolved { excludes = gt_exclude_ranges(doc, plan, cfg, dom, h, mut bounds, mut steps, mut notes)? }
+
+    let bars: Vec<GtBar> = []
+    if any_resolved { bars = gt_bars(doc, plan, cfg, tm, by_start, rows.row_of, names, dom, gap, plain.len(), categories, mut bounds) }
+
+    let ticks: Vec<GtTickMark> = []
+    let base = h - GT_AXIS_BOTTOM_GAP
+    let bottom = GtAxisLine { y1: base, y2: base, label_y: base + GT_TICK_PADDING + GT_TICK_FONT }
+    let top: Option<GtAxisLine> = .None
+    if any_resolved {
+        ticks = gt_tick_marks(doc, cfg, dom, mut notes)
+        let grid = h - cfg.top_padding - cfg.grid_start
+        if ticks.len() > 0 { bottom.y2 = base - grid }
+        if cfg.top_axis || doc.top_axis {
+            let ty = cfg.top_padding
+            let end_y = if ticks.len() == 0 { ty } else { ty + grid }
+            top = .Some(GtAxisLine { y1: ty, y2: end_y, label_y: ty - GT_TICK_PADDING })
+        }
+        gt_axis_bounds(bottom, ticks, tm, mut bounds)
+        if top is .Some(ax) { gt_axis_bounds(ax, ticks, tm, mut bounds) }
+    }
+
+    let has_today = false
+    let today_x: f64 = 0.0
+    let today_y1: f64 = 0.0
+    let today_y2: f64 = 0.0
+    if any_resolved {
+        let lo = if dom.a < dom.b { dom.a } else { dom.b }
+        let hi = if dom.a < dom.b { dom.b } else { dom.a }
+        if doc.today_marker != "off" && now >= lo && now <= hi {
+            today_x = gt_scale(dom, now) + lp
+            today_y1 = cfg.title_top_margin
+            today_y2 = h - cfg.title_top_margin
+            gt_point(mut bounds, today_x, today_y1)
+            gt_point(mut bounds, today_x, today_y2)
+            has_today = true
+        }
+    }
+
+    let title: Option<GtLabel> = .None
+    let title_y: f64 = 0.0
+    if doc.title is .Some(raw) {
+        if trim(raw).len() > 0 {
+            let label = gt_measure(tm, raw, GT_TITLE_FONT, false, false, cfg.markdown)
+            let count: u64 = if label.lines.len() > 1 { label.lines.len() } else { 1 }
+            title_y = cfg.title_top_margin - (count.to_f64() - 1.0) * label.line_height
+            gt_text_bounds(mut bounds, w / 2.0, title_y, 1, label)
+            title = .Some(move label)
+        }
+    }
+    GtChart { bounds: move bounds, excludes, ticks, bottom, top, bands, bars, sections, has_today, today_x, today_y1, today_y2, title, title_x: w / 2.0, title_y }
+}
+
+struct GtTone {
+    fill: str
+    stroke: str
+}
+
+struct GtPaint {
+    bg: str
+    text: str
+    grid: str
+    exclude: str
+    band_a: str
+    band_b: str
+    task: GtTone
+    active: GtTone
+    done: GtTone
+    crit: GtTone
+    vert: str
+    today: str
+}
+
+fn gt_paint(look: Look) -> GtPaint {
+    let bg = look.bg.clone()
+    let text = look.text.clone()
+    let lighter = if look.dark { mix(look.node_fill, text, 0.6) } else { mix(look.node_fill, "#ffffff", 0.45) }
+    let outline = readable(look.node_stroke, bg, 3.0)
+    let crit_fill = if look.dark { "#b42318" } else { "#d92d20" }
+    let crit_stroke = if look.dark { "#ff8f87" } else { "#ff8888" }
+    GtPaint {
+        grid: mix(text, bg, 0.2),
+        exclude: mix(text, bg, 0.07),
+        band_a: mix(look.node_stroke, bg, 0.5),
+        band_b: bg.clone(),
+        task: GtTone { fill: look.node_fill.clone(), stroke: outline.clone() },
+        active: GtTone { fill: lighter, stroke: outline.clone() },
+        done: GtTone { fill: mix(text, bg, 0.22), stroke: mix(text, bg, 0.5) },
+        crit: GtTone { fill: crit_fill, stroke: crit_stroke },
+        vert: readable(look.node_stroke, bg, 4.5),
+        today: readable("#e5484d", bg, 3.0),
+        bg: bg.clone(),
+        text: text.clone(),
+    }
+}
+
+fn gt_bar_fill(p: GtPaint, b: GtBar) -> str {
+    if b.active { return p.active.fill.clone() }
+    if b.done { return p.done.fill.clone() }
+    if b.crit { return p.crit.fill.clone() }
+    p.task.fill.clone()
+}
+
+fn gt_bar_stroke(p: GtPaint, b: GtBar) -> str {
+    if b.crit { return p.crit.stroke.clone() }
+    if b.active { return p.active.stroke.clone() }
+    if b.done { return p.done.stroke.clone() }
+    p.task.stroke.clone()
+}
+
+fn gt_num(v: f64) -> str {
+    if gt_bad(v) { return "0" }
+    let r = std.f64.round(v * 1000.0) / 1000.0
+    if r == std.f64.trunc(r) && std.f64.abs(r) < 1.0e15 { return "${std.f64.to_i64(r)}" }
+    let s = fixed(r, 3)
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '0' { end -= 1 }
+    while end > 0 && s.byte(end - 1) == '.' { end -= 1 }
+    slice(s, 0, end)
+}
+
+fn gt_esc(s: str, mut out: str) {
+    let kept: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' || c == '<' || c == '>' || c == '"' || (c < 32 && c != '\t' && c != '\n') {
+            out.push(s[kept..i])
+            if c == '&' {
+                out.push("&amp;")
+            } else if c == '<' {
+                out.push("&lt;")
+            } else if c == '>' {
+                out.push("&gt;")
+            } else if c == '"' {
+                out.push("&quot;")
+            }
+            kept = i + 1
+        }
+    }
+    if kept < s.len() { out.push(s[kept..s.len()]) }
+}
+
+fn gt_attr(mut o: str, name: str, v: f64) {
+    o.push(" ")
+    o.push(name)
+    o.push("=\"")
+    o.push(gt_num(v))
+    o.push("\"")
+}
+
+fn gt_text_el(mut o: str, lines: Vec<Vec<GtRun>>, x: f64, y: f64, dy: f64, size: f64, extra: str) {
+    o.push("<text")
+    let simple = lines.len() == 1 && lines[0].len() == 1 && lines[0][0].style == 0
+    if simple {
+        gt_attr(mut o, "x", x)
+        gt_attr(mut o, "y", y)
+    }
+    o.push(extra)
+    if !simple { o.push(" xml:space=\"preserve\"") }
+    o.push(">")
+    if simple {
+        gt_esc(lines[0][0].text, mut o)
+    } else {
+        for li in 0..lines.len() {
+            let shift: f64 = 0.0
+            let line_y = y + li.to_f64() * dy
+            if lines[li].len() == 0 {
+                o.push("<tspan")
+                gt_attr(mut o, "x", x)
+                gt_attr(mut o, "y", line_y)
+                o.push("> </tspan>")
+            }
+            for ri in 0..lines[li].len() {
+                let style = lines[li][ri].style
+                o.push("<tspan")
+                if ri == 0 {
+                    gt_attr(mut o, "x", x)
+                    gt_attr(mut o, "y", line_y)
+                }
+                let want: f64 = 0.0
+                if (style & GT_SUP_BIT) != 0 {
+                    want = 0.0 - 0.4
+                } else if (style & GT_SUB_BIT) != 0 {
+                    want = 0.3
+                }
+                if want != shift && ri > 0 { gt_attr(mut o, "dy", (want - shift) * size) }
+                shift = want
+                if (style & (GT_SUB_BIT | GT_SUP_BIT)) != 0 { gt_attr(mut o, "font-size", size / GT_SMALLER) }
+                if (style & GT_BOLD_BIT) != 0 { o.push(" font-weight=\"bold\"") }
+                if (style & GT_ITALIC_BIT) != 0 { o.push(" font-style=\"italic\"") }
+                let under = (style & GT_UNDER_BIT) != 0
+                let strike = (style & GT_STRIKE_BIT) != 0
+                if under && strike {
+                    o.push(" text-decoration=\"underline line-through\"")
+                } else if under {
+                    o.push(" text-decoration=\"underline\"")
+                } else if strike {
+                    o.push(" text-decoration=\"line-through\"")
+                }
+                o.push(">")
+                gt_esc(lines[li][ri].text, mut o)
+                o.push("</tspan>")
+            }
+        }
+    }
+    o.push("</text>")
+}
+
+fn gt_is_ctrl(c: u32) -> bool { c <= 31 || (c >= 127 && c <= 159) || (c >= 8192 && c <= 8205) || c == 65279 || c == 65534 || c == 65535 }
+
+fn gt_strip_ctrl(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let kept: u64 = 0
+    while i < s.len() {
+        let c = char_at(s, i) ?? 0
+        let w = utf8_width(c)
+        if gt_is_ctrl(c) {
+            out.push(s[kept..i])
+            kept = i + w
+        }
+        i += w
+    }
+    if kept < s.len() { out.push(s[kept..s.len()]) }
+    out
+}
+
+fn gt_named_ref(n: str) -> Option<str> {
+    if n == "colon" { return .Some(":") }
+    if n == "Tab" { return .Some("\t") }
+    if n == "NewLine" { return .Some("\n") }
+    if n == "sol" { return .Some("/") }
+    if n == "bsol" { return .Some("\\") }
+    if n == "period" { return .Some(".") }
+    if n == "num" { return .Some("#") }
+    if n == "quest" { return .Some("?") }
+    if n == "percnt" { return .Some("%") }
+    if n == "amp" { return .Some("&") }
+    if n == "lt" { return .Some("<") }
+    if n == "gt" { return .Some(">") }
+    if n == "quot" { return .Some("\"") }
+    if n == "apos" { return .Some("'") }
+    if n == "nbsp" { return .Some(" ") }
+    .None
+}
+
+fn gt_hex_digit(b: u8) -> Option<u64> {
+    if b >= '0' && b <= '9' { return .Some((b - '0').to_u64()) }
+    if b >= 'a' && b <= 'f' { return .Some((b - 'a').to_u64() + 10) }
+    if b >= 'A' && b <= 'F' { return .Some((b - 'A').to_u64() + 10) }
+    .None
+}
+
+fn gt_decode_once(text: str, mermaid: bool) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let amp = c == '&'
+        if amp || (mermaid && c == '#') {
+            let body = i + 1
+            let numeric = false
+            if amp {
+                if byte_at(text, body) == '#' {
+                    numeric = true
+                    body += 1
+                }
+            } else {
+                let d = byte_at(text, body)
+                numeric = d >= '0' && d <= '9'
+            }
+            if numeric {
+                let radix: u64 = 10
+                if amp && (byte_at(text, body) == 'x' || byte_at(text, body) == 'X') {
+                    radix = 16
+                    body += 1
+                }
+                let limit: u64 = if radix == 16 { 8 } else { 10 }
+                let n: u64 = 0
+                let v: u64 = 0
+                while n < limit {
+                    let d: u64 = 99
+                    if gt_hex_digit(byte_at(text, body + n)) is .Some(found) { d = found }
+                    if d >= radix { break }
+                    v = v * radix + d
+                    n += 1
+                }
+                if n > 0 {
+                    let semi = byte_at(text, body + n) == ';'
+                    let extra: u64 = if semi { 1 } else { 0 }
+                    if amp || semi {
+                        if v > 0 && v <= 1114111 && !(v >= 55296 && v <= 57343) {
+                            let one: Vec<u32> = [v.to_u32()]
+                            out.push(text_of(one))
+                        }
+                        i = body + n + extra
+                        continue
+                    }
+                }
+            } else {
+                let n: u64 = 0
+                while body + n < text.len() && gt_is_alpha(text.byte(body + n)) { n += 1 }
+                if n >= 2 && n <= 8 && byte_at(text, body + n) == ';' {
+                    if gt_named_ref(slice(text, body, body + n)) is .Some(r) {
+                        out.push(r)
+                        i = body + n + 1
+                        continue
+                    }
+                }
+            }
+        }
+        let w = step_at(text, i)
+        out.push(text[i..i + w])
+        i += w
+    }
+    gt_strip_ctrl(out).replace("\\n", "").replace("\\t", "").replace("\\r", "").replace("%5c", "").replace("%5C", "")
+}
+
+fn gt_percent_decode(s: str) -> str {
+    if !s.contains("%") { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() {
+            if gt_hex_digit(s.byte(i + 1)) is .Some(a) && gt_hex_digit(s.byte(i + 2)) is .Some(b) {
+                out.push_byte((a * 16 + b).to_u8())
+                i += 3
+                continue
+            }
+        }
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+fn gt_unwrap_url(url: str, deep: bool) -> Option<str> {
+    let first = if deep { gt_percent_decode(url) } else { url.clone() }
+    let out = trim(gt_strip_ctrl(first))
+    for _ in 0..32 {
+        let next = trim(gt_decode_once(out, deep))
+        if deep { next = gt_percent_decode(next) }
+        if next == out { return .Some(out) }
+        out = next
+    }
+    .None
+}
+
+fn gt_url_allowed(url: str) -> bool {
+    let slashes = url.len() >= 2 && (url.byte(0) == '\\' || url.byte(0) == '/') && (url.byte(1) == '\\' || url.byte(1) == '/')
+    if slashes || url.contains("<") || url.contains(">") { return false }
+    let n: u64 = 0
+    while n < url.len() {
+        let c = url.byte(n)
+        if !(gt_is_alpha(c) || (c >= '0' && c <= '9') || c == '+' || c == '.' || c == '-') { break }
+        n += 1
+    }
+    if n == 0 || !gt_is_alpha(url.byte(0)) || byte_at(url, n) != ':' { return true }
+    let scheme = std.text.ascii_lower_str(slice(url, 0, n))
+    scheme == "http" || scheme == "https" || scheme == "mailto"
+}
+
+fn gt_safe_url(u: str) -> bool {
+    let kept = ""
+    match gt_unwrap_url(u, false) {
+        .Some(v) => kept = v.clone(),
+        .None => return false,
+    }
+    match gt_unwrap_url(u, true) {
+        .Some(decoded) => kept.len() > 0 && gt_url_allowed(kept) && gt_url_allowed(decoded),
+        .None => false,
+    }
+}
+
+fn gt_style_prop(k: str) -> bool { k == "stroke" || k == "stroke-width" || k == "stroke-dasharray" || k == "stroke-opacity" || k == "opacity" || k == "stroke-linecap" }
+
+fn gt_style_value(v: str) -> bool {
+    if v.len() == 0 { return false }
+    for i in 0..v.len() {
+        let c = v.byte(i)
+        if !(gt_is_alpha(c) || (c >= '0' && c <= '9') || c == '#' || c == '.' || c == ' ' || c == '%' || c == '(' || c == ')' || c == '-') { return false }
+    }
+    true
+}
+
+fn gt_today_style(marker: str, mut notes: Vec<str>) -> str {
+    let out = ""
+    for pair in marker.split(",") {
+        let colon: u64 = 0
+        match find(pair, ":") {
+            .Some(at) => colon = at,
+            .None => {
+                if trim(pair).len() > 0 { notes.push("todayMarker `${trim(pair)}` is not a `property:value` pair, so it is ignored") }
+                continue
+            }
+        }
+        let k = std.text.ascii_lower_str(trim(slice(pair, 0, colon)))
+        let v = trim(tail(pair, colon + 1))
+        if gt_style_prop(k) && gt_style_value(v) {
+            out.push(" $k=\"$v\"")
+        } else {
+            notes.push("todayMarker `${trim(pair)}` is not a style eel draws, so it is ignored")
+        }
+    }
+    out
+}
+
+fn gt_axis_svg(mut o: str, ticks: Vec<GtTickMark>, ax: GtAxisLine, p: GtPaint) {
+    if ticks.len() == 0 { return }
+    o.push("<g class=\"grid\">")
+    for i in 0..ticks.len() {
+        o.push("<g class=\"tick\" opacity=\"0.8\"><line")
+        gt_attr(mut o, "x1", ticks[i].x)
+        gt_attr(mut o, "y1", ax.y1)
+        gt_attr(mut o, "x2", ticks[i].x)
+        gt_attr(mut o, "y2", ax.y2)
+        o.push(" stroke=\"${p.grid}\"/><text")
+        gt_attr(mut o, "x", ticks[i].x)
+        gt_attr(mut o, "y", ax.label_y)
+        o.push(" fill=\"${p.text}\" font-size=\"10\" text-anchor=\"middle\">")
+        gt_esc(ticks[i].label, mut o)
+        o.push("</text></g>")
+    }
+    o.push("</g>")
+}
+
+fn gt_bar_rect(mut o: str, doc: GtDoc, b: GtBar, p: GtPaint) {
+    let fill = if b.vert { p.vert.clone() } else { gt_bar_fill(p, b) }
+    let stroke = if b.vert { p.vert.clone() } else { gt_bar_stroke(p, b) }
+    let state = "task"
+    if b.active {
+        state = if b.crit { "activeCrit" } else { "active" }
+    } else if b.done {
+        state = if b.crit { "doneCrit" } else { "done" }
+    } else if b.crit {
+        state = "crit"
+    }
+    let vert = if b.vert { " vert" } else { "" }
+    let milestone = if b.milestone { " milestone" } else { "" }
+    let clickable = if b.clickable { " clickable" } else { "" }
+    o.push("<rect class=\"task$vert$milestone $state${b.slot}$clickable\" data-id=\"")
+    gt_esc(doc.tasks[b.task].id, mut o)
+    o.push("\"")
+    gt_attr(mut o, "x", b.x)
+    gt_attr(mut o, "y", b.y)
+    gt_attr(mut o, "width", b.w)
+    gt_attr(mut o, "height", b.h)
+    o.push(" rx=\"3\" ry=\"3\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"2\"")
+    if b.pivot {
+        let x = gt_num(b.pivot_x)
+        let y = gt_num(b.pivot_y)
+        o.push(" transform=\"rotate(45,$x,$y) translate($x,$y) scale(0.8,0.8) translate(${gt_num(0.0 - b.pivot_x)},${gt_num(0.0 - b.pivot_y)})\"")
+    }
+    if b.clickable { o.push(" cursor=\"pointer\"") }
+    o.push("/>")
+}
+
+fn gt_bar_label(mut o: str, doc: GtDoc, b: GtBar, p: GtPaint, look: Look, cfg: GtCfg) {
+    if b.label.lines.len() == 0 { return }
+    let fill = gt_bar_fill(p, b)
+    let colour = ""
+    if b.vert {
+        colour = p.vert.clone()
+    } else if b.side != 0 {
+        colour = look.text.clone()
+    } else {
+        let want = if b.crit || b.active || b.done || b.milestone { look.on(fill) } else { look.node_text.clone() }
+        colour = if contrast(want, fill) >= 4.5 { want } else { look.on(fill) }
+    }
+    let size = if b.vert { GT_VERT_FONT } else { cfg.font_size }
+    let class = "taskText"
+    if b.side == 1 {
+        class = "taskText taskTextOutsideRight"
+    } else if b.side == 2 {
+        class = "taskText taskTextOutsideLeft"
+    }
+    if b.vert { class = "$class vertText" }
+    let id = ""
+    gt_esc(doc.tasks[b.task].id, mut id)
+    let anchor = if b.anchor == 0 { "start" } else if b.anchor == 1 { "middle" } else { "end" }
+    let extra = " class=\"$class\" data-id=\"$id\" fill=\"$colour\" font-size=\"${gt_num(size)}\" text-anchor=\"$anchor\""
+    if b.clickable { extra.push(" font-weight=\"bold\" cursor=\"pointer\"") }
+    if b.milestone { extra.push(" font-style=\"italic\"") }
+    let simple = b.label.lines.len() == 1 && b.label.lines[0].len() == 1 && b.label.lines[0][0].style == 0
+    let lx = b.lx
+    if !simple && b.anchor == 2 {
+        lx -= b.label.width
+        extra = extra.replace("text-anchor=\"end\"", "text-anchor=\"start\"")
+    }
+    gt_text_el(mut o, b.label.lines, lx, b.ly, b.label.line_height, size, extra)
+}
+
+fn gt_svg(doc: GtDoc, c: GtChart, look: Look, p: GtPaint, cfg: GtCfg, mut notes: Vec<str>) -> str {
+    let bx = c.bounds.min_x
+    let by = c.bounds.min_y
+    let bw = std.f64.max(std.f64.ceil(c.bounds.max_x - bx), 1.0)
+    let bh = std.f64.max(std.f64.ceil(c.bounds.max_y - by), 1.0)
+    let o = ""
+    o.push("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"${gt_num(bx)} ${gt_num(by)} ${gt_num(bw)} ${gt_num(bh)}\"")
+    gt_attr(mut o, "width", bw)
+    gt_attr(mut o, "height", bh)
+    o.push(" font-family=\"${look.font}\" font-size=\"14\" role=\"img\" aria-roledescription=\"gantt\">")
+    if doc.acc_title.len() > 0 {
+        o.push("<title>")
+        gt_esc(doc.acc_title, mut o)
+        o.push("</title>")
+    }
+    if doc.acc_descr.len() > 0 {
+        o.push("<desc>")
+        gt_esc(doc.acc_descr, mut o)
+        o.push("</desc>")
+    }
+    o.push("<rect")
+    gt_attr(mut o, "x", bx)
+    gt_attr(mut o, "y", by)
+    gt_attr(mut o, "width", bw)
+    gt_attr(mut o, "height", bh)
+    o.push(" fill=\"${p.bg}\"/>")
+    if c.excludes.len() > 0 {
+        o.push("<g>")
+        for r in c.excludes {
+            o.push("<rect class=\"exclude-range\"")
+            gt_attr(mut o, "x", r.x)
+            gt_attr(mut o, "y", r.y)
+            gt_attr(mut o, "width", r.w)
+            gt_attr(mut o, "height", r.h)
+            o.push(" fill=\"${p.exclude}\"/>")
+        }
+        o.push("</g>")
+    }
+    gt_axis_svg(mut o, c.ticks, c.bottom, p)
+    if c.top is .Some(ax) { gt_axis_svg(mut o, c.ticks, ax, p) }
+    if c.bands.len() > 0 {
+        o.push("<g>")
+        for b in c.bands {
+            o.push("<rect class=\"section section${b.slot}\" x=\"0\"")
+            gt_attr(mut o, "y", b.y)
+            gt_attr(mut o, "width", b.w)
+            gt_attr(mut o, "height", cfg.bar_height + cfg.bar_gap)
+            let band = if b.slot % 2 == 0 { p.band_a.clone() } else { p.band_b.clone() }
+            o.push(" fill=\"$band\" stroke=\"none\" opacity=\"0.2\"/>")
+        }
+        o.push("</g>")
+    }
+    if c.bars.len() > 0 {
+        o.push("<g>")
+        let linked: Vec<bool> = []
+        for i in 0..c.bars.len() {
+            let yes = false
+            if c.bars[i].href is .Some(h) { yes = gt_safe_url(h) }
+            linked.push(yes)
+        }
+        for round in 0..3 {
+            let want = round == 2
+            for i in 0..c.bars.len() {
+                if linked[i] != want { continue }
+                if want {
+                    o.push("<a href=\"")
+                    let href = ""
+                    if c.bars[i].href is .Some(h) { href = gt_unwrap_url(h, false) ?? "" }
+                    gt_esc(href, mut o)
+                    o.push("\">")
+                }
+                if round != 1 { gt_bar_rect(mut o, doc, c.bars[i], p) }
+                if round != 0 { gt_bar_label(mut o, doc, c.bars[i], p, look, cfg) }
+                if want { o.push("</a>") }
+            }
+        }
+        o.push("</g>")
+    }
+    if c.sections.len() > 0 {
+        o.push("<g>")
+        for i in 0..c.sections.len() {
+            if c.sections[i].label.lines.len() == 0 { continue }
+            let n = c.sections[i].label.lines.len().to_f64()
+            let pitch = c.sections[i].line_height
+            let y = c.sections[i].y - (n * pitch) / 2.0 + (pitch / 2.0 + c.sections[i].label.baseline - c.sections[i].label.line_height / 2.0)
+            let extra = " class=\"sectionTitle sectionTitle${c.sections[i].slot}\" fill=\"${p.text}\" font-size=\"${gt_num(cfg.section_font_size)}\" text-anchor=\"start\""
+            gt_text_el(mut o, c.sections[i].label.lines, GT_SECTION_X, y, pitch, cfg.section_font_size, extra)
+        }
+        o.push("</g>")
+    }
+    if c.has_today {
+        let style = ""
+        if doc.today_marker.len() > 0 { style = gt_today_style(doc.today_marker, mut notes) }
+        o.push("<g class=\"today\"><line class=\"today\"")
+        gt_attr(mut o, "x1", c.today_x)
+        gt_attr(mut o, "y1", c.today_y1)
+        gt_attr(mut o, "x2", c.today_x)
+        gt_attr(mut o, "y2", c.today_y2)
+        o.push(" fill=\"none\"")
+        if !style.contains(" stroke=\"") { o.push(" stroke=\"${p.today}\"") }
+        if !style.contains(" stroke-width=\"") { o.push(" stroke-width=\"2\"") }
+        o.push(style)
+        o.push("/></g>")
+    }
+    if c.title is .Some(l) {
+        let extra = " class=\"titleText\" fill=\"${p.text}\" font-size=\"18\" text-anchor=\"middle\""
+        gt_text_el(mut o, l.lines, c.title_x, c.title_y, l.line_height, GT_TITLE_FONT, extra)
+    }
+    o.push("</svg>")
+    o
+}
+
+fn gt_quoted(list: Vec<str>) -> str {
+    let out = ""
+    for i in 0..list.len() {
+        if i > 0 { out.push(", ") }
+        out.push("\"")
+        out.push(list[i])
+        out.push("\"")
+    }
+    out
+}
+
+fn gt_warnings(doc: GtDoc, plan: GtPlan, mut notes: Vec<str>) {
+    let unknown: Vec<str> = []
+    for id in plan.unknown_ids {
+        if id != "__proto__" { unknown.push(id.clone()) }
+    }
+    if unknown.len() > 0 {
+        notes.push("No task has the id ${gt_quoted(unknown)} (named by \"after\" or \"until\"): the task starts or ends at midnight today.")
+    }
+    let missing: Vec<str> = []
+    let listed: Set<str> = Set.new()
+    let written: Set<str> = Set.new()
+    let seen_tasks: u64 = 0
+    for ci in 0..doc.clicks.len() {
+        let upto = doc.clicks[ci].after_tasks
+        while seen_tasks < upto {
+            let _ = written.insert(doc.tasks[seen_tasks].id.clone())
+            seen_tasks += 1
+        }
+        for id in doc.clicks[ci].ids {
+            if !written.contains(id.clone()) && listed.insert(id.clone()) { missing.push(id.clone()) }
+        }
+    }
+    if missing.len() > 0 {
+        notes.push("No task written before the click has the id ${gt_quoted(missing)}: the click does nothing.")
+    }
+    if plan.bad_durations.len() > 0 {
+        notes.push("${gt_quoted(plan.bad_durations)}: neither a date in the dateFormat nor a duration such as \"3d\", so the task gets no duration.")
+    }
+    if plan.unresolved_ids.len() > 0 {
+        notes.push("No dates could be worked out for task(s) ${gt_quoted(plan.unresolved_ids)}: check their \"after\" and \"until\" ids for tasks that wait for each other.")
+    }
+}
+
+fn gt_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let now = std.time.wall_ns() / 1000000
+    let notes: Vec<str> = []
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper") catch {
+        e => {
+            if !e.message.contains("themeVariables") { fail failure(e.message) }
+            notes.push("${e.message}; the theme's own colours are used")
+            resolve_look(.Some(theme.clone()), .None, "paper")?
+        }
+    }
+    let doc = gt_parse(src)?
+    let cfg = gt_config(src, mut notes)
+    let tm = GtTm { m: Metrics.new(), regular: gt_table(GT_REGULAR), bold: gt_table(GT_BOLD) }
+    let steps = GtSteps { taken: 0 }
+    let plan = gt_schedule(doc, now, mut steps)?
+    gt_warnings(doc, plan, mut notes)
+    for i in 0..doc.clicks.len() {
+        if doc.clicks[i].call.is_some() {
+            notes.push("`click … call` is ignored: eel draws a static chart.")
+            break
+        }
+    }
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let chart = gt_layout(doc, plan, cfg, tm, mut steps, now, mut notes)?
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let p = gt_paint(look)
+    let svg = gt_svg(doc, chart, look, p, cfg, mut notes)
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+    Rendered { svg, notes, built_ms, layout_ms, draw_ms }
+}

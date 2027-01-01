@@ -1,0 +1,406 @@
+namespace eel
+
+const PN_SHARED_PORT: f32 = 10.0
+const PN_PARALLEL: f32 = 6.0
+
+@derive(Copy)
+struct PnRect {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+}
+
+fn chk_obj(keys: [str], move values: Vec<Json>) -> Json {
+    let ks: Vec<str> = []
+    for i in 0..keys.len() { ks.push(keys[i].clone()) }
+    .Obj { keys: move ks, values: move values }
+}
+
+fn pn_clip(p: Pt, q: Pt, x: f32, y: f32, x1: f32, y1: f32) -> bool {
+    let t0: f32 = 0.0
+    let t1: f32 = 1.0
+    let dx = q.x - p.x
+    let dy = q.y - p.y
+    let pps: Vec<f32> = [0.0 - dx, dx, 0.0 - dy, dy]
+    let qqs: Vec<f32> = [p.x - x, x1 - p.x, p.y - y, y1 - p.y]
+    for i in 0..4 {
+        let pp = pps[i]
+        let qq = qqs[i]
+        if std.f32.abs(pp) < 0.000000001 {
+            if qq <= 0.0 { return false }
+        } else {
+            let t = qq / pp
+            if pp < 0.0 { t0 = max32(t0, t) } else { t1 = min32(t1, t) }
+            if t0 >= t1 { return false }
+        }
+    }
+    true
+}
+
+fn pn_seg_hits(p: Pt, q: Pt, r: PnRect, shrink: f32) -> bool {
+    let x = r.x0 + shrink
+    let y = r.y0 + shrink
+    let x1 = r.x1 - shrink
+    let y1 = r.y1 - shrink
+    if x1 <= x || y1 <= y { return false }
+    pn_clip(p, q, x, y, x1, y1)
+}
+
+fn pn_alongside(p: Pt, q: Pt, s: Pt, t: Pt) -> f32 needs { Libm } {
+    let d1x = q.x - p.x
+    let d1y = q.y - p.y
+    let d2x = t.x - s.x
+    let d2y = t.y - s.y
+    let l1 = Libm.hypotenuse_narrow(d1x, d1y)
+    let l2 = Libm.hypotenuse_narrow(d2x, d2y)
+    if l1 < 1.0 || l2 < 1.0 || std.f32.abs((d1x * d2y - d1y * d2x) / (l1 * l2)) > 0.17 { return 0.0 }
+    let ux = d1x / l1
+    let uy = d1y / l1
+    let along_s = (s.x - p.x) * ux + (s.y - p.y) * uy
+    let along_t = (t.x - p.x) * ux + (t.y - p.y) * uy
+    let off_s = std.f32.abs((s.x - p.x) * uy - (s.y - p.y) * ux)
+    let off_t = std.f32.abs((t.x - p.x) * uy - (t.y - p.y) * ux)
+    if max32(off_s, off_t) > PN_PARALLEL { return 0.0 }
+    let a0 = min32(along_s, along_t)
+    let a1 = max32(along_s, along_t)
+    max32(min32(a1, l1) - max32(a0, 0.0), 0.0)
+}
+
+fn pn_cross_within(p: Pt, q: Pt, r: Pt, s: Pt, lo: f32, hi: f32) -> bool {
+    let d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x)
+    if std.f32.abs(d) < 0.000000001 { return false }
+    let t = ((r.x - p.x) * (s.y - r.y) - (r.y - p.y) * (s.x - r.x)) / d
+    let u = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d
+    t > lo && t < hi && u > lo && u < hi
+}
+
+fn pn_crossing(p: Pt, q: Pt, r: Pt, s: Pt) -> bool { pn_cross_within(p, q, r, s, 0.01, 0.99) }
+
+fn pn_on(a: Pt, b: Pt, c: Pt) -> bool needs { Libm } {
+    let dx = c.x - b.x
+    let dy = c.y - b.y
+    let l2 = dx * dx + dy * dy
+    if l2 < 0.000001 { return false }
+    let t = ((a.x - b.x) * dx + (a.y - b.y) * dy) / l2
+    let px = b.x + t * dx
+    let py = b.y + t * dy
+    t > 0.02 && t < 0.98 && Libm.hypotenuse_narrow(a.x - px, a.y - py) < 1.0
+}
+
+fn pn_touching(p: Pt, q: Pt, r: Pt, s: Pt) -> bool needs { Libm } {
+    pn_on(p, r, s) || pn_on(q, r, s) || pn_on(r, p, q) || pn_on(s, p, q)
+}
+
+fn chk_shared(a0: f32, a1: f32, b0: f32, b1: f32) -> bool { min32(a1, b1) - max32(a0, b0) >= 10.0 }
+
+fn chk_hugs(r: [Pt], b: PnRect) -> bool {
+    for i in 1..r.len() {
+        let p = r[i - 1]
+        let q = r[i]
+        let vertical = std.f32.abs(p.x - q.x) < 0.5
+        let horizontal = std.f32.abs(p.y - q.y) < 0.5
+        if vertical && (std.f32.abs(p.x - b.x0) < 3.0 || std.f32.abs(p.x - b.x1) < 3.0) && chk_shared(min32(p.y, q.y), max32(p.y, q.y), b.y0, b.y1) { return true }
+        if horizontal && (std.f32.abs(p.y - b.y0) < 3.0 || std.f32.abs(p.y - b.y1) < 3.0) && chk_shared(min32(p.x, q.x), max32(p.x, q.x), b.x0, b.x1) { return true }
+    }
+    false
+}
+
+struct ChkGraph {
+    names: Vec<str>
+    rects: Vec<PnRect>
+    from: Vec<u64>
+    to: Vec<u64>
+    routes: Vec<Vec<Pt>>
+}
+
+fn chk_measure(g: ChkGraph, orthogonal: bool) -> str needs { Libm } {
+    let n = g.names.len()
+    let m = g.from.len()
+    let overlaps: Vec<Json> = []
+    for i in 0..n {
+        for j in i + 1..n {
+            let a = g.rects[i]
+            let b = g.rects[j]
+            if min32(a.x1, b.x1) - max32(a.x0, b.x0) > 0.5 && min32(a.y1, b.y1) - max32(a.y0, b.y0) > 0.5 {
+                let pair: Vec<Json> = [xj_s(g.names[i]), xj_s(g.names[j])]
+                overlaps.push(xj_arr(move pair))
+            }
+        }
+    }
+    let through: Vec<Json> = []
+    for k in 0..m {
+        let from = g.from[k]
+        let to = g.to[k]
+        for v in 0..n {
+            if v == from || v == to { continue }
+            let hit = false
+            for i in 1..g.routes[k].len() {
+                if pn_seg_hits(g.routes[k][i - 1], g.routes[k][i], g.rects[v], 2.0) { hit = true }
+            }
+            if hit {
+                let values: Vec<Json> = [xj_s("${g.names[from]}->${g.names[to]}"), xj_s(g.names[v])]
+                through.push(chk_obj(["edge", "node"], move values))
+            }
+        }
+    }
+    let loose: u64 = 0
+    let hugs: u64 = 0
+    for k in 0..m {
+        let count = g.routes[k].len()
+        if count < 2 { continue }
+        for side in 0..2 {
+            let p = if side == 0 { g.routes[k][0] } else { g.routes[k][count - 1] }
+            let v = if side == 0 { g.from[k] } else { g.to[k] }
+            let b = g.rects[v]
+            let off = max32(max32(max32(b.x0 - p.x, p.x - b.x1), b.y0 - p.y), p.y - b.y1)
+            if off > 1.0 && g.from[k] != g.to[k] { loose += 1 }
+        }
+        for v in 0..n {
+            let b = g.rects[v]
+            if chk_hugs(g.routes[k], b) && b.x1 > b.x0 && b.y1 > b.y0 { hugs += 1 }
+        }
+    }
+    let at: Vec<Vec<Pt>> = []
+    for _v in 0..n { at.push([]) }
+    for k in 0..m {
+        let count = g.routes[k].len()
+        if count >= 2 && g.from[k] != g.to[k] {
+            at[g.from[k]].push(g.routes[k][0])
+            at[g.to[k]].push(g.routes[k][count - 1])
+        }
+    }
+    let shared: u64 = 0
+    for v in 0..n {
+        let near = min32(PN_SHARED_PORT, 0.6 * min32(g.rects[v].x1 - g.rects[v].x0, g.rects[v].y1 - g.rects[v].y0))
+        for i in 0..at[v].len() {
+            for j in i + 1..at[v].len() {
+                if Libm.hypotenuse_narrow(at[v][i].x - at[v][j].x, at[v][i].y - at[v][j].y) < near { shared += 1 }
+            }
+        }
+    }
+    let parallel: u64 = 0
+    let crossings: u64 = 0
+    for i in 0..g.routes.len() {
+        for j in i + 1..g.routes.len() {
+            let along = false
+            let cross = false
+            for a in 1..g.routes[i].len() {
+                let p = g.routes[i][a - 1]
+                let q = g.routes[i][a]
+                for b in 1..g.routes[j].len() {
+                    let s = g.routes[j][b - 1]
+                    let t = g.routes[j][b]
+                    if pn_alongside(p, q, s, t) >= 10.0 { along = true }
+                    if pn_crossing(p, q, s, t) || (orthogonal && pn_touching(p, q, s, t)) { cross = true }
+                }
+            }
+            if along { parallel += 1 }
+            if cross { crossings += 1 }
+        }
+    }
+    let len: f32 = 0.0
+    let straight: f32 = 0.0
+    let worst: f32 = 0.0
+    let bends: u64 = 0
+    for k in 0..g.routes.len() {
+        let count = g.routes[k].len()
+        if count < 2 || g.from[k] == g.to[k] { continue }
+        let l: f32 = 0.0
+        for i in 1..count { l += Libm.hypotenuse_narrow(g.routes[k][i].x - g.routes[k][i - 1].x, g.routes[k][i].y - g.routes[k][i - 1].y) }
+        let dx = std.f32.abs(g.routes[k][count - 1].x - g.routes[k][0].x)
+        let dy = std.f32.abs(g.routes[k][count - 1].y - g.routes[k][0].y)
+        let direct = dx + dy
+        if !orthogonal { direct = Libm.hypotenuse_narrow(dx, dy) }
+        let d = max32(direct, 1.0)
+        len += l
+        straight += d
+        worst = max32(worst, (l / d - 1.0) * 100.0)
+        bends += count - 2
+    }
+    let excess: f32 = 0.0
+    if straight > 0.0 { excess = (len / straight - 1.0) * 100.0 }
+    let values: Vec<Json> = [xj_u(n), xj_u(m), xj_arr(move overlaps), xj_arr(move through), xj_u(loose), xj_u(hugs), xj_u(shared), xj_u(parallel), xj_u(crossings), xj_u(bends), narrow(excess), narrow(worst)]
+    chk_obj(["nodes", "edges", "overlaps", "through_boxes", "loose_ends", "border_hugs", "shared_ports", "parallel_overlaps", "crossings", "bends", "excess_length_pct", "worst_excess_pct"], move values).to_text(true)
+}
+
+struct ChkWorst {
+    relation: u64
+    count: u64
+}
+
+fn chk_label_pill(s: ErScene, m: Metrics, spots: [Option<Pt>], k: u64) -> Option<PnRect> {
+    let .Some(c) = spots[k] else { return .None }
+    let w = m.width(s.model.rels[k].label, ER_FONT - 2.0) + 10.0
+    .Some(PnRect { x0: c.x - w / 2.0, y0: c.y - 8.5, x1: c.x + w / 2.0, y1: c.y + 8.5 })
+}
+
+fn chk_hit(mut hits: Vec<Json>, k: u64, label: str, with: str) {
+    let values: Vec<Json> = [xj_s("r$k"), xj_s(label), xj_s(with)]
+    hits.push(chk_obj(["relation", "label", "with"], move values))
+}
+
+fn chk_label_hits(s: ErScene, m: Metrics) -> Vec<Json> needs { Libm } {
+    let spots = label_spots(s, m)
+    let hits: Vec<Json> = []
+    for k in 0..s.edges.len() {
+        let .Some(r) = chk_label_pill(s, m, spots, k) else { continue }
+        let label = s.model.rels[k].label.clone()
+        for v in 0..s.boxes.len() {
+            let x = s.pos[v].x
+            let y = s.pos[v].y
+            let ow = min32(r.x1, x + s.boxes[v].size.w) - max32(r.x0, x)
+            let oh = min32(r.y1, y + s.boxes[v].size.h) - max32(r.y0, y)
+            if ow > 0.5 && oh > 0.5 { chk_hit(mut hits, k, label, "table:${s.model.entities[v].name}") }
+        }
+        for j in k + 1..s.edges.len() {
+            if chk_label_pill(s, m, spots, j) is .Some(o) {
+                if max32(r.x0, o.x0) < min32(r.x1, o.x1) && max32(r.y0, o.y0) < min32(r.y1, o.y1) { chk_hit(mut hits, k, label, "label:r$j") }
+            }
+        }
+        for j in 0..std.num.min(s.edges.len(), s.model.rels.len()) {
+            let n = s.edges[j].pts.len()
+            if n < 2 { continue }
+            for side in 0..2 {
+                let end = if side == 0 { s.edges[j].pts[0] } else { s.edges[j].pts[n - 1] }
+                let nb = if side == 0 { s.edges[j].pts[1] } else { s.edges[j].pts[n - 2] }
+                let card = if side == 0 { s.model.rels[j].ca } else { s.model.rels[j].cb }
+                let dx = nb.x - end.x
+                let dy = nb.y - end.y
+                let len = max32(std.f32.sqrt(dx * dx + dy * dy), 0.001)
+                let reach = min32(marker_reach(card), len)
+                let steps = std.f32.ceil(reach / 2.0).to_u64()
+                let inside = false
+                for i in 0..steps + 1 {
+                    let d = reach * i.to_f64().to_f32() / std.num.max<u64>(steps, 1).to_f64().to_f32()
+                    let px = end.x + dx / len * d
+                    let py = end.y + dy / len * d
+                    if px > r.x0 && px < r.x1 && py > r.y0 && py < r.y1 { inside = true }
+                }
+                if inside { chk_hit(mut hits, k, label, "marker:r$j") }
+            }
+        }
+    }
+    hits
+}
+
+fn chk_er(s: ErScene, m: Metrics) -> str needs { Libm } {
+    let n = s.boxes.len()
+    let overlaps: Vec<Json> = []
+    for i in 0..n {
+        for j in i + 1..n {
+            let ow = min32(s.pos[i].x + s.boxes[i].size.w, s.pos[j].x + s.boxes[j].size.w) - max32(s.pos[i].x, s.pos[j].x)
+            let oh = min32(s.pos[i].y + s.boxes[i].size.h, s.pos[j].y + s.boxes[j].size.h) - max32(s.pos[i].y, s.pos[j].y)
+            if ow > 0.5 && oh > 0.5 {
+                let values: Vec<Json> = [xj_s(s.model.entities[i].name), xj_s(s.model.entities[j].name), narrow(xp_tenth(ow)), narrow(xp_tenth(oh))]
+                overlaps.push(chk_obj(["a", "b", "overlap_w", "overlap_h"], move values))
+            }
+        }
+    }
+    let through: Vec<Json> = []
+    let through_count: Vec<u64> = []
+    for _v in 0..n { through_count.push(0) }
+    for k in 0..std.num.min(s.edges.len(), s.model.rels.len()) {
+        for v in 0..n {
+            if v == s.edges[k].a || v == s.edges[k].b { continue }
+            let x = s.pos[v].x + 2.0
+            let y = s.pos[v].y + 2.0
+            let w = s.boxes[v].size.w - 4.0
+            let h = s.boxes[v].size.h - 4.0
+            let hit = false
+            for i in 1..s.edges[k].pts.len() {
+                if pn_clip(s.edges[k].pts[i - 1], s.edges[k].pts[i], x, y, x + w, y + h) { hit = true }
+            }
+            if hit {
+                let values: Vec<Json> = [xj_s("r$k"), xj_s(s.model.entities[s.model.rels[k].a].name), xj_s(s.model.entities[s.model.rels[k].b].name), xj_s(s.model.entities[v].name)]
+                through.push(chk_obj(["relation", "from", "to", "table"], move values))
+                through_count[v] += 1
+            }
+        }
+    }
+    let collisions = chk_label_hits(s, m)
+    let count = s.edges.len()
+    let per: Vec<u64> = []
+    let with: Vec<Vec<bool>> = []
+    for _k in 0..count {
+        per.push(0)
+        let row: Vec<bool> = []
+        for _j in 0..count { row.push(false) }
+        with.push(move row)
+    }
+    let owner: Vec<u64> = []
+    let from: Vec<Pt> = []
+    let to: Vec<Pt> = []
+    for k in 0..count {
+        for i in 1..s.edges[k].pts.len() {
+            owner.push(k)
+            from.push(s.edges[k].pts[i - 1])
+            to.push(s.edges[k].pts[i])
+        }
+    }
+    let crossings: u64 = 0
+    for a in 0..owner.len() {
+        for b in a + 1..owner.len() {
+            let i = owner[a]
+            let j = owner[b]
+            if i != j && pn_cross_within(from[a], to[a], from[b], to[b], 0.001, 0.999) {
+                crossings += 1
+                per[i] += 1
+                per[j] += 1
+                with[i][j] = true
+                with[j][i] = true
+            }
+        }
+    }
+    let worst: Vec<Json> = []
+    let taken: Vec<bool> = []
+    for _k in 0..count { taken.push(false) }
+    for _round in 0..10 {
+        let best: u64 = 0
+        let at: u64 = 0
+        for k in 0..count {
+            if !taken[k] && per[k] > best {
+                best = per[k]
+                at = k
+            }
+        }
+        if best == 0 { break }
+        taken[at] = true
+        let crosses: Vec<Json> = []
+        for j in 0..count {
+            if with[at][j] && crosses.len() < 8 { crosses.push(xj_s("r$j")) }
+        }
+        let values: Vec<Json> = [xj_s("r$at"), xj_s(s.model.entities[s.model.rels[at].a].name), xj_s(s.model.entities[s.model.rels[at].b].name), xj_u(per[at]), xj_arr(move crosses)]
+        worst.push(chk_obj(["relation", "from", "to", "crossings", "crosses"], move values))
+    }
+    let tables: Map<str, u64> = Map.new()
+    let names: Vec<str> = []
+    for v in 0..n {
+        if through_count[v] == 0 { continue }
+        let name = s.model.entities[v].name.clone()
+        if !tables.contains(name) { names.push(name.clone()) }
+        let held = tables.lookup(name) ?? 0
+        tables.insert(name.clone(), held + through_count[v])
+    }
+    names.sort_by { a, b => std.text.cmp(a, b) }
+    let most: u64 = 0
+    for i in 0..names.len() { most = std.num.max(most, tables.lookup(names[i].clone()) ?? 0) }
+    let by_table: Vec<Json> = []
+    let level = most
+    while level > 0 {
+        for i in 0..names.len() {
+            if (tables.lookup(names[i].clone()) ?? 0) == level {
+                let values: Vec<Json> = [xj_s(names[i]), xj_u(level)]
+                by_table.push(chk_obj(["table", "relations"], move values))
+            }
+        }
+        level -= 1
+    }
+    let b = er_bounds(s)
+    let area: f32 = 0.0
+    for i in 0..n { area += s.boxes[i].size.w * s.boxes[i].size.h }
+    let density = round32(10000.0 * area / ((b.x1 - b.x0) * (b.y1 - b.y0))) / 100.0
+    let canvas: Vec<Json> = [narrow(round32(b.x1 - b.x0)), narrow(round32(b.y1 - b.y0))]
+    let values: Vec<Json> = [xj_u(n), xj_u(count), xj_arr(move overlaps), xj_arr(move through), xj_arr(move by_table), xj_arr(move collisions), xj_u(crossings), xj_arr(move worst), narrow(density), xj_arr(move canvas)]
+    chk_obj(["entities", "relations", "overlaps", "through_tables", "through_by_table", "label_collisions", "crossings", "worst_relations", "box_density_pct", "canvas"], move values).to_text(true)
+}

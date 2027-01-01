@@ -1,0 +1,940 @@
+namespace eel
+
+@derive(Copy)
+struct GtTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct GtTask {
+    id: str
+    text: str
+    tags: Vec<str>
+    fields: Vec<str>
+    end: str
+    section: Option<u64>
+    start: Option<str>
+    prev_id: Option<str>
+}
+
+struct GtCall {
+    name: str
+    args: Option<str>
+}
+
+struct GtClick {
+    ids: Vec<str>
+    href: Option<str>
+    call: Option<GtCall>
+    after_tasks: u64
+}
+
+struct GtDoc {
+    acc_title: str
+    acc_descr: str
+    date_format: str
+    axis_format: str
+    today_marker: str
+    includes: Vec<str>
+    excludes: Vec<str>
+    inclusive: bool
+    top_axis: bool
+    weekend: str
+    sections: Vec<str>
+    tasks: Vec<GtTask>
+    clicks: Vec<GtClick>
+    title: Option<str>
+    tick_interval: Option<str>
+    weekday: Option<str>
+}
+
+struct GtStart {
+    at: u64
+    dirs: Vec<GtTok>
+}
+
+fn gt_detect_ranges(src: str, body_start: u64) -> GtStart {
+    let dirs: Vec<GtTok> = []
+    let from = body_start
+    while find_at(src, "%%{", from) is .Some(open) {
+        match directive_end(src, open) {
+            .Some(end) => {
+                dirs.push(GtTok { k: 0, s: open, e: end })
+                from = end
+            }
+            .None => from = open + 3,
+        }
+    }
+    let i = gt_skip_comments(src, body_start, dirs)
+    for d in dirs {
+        if d.e <= i { continue }
+        if d.s > i { break }
+        i = gt_skip_comments(src, d.e, dirs)
+    }
+    GtStart { at: i, dirs }
+}
+
+fn gt_skip_comments(src: str, from: u64, dirs: Vec<GtTok>) -> u64 {
+    let i = from
+    loop {
+        i = spaces(src, i)
+        if !src.matches_at(i, "%%") { return i }
+        if byte_at(src, i + 2) == '{' && gt_is_directive_at(dirs, i) { return i }
+        match find_at(src, "\n", i) {
+            .Some(p) => i = p,
+            .None => return src.len(),
+        }
+    }
+    i
+}
+
+fn gt_is_directive_at(dirs: Vec<GtTok>, i: u64) -> bool {
+    let lo: u64 = 0
+    let hi = dirs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if dirs[mid].s < i { lo = mid + 1 } else { hi = mid }
+    }
+    lo < dirs.len() && dirs[lo].s == i
+}
+
+fn gt_detect_text(src: str, start: u64, dirs: Vec<GtTok>) -> str {
+    let text = ""
+    let at = start
+    for d in dirs {
+        if d.e <= at { continue }
+        if d.s > at { text.push(src[at..d.s]) }
+        at = d.e
+    }
+    if at < src.len() { text.push(src[at..src.len()]) }
+    let out = ""
+    let from: u64 = 0
+    let search: u64 = 0
+    while find_at(text, "%%", search) is .Some(c) {
+        let eol: u64 = 0
+        if find_at(text, "\n", c) is .Some(x) { eol = x } else { break }
+        let line = c
+        while line > 0 && text.byte(line - 1) != '\n' { line -= 1 }
+        out.push(text[from..line])
+        out.push(gt_trim_end(slice(text, line, c)))
+        from = eol
+        search = from
+    }
+    if from == 0 { return text }
+    out.push(text[from..text.len()])
+    out
+}
+
+fn gt_trim_end(s: str) -> str {
+    let end: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = char_at(s, i) ?? 0
+        let w = utf8_width(c)
+        i += w
+        if !is_js_space(c) { end = i }
+    }
+    slice(s, 0, end)
+}
+
+fn gt_starts_gantt(text: str) -> bool fails { Fail } {
+    let front = front_matter(text)?
+    let start = gt_detect_ranges(text, front.body_start)
+    text.matches_at(start.at, "gantt")
+}
+
+fn gt_detect(src: str) -> bool fails { Fail } {
+    let front = front_matter(src)?
+    let start = gt_detect_ranges(src, front.body_start)
+    let body = tail(src, start.at)
+    if gt_starts_gantt(body)? { return true }
+    if !body.contains("%%") { return false }
+    gt_starts_gantt(gt_detect_text(src, start.at, start.dirs))?
+}
+
+fn gt_k_gantt() -> u8 { 1 }
+fn gt_k_date_format() -> u8 { 2 }
+fn gt_k_inclusive() -> u8 { 3 }
+fn gt_k_top_axis() -> u8 { 4 }
+fn gt_k_axis_format() -> u8 { 5 }
+fn gt_k_tick_interval() -> u8 { 6 }
+fn gt_k_includes() -> u8 { 7 }
+fn gt_k_excludes() -> u8 { 8 }
+fn gt_k_today_marker() -> u8 { 9 }
+fn gt_k_date() -> u8 { 10 }
+fn gt_k_title() -> u8 { 11 }
+fn gt_k_acc_title() -> u8 { 12 }
+fn gt_k_acc_title_value() -> u8 { 13 }
+fn gt_k_acc_descr() -> u8 { 14 }
+fn gt_k_acc_descr_value() -> u8 { 15 }
+fn gt_k_multi() -> u8 { 16 }
+fn gt_k_multi_value() -> u8 { 17 }
+fn gt_k_multi_end() -> u8 { 18 }
+fn gt_k_acc_description() -> u8 { 19 }
+fn gt_k_section() -> u8 { 20 }
+fn gt_k_task_text() -> u8 { 21 }
+fn gt_k_task_data() -> u8 { 22 }
+fn gt_k_colon() -> u8 { 23 }
+fn gt_k_click() -> u8 { 24 }
+fn gt_k_click_id() -> u8 { 25 }
+fn gt_k_click_end() -> u8 { 26 }
+fn gt_k_href_keyword() -> u8 { 27 }
+fn gt_k_href() -> u8 { 28 }
+fn gt_k_href_end() -> u8 { 29 }
+fn gt_k_call() -> u8 { 30 }
+fn gt_k_callback_name() -> u8 { 31 }
+fn gt_k_empty_args() -> u8 { 32 }
+fn gt_k_args_open() -> u8 { 33 }
+fn gt_k_args() -> u8 { 34 }
+fn gt_k_args_close() -> u8 { 35 }
+fn gt_k_open_directive() -> u8 { 36 }
+fn gt_k_newline() -> u8 { 37 }
+fn gt_k_eof() -> u8 { 38 }
+fn gt_k_end_in_value() -> u8 { 39 }
+
+fn gt_s_initial() -> u8 { 0 }
+fn gt_s_acc_title() -> u8 { 1 }
+fn gt_s_acc_descr() -> u8 { 2 }
+fn gt_s_multi() -> u8 { 3 }
+fn gt_s_click() -> u8 { 4 }
+fn gt_s_href() -> u8 { 5 }
+fn gt_s_callback_name() -> u8 { 6 }
+fn gt_s_callback_args() -> u8 { 7 }
+
+struct GtLex {
+    t: str
+    len: u64
+    n: u64
+    p: u64
+    state: u8
+    stack: Vec<u8>
+    out: Vec<GtTok>
+}
+
+fn gt_emit(mut lx: GtLex, k: u8, s: u64, e: u64) {
+    lx.out.push(GtTok { k, s, e })
+    lx.p = e
+}
+
+fn gt_space_len(lx: GtLex, p: u64) -> u64 {
+    if p >= lx.n { return 0 }
+    let c = lx.t.byte(p)
+    if c < 128 { return if c == ' ' || (c >= 9 && c <= 13) { 1 } else { 0 } }
+    let ch = char_at(lx.t, p) ?? 0
+    if is_js_space(ch) { utf8_width(ch) } else { 0 }
+}
+
+fn gt_line_end(lx: GtLex, q: u64) -> u64 { gt_until(lx, '\n', q) }
+
+fn gt_until(lx: GtLex, c: u8, q: u64) -> u64 {
+    let j = q
+    while j < lx.n && lx.t.byte(j) != c { j += 1 }
+    if j > lx.n { lx.n } else { j }
+}
+
+fn gt_values(lx: GtLex, q: u64, hash: bool) -> u64 {
+    let j = q
+    while j < lx.n {
+        let c = lx.t.byte(j)
+        if c == '\n' || c == ';' || (c == '#' && !hash) { break }
+        j += 1
+    }
+    j
+}
+
+fn gt_literal(lx: GtLex, word: str, q: u64) -> bool {
+    if q + word.len() > lx.n { return false }
+    for i in 0..word.len() {
+        let a = lx.t.byte(q + i)
+        let low = if a >= 'A' && a <= 'Z' { a + 32 } else { a }
+        if low != word.byte(i) { return false }
+    }
+    true
+}
+
+fn gt_keyword(lx: GtLex, word: str, q: u64) -> bool {
+    gt_literal(lx, word, q) && !is_word_b(byte_at(lx.t, q + word.len()))
+}
+
+fn gt_lex(text: str) -> Vec<GtTok> {
+    let n = text.len()
+    let lx = GtLex { t: text.clone(), len: if n > 0 { n - 1 } else { 0 }, n, p: 0, state: 0, stack: [], out: [] }
+    let start = spaces(text, 0)
+    lx.p = if start < lx.len { start } else { lx.len }
+    while lx.p < lx.n {
+        let state = lx.state
+        if state == gt_s_initial() {
+            gt_initial(mut lx)
+        } else if state == gt_s_acc_title() || state == gt_s_acc_descr() {
+            gt_acc_value(mut lx)
+        } else if state == gt_s_multi() {
+            gt_multi(mut lx)
+        } else if state == gt_s_click() {
+            gt_click_state(mut lx)
+        } else if state == gt_s_href() {
+            gt_href_state(mut lx)
+        } else if state == gt_s_callback_name() {
+            gt_callback_name(mut lx)
+        } else {
+            gt_callback_args(mut lx)
+        }
+    }
+    let k = if lx.state == gt_s_initial() { gt_k_eof() } else { gt_k_end_in_value() }
+    let len = lx.len
+    gt_emit(mut lx, k, len, len)
+    lx.out.clone()
+}
+
+fn gt_initial(mut lx: GtLex) {
+    let p = lx.p
+    if gt_skipped(mut lx) || gt_keywords(mut lx) { return }
+    if lx.t.byte(p) == ':' {
+        let e = gt_values(lx, p + 1, false)
+        if e > p + 1 {
+            gt_emit(mut lx, gt_k_task_data(), p, e)
+        } else {
+            gt_emit(mut lx, gt_k_colon(), p, p + 1)
+        }
+        return
+    }
+    let e = p + 1
+    while e < lx.n && lx.t.byte(e) != ':' && lx.t.byte(e) != '\n' { e += 1 }
+    gt_emit(mut lx, gt_k_task_text(), p, e)
+}
+
+fn gt_skipped(mut lx: GtLex) -> bool {
+    let p = lx.p
+    let c = lx.t.byte(p)
+    if c == '%' && byte_at(lx.t, p + 1) == '%' && byte_at(lx.t, p + 2) == '{' {
+        let e = gt_line_end(lx, p + 3)
+        gt_emit(mut lx, gt_k_open_directive(), p, p + 3)
+        lx.p = e
+        return true
+    }
+    if (c == 'a' || c == 'A') && gt_acc(mut lx) { return true }
+    if c == '%' {
+        let e = gt_line_end(lx, p)
+        if byte_at(lx.t, p + 1) != '%' {
+            while e < lx.n && lx.t.byte(e) == '\n' { e += 1 }
+        }
+        lx.p = e
+        return true
+    }
+    let w = utf8_width(char_at(lx.t, p) ?? 0)
+    let q = p + w
+    if c != '}' && w < 4 && q < lx.n && lx.t.byte(q) == '%' {
+        lx.p = gt_line_end(lx, q)
+        return true
+    }
+    if c == '\n' {
+        let e = p + 1
+        while e < lx.n && lx.t.byte(e) == '\n' { e += 1 }
+        gt_emit(mut lx, gt_k_newline(), p, e)
+        return true
+    }
+    if gt_space_len(lx, p) > 0 {
+        lx.p = spaces(lx.t, p)
+        return true
+    }
+    false
+}
+
+fn gt_keywords(mut lx: GtLex) -> bool {
+    let p = lx.p
+    let c = lx.t.byte(p)
+    let l = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    if l == 'h' { return gt_href_keyword(mut lx) }
+    if l == 'c' {
+        return gt_opener(mut lx, "call", gt_k_call(), gt_s_callback_name()) || gt_opener(mut lx, "click", gt_k_click(), gt_s_click())
+    }
+    if l == 'g' && gt_keyword(lx, "gantt", p) {
+        gt_emit(mut lx, gt_k_gantt(), p, p + 5)
+        return true
+    }
+    if gt_value_keyword(mut lx, l) { return true }
+    if l == 'w' { return gt_week(mut lx) }
+    if c >= '0' && c <= '9' { return gt_date_token(mut lx) }
+    if l == 't' { return gt_line_token(mut lx, "title", gt_k_title()) }
+    if l == 'a' { return gt_acc_description(mut lx) }
+    if l == 's' { return gt_line_token(mut lx, "section", gt_k_section()) }
+    false
+}
+
+fn gt_href_keyword(mut lx: GtLex) -> bool {
+    let p = lx.p
+    if !gt_literal(lx, "href", p) { return false }
+    let j = spaces(lx.t, p + 4)
+    if j == p + 4 || j >= lx.n || lx.t.byte(j) != '"' { return false }
+    gt_emit(mut lx, gt_k_href_keyword(), p, j + 1)
+    lx.stack.push(lx.state)
+    lx.state = gt_s_href()
+    true
+}
+
+fn gt_opener(mut lx: GtLex, word: str, k: u8, state: u8) -> bool {
+    let p = lx.p
+    if !gt_literal(lx, word, p) { return false }
+    let j = spaces(lx.t, p + word.len())
+    if j == p + word.len() { return false }
+    gt_emit(mut lx, k, p, j)
+    lx.stack.push(lx.state)
+    lx.state = state
+    true
+}
+
+fn gt_value_word(mut lx: GtLex, l: u8, word: str, k: u8, hash: bool) -> bool {
+    let p = lx.p
+    if word.byte(0) != l || !gt_literal(lx, word, p) { return false }
+    let space = gt_space_len(lx, p + word.len())
+    if space == 0 { return false }
+    let after = p + word.len() + space
+    let e = gt_values(lx, after, hash)
+    if e == after { return false }
+    gt_emit(mut lx, k, p, e)
+    true
+}
+
+fn gt_flag_word(mut lx: GtLex, l: u8, word: str, k: u8) -> bool {
+    let p = lx.p
+    if word.byte(0) != l || !gt_keyword(lx, word, p) { return false }
+    gt_emit(mut lx, k, p, p + word.len())
+    true
+}
+
+fn gt_value_keyword(mut lx: GtLex, l: u8) -> bool {
+    gt_value_word(mut lx, l, "dateformat", gt_k_date_format(), false)
+        || gt_flag_word(mut lx, l, "inclusiveenddates", gt_k_inclusive())
+        || gt_flag_word(mut lx, l, "topaxis", gt_k_top_axis())
+        || gt_value_word(mut lx, l, "axisformat", gt_k_axis_format(), false)
+        || gt_value_word(mut lx, l, "tickinterval", gt_k_tick_interval(), false)
+        || gt_value_word(mut lx, l, "includes", gt_k_includes(), false)
+        || gt_value_word(mut lx, l, "excludes", gt_k_excludes(), false)
+        || gt_value_word(mut lx, l, "todaymarker", gt_k_today_marker(), true)
+}
+
+fn gt_weekday_name(d: u64) -> str {
+    if d == 0 { return "monday" }
+    if d == 1 { return "tuesday" }
+    if d == 2 { return "wednesday" }
+    if d == 3 { return "thursday" }
+    if d == 4 { return "friday" }
+    if d == 5 { return "saturday" }
+    "sunday"
+}
+
+fn gt_week(mut lx: GtLex) -> bool {
+    let p = lx.p
+    let weekday = gt_literal(lx, "weekday", p)
+    if !weekday && !gt_literal(lx, "weekend", p) { return false }
+    let j = spaces(lx.t, p + 7)
+    if j == p + 7 { return false }
+    let first: u64 = if weekday { 0 } else { 4 }
+    let last: u64 = if weekday { 7 } else { 6 }
+    for d in first..last {
+        let day = gt_weekday_name(d)
+        if gt_keyword(lx, day, j) {
+            let base: u8 = if weekday { 100 } else { 110 }
+            gt_emit(mut lx, base + d.to_u8(), p, j + day.len())
+            return true
+        }
+    }
+    false
+}
+
+fn gt_date_token(mut lx: GtLex) -> bool {
+    let p = lx.p
+    for k in 0..10 {
+        if p + k >= lx.n { return false }
+        let c = lx.t.byte(p + k)
+        if k == 4 || k == 7 {
+            if c != '-' { return false }
+        } else if !(c >= '0' && c <= '9') {
+            return false
+        }
+    }
+    if is_word_b(byte_at(lx.t, p + 10)) { return false }
+    gt_emit(mut lx, gt_k_date(), p, p + 10)
+    true
+}
+
+fn gt_line_token(mut lx: GtLex, word: str, k: u8) -> bool {
+    let p = lx.p
+    if !gt_literal(lx, word, p) { return false }
+    let space = gt_space_len(lx, p + word.len())
+    if space == 0 { return false }
+    let after = p + word.len() + space
+    let e = gt_line_end(lx, after)
+    if e == after { return false }
+    gt_emit(mut lx, k, p, e)
+    true
+}
+
+fn gt_acc_description(mut lx: GtLex) -> bool {
+    let p = lx.p
+    if !gt_literal(lx, "accdescription", p) { return false }
+    let space = gt_space_len(lx, p + 14)
+    if space == 0 { return false }
+    let after = p + 14 + space
+    let e = gt_values(lx, after, false)
+    if e == after { return false }
+    gt_emit(mut lx, gt_k_acc_description(), p, e)
+    true
+}
+
+fn gt_acc(mut lx: GtLex) -> bool {
+    let p = lx.p
+    let title = gt_literal(lx, "acctitle", p)
+    if !title && !gt_literal(lx, "accdescr", p) { return false }
+    let j = spaces(lx.t, p + 8)
+    let d: u8 = if j < lx.n { lx.t.byte(j) } else { 0 }
+    if d == ':' {
+        let e = spaces(lx.t, j + 1)
+        gt_emit(mut lx, if title { gt_k_acc_title() } else { gt_k_acc_descr() }, p, e)
+        lx.stack.push(gt_s_initial())
+        lx.state = if title { gt_s_acc_title() } else { gt_s_acc_descr() }
+        return true
+    }
+    if title || d != '{' { return false }
+    let e = spaces(lx.t, j + 1)
+    lx.out.push(GtTok { k: gt_k_multi(), s: p, e: j + 1 })
+    lx.p = e
+    lx.stack.push(gt_s_initial())
+    lx.state = gt_s_multi()
+    true
+}
+
+fn gt_pop_state(mut lx: GtLex) {
+    let n = lx.stack.len()
+    let state = gt_s_initial()
+    if n > 0 {
+        state = lx.stack[n - 1]
+        let _ = lx.stack.pop() catch { std.NotFound { .. } => 0 }
+    }
+    lx.state = state
+}
+
+fn gt_acc_value(mut lx: GtLex) {
+    let k = if lx.state == gt_s_acc_title() { gt_k_acc_title_value() } else { gt_k_acc_descr_value() }
+    gt_pop_state(mut lx)
+    let p = lx.p
+    let e = gt_line_end(lx, p)
+    gt_emit(mut lx, k, p, e)
+}
+
+fn gt_multi(mut lx: GtLex) {
+    let p = lx.p
+    if lx.t.byte(p) == '}' {
+        gt_pop_state(mut lx)
+        gt_emit(mut lx, gt_k_multi_end(), p, p + 1)
+        return
+    }
+    let e = gt_until(lx, '}', p)
+    gt_emit(mut lx, gt_k_multi_value(), p, e)
+}
+
+fn gt_click_state(mut lx: GtLex) {
+    let p = lx.p
+    let l = gt_space_len(lx, p)
+    if l > 0 {
+        gt_pop_state(mut lx)
+        gt_emit(mut lx, gt_k_click_end(), p, p + l)
+        return
+    }
+    let e = p
+    while e < lx.n && gt_space_len(lx, e) == 0 { e += utf8_width(char_at(lx.t, e) ?? 0) }
+    gt_emit(mut lx, gt_k_click_id(), p, e)
+}
+
+fn gt_href_state(mut lx: GtLex) {
+    let p = lx.p
+    if lx.t.byte(p) == '"' {
+        gt_pop_state(mut lx)
+        gt_emit(mut lx, gt_k_href_end(), p, p + 1)
+        return
+    }
+    let e = gt_until(lx, '"', p)
+    gt_emit(mut lx, gt_k_href(), p, e)
+}
+
+fn gt_callback_name(mut lx: GtLex) {
+    let p = lx.p
+    if lx.t.byte(p) == '(' {
+        let j = spaces(lx.t, p + 1)
+        gt_pop_state(mut lx)
+        if j < lx.n && lx.t.byte(j) == ')' {
+            gt_emit(mut lx, gt_k_empty_args(), p, j + 1)
+            return
+        }
+        lx.stack.push(lx.state)
+        lx.state = gt_s_callback_args()
+        gt_emit(mut lx, gt_k_args_open(), p, p + 1)
+        return
+    }
+    let e = gt_until(lx, '(', p)
+    gt_emit(mut lx, gt_k_callback_name(), p, e)
+}
+
+fn gt_callback_args(mut lx: GtLex) {
+    let p = lx.p
+    if lx.t.byte(p) == ')' {
+        gt_pop_state(mut lx)
+        gt_emit(mut lx, gt_k_args_close(), p, p + 1)
+        return
+    }
+    let e = gt_until(lx, ')', p)
+    gt_emit(mut lx, gt_k_args(), p, e)
+}
+
+fn gt_known_name(name: str) -> bool {
+    let longer_table_only = " excl quest commat equals plus comma period sol bsol grave lowbar percnt dollar ast "
+    known_entity(name) && !longer_table_only.contains(" $name ")
+}
+
+fn gt_decode(text: str) -> str {
+    if !text.contains("ﬂ") && !text.contains(PH_CLOSE) { return text.clone() }
+    let mid = ""
+    let rest = text.clone()
+    while find(rest, PH_OPEN) is .Some(at) {
+        mid.push(rest[0..at])
+        let after = tail(rest, at + PH_OPEN.len())
+        let j = word_end(after, 0)
+        if !after.starts_with("°") && j > 0 && after.matches_at(j, PH_CLOSE) && !gt_known_name(slice(after, 0, j)) {
+            mid.push("#")
+            mid.push(after[0..j])
+            mid.push(";")
+            rest = tail(after, j + PH_CLOSE.len())
+        } else {
+            mid.push(PH_OPEN)
+            rest = move after
+        }
+    }
+    mid.push(rest)
+    mid.replace("ﬂ°°", "&#").replace(PH_OPEN, "&").replace(PH_CLOSE, ";")
+}
+
+struct GtParser {
+    text: str
+    toks: Vec<GtTok>
+    i: u64
+    auto_ids: u64
+    seen_inc: Set<str>
+    seen_exc: Set<str>
+}
+
+fn gt_kind(p: GtParser) -> u8 { if p.i < p.toks.len() { p.toks[p.i].k } else { gt_k_eof() } }
+
+fn gt_next(mut p: GtParser) -> u64 {
+    let j = p.i
+    if p.i < p.toks.len() { p.i += 1 }
+    j
+}
+
+fn gt_token(p: GtParser, j: u64) -> str {
+    let t = p.toks[j]
+    slice(p.text, t.s, t.e)
+}
+
+fn gt_raw(p: GtParser, j: u64) -> str { gt_decode(gt_token(p, j)) }
+
+fn gt_after(p: GtParser, j: u64, prefix: u64) -> str {
+    let s = gt_token(p, j)
+    let at: u64 = 0
+    let seen: u64 = 0
+    while seen < prefix && at < s.len() {
+        at += utf8_width(char_at(s, at) ?? 0)
+        seen += 1
+    }
+    gt_decode(tail(s, at))
+}
+
+fn gt_line_of(p: GtParser, j: u64) -> u64 {
+    let at = if j < p.toks.len() { p.toks[j].s } else { p.text.len() }
+    let n: u64 = 1
+    for i in 0..at {
+        if p.text.byte(i) == '\n' { n += 1 }
+    }
+    n
+}
+
+fn gt_describe(p: GtParser) -> str {
+    let k = gt_kind(p)
+    if k == gt_k_eof() || k == gt_k_end_in_value() { return "the end of the text" }
+    if k == gt_k_newline() { return "a line break" }
+    let s = trim(gt_token(p, p.i))
+    let at: u64 = 0
+    let seen: u64 = 0
+    while seen < 30 && at < s.len() {
+        at += utf8_width(char_at(s, at) ?? 0)
+        seen += 1
+    }
+    "`${slice(s, 0, at)}`"
+}
+
+fn gt_error(p: GtParser, what: str) -> Fail {
+    failure("Error at line ${gt_line_of(p, p.i)}: unexpected ${gt_describe(p)}; expected $what")
+}
+
+fn gt_merge(mut list: Vec<str>, mut seen: Set<str>, text: str) {
+    let lower = text.lower()
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= lower.len() {
+        let sep = false
+        let w: u64 = 1
+        if i < lower.len() {
+            let c = char_at(lower, i) ?? 0
+            w = utf8_width(c)
+            sep = c == ',' || is_js_space(c)
+        } else {
+            sep = true
+        }
+        if sep {
+            if i > start {
+                let t = slice(lower, start, i)
+                if !seen.contains(t) {
+                    let _ = seen.insert(t.clone())
+                    list.push(t)
+                }
+            }
+            start = i + w
+        }
+        i += w
+    }
+}
+
+fn gt_description(text: str, title: bool) -> str {
+    if title || !text.contains("\n") { return text.clone() }
+    let out = ""
+    let start: u64 = 0
+    while find_at(text, "\n", start) is .Some(at) {
+        out.push(text[start..at + 1])
+        let i = at + 1
+        while i < text.len() {
+            let c = char_at(text, i) ?? 0
+            if !is_js_space(c) { break }
+            i += utf8_width(c)
+        }
+        start = i
+    }
+    out.push(text[start..text.len()])
+    out
+}
+
+fn gt_is_tag(t: str) -> bool { t == "active" || t == "done" || t == "crit" || t == "milestone" || t == "vert" }
+
+fn gt_tag_name(i: u64) -> str {
+    if i == 0 { return "active" }
+    if i == 1 { return "done" }
+    if i == 2 { return "crit" }
+    if i == 3 { return "milestone" }
+    "vert"
+}
+
+fn gt_add_task(mut p: GtParser, mut doc: GtDoc) fails { Fail } {
+    let text_at = gt_next(mut p)
+    if gt_kind(p) != gt_k_task_data() { fail gt_error(p, "task data such as `:3d` or `:a1, 2024-01-01, 3d`") }
+    let data_at = gt_next(mut p)
+    let text = gt_raw(p, text_at)
+    let data = gt_raw(p, data_at)
+    if data.starts_with(":") { data = tail(data, 1) }
+    let parts = data.split(",")
+    let tags: Vec<str> = []
+    let k: u64 = 0
+    let found = true
+    while found {
+        found = false
+        for i in 0..5 {
+            let tag = gt_tag_name(i)
+            if k >= parts.len() { fail failure(GT_NO_DATA) }
+            if js_trim(parts[k]) != tag { continue }
+            if !tags.contains(tag) { tags.push(tag.clone()) }
+            k += 1
+            found = true
+        }
+    }
+    if k >= parts.len() { fail failure(GT_NO_DATA) }
+    let fields: Vec<str> = []
+    for i in k..parts.len() { fields.push(js_trim(parts[i])) }
+    let many = fields.len() >= 3
+    let id = ""
+    if !many {
+        p.auto_ids += 1
+        id = "task${p.auto_ids}"
+    } else if fields.len() == 3 {
+        id = fields[0].clone()
+    }
+    let prev_id: Option<str> = .None
+    let n = doc.tasks.len()
+    if n > 0 && doc.tasks[n - 1].fields.len() <= 3 { prev_id = .Some(doc.tasks[n - 1].id.clone()) }
+    let end_at: u64 = if many { 2 } else { fields.len() - 1 }
+    let end = fields[end_at].clone()
+    let start: Option<str> = .None
+    if fields.len() > 1 {
+        let start_at: u64 = if many { 1 } else { 0 }
+        start = .Some(fields[start_at].clone())
+    }
+    let section: Option<u64> = .None
+    if doc.sections.len() > 0 { section = .Some(doc.sections.len() - 1) }
+    doc.tasks.push(GtTask { id, text, tags, fields, end, section, start, prev_id })
+}
+
+const GT_NO_DATA: str = "A task needs a start, an end or a duration after its tags, e.g. `Design :done, 2024-01-01, 3d`."
+
+fn gt_callback(mut p: GtParser) -> GtCall fails { Fail } {
+    let _ = gt_next(mut p)
+    if gt_kind(p) != gt_k_callback_name() { fail gt_error(p, "a function name") }
+    let name_at = gt_next(mut p)
+    let name = gt_raw(p, name_at)
+    if gt_kind(p) == gt_k_empty_args() {
+        let _ = gt_next(mut p)
+        return GtCall { name, args: .None }
+    }
+    if gt_kind(p) != gt_k_args_open() { fail gt_error(p, "`(` after the function name") }
+    let _ = gt_next(mut p)
+    if gt_kind(p) != gt_k_args() { fail gt_error(p, "callback arguments") }
+    let a = gt_next(mut p)
+    if gt_kind(p) != gt_k_args_close() { fail gt_error(p, "a `)` closing the callback arguments") }
+    let _ = gt_next(mut p)
+    GtCall { name, args: .Some(gt_raw(p, a)) }
+}
+
+fn gt_link(mut p: GtParser) -> str fails { Fail } {
+    let _ = gt_next(mut p)
+    if gt_kind(p) != gt_k_href() { fail gt_error(p, "a link between the quotes") }
+    let url = gt_raw(p, p.i)
+    let _ = gt_next(mut p)
+    if gt_kind(p) != gt_k_href_end() { fail gt_error(p, "a closing `\"`") }
+    let _ = gt_next(mut p)
+    url
+}
+
+fn gt_add_click(mut p: GtParser, mut doc: GtDoc) fails { Fail } {
+    let _ = gt_next(mut p)
+    if gt_kind(p) != gt_k_click_id() || p.toks[p.i].s == p.toks[p.i].e { fail gt_error(p, "task ids such as `a1,a2`") }
+    let ids_at = gt_next(mut p)
+    let ids = gt_raw(p, ids_at).split(",")
+    if gt_kind(p) == gt_k_click_end() { let _ = gt_next(mut p) }
+    let href: Option<str> = .None
+    let call: Option<GtCall> = .None
+    if gt_kind(p) == gt_k_call() {
+        call = .Some(gt_callback(mut p)?)
+        if gt_kind(p) == gt_k_href_keyword() { href = .Some(gt_link(mut p)?) }
+    } else if gt_kind(p) == gt_k_href_keyword() {
+        href = .Some(gt_link(mut p)?)
+        if gt_kind(p) == gt_k_call() { call = .Some(gt_callback(mut p)?) }
+    } else {
+        fail gt_error(p, "a link such as `href \"https://…\"` or a callback such as `call show()`")
+    }
+    doc.clicks.push(GtClick { ids, href, call, after_tasks: doc.tasks.len() })
+}
+
+fn gt_statement(mut p: GtParser, mut doc: GtDoc) fails { Fail } {
+    let k = gt_kind(p)
+    if k == gt_k_date_format() {
+        let j = gt_next(mut p)
+        doc.date_format = gt_after(p, j, 11)
+    } else if k == gt_k_axis_format() {
+        let j = gt_next(mut p)
+        doc.axis_format = gt_after(p, j, 11)
+    } else if k == gt_k_tick_interval() {
+        let j = gt_next(mut p)
+        doc.tick_interval = .Some(gt_after(p, j, 13))
+    } else if k == gt_k_includes() {
+        let j = gt_next(mut p)
+        let value = gt_after(p, j, 9)
+        gt_merge(mut doc.includes, mut p.seen_inc, value)
+    } else if k == gt_k_excludes() {
+        let j = gt_next(mut p)
+        let value = gt_after(p, j, 9)
+        gt_merge(mut doc.excludes, mut p.seen_exc, value)
+    } else if k == gt_k_today_marker() {
+        let j = gt_next(mut p)
+        doc.today_marker = gt_after(p, j, 12)
+    } else if k == gt_k_task_text() {
+        gt_add_task(mut p, mut doc)?
+    } else if k == gt_k_section() {
+        let j = gt_next(mut p)
+        doc.sections.push(gt_after(p, j, 8))
+    } else if k == gt_k_click() {
+        gt_add_click(mut p, mut doc)?
+    } else if k == gt_k_title() {
+        let j = gt_next(mut p)
+        doc.title = .Some(gt_after(p, j, 6))
+    } else if k == gt_k_acc_title() || k == gt_k_acc_descr() {
+        let title = k == gt_k_acc_title()
+        let _ = gt_next(mut p)
+        let want = if title { gt_k_acc_title_value() } else { gt_k_acc_descr_value() }
+        if gt_kind(p) != want { fail gt_error(p, "text after `accTitle:` / `accDescr:`") }
+        let v = gt_next(mut p)
+        let text = gt_description(js_trim(gt_raw(p, v)), title)
+        if title { doc.acc_title = move text } else { doc.acc_descr = move text }
+    } else if k == gt_k_multi() {
+        let _ = gt_next(mut p)
+        let text: Option<str> = .None
+        if gt_kind(p) == gt_k_multi_value() {
+            let v = gt_next(mut p)
+            if gt_kind(p) != gt_k_multi_end() { fail gt_error(p, "a `}` closing `accDescr {`") }
+            text = .Some(gt_description(js_trim(gt_raw(p, v)), false))
+        }
+        if gt_kind(p) != gt_k_multi_end() { fail gt_error(p, "a `}` closing `accDescr {`") }
+        let _ = gt_next(mut p)
+        if text is .Some(t) { doc.acc_descr = t.clone() }
+    } else if k == gt_k_inclusive() {
+        let _ = gt_next(mut p)
+        doc.inclusive = true
+    } else if k == gt_k_top_axis() {
+        let _ = gt_next(mut p)
+        doc.top_axis = true
+    } else if k >= 100 && k < 107 {
+        let _ = gt_next(mut p)
+        doc.weekday = .Some(gt_weekday_name((k - 100).to_u64()))
+    } else if k >= 110 && k < 117 {
+        let _ = gt_next(mut p)
+        doc.weekend = gt_weekday_name((k - 110).to_u64())
+    } else if k == gt_k_gantt() {
+        fail gt_error(p, "a statement (`gantt` starts the chart and comes only once)")
+    } else if k == gt_k_open_directive() {
+        fail failure("Unexpected `%%{` at line ${gt_line_of(p, p.i)}")
+    } else {
+        fail gt_error(p, "a task such as `Design :a1, 2024-01-01, 3d`, a section or a setting")
+    }
+}
+
+fn gt_parse(src: str) -> GtDoc fails { Fail } {
+    if !gt_detect(src)? { fail failure("No diagram type detected: a gantt chart starts with `gantt`") }
+    let prepared = prepare(src)?
+    let p = GtParser { text: prepared.text.clone(), toks: gt_lex(prepared.text), i: 0, auto_ids: 0, seen_inc: Set.new(), seen_exc: Set.new() }
+    let doc = GtDoc {
+        acc_title: "",
+        acc_descr: "",
+        date_format: "",
+        axis_format: "",
+        today_marker: "",
+        includes: [],
+        excludes: [],
+        inclusive: false,
+        top_axis: false,
+        weekend: "saturday",
+        sections: [],
+        tasks: [],
+        clicks: [],
+        title: .None,
+        tick_interval: .None,
+        weekday: .None,
+    }
+    if gt_kind(p) != gt_k_gantt() { fail failure("a gantt chart starts with `gantt`") }
+    let _ = gt_next(mut p)
+    loop {
+        let k = gt_kind(p)
+        if k == gt_k_eof() { break }
+        if k == gt_k_end_in_value() { fail gt_error(p, "the end of a value that is never closed") }
+        if k == gt_k_newline() {
+            let _ = gt_next(mut p)
+            continue
+        }
+        gt_statement(mut p, mut doc)?
+    }
+    if doc.title is .None { doc.title = prepared.title.clone() }
+    doc
+}

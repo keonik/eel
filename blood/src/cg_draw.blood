@@ -1,0 +1,1023 @@
+namespace eel
+
+struct CgSeen {
+    markdown: bool
+}
+
+struct CgCfg {
+    margin_x: f64
+    margin_y: f64
+    shape_margin: f64
+    shape_padding: f64
+    width: f64
+    next_line_padding_x: f64
+    shape_in_row: u64
+    boundary_in_row: u64
+    wrap: bool
+    wrap_all: bool
+    use_max_width: bool
+    c4: Json
+    theme: Option<str>
+}
+
+fn cg_finite_number(v: Json) -> Option<f64> {
+    let x: Option<f64> = sq_json_number(v)
+    if x is .Some(n) && (std.f64.is_nan(n) || std.f64.is_infinite(n)) { return .None }
+    x
+}
+
+fn cg_get(c4: Json, key: str) -> Option<f64> {
+    let .Some(v) = c4.get(key) else { return .None }
+    cg_finite_number(v)
+}
+
+fn cg_length(c4: Json, key: str, current: f64) -> f64 {
+    if cg_get(c4, key) is .Some(n) && n >= 0.0 { return n }
+    current
+}
+
+fn cg_count(c4: Json, key: str, current: u64) -> u64 {
+    if cg_get(c4, key) is .Some(n) && n == std.f64.trunc(n) && n >= 1.0 { return std.f64.min(n, 1000000.0).to_u64() }
+    current
+}
+
+fn cg_bool_of(v: Json) -> Option<bool> {
+    match v {
+        .Bool { v } => .Some(v),
+        _ => .None,
+    }
+}
+
+fn cg_cfg(src: str) -> CgCfg {
+    let c4 = Json.object()
+    let theme: Option<str> = .None
+    let root_wrap: Option<bool> = .None
+    if src.contains("c4") || src.contains("wrap") || src.contains("useMaxWidth") || src.contains("theme") {
+        for cfg in configs(src) {
+            if cfg.get("theme") is .Some(t) && t.as_str() is .Some(s) { theme = .Some(s.clone()) }
+            if cfg.get("wrap") is .Some(w) && cg_bool_of(w) is .Some(b) { root_wrap = .Some(b) }
+            if cfg.get("c4") is .Some(m) {
+                match m {
+                    .Obj { keys, values } => {
+                        for i in 0..keys.len() { c4.set(keys[i], values[i].clone()) }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let section_wrap = true
+    if c4.get("wrap") is .Some(w) && cg_bool_of(w) is .Some(b) { section_wrap = b }
+    let use_max_width = true
+    if c4.get("useMaxWidth") is .Some(w) && cg_bool_of(w) is .Some(b) && !b { use_max_width = false }
+    let next: f64 = cg_get(c4, "nextLinePaddingX") ?? 0.0
+    let wrap_all = false
+    if root_wrap is .Some(b) && b { wrap_all = true }
+    CgCfg { margin_x: cg_length(c4, "diagramMarginX", 50.0), margin_y: cg_length(c4, "diagramMarginY", 10.0), shape_margin: cg_length(c4, "c4ShapeMargin", 50.0), shape_padding: cg_length(c4, "c4ShapePadding", 20.0), width: cg_length(c4, "width", 216.0), next_line_padding_x: next, shape_in_row: cg_count(c4, "c4ShapeInRow", 4), boundary_in_row: cg_count(c4, "c4BoundaryInRow", 2), wrap: root_wrap ?? section_wrap, wrap_all, use_max_width, c4: move c4, theme }
+}
+
+fn cg_font_size(cfg: CgCfg, prefix: str, fallback: f64) -> f64 {
+    let .Some(v) = cfg.c4.get("${prefix}FontSize") else { return fallback }
+    let x = cg_finite_number(v)
+    if x.is_none() && v.as_str() is .Some(s) {
+        let t: str = js_trim(s).clone()
+        while t.ends_with("px") { t = slice(t, 0, t.len() - 2).clone() }
+        x = match try std.num.parse_f64(t) {
+            .Ok(n) => .Some(n),
+            .Err(_) => .None,
+        }
+    }
+    if x is .Some(n) && n > 0.0 && n < 1000.0 { return n }
+    fallback
+}
+
+fn cg_field_text(f: CgFields, name: str, value: str, mut seen: CgSeen) -> str {
+    let md = false
+    for i in 0..f.markdown.len() {
+        if f.markdown[i] == name { md = true }
+    }
+    md = md && value.len() >= 2
+    if md {
+        seen.markdown = true
+        return flow_plain_label(slice(value, 1, value.len() - 1), FL_MARKDOWN)
+    }
+    flow_plain_label(value, FL_TEXT)
+}
+
+struct CgNode {
+    name: Option<C4Txt>
+    stereo: Option<C4Txt>
+    descr: Option<C4Txt>
+    text_h: f64
+    shape: u8
+    dx: f64
+    dy: f64
+}
+
+fn cg_family(kind: str) -> str {
+    let base: str = if kind.starts_with("external_") { tail(kind, 9).clone() } else { kind.clone() }
+    if find(base, "_") is .Some(at) { return slice(base, 0, at).clone() }
+    base
+}
+
+fn cg_store(kind: str) -> str {
+    let base: str = if kind.starts_with("external_") { tail(kind, 9).clone() } else { kind.clone() }
+    if find(base, "_") is .Some(at) { return tail(base, at + 1).clone() }
+    ""
+}
+
+fn cg_shape_word(v: Option<str>) -> Option<u8> {
+    let .Some(s) = v else { return .None }
+    let low: str = std.text.ascii_lower_str(s)
+    if low == "person" { return .Some(CG_PERSON) }
+    if low == "box" || low == "rounded" { return .Some(CG_ROUNDED) }
+    if low == "cylinder" || low == "database" || low == "db" { return .Some(CG_CYL) }
+    if low == "queue" || low == "pipe" { return .Some(CG_HCYL) }
+    if low == "component" { return .Some(CG_FRRECT) }
+    .None
+}
+
+fn cg_shape_of(kind: str, f: CgFields) -> u8 {
+    if cg_shape_word(f.shape) is .Some(s) { return s }
+    if cg_shape_word(f.sprite) is .Some(s) { return s }
+    let tags: str = ""
+    if f.tags is .Some(t) { tags = t.clone() }
+    for t in tags.split(",") {
+        if cg_shape_word(.Some(trim(t).clone())) is .Some(s) { return s }
+    }
+    if cg_family(kind) == "person" { return CG_PERSON }
+    if cg_store(kind) == "db" { return CG_CYL }
+    if cg_store(kind) == "queue" { return CG_HCYL }
+    CG_ROUNDED
+}
+
+fn cg_user_color(s: Option<str>) -> Option<str> {
+    let .Some(raw) = s else { return .None }
+    let t: str = trim(raw).clone()
+    if t.is_empty() { return .None }
+    if parse_color(t) is .Some(c) {
+        if t.starts_with("#") || t.starts_with("rgb") || t.starts_with("hsl") { return .Some(t) }
+        return .Some(c.clone())
+    }
+    if t.len() > 24 { return .None }
+    for i in 0..t.len() {
+        if !is_alpha(t.byte(i).to_u32()) { return .None }
+    }
+    .Some(std.text.ascii_lower_str(t))
+}
+
+struct CgPaint {
+    fill: str
+    stroke: str
+}
+
+fn cg_own(c4: Json, key: str, fallback: str) -> str {
+    if c4.get(key) is .Some(v) && v.as_str() is .Some(s) && cg_user_color(.Some(s.clone())) is .Some(c) { return c.clone() }
+    fallback.clone()
+}
+
+fn cg_kind_colors(kind: str, c4: Json) -> CgPaint {
+    let external = kind.starts_with("external_")
+    let family = cg_family(kind)
+    let fill = if external { "#CCCCCC" } else { "#85BBF0" }
+    let stroke = if external { "#BFBFBF" } else { "#78A8D8" }
+    if family == "person" {
+        fill = if external { "#686868" } else { "#08427B" }
+        stroke = if external { "#8A8A8A" } else { "#073B6F" }
+    }
+    if family == "system" {
+        fill = if external { "#999999" } else { "#1168BD" }
+        stroke = if external { "#8A8A8A" } else { "#3C7FC0" }
+    }
+    if family == "container" {
+        fill = if external { "#B3B3B3" } else { "#438DD5" }
+        stroke = if external { "#A6A6A6" } else { "#3C7FC0" }
+    }
+    CgPaint { fill: cg_own(c4, "${kind}_bg_color", fill), stroke: cg_own(c4, "${kind}_border_color", stroke) }
+}
+
+struct CgTags {
+    label: Option<C4Txt>
+    techn: Option<C4Txt>
+}
+
+struct CgRel {
+    route: CgRoute
+    start_arrow: bool
+    end_arrow: bool
+    label: Option<C4Txt>
+    techn: Option<C4Txt>
+    cx: f64
+    top: f64
+    w: f64
+    h: f64
+    rel: u64
+}
+
+struct CgRelText {
+    dynamic: bool
+    size: f64
+    wrap_all: bool
+}
+
+fn cg_measure_rel(tm: C4Tm, doc: CgDoc, style: CgRelText, i: u64, room: f64, mut seen: CgSeen) -> CgTags {
+    let label = cg_field_text(doc.relations[i].f, "label", doc.relations[i].f.label, mut seen)
+    if style.dynamic {
+        let n = i + 1
+        label = "$n: $label"
+    }
+    let wrap = if style.wrap_all { room } else { std.f64.INFINITY }
+    let techn: Option<C4Txt> = .None
+    let measured = c4_measure(tm, label, style.size, wrap, false, false)
+    if doc.relations[i].f.techn is .Some(t) && !t.is_empty() {
+        let text = cg_field_text(doc.relations[i].f, "techn", t, mut seen)
+        techn = c4_measure(tm, "[$text]", style.size, wrap, false, true)
+    }
+    CgTags { label: move measured, techn: move techn }
+}
+
+struct CgTagSize {
+    w: f64
+    h: f64
+    any: bool
+}
+
+fn cg_tag_size(t: CgTags) -> CgTagSize {
+    let w: f64 = 0.0
+    let h: f64 = 0.0
+    let any = false
+    if t.label is .Some(x) {
+        w = std.f64.max(w, x.w)
+        h += x.h
+        any = true
+    }
+    if t.techn is .Some(x) {
+        w = std.f64.max(w, x.w)
+        h += x.h
+        any = true
+    }
+    CgTagSize { w, h, any }
+}
+
+struct CgBetween {
+    key: u64
+    w: f64
+    step: f64
+}
+
+struct CgPairState {
+    count: u64
+    tag: f64
+    first: u64
+    seen: u64
+    step: Option<f64>
+}
+
+@derive(Copy)
+struct CgBlock {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+fn cg_hits(a: CgBlock, b: CgBlock) -> bool { a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0 }
+
+fn cg_text_at(mut o: std.bytes.Bytes, t: C4Txt, cx: f64, top: f64, class: str, fill: str, data_id: Option<str>) {
+    c4_text_at(mut o, t, cx, top, class, fill, data_id)
+}
+
+fn cg_f(v: f64) -> str { c4_num(v) }
+
+fn cg_draw_element(mut o: std.bytes.Bytes, e: CgElement, nd: CgNode, b: CgBox, ox: f64, oy: f64, look: Look, c4: Json) {
+    let colors = cg_kind_colors(e.kind, c4)
+    let fill: str = colors.fill.clone()
+    let stroke: str = colors.stroke.clone()
+    if cg_user_color(e.f.bg) is .Some(c) { fill = c.clone() }
+    if cg_user_color(e.f.border) is .Some(c) { stroke = c.clone() }
+    let ink: str = ""
+    if cg_user_color(e.f.font) is .Some(c) {
+        ink = c.clone()
+    } else {
+        let under: str = "#1168bd"
+        if parse_color(fill) is .Some(c) { under = c.clone() }
+        ink = look.on(under)
+    }
+    let x = b.x + ox
+    let y = b.y + oy
+    let w = b.w
+    let h = b.h
+    let ext = if e.kind.starts_with("external_") { " c4-external" } else { "" }
+    let kind: str = e.kind.clone()
+    o.push_str("<g class=\"node c4-shape c4-$kind$ext\" data-id=\"")
+    c4_esc(e.alias, mut o)
+    o.push_str("\">")
+    let ef = c4_escaped(fill)
+    let es = c4_escaped(stroke)
+    let paint = "class=\"label-container\" fill=\"$ef\" stroke=\"$es\" stroke-width=\"2\""
+    let line = "fill=\"none\" stroke=\"$es\" stroke-width=\"2\""
+    let fx = cg_f(x)
+    let fy = cg_f(y)
+    let fw = cg_f(w)
+    let fh = cg_f(h)
+    if nd.shape == CG_ROUNDED {
+        o.push_str("<rect $paint x=\"$fx\" y=\"$fy\" width=\"$fw\" height=\"$fh\" rx=\"12\"/>")
+    } else if nd.shape == CG_PERSON {
+        let p = cg_person_parts(x, y, w, h)
+        let bx = cg_f(p.bx)
+        let by = cg_f(p.by)
+        let bw = cg_f(p.bw)
+        let bh = cg_f(p.bh)
+        let hx = cg_f(p.hx)
+        let hy = cg_f(p.hy)
+        let hr = cg_f(p.hr)
+        o.push_str("<rect $paint x=\"$bx\" y=\"$by\" width=\"$bw\" height=\"$bh\" rx=\"12\"/>")
+        o.push_str("<circle $paint cx=\"$hx\" cy=\"$hy\" r=\"$hr\"/>")
+    } else if nd.shape == CG_CYL {
+        let rx = cg_f(w / 2.0)
+        let ry_n = std.f64.min(c4_cap_ry(w), h / 2.0)
+        let ry = cg_f(ry_n)
+        let l = fx
+        let r = cg_f(x + w)
+        let t = cg_f(y + ry_n)
+        let bt = cg_f(y + h - ry_n)
+        o.push_str("<path $paint d=\"M$l,${t}A$rx,$ry 0 0 1 $r,${t}L$r,${bt}A$rx,$ry 0 0 1 $l,${bt}Z\"/>")
+        o.push_str("<path $line d=\"M$l,${t}A$rx,$ry 0 0 0 $r,$t\"/>")
+    } else if nd.shape == CG_HCYL {
+        let ry = cg_f(h / 2.0)
+        let rx_n = std.f64.min(cg_queue_rx(h), w / 2.0)
+        let rx = cg_f(rx_n)
+        let l = cg_f(x + rx_n)
+        let r = cg_f(x + w - rx_n)
+        let t = fy
+        let bt = cg_f(y + h)
+        o.push_str("<path $paint d=\"M$l,${t}L$r,${t}A$rx,$ry 0 0 1 $r,${bt}L$l,${bt}A$rx,$ry 0 0 1 $l,${t}Z\"/>")
+        o.push_str("<path $line d=\"M$r,${t}A$rx,$ry 0 0 0 $r,$bt\"/>")
+    } else {
+        o.push_str("<rect $paint x=\"$fx\" y=\"$fy\" width=\"$fw\" height=\"$fh\"/>")
+        let l = cg_f(x + C4_FRAME_INSET)
+        let r = cg_f(x + w - C4_FRAME_INSET)
+        let bt = cg_f(y + h)
+        o.push_str("<path $line d=\"M$l,${fy}L$l,${bt}M$r,${fy}L$r,$bt\"/>")
+    }
+    o.push_str("<g class=\"label\" data-id=\"")
+    c4_esc(e.alias, mut o)
+    o.push_str("\">")
+    let cx = x + w / 2.0 + nd.dx
+    let ty = y + h / 2.0 + nd.dy - nd.text_h / 2.0
+    if nd.name is .Some(t) {
+        cg_text_at(mut o, t, cx, ty, "c4-name", ink, .None)
+        ty += t.h + C4_SECTION_GAP
+    }
+    if nd.stereo is .Some(t) {
+        cg_text_at(mut o, t, cx, ty, "c4-type", ink, .None)
+        ty += t.h + C4_SECTION_GAP
+    }
+    if nd.descr is .Some(t) {
+        cg_text_at(mut o, t, cx, ty, "c4-descr", ink, .None)
+        ty += t.h + C4_SECTION_GAP
+    }
+    o.push_str("</g></g>")
+}
+
+fn cg_comma(mut o: std.bytes.Bytes, x: f64, y: f64) {
+    c4_n(mut o, x)
+    o.push_str(",")
+    c4_n(mut o, y)
+}
+
+fn cg_draw_relation(mut o: std.bytes.Bytes, rel: CgRelation, r: CgRel, ox: f64, oy: f64, look: Look) {
+    let stroke: str = look.line.clone()
+    let text: str = look.text.clone()
+    if cg_user_color(rel.f.line_color) is .Some(c) { stroke = c.clone() }
+    if cg_user_color(rel.f.text_color) is .Some(c) { text = c.clone() }
+    let from_alias: str = rel.from.clone()
+    let to_alias: str = rel.to.clone()
+    let id = "$from_alias->$to_alias"
+    o.push_str("<g class=\"c4-relation\" data-id=\"")
+    c4_esc(id, mut o)
+    o.push_str("\">")
+    if rel.f.descr is .Some(d) && !trim(d).is_empty() {
+        o.push_str("<title>")
+        c4_esc(flow_plain_label(trim(d), FL_TEXT), mut o)
+        o.push_str("</title>")
+    }
+    let n = r.route.points.len() / 2
+    let px: Vec<f64> = []
+    let py: Vec<f64> = []
+    for i in 0..n {
+        px.push(r.route.points[2 * i] + ox)
+        py.push(r.route.points[2 * i + 1] + oy)
+    }
+    let start_trim = if r.start_arrow { C4_ARROW } else { 0.0 }
+    let end_trim = if r.end_arrow { C4_ARROW } else { 0.0 }
+    let fx = px[0] - r.route.sdx * start_trim
+    let fy = py[0] - r.route.sdy * start_trim
+    let tx = px[n - 1] - r.route.edx * end_trim
+    let ty = py[n - 1] - r.route.edy * end_trim
+    o.push_str("<path class=\"c4-rel c4-rel-")
+    o.push_str(rel.kind)
+    o.push_str("\" d=\"M")
+    cg_comma(mut o, fx, fy)
+    if r.route.looped {
+        o.push_str("C")
+        cg_comma(mut o, r.route.c0x + ox, r.route.c0y + oy)
+        o.push_str(" ")
+        cg_comma(mut o, r.route.c1x + ox, r.route.c1y + oy)
+        o.push_str(" ")
+    } else {
+        let i: u64 = 1
+        while i + 1 < n {
+            let ix = cg_sg(px[i] - px[i - 1])
+            let iy = cg_sg(py[i] - py[i - 1])
+            let jx = cg_sg(px[i + 1] - px[i])
+            let jy = cg_sg(py[i + 1] - py[i])
+            let rr = std.f64.min(std.f64.min(8.0, std.f64.abs(px[i] - px[i - 1] + py[i] - py[i - 1]) / 2.0), std.f64.abs(px[i + 1] - px[i] + py[i + 1] - py[i]) / 2.0)
+            o.push_str("L")
+            cg_comma(mut o, px[i] - ix * rr, py[i] - iy * rr)
+            o.push_str("Q")
+            cg_comma(mut o, px[i], py[i])
+            o.push_str(" ")
+            cg_comma(mut o, px[i] + jx * rr, py[i] + jy * rr)
+            i += 1
+        }
+        o.push_str("L")
+    }
+    cg_comma(mut o, tx, ty)
+    o.push_str("\" fill=\"none\" stroke=\"")
+    c4_esc(stroke, mut o)
+    o.push_str("\" stroke-width=\"1\"/>")
+    if r.start_arrow { c4_arrowhead(mut o, px[0], py[0], r.route.sdx, r.route.sdy, stroke) }
+    if r.end_arrow { c4_arrowhead(mut o, px[n - 1], py[n - 1], r.route.edx, r.route.edy, stroke) }
+    if r.w > 0.0 {
+        let cx = r.cx + ox
+        let top = r.top + oy
+        o.push_str("<g class=\"edgeLabel\" data-id=\"")
+        c4_esc(id, mut o)
+        o.push_str("\"><rect x=\"")
+        c4_n(mut o, cx - r.w / 2.0)
+        o.push_str("\" y=\"")
+        c4_n(mut o, top)
+        o.push_str("\" width=\"")
+        c4_n(mut o, r.w)
+        o.push_str("\" height=\"")
+        c4_n(mut o, r.h)
+        let bg: str = look.label_bg.clone()
+        o.push_str("\" rx=\"6\" fill=\"$bg\" stroke=\"")
+        c4_esc(stroke, mut o)
+        o.push_str("\" stroke-width=\"1\"/>")
+        let y = top + C4_LABEL_ROOM_Y / 2.0
+        if r.label is .Some(t) {
+            cg_text_at(mut o, t, cx, y, "c4-label", text, .None)
+            y += t.h
+        }
+        if r.techn is .Some(t) {
+            cg_text_at(mut o, t, cx, y, "c4-label", text, .None)
+            y += t.h
+        }
+        o.push_str("</g>")
+    }
+    o.push_str("</g>")
+}
+
+struct CgExtent {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+fn cg_cover(mut e: CgExtent, x: f64, y: f64, w: f64, h: f64) {
+    e.x0 = std.f64.min(e.x0, x)
+    e.y0 = std.f64.min(e.y0, y)
+    e.x1 = std.f64.max(e.x1, x + w)
+    e.y1 = std.f64.max(e.y1, y + h)
+}
+
+fn cg_broken_cycles(doc: CgDoc) -> Vec<i64> {
+    let n = doc.boundaries.len()
+    let parents: Vec<i64> = []
+    for i in 0..n {
+        let p = doc.boundaries[i].parent
+        parents.push(if p >= 0 && p.to_u64() < n { p } else { 0 - 1 })
+    }
+    let state: Vec<u8> = []
+    for _ in 0..n { state.push(0) }
+    for start in 0..n {
+        if state[start] != 0 { continue }
+        let walk: Vec<u64> = []
+        let at: i64 = start.to_i64()
+        while at >= 0 && state[at.to_u64()] == 0 {
+            state[at.to_u64()] = 1
+            walk.push(at.to_u64())
+            at = parents[at.to_u64()]
+        }
+        if at >= 0 && state[at.to_u64()] == 1 {
+            let pos: u64 = 0
+            for k in 0..walk.len() {
+                if walk[k] == at.to_u64() {
+                    pos = k
+                    break
+                }
+            }
+            let first = walk[pos]
+            for k in pos..walk.len() { first = std.num.min<u64>(first, walk[k]) }
+            parents[first] = 0 - 1
+        }
+        for k in 0..walk.len() { state[walk[k]] = 2 }
+    }
+    parents
+}
+
+fn cg_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let prepared = prepare(src)?
+    let doc = cg_parse(prepared.text, prepared.title)?
+    let cfg = cg_cfg(src)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let tm = c4_tm()
+    let seen = CgSeen { markdown: false }
+
+    let theme_name: str = theme.clone()
+    if cfg.theme is .Some(t) { theme_name = t.clone() }
+    let classic = theme_name == "classic" || theme_name == "classic-dark" || theme_name == "forest" || theme_name == "neutral" || theme_name == "base"
+    let both = 2.0 * cfg.shape_padding
+    let room = CgRoom { pad: cfg.shape_padding, least: cfg.width, cyl_x: if classic { both } else { 24.0 }, cyl_y: if classic { both } else { 24.0 }, queue_x: if classic { both } else { 12.0 }, queue_y: if classic { both } else { 12.0 }, sub_x: if classic { both } else { 28.0 }, sub_y: if classic { both } else { 12.0 } }
+    let wrap_w = if cfg.wrap { std.f64.max(cfg.width - 2.0 * cfg.shape_padding, C4_MIN_WRAP) } else { std.f64.INFINITY }
+    let enodes: Vec<CgNode> = []
+    let gboxes: Vec<CgBox> = []
+    for i in 0..doc.elements.len() {
+        let size = cg_font_size(cfg, doc.elements[i].kind, 14.0)
+        let name = cg_field_text(doc.elements[i].f, "label", doc.elements[i].f.label, mut seen)
+        let family = cg_family(doc.elements[i].kind)
+        let stereo = if family == "person" { "Person" } else if family == "system" { "Software System" } else if family == "container" { "Container" } else { "Component" }
+        let ty = "[$stereo]"
+        if doc.elements[i].f.techn is .Some(t) && !t.is_empty() {
+            let techn = cg_field_text(doc.elements[i].f, "techn", t, mut seen)
+            if !trim(techn).is_empty() { ty = "[$stereo: $techn]" }
+        }
+        let descr: Option<C4Txt> = .None
+        if doc.elements[i].f.descr is .Some(d) { descr = c4_measure(tm, cg_field_text(doc.elements[i].f, "descr", d, mut seen), size * C4_DESCR_SCALE, wrap_w, false, false) }
+        let head = c4_measure(tm, name, size, wrap_w, true, false)
+        let kind = c4_measure(tm, ty, size * C4_TYPE_SCALE, wrap_w, false, false)
+        let tw: f64 = 0.0
+        let text_h: f64 = 0.0
+        let count: u64 = 0
+        if head is .Some(s) {
+            tw = std.f64.max(tw, s.w)
+            text_h += s.h
+            count += 1
+        }
+        if kind is .Some(s) {
+            tw = std.f64.max(tw, s.w)
+            text_h += s.h
+            count += 1
+        }
+        if descr is .Some(s) {
+            tw = std.f64.max(tw, s.w)
+            text_h += s.h
+            count += 1
+        }
+        text_h += std.f64.max(count.to_f64() - 1.0, 0.0) * C4_SECTION_GAP
+        let shape = cg_shape_of(doc.elements[i].kind, doc.elements[i].f)
+        let size_of = cg_shape_size(shape, tw, text_h, room)
+        let pm: Option<f64> = .None
+        if shape == CG_PERSON { pm = .Some(cg_port_middle(shape, size_of.w, size_of.h)) }
+        gboxes.push(CgBox { x: 0.0, y: 0.0, w: size_of.w, h: size_of.h, port_middle: pm, gap_after: 0.0 })
+        enodes.push(CgNode { name: move head, stereo: move kind, descr: move descr, text_h, shape, dx: size_of.dx, dy: size_of.dy })
+    }
+
+    let parents = cg_broken_cycles(doc)
+    let nb = doc.boundaries.len()
+    let kids: Vec<Vec<u64>> = []
+    let members: Vec<Vec<u64>> = []
+    for _ in 0..=nb {
+        kids.push([])
+        members.push([])
+    }
+    for i in 0..nb { kids[(parents[i] + 1).to_u64()].push(i + 1) }
+    let ne = doc.elements.len()
+    for i in 0..ne {
+        let p = doc.elements[i].parent
+        let at = if p >= 0 && p.to_u64() < nb { p.to_u64() + 1 } else { 0 }
+        members[at].push(i)
+    }
+    let order_ix: Vec<u64> = []
+    order_ix.push(0)
+    let k: u64 = 0
+    while k < order_ix.len() {
+        let g = order_ix[k]
+        for i in 0..kids[g].len() { order_ix.push(kids[g][i]) }
+        k += 1
+    }
+    let dirs: Vec<u8> = []
+    for _ in 0..=nb { dirs.push(0) }
+    for n in 0..order_ix.len() {
+        let g = order_ix[n]
+        if g == 0 {
+            dirs[g] = doc.direction
+        } else {
+            let own = doc.boundaries[g - 1].direction
+            dirs[g] = if own != 0 { own } else { dirs[(parents[g - 1] + 1).to_u64()] }
+        }
+    }
+    let pos: Vec<u64> = []
+    for _ in 0..=nb { pos.push(0) }
+    for n in 0..order_ix.len() { pos[order_ix[n]] = n }
+    let order: Vec<CgGroup> = []
+    for n in 0..order_ix.len() {
+        let g = order_ix[n]
+        let placed: Vec<u64> = []
+        for i in 0..kids[g].len() { placed.push(pos[kids[g][i]]) }
+        let index: i64 = g.to_i64() - 1
+        let parent: i64 = if g == 0 { 0 - 1 } else { parents[g - 1] }
+        order.push(CgGroup { index, parent, depth: 0, kids: move placed, nodes: members[g].clone(), head: 0.0, head_w: 0.0, dir: dirs[g], b: cg_box() })
+    }
+
+    let style = CgRelText { dynamic: doc.c4_type == "C4Dynamic", size: cg_font_size(cfg, "message", 12.0), wrap_all: cfg.wrap_all }
+    let alias_first: Map<str, u64> = Map.new()
+    for i in 0..ne {
+        if !alias_first.contains(doc.elements[i].alias) { alias_first.insert(doc.elements[i].alias.clone(), i) }
+    }
+    let tag_step = style.size * C4_LINE + C4_LABEL_ROOM_Y + 2.0 * CG_BESIDE_GAP
+    let between: Vec<CgBetween> = []
+    for i in 0..doc.relations.len() {
+        let a = alias_first.lookup(doc.relations[i].from)
+        let b = alias_first.lookup(doc.relations[i].to)
+        if a is .Some(x) && b is .Some(y) && x != y {
+            let tags = cg_measure_rel(tm, doc, style, i, CG_NARROW, mut seen)
+            let size = cg_tag_size(tags)
+            let lw = size.w + (if size.any { C4_LABEL_ROOM_X } else { 0.0 })
+            let lh = size.h + C4_LABEL_ROOM_Y
+            let step = std.f64.max(tag_step, if size.any { lh + 2.0 * CG_BESIDE_GAP } else { 0.0 })
+            between.push(CgBetween { key: std.num.min<u64>(x, y) * (ne + 1) + std.num.max<u64>(x, y), w: if size.any { lw } else { 0.0 }, step })
+        }
+    }
+    if between.len() > 0 {
+        let grouped: Map<u64, Vec<u64>> = Map.new()
+        for i in 0..between.len() {
+            let list: Vec<u64> = grouped.get_cloned(between[i].key) ?? []
+            list.push(i)
+            grouped.insert(between[i].key, move list)
+        }
+        for g in 0..order.len() {
+            let w: u64 = 0
+            while w + 1 < order[g].nodes.len() {
+                let p = order[g].nodes[w]
+                let q = order[g].nodes[w + 1]
+                w += 1
+                let .Some(tags) = grouped.get_cloned(std.num.min<u64>(p, q) * (ne + 1) + std.num.max<u64>(p, q)) else { continue }
+                let side_p = cg_port_box(CgOutline { id: 0, x: 0.0, y: 0.0, w: gboxes[p].w, h: gboxes[p].h, form: enodes[p].shape }).h
+                let side_q = cg_port_box(CgOutline { id: 0, x: 0.0, y: 0.0, w: gboxes[q].w, h: gboxes[q].h, form: enodes[q].shape }).h
+                let room_shared = std.f64.max(std.f64.min(side_p, side_q) / 2.0 - CG_PORT_INSET, 0.0)
+                let even: f64 = 0.0
+                let odd: f64 = 0.0
+                let step: f64 = 0.0
+                for n in 0..tags.len() {
+                    if n % 2 == 0 { even = std.f64.max(even, between[tags[n]].w) } else { odd = std.f64.max(odd, between[tags[n]].w) }
+                    step = std.f64.max(step, between[tags[n]].step)
+                }
+                let both_w = std.f64.max(even, odd)
+                if both_w == 0.0 { continue }
+                let across = if cg_stack_of(tags.len(), room_shared, step) == CG_STAGGER { even + odd + CG_TAG_CLEAR } else { both_w }
+                gboxes[p].gap_after = across + 2.0 * CG_TAG_END_CLEAR
+            }
+        }
+    }
+
+    let shape_row = cfg.shape_in_row
+    if doc.shape_in_row is .Some(v) { shape_row = std.f64.min(v, 1000000.0).to_u64() }
+    let boundary_row = cfg.boundary_in_row
+    if doc.boundary_in_row is .Some(v) { boundary_row = std.f64.min(v, 1000000.0).to_u64() }
+    let spacing = CgSpacing { shape_gap_x: 2.0 * cfg.shape_margin, shape_gap_y: 2.0 * cfg.shape_margin, group_gap_x: cfg.margin_x, group_gap_y: cfg.shape_margin + cfg.margin_y, pad: cfg.shape_margin, next_line_padding_x: cfg.next_line_padding_x, head_pad_x: C4_BOUNDARY_HEAD_PAD_X, shape_in_row: shape_row, boundary_in_row: boundary_row }
+    let head_style = CgHeadStyle { size: cg_font_size(cfg, "boundary", 14.0), wrap_all: cfg.wrap_all, width: cfg.width }
+    let headers: Vec<CgHead> = []
+    for _ in 0..order.len() { headers.push(CgHead { label: .None, kind: .None, descr: .None }) }
+    cg_place_grid(mut order, mut gboxes, spacing, doc, tm, head_style, mut headers, mut seen)
+
+    let shapes: Vec<CgOutline> = []
+    for i in 0..ne { shapes.push(CgOutline { id: i, x: gboxes[i].x, y: gboxes[i].y, w: gboxes[i].w, h: gboxes[i].h, form: enodes[i].shape }) }
+    let frames: Vec<CgOutline> = []
+    for i in 0..nb { frames.push(CgOutline { id: ne + i, x: 0.0, y: 0.0, w: 0.0, h: 0.0, form: CG_FRAME }) }
+    for g in 0..order.len() {
+        if order[g].index >= 0 {
+            let at = order[g].index.to_u64()
+            frames[at] = CgOutline { id: ne + at, x: order[g].b.x, y: order[g].b.y, w: order[g].b.w, h: order[g].b.h, form: CG_FRAME }
+        }
+    }
+    let frame_first: Map<str, u64> = Map.new()
+    for i in 0..nb {
+        if !frame_first.contains(doc.boundaries[i].alias) { frame_first.insert(doc.boundaries[i].alias.clone(), i) }
+    }
+    let ends: Vec<CgOutline> = []
+    for i in 0..ne { ends.push(shapes[i]) }
+    for i in 0..nb { ends.push(frames[i]) }
+    let drawn_rel: Vec<u64> = []
+    let drawn_a: Vec<u64> = []
+    let drawn_b: Vec<u64> = []
+    for i in 0..doc.relations.len() {
+        let a = alias_first.lookup(doc.relations[i].from)
+        if a.is_none() && frame_first.lookup(doc.relations[i].from) is .Some(f) { a = .Some(ne + f) }
+        let b = alias_first.lookup(doc.relations[i].to)
+        if b.is_none() && frame_first.lookup(doc.relations[i].to) is .Some(f) { b = .Some(ne + f) }
+        if a is .Some(x) && b is .Some(y) {
+            drawn_rel.push(i)
+            drawn_a.push(x)
+            drawn_b.push(y)
+        }
+    }
+    let total = ne + nb + 1
+    let pairs: Map<u64, CgPairState> = Map.new()
+    for d in 0..drawn_rel.len() {
+        let x = drawn_a[d]
+        let y = drawn_b[d]
+        let key = std.num.min<u64>(x, y) * total + std.num.max<u64>(x, y)
+        let tags = cg_measure_rel(tm, doc, style, drawn_rel[d], CG_NARROW, mut seen)
+        let size = cg_tag_size(tags)
+        let lh = size.h + C4_LABEL_ROOM_Y
+        let step = std.f64.max(tag_step, if size.any { lh + 2.0 * CG_BESIDE_GAP } else { 0.0 })
+        let state = CgPairState { count: 0, tag: 0.0, first: x, seen: 0, step: .None }
+        if pairs.lookup(key) is .Some(s) { state = CgPairState { count: s.count, tag: s.tag, first: s.first, seen: 0, step: .None } }
+        state.count += 1
+        state.tag = std.f64.max(state.tag, step)
+        pairs.insert(key, move state)
+    }
+    let rels: Vec<CgRel> = []
+    let lanes = CgLanes { upright: [], level: [], frames_upright: [], frames_level: [], taken_id: [], taken_side: [], taken_at: [] }
+    for i in 0..nb { cg_lane_frame(mut lanes, frames[i]) }
+    let blockers: Vec<CgBlock> = []
+    for i in 0..ne {
+        let s = shapes[i]
+        if s.form == CG_PERSON {
+            let p = cg_person_parts(s.x, s.y, s.w, s.h)
+            blockers.push(CgBlock { x0: p.hx - p.hr, y0: p.hy - p.hr, x1: p.hx + p.hr, y1: p.hy + p.hr })
+            blockers.push(CgBlock { x0: p.bx, y0: p.by, x1: p.bx + p.bw, y1: p.by + p.bh })
+        } else {
+            blockers.push(CgBlock { x0: s.x, y0: s.y, x1: s.x + s.w, y1: s.y + s.h })
+        }
+    }
+    for g in 0..order.len() {
+        if order[g].index < 0 { continue }
+        if headers[g].label.is_some() || headers[g].kind.is_some() || headers[g].descr.is_some() {
+            let hw = order[g].head_w
+            let y = order[g].b.y + C4_BOUNDARY_LABEL_TOP
+            blockers.push(CgBlock { x0: order[g].b.x + (order[g].b.w - hw) / 2.0, y0: y, x1: order[g].b.x + (order[g].b.w + hw) / 2.0, y1: order[g].b.y + order[g].head })
+        }
+    }
+    let placed: Vec<CgBlock> = []
+    let seen_count: Map<u64, u64> = Map.new()
+    let pair_step: Map<u64, f64> = Map.new()
+    for d in 0..drawn_rel.len() {
+        let ri = drawn_rel[d]
+        let x = drawn_a[d]
+        let y = drawn_b[d]
+        let oa = ends[x]
+        let ob = ends[y]
+        let lo = std.num.min<u64>(x, y)
+        let hi = std.num.max<u64>(x, y)
+        let key = lo * total + hi
+        let count: u64 = 0
+        let pair_tag: f64 = 0.0
+        let first_a: u64 = x
+        if pairs.lookup(key) is .Some(s) {
+            count = s.count
+            pair_tag = s.tag
+            first_a = s.first
+        }
+        let nth = seen_count.lookup(key) ?? 0
+        seen_count.insert(key, nth + 1)
+        let same = x == y
+        let shift: f64 = 0.0
+        let spaced = false
+        let staggered = false
+        let stagger_start = false
+        if !same && count >= 2 {
+            let ka = ends[lo]
+            let kb = ends[hi]
+            let across_pair = !cg_contains(ka, kb) && !cg_contains(kb, ka) && std.f64.abs(cg_cx(kb) - cg_cx(ka)) > std.f64.abs(cg_cy(kb) - cg_cy(ka))
+            let tagged = pair_tag > 0.0 && across_pair
+            let step: f64 = 0.0
+            if pair_step.lookup(key) is .Some(v) {
+                step = v
+            } else {
+                step = std.f64.min(std.f64.max(2.0 * CG_PAIR_SHIFT, if tagged { pair_tag } else { 0.0 }), 2.0 * cg_pair_room(ka, kb) / (count.to_f64() - 1.0))
+                pair_step.insert(key, step)
+            }
+            let side = ((count.to_f64() - 1.0) / 2.0 - nth.to_f64()) * step
+            shift = if x == first_a { side } else { 0.0 - side }
+            if tagged && step >= pair_tag / 2.0 {
+                spaced = true
+                if step < pair_tag {
+                    staggered = true
+                    stagger_start = (nth % 2 == 0) == (x == first_a)
+                }
+            }
+        }
+        let rt = cg_route(oa, ob, shift, same, nth, count, shapes, mut lanes)
+        if spaced && !rt.looped && rt.points.len() == 4 {
+            rt.nx = 0.0
+            rt.ny = 0.0
+        }
+        let tags = cg_measure_rel(tm, doc, style, ri, rt.room, mut seen)
+        let size = cg_tag_size(tags)
+        let lw = size.w + C4_LABEL_ROOM_X
+        let lh = size.h + C4_LABEL_ROOM_Y
+        let cx = rt.s0x
+        let top = rt.s0y
+        if size.any {
+            let off_x = std.f64.min(std.f64.max(doc.relations[ri].offset_x ?? 0.0, 0.0 - CG_MAX_OFFSET), CG_MAX_OFFSET)
+            let off_y = std.f64.min(std.f64.max(doc.relations[ri].offset_y ?? 0.0, 0.0 - CG_MAX_OFFSET), CG_MAX_OFFSET)
+            let beside = std.f64.abs(rt.nx) * (lw / 2.0) + std.f64.abs(rt.ny) * (lh / 2.0) + CG_BESIDE_GAP
+            let aside = if rt.lean > 0.0 { std.f64.max(std.f64.min(beside - 14.0, rt.lean), 0.0) } else { beside }
+            let given_x = rt.nx * aside + off_x
+            let given_y = rt.ny * aside + off_y
+            let p0x = rt.s0x
+            let p0y = rt.s0y
+            let p1x = rt.s1x
+            let p1y = rt.s1y
+            let moved = (doc.relations[ri].offset_x ?? 0.0) != 0.0 || (doc.relations[ri].offset_y ?? 0.0) != 0.0
+            let ats: Vec<f64> = []
+            if staggered && !moved {
+                let dx = p1x - p0x
+                let dy = p1y - p0y
+                let len = Libm.hypotenuse(dx, dy)
+                let t = (CG_TAG_END_CLEAR + (std.f64.abs(dx) * lw + std.f64.abs(dy) * lh) / len / 2.0) / len
+                if t <= 0.5 { ats.push(if stagger_start { t } else { 1.0 - t }) }
+            }
+            ats.push(0.5)
+            ats.push(0.4)
+            ats.push(0.6)
+            ats.push(0.3)
+            ats.push(0.7)
+            ats.push(0.2)
+            ats.push(0.8)
+            let found = false
+            let best_cost: u64 = 0
+            let best_x = p0x
+            let best_y = p0y
+            for n in 0..ats.len() {
+                let at = ats[n]
+                let lx = p0x + (p1x - p0x) * at + given_x
+                let ly = p0y + (p1y - p0y) * at + given_y - lh / 2.0
+                let bx = CgBlock { x0: lx - lw / 2.0 - CG_TAG_CLEAR, y0: ly - CG_TAG_CLEAR, x1: lx + lw / 2.0 + CG_TAG_CLEAR, y1: ly + lh + CG_TAG_CLEAR }
+                let cost: u64 = 0
+                for j in 0..blockers.len() {
+                    if cg_hits(bx, blockers[j]) { cost += 1 }
+                }
+                for j in 0..placed.len() {
+                    if cg_hits(bx, placed[j]) { cost += 1 }
+                }
+                if !found || cost < best_cost {
+                    found = true
+                    best_cost = cost
+                    best_x = lx
+                    best_y = ly
+                }
+                if cost == 0 { break }
+            }
+            cx = best_x
+            top = best_y
+            placed.push(CgBlock { x0: cx - lw / 2.0, y0: top, x1: cx + lw / 2.0, y1: top + lh })
+        }
+        let kind: str = doc.relations[ri].kind.clone()
+        rels.push(CgRel { route: move rt, start_arrow: kind == "birel" || kind == "rel_b", end_arrow: kind != "rel_b", label: tags.label.clone(), techn: tags.techn.clone(), cx, top, w: if size.any { lw } else { 0.0 }, h: if size.any { lh } else { 0.0 }, rel: ri })
+    }
+    let notes: Vec<str> = []
+    if seen.markdown { notes.push("markdown labels are drawn as plain text") }
+
+    let title: Option<C4Txt> = .None
+    if doc.title is .Some(t) { title = c4_measure(tm, flow_plain_label(t, FL_TEXT), 16.0, std.f64.INFINITY, false, false) }
+    let e = CgExtent { x0: std.f64.INFINITY, y0: std.f64.INFINITY, x1: 0.0 - std.f64.INFINITY, y1: 0.0 - std.f64.INFINITY }
+    for g in 0..order.len() {
+        if order[g].index >= 0 { cg_cover(mut e, order[g].b.x, order[g].b.y, order[g].b.w, order[g].b.h) }
+    }
+    for i in 0..gboxes.len() { cg_cover(mut e, gboxes[i].x, gboxes[i].y, gboxes[i].w, gboxes[i].h) }
+    for i in 0..rels.len() {
+        for p in 0..rels[i].route.points.len() / 2 { cg_cover(mut e, rels[i].route.points[2 * p], rels[i].route.points[2 * p + 1], 0.0, 0.0) }
+        if rels[i].route.looped {
+            cg_cover(mut e, rels[i].route.c0x, rels[i].route.c0y, 0.0, 0.0)
+            cg_cover(mut e, rels[i].route.c1x, rels[i].route.c1y, 0.0, 0.0)
+        }
+        if rels[i].w > 0.0 { cg_cover(mut e, rels[i].cx - rels[i].w / 2.0, rels[i].top, rels[i].w, rels[i].h) }
+    }
+    if e.x0 == std.f64.INFINITY {
+        e.x0 = 0.0
+        e.y0 = 0.0
+        e.x1 = 0.0
+        e.y1 = 0.0
+    }
+    let content_w = e.x1 - e.x0
+    let title_row: f64 = 0.0
+    if title is .Some(t) {
+        content_w = std.f64.max(content_w, t.w)
+        title_row = C4_TITLE_ROW
+    }
+    let content_h = e.y1 - e.y0
+    let ox = cfg.margin_x - e.x0 + (content_w - (e.x1 - e.x0)) / 2.0
+    let oy = cfg.margin_y + title_row - e.y0
+    let width = content_w + 2.0 * cfg.margin_x
+    let height = title_row + content_h + 2.0 * cfg.margin_y
+    let laid_ms = timer.elapsed_ns().to_f64() / 1000000.0
+
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"mermaid mermaid-c4\" role=\"img\" aria-roledescription=\"c4\" viewBox=\"0 0 ")
+    c4_n(mut o, width)
+    o.push_str(" ")
+    c4_n(mut o, height)
+    if cfg.use_max_width {
+        o.push_str("\" width=\"100%\" style=\"max-width:")
+        c4_n(mut o, width)
+        o.push_str("px\" font-family=\"")
+    } else {
+        o.push_str("\" width=\"")
+        c4_n(mut o, width)
+        o.push_str("\" height=\"")
+        c4_n(mut o, height)
+        o.push_str("\" font-family=\"")
+    }
+    c4_esc(look.font, mut o)
+    o.push_str("\">")
+    if !trim(doc.acc_title).is_empty() {
+        o.push_str("<title>")
+        c4_esc(trim(doc.acc_title), mut o)
+        o.push_str("</title>")
+    }
+    if !trim(doc.acc_descr).is_empty() {
+        o.push_str("<desc>")
+        c4_esc(trim(doc.acc_descr), mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect x=\"0\" y=\"0\" width=\"")
+    c4_n(mut o, width)
+    o.push_str("\" height=\"")
+    c4_n(mut o, height)
+    let bg: str = look.bg.clone()
+    o.push_str("\" fill=\"$bg\"/>")
+    if title is .Some(t) {
+        cg_text_at(mut o, t, cfg.margin_x + content_w / 2.0, cfg.margin_y + (C4_TITLE_ROW - t.h) / 2.0, "c4-title", look.text, .None)
+    }
+    if nb > 0 {
+        o.push_str("<g class=\"c4-boundaries\">")
+        for gi in 0..order.len() {
+            if order[gi].index < 0 { continue }
+            let at = order[gi].index.to_u64()
+            let fill = cg_user_color(doc.boundaries[at].f.bg)
+            let stroke: str = look.line.clone()
+            if cg_user_color(doc.boundaries[at].f.border) is .Some(c) { stroke = c.clone() }
+            let text_c: str = look.text.clone()
+            if fill is .Some(f) && parse_color(f) is .Some(c) { text_c = look.on(c) }
+            let deployment = if doc.boundaries[at].node_kind.is_empty() { "" } else { " c4-deployment-node" }
+            o.push_str("<g class=\"c4-boundary$deployment\" data-id=\"")
+            c4_esc(doc.boundaries[at].alias, mut o)
+            o.push_str("\"><rect x=\"")
+            c4_n(mut o, order[gi].b.x + ox)
+            o.push_str("\" y=\"")
+            c4_n(mut o, order[gi].b.y + oy)
+            o.push_str("\" width=\"")
+            c4_n(mut o, order[gi].b.w)
+            o.push_str("\" height=\"")
+            c4_n(mut o, order[gi].b.h)
+            o.push_str("\" rx=\"2.5\" fill=\"")
+            if fill is .Some(f) { o.push_str(f) } else { o.push_str("none") }
+            o.push_str("\" stroke=\"")
+            c4_esc(stroke, mut o)
+            o.push_str("\" stroke-width=\"1\"")
+            if doc.boundaries[at].node_kind.is_empty() { o.push_str(" stroke-dasharray=\"7 7\"") }
+            o.push_str("/>")
+            let cx = order[gi].b.x + ox + order[gi].b.w / 2.0
+            let y = order[gi].b.y + oy + C4_BOUNDARY_LABEL_TOP
+            let alias: str = doc.boundaries[at].alias.clone()
+            if headers[gi].label is .Some(t) {
+                cg_text_at(mut o, t, cx, y, "c4-boundary-label", text_c, .Some(alias.clone()))
+                y += t.h
+            }
+            if headers[gi].kind is .Some(t) {
+                y += C4_BOUNDARY_TYPE_GAP
+                cg_text_at(mut o, t, cx, y, "c4-boundary-type", text_c, .Some(alias.clone()))
+                y += t.h
+            }
+            if headers[gi].descr is .Some(t) {
+                y += C4_BOUNDARY_DESCR_GAP
+                cg_text_at(mut o, t, cx, y, "c4-boundary-descr", text_c, .Some(alias.clone()))
+                y += t.h
+            }
+            o.push_str("</g>")
+        }
+        o.push_str("</g>")
+    }
+    if ne > 0 {
+        o.push_str("<g class=\"c4-elements\">")
+        for i in 0..ne { cg_draw_element(mut o, doc.elements[i], enodes[i], gboxes[i], ox, oy, look, cfg.c4) }
+        o.push_str("</g>")
+    }
+    if rels.len() > 0 {
+        o.push_str("<g class=\"c4-relations\">")
+        for i in 0..rels.len() { cg_draw_relation(mut o, doc.relations[rels[i].rel], rels[i], ox, oy, look) }
+        o.push_str("</g>")
+    }
+    o.push_str("</svg>")
+    let svg = o.to_str() catch { Malformed => "" }
+    let done_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    Rendered { svg, notes, built_ms, layout_ms: laid_ms - built_ms, draw_ms: done_ms - laid_ms }
+}

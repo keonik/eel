@@ -1,0 +1,409 @@
+namespace eel
+
+const QD_HEADER: u8 = 16
+const QD_TITLE: u8 = 17
+const QD_TITLE_VALUE: u8 = 18
+const QD_ACC_TITLE: u8 = 19
+const QD_ACC_TITLE_VALUE: u8 = 20
+const QD_ACC_DESCR: u8 = 21
+const QD_ACC_DESCR_VALUE: u8 = 22
+const QD_MULTILINE: u8 = 23
+const QD_MULTILINE_VALUE: u8 = 24
+const QD_MULTILINE_END: u8 = 25
+const QD_X_AXIS: u8 = 26
+const QD_Y_AXIS: u8 = 27
+const QD_AXIS_DELIM: u8 = 28
+const QD_QUADRANT_1: u8 = 29
+const QD_QUADRANT_4: u8 = 32
+const QD_CLASSDEF: u8 = 33
+const QD_MD_STRING_START: u8 = 34
+const QD_MD_STR: u8 = 35
+const QD_MD_STRING_END: u8 = 36
+const QD_STRING_START: u8 = 37
+const QD_STR: u8 = 38
+const QD_STRING_END: u8 = 39
+const QD_CLASS_MARKER: u8 = 40
+const QD_CLASS_NAME: u8 = 41
+const QD_POINT_START: u8 = 42
+const QD_POINT_X: u8 = 43
+const QD_POINT_COMMA: u8 = 44
+const QD_POINT_Y: u8 = 45
+const QD_POINT_END: u8 = 46
+const QD_ALPHA: u8 = 47
+const QD_UNICODE_TEXT: u8 = 48
+const QD_COLON: u8 = 49
+const QD_PLUS: u8 = 50
+const QD_COMMA: u8 = 51
+const QD_EQUALS: u8 = 52
+const QD_MULT: u8 = 53
+const QD_BRKT: u8 = 54
+const QD_UNDERSCORE: u8 = 55
+const QD_DOT: u8 = 56
+const QD_AMP: u8 = 57
+const QD_MINUS: u8 = 58
+const QD_NUM: u8 = 59
+const QD_SPACE: u8 = 60
+const QD_SEMI: u8 = 61
+const QD_PUNCTUATION: u8 = 62
+const QD_T_EOF: u8 = 63
+
+const QD_INITIAL: u8 = 0
+const QD_S_TITLE: u8 = 1
+const QD_S_ACC_TITLE: u8 = 2
+const QD_S_ACC_DESCR: u8 = 3
+const QD_S_MULTILINE: u8 = 4
+const QD_S_MD_STRING: u8 = 5
+const QD_S_STR: u8 = 6
+const QD_S_CLASS_NAME: u8 = 7
+const QD_S_POINT_START: u8 = 8
+const QD_S_POINT_X: u8 = 9
+const QD_S_POINT_Y: u8 = 10
+
+struct QdLexer {
+    lx: KitLx
+    out: Vec<KitTok>
+    state: u8
+    stack: Vec<u8>
+    failed_to: Vec<u64>
+}
+
+fn qd_emit(mut l: QdLexer, kind: u8, s: u64, e: u64) { l.out.push(KitTok { kind, s, e }) }
+
+fn qd_begin(mut l: QdLexer, s: u8) {
+    l.stack.push(l.state)
+    l.state = s
+}
+
+fn qd_pop(mut l: QdLexer) {
+    l.state = l.stack.pop() catch { _ => QD_INITIAL }
+}
+
+fn qd_done(mut l: QdLexer, kind: u8, s: u64, e: u64) -> Option<u64> {
+    qd_emit(mut l, kind, s, e)
+    .Some(e)
+}
+
+fn qd_literal(lx: KitLx, word: str, p: u64) -> Option<u64> {
+    if p + word.len() > lx.n { return .None }
+    for i in 0..word.len() {
+        let c = lx.t.byte(p + i)
+        let folded = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if folded != word.byte(i) { return .None }
+    }
+    .Some(p + word.len())
+}
+
+fn qd_spaces_only(lx: KitLx, from: u64) -> u64 {
+    let p = from
+    while p < lx.n && lx.t.byte(p) == ' ' { p += 1 }
+    p
+}
+
+fn qd_padded(lx: KitLx, word: str, p: u64) -> Option<u64> {
+    let .Some(e) = qd_literal(lx, word, qd_spaces_only(lx, p)) else { return .None }
+    .Some(qd_spaces_only(lx, e))
+}
+
+fn qd_keyword(lx: KitLx, word: str, p: u64) -> Option<u64> {
+    let .Some(e) = qd_literal(lx, word, p) else { return .None }
+    if kit_is_word(kit_at(lx, e)) { .None } else { .Some(e) }
+}
+
+fn qd_word_then(lx: KitLx, word: str, c: u8, p: u64) -> Option<u64> {
+    let .Some(e) = qd_literal(lx, word, p) else { return .None }
+    let b = kit_spaces(lx, e)
+    if kit_at(lx, b) == c { .Some(kit_spaces(lx, b + 1)) } else { .None }
+}
+
+fn qd_digit_at(lx: KitLx, p: u64) -> bool { kit_at(lx, p) >= '0' && kit_at(lx, p) <= '9' }
+
+fn qd_coordinate(lx: KitLx, p: u64) -> Option<u64> {
+    let first = kit_at(lx, p)
+    if first == '1' { return .Some(p + 1) }
+    if first != '0' { return .None }
+    let .Some(c) = char_at(lx.t, p + 1) else { return .Some(p + 1) }
+    let dot_ok = !kit_is_line_end_char(c) && c < 65536
+    let q = p + 1 + utf8_width(c)
+    if dot_ok && qd_digit_at(lx, q) {
+        let j = q + 1
+        while qd_digit_at(lx, j) { j += 1 }
+        return .Some(j)
+    }
+    .Some(p + 1)
+}
+
+fn qd_dashes(lx: KitLx, from: u64) -> u64 {
+    let j = from
+    while j < lx.n && lx.t.byte(j) == '-' { j += 1 }
+    j
+}
+
+fn qd_delimiter(lx: KitLx, p: u64) -> Option<u64> {
+    let s = qd_spaces_only(lx, p)
+    let j = qd_dashes(lx, s)
+    if j - s >= 2 && kit_at(lx, j) == '>' { .Some(qd_spaces_only(lx, j + 1)) } else { .None }
+}
+
+fn qd_point_start(lx: KitLx, p: u64) -> Option<u64> {
+    let a = kit_spaces(lx, p)
+    if kit_at(lx, a) != ':' { return .None }
+    let b = kit_spaces(lx, a + 1)
+    if kit_at(lx, b) == '[' { .Some(kit_spaces(lx, b + 1)) } else { .None }
+}
+
+fn qd_is_punctuation(c: u8) -> bool {
+    c == '!' || c == '"' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' || c == '*' || c == '+' || c == ',' || c == '-' || c == '.' || c == '`' || c == '?' || c == '\\' || c == '_' || c == '/'
+}
+
+fn qd_run_to(lx: KitLx, needle: str, p: u64) -> u64 {
+    find_at(lx.t, needle, if p < lx.n { p } else { lx.n }) ?? lx.n
+}
+
+fn qd_step(mut l: QdLexer, p: u64) -> Option<u64> {
+    let n = l.lx.n
+    let c = kit_at(l.lx, p)
+    let state = l.state
+    if state == QD_S_TITLE || state == QD_S_ACC_TITLE || state == QD_S_ACC_DESCR {
+        let e = qd_run_to(l.lx, "\n", p)
+        let kind = if state == QD_S_TITLE { QD_TITLE_VALUE } else if state == QD_S_ACC_TITLE { QD_ACC_TITLE_VALUE } else { QD_ACC_DESCR_VALUE }
+        qd_emit(mut l, kind, p, e)
+        qd_pop(mut l)
+        return .Some(e)
+    }
+    if state == QD_S_MULTILINE {
+        if c == '}' && p < n {
+            qd_emit(mut l, QD_MULTILINE_END, p, p + 1)
+            qd_pop(mut l)
+            return .Some(p + 1)
+        }
+        return qd_done(mut l, QD_MULTILINE_VALUE, p, qd_run_to(l.lx, "}", p))
+    }
+    if state == QD_S_MD_STRING {
+        if p < n && c != '`' && c != '"' {
+            let j = p
+            while j < n && l.lx.t.byte(j) != '`' && l.lx.t.byte(j) != '"' { j += 1 }
+            return qd_done(mut l, QD_MD_STR, p, j)
+        }
+        if c == '`' && kit_at(l.lx, p + 1) == '"' {
+            qd_emit(mut l, QD_MD_STRING_END, p, p + 2)
+            qd_pop(mut l)
+            return .Some(p + 2)
+        }
+        return .None
+    }
+    if state == QD_S_STR {
+        if c == '"' && p < n {
+            qd_emit(mut l, QD_STRING_END, p, p + 1)
+            qd_pop(mut l)
+            return .Some(p + 1)
+        }
+        return qd_done(mut l, QD_STR, p, qd_run_to(l.lx, "\"", p))
+    }
+    if state == QD_S_CLASS_NAME {
+        let j = p
+        while j < n && kit_is_word(l.lx.t.byte(j)) { j += 1 }
+        if j > p {
+            qd_emit(mut l, QD_CLASS_NAME, p, j)
+            qd_pop(mut l)
+            return .Some(j)
+        }
+        return .None
+    }
+    if state == QD_S_POINT_START {
+        if qd_coordinate(l.lx, p) is .Some(e) {
+            qd_emit(mut l, QD_POINT_X, p, e)
+            qd_begin(mut l, QD_S_POINT_X)
+            return .Some(e)
+        }
+        let a = kit_spaces(l.lx, p)
+        if kit_at(l.lx, a) == ']' {
+            let e = qd_spaces_only(l.lx, a + 1)
+            qd_emit(mut l, QD_POINT_END, p, e)
+            qd_pop(mut l)
+            return .Some(e)
+        }
+        return .None
+    }
+    if state == QD_S_POINT_X {
+        let a = kit_spaces(l.lx, p)
+        if kit_at(l.lx, a) == ',' {
+            let e = kit_spaces(l.lx, a + 1)
+            qd_emit(mut l, QD_POINT_COMMA, p, e)
+            qd_pop(mut l)
+            qd_begin(mut l, QD_S_POINT_Y)
+            return .Some(e)
+        }
+        return .None
+    }
+    if state == QD_S_POINT_Y {
+        let .Some(e) = qd_coordinate(l.lx, p) else { return .None }
+        qd_emit(mut l, QD_POINT_Y, p, e)
+        qd_pop(mut l)
+        return .Some(e)
+    }
+    qd_initial(mut l, p)
+}
+
+fn qd_initial(mut l: QdLexer, p: u64) -> Option<u64> {
+    let n = l.lx.n
+    let c = kit_at(l.lx, p)
+    if c == '%' && kit_at(l.lx, p + 1) == '%' && kit_at(l.lx, p + 2) != '{' { return .Some(qd_run_to(l.lx, "\n", p)) }
+    if p < n && c != '}' {
+        let cl = step_at(l.lx.t, p)
+        if cl < 4 && kit_at(l.lx, p + cl) == '%' && kit_at(l.lx, p + cl + 1) == '%' { return .Some(qd_run_to(l.lx, "\n", p + cl + 2)) }
+    }
+    if c == '\n' || c == '\r' {
+        let j = p
+        while j < n && (l.lx.t.byte(j) == '\n' || l.lx.t.byte(j) == '\r') { j += 1 }
+        return qd_done(mut l, KIT_NEWLINE, p, j)
+    }
+    if c == '%' && kit_at(l.lx, p + 1) == '%' { return .Some(qd_run_to(l.lx, "\n", p)) }
+    if c == 't' || c == 'T' {
+        if qd_keyword(l.lx, "title", p) is .Some(e) {
+            qd_emit(mut l, QD_TITLE, p, e)
+            qd_begin(mut l, QD_S_TITLE)
+            return .Some(e)
+        }
+    }
+    if c == 'a' || c == 'A' {
+        if qd_word_then(l.lx, "acctitle", ':', p) is .Some(e) {
+            qd_emit(mut l, QD_ACC_TITLE, p, e)
+            qd_begin(mut l, QD_S_ACC_TITLE)
+            return .Some(e)
+        }
+        if qd_word_then(l.lx, "accdescr", ':', p) is .Some(e) {
+            qd_emit(mut l, QD_ACC_DESCR, p, e)
+            qd_begin(mut l, QD_S_ACC_DESCR)
+            return .Some(e)
+        }
+        if qd_word_then(l.lx, "accdescr", '{', p) is .Some(e) {
+            qd_emit(mut l, QD_MULTILINE, p, e)
+            qd_begin(mut l, QD_S_MULTILINE)
+            return .Some(e)
+        }
+    }
+    if (c == ' ' || c == 'x' || c == 'X') && p >= l.failed_to[13] {
+        if qd_padded(l.lx, "x-axis", p) is .Some(e) { return qd_done(mut l, QD_X_AXIS, p, e) }
+        l.failed_to[13] = qd_spaces_only(l.lx, p)
+    }
+    if (c == ' ' || c == 'y' || c == 'Y') && p >= l.failed_to[14] {
+        if qd_padded(l.lx, "y-axis", p) is .Some(e) { return qd_done(mut l, QD_Y_AXIS, p, e) }
+        l.failed_to[14] = qd_spaces_only(l.lx, p)
+    }
+    if (c == ' ' || c == '-') && p >= l.failed_to[15] {
+        if qd_delimiter(l.lx, p) is .Some(e) { return qd_done(mut l, QD_AXIS_DELIM, p, e) }
+        l.failed_to[15] = qd_dashes(l.lx, qd_spaces_only(l.lx, p))
+    }
+    if c == ' ' || c == 'q' || c == 'Q' {
+        for i in 0..4 {
+            let slot: u64 = 16 + i
+            if p < l.failed_to[slot] { continue }
+            let word = if i == 0 { "quadrant-1" } else if i == 1 { "quadrant-2" } else if i == 2 { "quadrant-3" } else { "quadrant-4" }
+            if qd_padded(l.lx, word, p) is .Some(e) { return qd_done(mut l, QD_QUADRANT_1 + i.to_u8(), p, e) }
+            l.failed_to[slot] = qd_spaces_only(l.lx, p)
+        }
+    }
+    if c == 'c' || c == 'C' {
+        if qd_keyword(l.lx, "classdef", p) is .Some(e) { return qd_done(mut l, QD_CLASSDEF, p, e) }
+    }
+    if c == '"' {
+        if kit_at(l.lx, p + 1) == '`' {
+            qd_emit(mut l, QD_MD_STRING_START, p, p + 2)
+            qd_begin(mut l, QD_S_MD_STRING)
+            return .Some(p + 2)
+        }
+        qd_emit(mut l, QD_STRING_START, p, p + 1)
+        qd_begin(mut l, QD_S_STR)
+        return .Some(p + 1)
+    }
+    if c == ':' && kit_at(l.lx, p + 1) == ':' && kit_at(l.lx, p + 2) == ':' {
+        qd_emit(mut l, QD_CLASS_MARKER, p, p + 3)
+        qd_begin(mut l, QD_S_CLASS_NAME)
+        return .Some(p + 3)
+    }
+    if (c == ':' || kit_space_len(l.lx, p) > 0) && p >= l.failed_to[29] {
+        if qd_point_start(l.lx, p) is .Some(e) {
+            qd_emit(mut l, QD_POINT_START, p, e)
+            qd_begin(mut l, QD_S_POINT_START)
+            return .Some(e)
+        }
+        l.failed_to[29] = kit_spaces(l.lx, p)
+    }
+    if (c == ' ' || c == 'q' || c == 'Q') && p >= l.failed_to[34] {
+        if qd_padded(l.lx, "quadrantchart", p) is .Some(e) { return qd_done(mut l, QD_HEADER, p, e) }
+        l.failed_to[34] = qd_spaces_only(l.lx, p)
+    }
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+        let j = p
+        while j < n {
+            let b = l.lx.t.byte(j)
+            if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) { break }
+            j += 1
+        }
+        return qd_done(mut l, QD_ALPHA, p, j)
+    }
+    if c >= 128 {
+        let j = p
+        while j < n && l.lx.t.byte(j) >= 128 { j += 1 }
+        return qd_done(mut l, QD_UNICODE_TEXT, p, j)
+    }
+    if p < n {
+        let single = qd_single(c)
+        if single != 0 { return qd_done(mut l, single, p, p + 1) }
+        if c >= '0' && c <= '9' {
+            let j = p
+            while qd_digit_at(l.lx, j) { j += 1 }
+            return qd_done(mut l, QD_NUM, p, j)
+        }
+        if kit_space_len(l.lx, p) > 0 { return qd_done(mut l, QD_SPACE, p, p + 1) }
+        if c == ';' { return qd_done(mut l, QD_SEMI, p, p + 1) }
+        if qd_is_punctuation(c) { return qd_done(mut l, QD_PUNCTUATION, p, p + 1) }
+    }
+    if p == n { return qd_done(mut l, QD_T_EOF, p, p) }
+    .None
+}
+
+fn qd_single(c: u8) -> u8 {
+    if c == ':' { return QD_COLON }
+    if c == '+' { return QD_PLUS }
+    if c == ',' { return QD_COMMA }
+    if c == '=' { return QD_EQUALS }
+    if c == '*' { return QD_MULT }
+    if c == '#' { return QD_BRKT }
+    if c == '_' { return QD_UNDERSCORE }
+    if c == '.' { return QD_DOT }
+    if c == '&' { return QD_AMP }
+    if c == '-' { return QD_MINUS }
+    0
+}
+
+fn qd_lex(text: str) -> Vec<KitTok> {
+    let memo: Vec<u64> = []
+    for _i in 0..64 { memo.push(0) }
+    let n = text.len()
+    let l = QdLexer {
+        lx: KitLx { t: text.clone(), n, double_fails: 0, single_fails: 0, yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX },
+        out: [],
+        state: QD_INITIAL,
+        stack: [],
+        failed_to: memo,
+    }
+    let p: u64 = 0
+    let done = false
+    while !done {
+        if p >= n { done = true }
+        match qd_step(mut l, p) {
+            .Some(e) => p = e,
+            .None => {
+                if p >= n { break }
+                let end = if l.lx.t.byte(p) == '\n' { p } else { p + step_at(l.lx.t, p) }
+                l.out.push(KitTok { kind: KIT_ERROR, s: p, e: end })
+                l.stack.clear()
+                l.state = QD_INITIAL
+                p = end
+            }
+        }
+    }
+    l.out.push(KitTok { kind: KIT_EOF, s: n, e: n })
+    l.out.clone()
+}

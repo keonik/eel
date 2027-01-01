@@ -1,0 +1,981 @@
+namespace eel
+
+const CB_HEADER: u8 = 0
+const CB_CONTEXT: u8 = 1
+const CB_CONTAINER: u8 = 2
+const CB_COMPONENT: u8 = 3
+const CB_DYNAMIC: u8 = 4
+const CB_DEPLOYMENT: u8 = 5
+const CB_PERSON: u8 = 6
+const CB_SYSTEM: u8 = 7
+const CB_GROUP: u8 = 8
+const CB_DNODE: u8 = 9
+const CB_INODE: u8 = 10
+const CB_INSTANCES: u8 = 11
+const CB_ON: u8 = 12
+const CB_OFF: u8 = 13
+const CB_TB: u8 = 14
+const CB_BT: u8 = 15
+const CB_LR: u8 = 16
+const CB_RL: u8 = 17
+const CB_ID: u8 = 18
+const CB_DIRECTION: u8 = 19
+const CB_LEGEND: u8 = 20
+const CB_STYLE: u8 = 21
+const CB_TITLE: u8 = 22
+const CB_ACCTITLE: u8 = 23
+const CB_ACCDESCR: u8 = 24
+const CB_ARROW_R: u8 = 25
+const CB_ARROW_L: u8 = 26
+const CB_ARROW_B: u8 = 27
+const CB_ARROW_U: u8 = 28
+const CB_TAG: u8 = 29
+const CB_COLON: u8 = 30
+const CB_COMMA: u8 = 31
+const CB_LBRACE: u8 = 32
+const CB_RBRACE: u8 = 33
+const CB_STEP: u8 = 34
+const CB_HEX: u8 = 35
+const CB_STR: u8 = 36
+const CB_COLORFN: u8 = 37
+const CB_NEWLINE: u8 = 38
+const CB_ERROR: u8 = 39
+const CB_EOF: u8 = 40
+
+const CB_MAX_TEXT: u64 = 50000
+const CB_MAX_NODES: u64 = 10000
+const CB_MAX_EDGES: u64 = 5000
+const CB_MAX_DEPTH: u64 = 100
+
+@derive(Copy)
+struct CbTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct CbLexer {
+    src: str
+    out: Vec<CbTok>
+    p: u64
+    line_start: bool
+    leading: bool
+}
+
+fn cb_is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+
+fn cb_keyword(w: str) -> u8 {
+    if w == "c4-beta" { return CB_HEADER }
+    if w == "context" { return CB_CONTEXT }
+    if w == "container" { return CB_CONTAINER }
+    if w == "component" { return CB_COMPONENT }
+    if w == "dynamic" { return CB_DYNAMIC }
+    if w == "deployment" { return CB_DEPLOYMENT }
+    if w == "person" { return CB_PERSON }
+    if w == "softwareSystem" { return CB_SYSTEM }
+    if w == "group" { return CB_GROUP }
+    if w == "deploymentNode" { return CB_DNODE }
+    if w == "infrastructureNode" { return CB_INODE }
+    if w == "instances" { return CB_INSTANCES }
+    if w == "on" { return CB_ON }
+    if w == "off" { return CB_OFF }
+    if w == "TB" { return CB_TB }
+    if w == "BT" { return CB_BT }
+    if w == "LR" { return CB_LR }
+    if w == "RL" { return CB_RL }
+    if w == "direction" { return CB_DIRECTION }
+    if w == "legend" { return CB_LEGEND }
+    if w == "style" { return CB_STYLE }
+    CB_ID
+}
+
+fn cb_emit(mut l: CbLexer, k: u8, end: u64) {
+    l.out.push(CbTok { k, s: l.p, e: end })
+    l.p = end
+    l.line_start = false
+    l.leading = false
+}
+
+fn cb_at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+fn cb_line_end(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+    i
+}
+
+fn cb_text_end(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\n' || c == '\r' || (c == '%' && cb_at(s, i + 1) == '%') { break }
+        i += 1
+    }
+    i
+}
+
+fn cb_word_end(s: str, at: u64) -> u64 {
+    let i = at
+    loop {
+        while i < s.len() && cb_is_word(s.byte(i)) { i += 1 }
+        if cb_at(s, i) == '-' && cb_is_word(cb_at(s, i + 1)) {
+            i += 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+fn cb_string(mut l: CbLexer, quote: u8) {
+    let n = l.src.len()
+    let i = l.p + 1
+    while i < n {
+        let c = l.src.byte(i)
+        if c == quote || c == '\n' || c == '\r' { break }
+        if c == '\\' {
+            if char_at(l.src, i + 1) is .Some(ch) {
+                if ch == 10 || ch == 13 || ch == 8232 || ch == 8233 { break }
+                i += utf8_width(ch)
+            }
+        }
+        i += 1
+    }
+    if i < n && l.src.byte(i) == quote {
+        cb_emit(mut l, CB_STR, i + 1)
+    } else {
+        cb_emit(mut l, CB_ERROR, if i < n { i } else { n })
+    }
+}
+
+fn cb_hex(mut l: CbLexer) {
+    let p = l.p
+    let i = p + 1
+    while i < l.src.len() {
+        let c = l.src.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { break }
+        i += 1
+    }
+    let count = i - p - 1
+    let ok = (count == 3 || count == 4 || count == 6 || count == 8) && !cb_is_word(cb_at(l.src, i))
+    if ok { cb_emit(mut l, CB_HEX, i) } else { cb_emit(mut l, CB_ERROR, p + 1) }
+}
+
+fn cb_arrow(mut l: CbLexer) {
+    let p = l.p
+    let after = cb_at(l.src, p + 3)
+    if l.src.matches_at(p, "---") && after != '-' && after != '>' {
+        cb_emit(mut l, CB_ARROW_U, p + 3)
+    } else if l.src.matches_at(p, "<-->") {
+        cb_emit(mut l, CB_ARROW_B, p + 4)
+    } else if l.src.matches_at(p, "-->") {
+        cb_emit(mut l, CB_ARROW_R, p + 3)
+    } else if l.src.matches_at(p, "<--") {
+        cb_emit(mut l, CB_ARROW_L, p + 3)
+    } else {
+        cb_emit(mut l, CB_ERROR, p + 1)
+    }
+}
+
+fn cb_color_function_end(s: str, name_end: u64) -> u64 {
+    if cb_at(s, name_end) != '(' { return 0 }
+    let i = name_end + 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == ')' { return i + 1 }
+        if c == '(' || c == '\n' || c == '\r' || (c == '%' && cb_at(s, i + 1) == '%') { return 0 }
+        i += 1
+    }
+    0
+}
+
+fn cb_step(mut l: CbLexer) -> bool {
+    let i = l.p
+    while i < l.src.len() && l.src.byte(i) >= '0' && l.src.byte(i) <= '9' { i += 1 }
+    let j = i
+    while j < l.src.len() && (l.src.byte(j) == ' ' || l.src.byte(j) == '\t') { j += 1 }
+    if cb_at(l.src, j) != ':' { return false }
+    cb_emit(mut l, CB_STEP, i)
+    true
+}
+
+fn cb_skip_blanks(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == '\t') { i += 1 }
+    i
+}
+
+fn cb_acc_title(mut l: CbLexer, word_end: u64) {
+    let colon = cb_skip_blanks(l.src, word_end)
+    if cb_at(l.src, colon) == ':' {
+        let e = cb_text_end(l.src, colon + 1)
+        cb_emit(mut l, CB_ACCTITLE, e)
+    } else {
+        cb_emit(mut l, CB_ERROR, word_end)
+    }
+}
+
+fn cb_acc_descr(mut l: CbLexer, word_end: u64) {
+    let colon = cb_skip_blanks(l.src, word_end)
+    if cb_at(l.src, colon) == ':' {
+        let e = cb_text_end(l.src, colon + 1)
+        cb_emit(mut l, CB_ACCDESCR, e)
+        return
+    }
+    let brace = word_end
+    while brace < l.src.len() {
+        let c = char_at(l.src, brace) ?? 0
+        if !is_js_space(c) { break }
+        brace += utf8_width(c)
+    }
+    if cb_at(l.src, brace) != '{' {
+        cb_emit(mut l, CB_ERROR, word_end)
+        return
+    }
+    match find_at(l.src, "}", brace) {
+        .Some(q) => cb_emit(mut l, CB_ACCDESCR, q + 1),
+        .None => {
+            let e = cb_line_end(l.src, brace)
+            cb_emit(mut l, CB_ERROR, e)
+        }
+    }
+}
+
+fn cb_word(mut l: CbLexer) {
+    let p = l.p
+    let first = l.src.byte(p)
+    if l.line_start && first >= '0' && first <= '9' && cb_step(mut l) { return }
+    let end = cb_word_end(l.src, p)
+    let text = slice(l.src, p, end)
+    if text == "rgb" || text == "rgba" || text == "hsl" || text == "hsla" {
+        let call = cb_color_function_end(l.src, end)
+        if call > 0 {
+            cb_emit(mut l, CB_COLORFN, call)
+            return
+        }
+    }
+    if text == "title" {
+        let e = cb_text_end(l.src, end)
+        cb_emit(mut l, CB_TITLE, e)
+    } else if text == "accTitle" {
+        cb_acc_title(mut l, end)
+    } else if text == "accDescr" {
+        cb_acc_descr(mut l, end)
+    } else {
+        cb_emit(mut l, cb_keyword(text), end)
+    }
+}
+
+fn cb_token(mut l: CbLexer, c: u8) {
+    if c == '"' || c == '\'' {
+        cb_string(mut l, c)
+    } else if c == ':' {
+        let p = l.p
+        if cb_at(l.src, p + 1) == ':' && cb_at(l.src, p + 2) == ':' && cb_is_word(cb_at(l.src, p + 3)) {
+            let e = cb_word_end(l.src, p + 3)
+            cb_emit(mut l, CB_TAG, e)
+        } else {
+            cb_emit(mut l, CB_COLON, p + 1)
+        }
+    } else if c == '#' {
+        cb_hex(mut l)
+    } else if c == '-' || c == '<' {
+        cb_arrow(mut l)
+    } else if c == '%' {
+        if cb_at(l.src, l.p + 1) == '%' {
+            l.p = cb_line_end(l.src, l.p)
+        } else {
+            cb_emit(mut l, CB_ERROR, l.p + 1)
+        }
+    } else if c == ',' {
+        cb_emit(mut l, CB_COMMA, l.p + 1)
+    } else if c == '{' {
+        cb_emit(mut l, CB_LBRACE, l.p + 1)
+    } else if c == '}' {
+        cb_emit(mut l, CB_RBRACE, l.p + 1)
+    } else if cb_is_word(c) {
+        cb_word(mut l)
+    } else {
+        let w = if c >= 240 { 4 } else if c >= 224 { 3 } else if c >= 192 { 2 } else { 1 }
+        cb_emit(mut l, CB_ERROR, l.p + w)
+    }
+}
+
+fn cb_lex(src: str, from: u64, directives: Map<u64, u64>) -> Vec<CbTok> {
+    let l = CbLexer { src: src.clone(), out: [], p: from, line_start: true, leading: true }
+    let n = src.len()
+    while l.p < n {
+        let c = l.src.byte(l.p)
+        if c == ' ' || c == '\t' {
+            l.p += 1
+            continue
+        }
+        if l.leading && c != '\n' && c != '\r' {
+            if c < 128 {
+                if c == 11 || c == 12 {
+                    l.p += 1
+                    continue
+                }
+            } else {
+                let ch = char_at(l.src, l.p) ?? 0
+                if is_js_space(ch) {
+                    l.p += utf8_width(ch)
+                    continue
+                }
+            }
+        }
+        if directives.lookup(l.p) is .Some(e) {
+            l.p = e
+        } else if c == '\n' || c == '\r' {
+            let w: u64 = if c == '\r' && cb_at(l.src, l.p + 1) == '\n' { 2 } else { 1 }
+            l.out.push(CbTok { k: CB_NEWLINE, s: l.p, e: l.p + w })
+            l.p += w
+            l.line_start = true
+        } else {
+            cb_token(mut l, c)
+        }
+    }
+    l.out.push(CbTok { k: CB_EOF, s: n, e: n })
+    l.out.clone()
+}
+
+struct CbElement {
+    id: str
+    kind: str
+    name: str
+    description: str
+    technology: str
+    instances: Option<str>
+    markdown: Vec<str>
+    tags: Vec<str>
+    parent: Option<str>
+    boundary: bool
+}
+
+struct CbRelation {
+    from: str
+    to: str
+    start_arrow: bool
+    end_arrow: bool
+    description: str
+    technology: str
+    step: Option<f64>
+    markdown: Vec<str>
+    tags: Vec<str>
+}
+
+struct CbEntry {
+    key: str
+    value: str
+}
+
+struct CbStyle {
+    target: str
+    entries: Vec<CbEntry>
+    line: u64
+}
+
+struct CbDoc {
+    kind: str
+    direction: str
+    legend: bool
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+    elements: Vec<CbElement>
+    relations: Vec<CbRelation>
+    styles: Vec<CbStyle>
+}
+
+struct CbNode {
+    kind: str
+    name: str
+    label: str
+    description: Option<str>
+    technology: Option<str>
+    instances: Option<str>
+    markdown: Vec<str>
+    tags: Vec<str>
+    children: Vec<u64>
+}
+
+struct CbParser {
+    src: str
+    t: Vec<CbTok>
+    i: u64
+    nodes: Vec<CbNode>
+    top: Vec<u64>
+    open: Vec<u64>
+    relations: Vec<CbRelation>
+    kind: str
+    direction: str
+    legend: bool
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+    styles: Vec<CbStyle>
+    line_from: u64
+    line_no: u64
+}
+
+fn cb_is_id(k: u8) -> bool { k <= CB_ID }
+
+fn cb_is_arrow(k: u8) -> bool { k >= CB_ARROW_R && k <= CB_ARROW_U }
+
+fn cb_element_kind(k: u8) -> Option<str> {
+    if k == CB_PERSON { return .Some("person") }
+    if k == CB_SYSTEM { return .Some("softwareSystem") }
+    if k == CB_CONTAINER { return .Some("container") }
+    if k == CB_COMPONENT { return .Some("component") }
+    if k == CB_GROUP { return .Some("group") }
+    if k == CB_DNODE { return .Some("deploymentNode") }
+    if k == CB_INODE { return .Some("infrastructureNode") }
+    .None
+}
+
+fn cb_kind_at(p: CbParser, j: u64) -> u8 { if j < p.t.len() { p.t[j].k } else { CB_EOF } }
+
+fn cb_k(p: CbParser) -> u8 { cb_kind_at(p, p.i) }
+
+fn cb_raw(p: CbParser, j: u64) -> str {
+    let t = p.t[j]
+    slice(p.src, t.s, t.e)
+}
+
+fn cb_here(p: CbParser) -> str {
+    let n = p.src.len()
+    let t = if p.i < p.t.len() { p.t[p.i] } else { CbTok { k: CB_EOF, s: n, e: n } }
+    let line: u64 = 1
+    let upto = if t.s < n { t.s } else { n }
+    for i in 0..upto {
+        if p.src.byte(i) == '\n' { line += 1 }
+    }
+    let end = if t.e < n { t.e } else { n }
+    let text = slice(p.src, t.s, end)
+    "line $line, `$text`"
+}
+
+fn cb_eol(mut p: CbParser) fails { Fail } {
+    let k = cb_k(p)
+    if k == CB_EOF { return }
+    if k == CB_NEWLINE {
+        p.i += 1
+        return
+    }
+    fail failure("Expected a line break or the end of the text, got ${cb_here(p)}")
+}
+
+fn cb_id_token(mut p: CbParser) -> u64 fails { Fail } {
+    if !cb_is_id(cb_k(p)) { fail failure("Expected an id, got ${cb_here(p)}") }
+    p.i += 1
+    p.i - 1
+}
+
+fn cb_unquote(p: CbParser, j: u64) -> str {
+    let raw = cb_raw(p, j)
+    let body = slice(raw, 1, raw.len() - 1)
+    if !body.contains("\\") { return body }
+    let out = ""
+    let escaped = false
+    for c_char in body.chars() {
+        let c: u32 = c_char
+        if escaped {
+            out.push_scalar(if c == 110 { 10 } else { c })
+            escaped = false
+        } else if c == 92 {
+            escaped = true
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    if escaped { out.push("\\") }
+    out
+}
+
+fn cb_quoted(mut p: CbParser) -> str fails { Fail } {
+    if cb_k(p) != CB_STR { fail failure("Expected a text in quotes, got ${cb_here(p)}") }
+    p.i += 1
+    cb_unquote(p, p.i - 1)
+}
+
+fn cb_is_markdown(v: str) -> bool {
+    v.len() >= 2 && v.starts_with("`") && v.ends_with("`") && !slice(v, 1, v.len() - 1).contains("`")
+}
+
+fn cb_tags(mut p: CbParser) -> Vec<str> {
+    let tags: Vec<str> = []
+    while cb_k(p) == CB_TAG {
+        tags.push(tail(cb_raw(p, p.i), 3))
+        p.i += 1
+    }
+    tags
+}
+
+fn cb_element(mut p: CbParser) fails { Fail } {
+    let kind = cb_element_kind(cb_k(p)) ?? "person"
+    p.i += 1
+    let at = cb_id_token(mut p)?
+    let name = cb_raw(p, at)
+    let label = cb_quoted(mut p)?
+    let markdown: Vec<str> = []
+    if cb_is_markdown(label) { markdown.push("name") }
+    let description: Option<str> = .None
+    let technology: Option<str> = .None
+    let instances: Option<str> = .None
+    if cb_k(p) == CB_STR {
+        let d = cb_unquote(p, p.i)
+        p.i += 1
+        if cb_is_markdown(d) { markdown.push("description") }
+        description = .Some(d.clone())
+        if cb_k(p) == CB_STR {
+            let t = cb_unquote(p, p.i)
+            p.i += 1
+            if cb_is_markdown(t) { markdown.push("technology") }
+            technology = .Some(t.clone())
+        }
+    }
+    if cb_k(p) == CB_INSTANCES {
+        p.i += 1
+        let v = cb_quoted(mut p)?
+        if cb_is_markdown(v) { markdown.push("instances") }
+        instances = .Some(v.clone())
+    }
+    let tags = cb_tags(mut p)
+    let idx = p.nodes.len()
+    p.nodes.push(CbNode { kind: kind.clone(), name: name.clone(), label: label.clone(), description, technology, instances, markdown, tags, children: [] })
+    if p.open.len() > 0 {
+        let parent = p.open[p.open.len() - 1]
+        p.nodes[parent].children.push(idx)
+    } else {
+        p.top.push(idx)
+    }
+    if p.nodes.len() > CB_MAX_NODES { fail failure("The diagram has more than $CB_MAX_NODES elements, the limit.") }
+    if p.open.len() > CB_MAX_DEPTH { fail failure("The diagram is nested ${p.open.len()} deep here, over the limit of $CB_MAX_DEPTH.") }
+    if cb_k(p) != CB_LBRACE {
+        cb_eol(mut p)?
+        return
+    }
+    p.i += 1
+    if cb_k(p) == CB_RBRACE {
+        p.i += 1
+        cb_eol(mut p)?
+        return
+    }
+    if cb_k(p) != CB_EOF && cb_k(p) != CB_NEWLINE { fail failure("start the body on the next line") }
+    if cb_k(p) == CB_NEWLINE { p.i += 1 }
+    p.open.push(idx)
+}
+
+fn cb_relation(mut p: CbParser) fails { Fail } {
+    let step: Option<f64> = .None
+    if cb_k(p) == CB_STEP {
+        let v = std.num.parse_f64(cb_raw(p, p.i)) catch { _ => std.f64.INFINITY }
+        step = .Some(v)
+        p.i += 1
+        if cb_k(p) != CB_COLON { fail failure("Expected `:` after a step number, got ${cb_here(p)}") }
+        p.i += 1
+    }
+    let left = cb_id_token(mut p)?
+    let arrow = cb_k(p)
+    if !cb_is_arrow(arrow) { fail failure("a relation is `a --> b`, got ${cb_here(p)}") }
+    p.i += 1
+    let right = cb_id_token(mut p)?
+    let l = cb_raw(p, left)
+    let r = cb_raw(p, right)
+    let from = if arrow == CB_ARROW_L { r.clone() } else { l.clone() }
+    let to = if arrow == CB_ARROW_L { l.clone() } else { r.clone() }
+    let markdown: Vec<str> = []
+    let description = ""
+    let technology = ""
+    if cb_k(p) == CB_COLON {
+        p.i += 1
+        description = cb_quoted(mut p)?
+        if cb_is_markdown(description) { markdown.push("description") }
+        if cb_k(p) == CB_STR {
+            technology = cb_unquote(p, p.i)
+            p.i += 1
+            if cb_is_markdown(technology) { markdown.push("technology") }
+        }
+    }
+    let tags = cb_tags(mut p)
+    p.relations.push(CbRelation { from, to, start_arrow: arrow == CB_ARROW_B, end_arrow: arrow != CB_ARROW_U, description: description.clone(), technology: technology.clone(), step, markdown, tags })
+    if p.relations.len() > CB_MAX_EDGES { fail failure("The diagram has more than $CB_MAX_EDGES relations, the limit.") }
+    cb_eol(mut p)?
+}
+
+fn cb_split_lines(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    let first = true
+    loop {
+        while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+        if !first { out.push("\n") }
+        first = false
+        out.push(js_trim(slice(s, from, i)))
+        if i >= s.len() { break }
+        i += if s.byte(i) == '\r' && cb_at(s, i + 1) == '\n' { 2 } else { 1 }
+        from = i
+    }
+    js_trim(out)
+}
+
+fn cb_text(mut p: CbParser, k: u8) fails { Fail } {
+    let j = p.i
+    p.i += 1
+    let raw = cb_raw(p, j)
+    let value = ""
+    if k == CB_TITLE {
+        value = js_trim(tail(raw, 5))
+    } else {
+        let colon = find(raw, ":") ?? raw.len()
+        let brace = find(raw, "{") ?? raw.len()
+        let at = if colon < brace { colon } else { brace }
+        if at >= raw.len() { at = 0 }
+        let rest = tail(raw, at)
+        if rest.starts_with("{") {
+            value = cb_split_lines(slice(rest, 1, rest.len() - 1))
+        } else {
+            value = js_trim(tail(rest, 1))
+        }
+    }
+    if k == CB_TITLE {
+        p.title = .Some(value.clone())
+    } else if k == CB_ACCTITLE {
+        p.acc_title = value.clone()
+    } else {
+        p.acc_descr = value.clone()
+    }
+    cb_eol(mut p)?
+}
+
+fn cb_line_of(mut p: CbParser, at: u64) -> u64 {
+    let from = p.line_from
+    let line = p.line_no
+    if at < from {
+        from = 0
+        line = 1
+    }
+    let i = from
+    while i < at {
+        let b = p.src.byte(i)
+        if b == '\r' && cb_at(p.src, i + 1) == '\n' {
+            i += 1
+            if i < at { line += 1 }
+        } else if b == '\n' || b == '\r' {
+            line += 1
+        }
+        i += 1
+    }
+    p.line_from = at
+    p.line_no = line
+    line
+}
+
+fn cb_stray_at(p: CbParser, j: u64) -> bool {
+    if j >= p.t.len() { return false }
+    let t = p.t[j]
+    t.k == CB_ERROR && cb_at(p.src, t.s) != '"' && cb_at(p.src, t.s) != '\''
+}
+
+fn cb_entry(mut p: CbParser) -> Option<CbEntry> fails { Fail } {
+    let key = cb_id_token(mut p)?
+    if cb_k(p) != CB_COLON { fail failure("a style entry is `key:value`, got ${cb_here(p)}") }
+    p.i += 1
+    let glued = cb_is_id(cb_k(p)) && p.i + 1 < p.t.len() && p.t[p.i + 1].s == p.t[p.i].e
+    if cb_stray_at(p, p.i) || (glued && cb_stray_at(p, p.i + 1)) { return .None }
+    let value: u64 = 0
+    if cb_k(p) == CB_HEX || cb_k(p) == CB_COLORFN {
+        p.i += 1
+        value = p.i - 1
+    } else {
+        value = cb_id_token(mut p)?
+    }
+    .Some(CbEntry { key: cb_raw(p, key), value: cb_raw(p, value) })
+}
+
+fn cb_skip_line(mut p: CbParser) {
+    while cb_k(p) != CB_NEWLINE && cb_k(p) != CB_EOF { p.i += 1 }
+}
+
+fn cb_style(mut p: CbParser) fails { Fail } {
+    let start = p.t[p.i].s
+    p.i += 1
+    let at = cb_id_token(mut p)?
+    let target = cb_raw(p, at)
+    let entries: Vec<CbEntry> = []
+    loop {
+        let e = cb_entry(mut p)?
+        let .Some(entry) = e else {
+            cb_skip_line(mut p)
+            return
+        }
+        entries.push(entry.clone())
+        if cb_k(p) != CB_COMMA { break }
+        p.i += 1
+    }
+    let line = cb_line_of(mut p, start)
+    let kept: Vec<CbEntry> = []
+    for e in entries {
+        let keep = e.key == "fill" || e.key == "stroke" || e.key == "color" || (e.key == "line" && (e.value == "solid" || e.value == "dashed" || e.value == "dotted")) || (e.key == "shape" && e.value == "cylinder")
+        if keep { kept.push(e.clone()) }
+    }
+    p.styles.push(CbStyle { target: target.clone(), entries: kept, line })
+    cb_eol(mut p)?
+}
+
+fn cb_top_statement(mut p: CbParser, k: u8) fails { Fail } {
+    if (cb_is_id(k) && cb_is_arrow(cb_kind_at(p, p.i + 1))) || k == CB_STEP {
+        cb_relation(mut p)?
+        return
+    }
+    if cb_element_kind(k).is_some() {
+        cb_element(mut p)?
+        return
+    }
+    if k == CB_TITLE || k == CB_ACCTITLE || k == CB_ACCDESCR {
+        cb_text(mut p, k)?
+    } else if k == CB_DIRECTION {
+        p.i += 1
+        let d = cb_k(p)
+        if d == CB_TB {
+            p.direction = "TB"
+        } else if d == CB_BT {
+            p.direction = "BT"
+        } else if d == CB_LR {
+            p.direction = "LR"
+        } else if d == CB_RL {
+            p.direction = "RL"
+        } else {
+            fail failure("write `direction TB`, `BT`, `LR` or `RL`, got ${cb_here(p)}")
+        }
+        p.i += 1
+        cb_eol(mut p)?
+    } else if k == CB_LEGEND {
+        p.i += 1
+        let d = cb_k(p)
+        if d != CB_ON && d != CB_OFF { fail failure("write `legend on` or `legend off`, got ${cb_here(p)}") }
+        p.legend = d == CB_ON
+        p.i += 1
+        cb_eol(mut p)?
+    } else if k == CB_STYLE {
+        cb_style(mut p)?
+    } else if k == CB_RBRACE {
+        fail failure("no `{` is open to close")
+    } else if k == CB_LBRACE {
+        fail failure("a body starts with `{` at the end of its element line")
+    } else if cb_is_id(k) && cb_is_id(cb_kind_at(p, p.i + 1)) {
+        fail failure("Unknown element kind `${cb_raw(p, p.i)}`")
+    } else {
+        fail failure("Unexpected ${cb_here(p)}")
+    }
+}
+
+fn cb_in_body(mut p: CbParser, k: u8) fails { Fail } {
+    if k == CB_RBRACE {
+        let _ = p.open.pop() catch { _ => 0 }
+        p.i += 1
+        cb_eol(mut p)?
+        return
+    }
+    if cb_element_kind(k).is_some() && !cb_is_arrow(cb_kind_at(p, p.i + 1)) {
+        cb_element(mut p)?
+        return
+    }
+    fail failure("a body holds elements only, got ${cb_here(p)}")
+}
+
+fn cb_run(mut p: CbParser) fails { Fail } {
+    while cb_k(p) == CB_NEWLINE { p.i += 1 }
+    if cb_k(p) != CB_HEADER { fail failure("Expected `c4-beta`, got ${cb_here(p)}") }
+    p.i += 1
+    let word = cb_k(p)
+    let known = word >= CB_CONTEXT && word <= CB_DEPLOYMENT
+    if !known && cb_is_id(word) { fail failure("Unknown diagram kind `${cb_raw(p, p.i)}`") }
+    if known {
+        p.kind = cb_raw(p, p.i)
+        p.i += 1
+    }
+    cb_eol(mut p)?
+    loop {
+        let k = cb_k(p)
+        if k == CB_EOF { break }
+        if k == CB_NEWLINE {
+            p.i += 1
+        } else if p.open.len() == 0 {
+            cb_top_statement(mut p, k)?
+        } else {
+            cb_in_body(mut p, k)?
+        }
+    }
+    if p.open.len() > 0 { fail failure("Unclosed body: the `{` of `${p.nodes[p.open[0]].name}` has no closing `}`.") }
+}
+
+struct CbWork {
+    node: u64
+    parent: Option<u64>
+}
+
+fn cb_build(p: CbParser) -> CbDoc fails { Fail } {
+    let elements: Vec<CbElement> = []
+    let seen: Map<str, bool> = Map.new()
+    let work: Vec<CbWork> = []
+    let t = p.top.len()
+    while t > 0 {
+        t -= 1
+        work.push(CbWork { node: p.top[t], parent: .None })
+    }
+    while work.len() > 0 {
+        let item = work.pop() catch { _ => break }
+        let n = item.node
+        let kind = p.nodes[n].kind.clone()
+        let name = p.nodes[n].name.clone()
+        if seen.contains(name) { fail failure("The id `$name` is declared twice.") }
+        seen.insert(name.clone(), true)
+        let person_like = kind == "person" || kind == "softwareSystem"
+        let deployment = kind == "deploymentNode"
+        let technology = ""
+        if !person_like { technology = flow_or(p.nodes[n].technology.clone(), "") }
+        let instances: Option<str> = .None
+        if deployment { instances = p.nodes[n].instances.clone() }
+        let parent: Option<str> = .None
+        if item.parent is .Some(q) { parent = .Some(p.nodes[q].name.clone()) }
+        elements.push(CbElement {
+            id: name.clone(),
+            kind: kind.clone(),
+            name: p.nodes[n].label.clone(),
+            description: flow_or(p.nodes[n].description.clone(), ""),
+            technology,
+            instances,
+            markdown: p.nodes[n].markdown.clone(),
+            tags: p.nodes[n].tags.clone(),
+            parent,
+            boundary: p.nodes[n].children.len() > 0 || kind == "group" || deployment,
+        })
+        let c = p.nodes[n].children.len()
+        while c > 0 {
+            c -= 1
+            work.push(CbWork { node: p.nodes[n].children[c], parent: .Some(n) })
+        }
+    }
+    let dynamic = p.kind == "dynamic"
+    let relations: Vec<CbRelation> = []
+    for r in p.relations {
+        if !seen.contains(r.from) { fail failure("The relation `${r.from} --> ${r.to}` names `${r.from}`, which is no element.") }
+        if !seen.contains(r.to) { fail failure("The relation `${r.from} --> ${r.to}` names `${r.to}`, which is no element.") }
+        let rel = r.clone()
+        if !dynamic { rel.step = .None }
+        relations.push(rel.clone())
+    }
+    CbDoc {
+        kind: p.kind.clone(),
+        direction: p.direction.clone(),
+        legend: p.legend,
+        title: p.title.clone(),
+        acc_title: p.acc_title.clone(),
+        acc_descr: p.acc_descr.clone(),
+        elements,
+        relations,
+        styles: p.styles.clone(),
+    }
+}
+
+fn cb_detects(text: str) -> bool {
+    let at = spaces(text, 0)
+    if !text.matches_at(at, "c4-beta") { return false }
+    let after = cb_at(text, at + 7)
+    !(cb_is_word(after) || after == '-')
+}
+
+fn cb_diagram_start(src: str, body_start: u64, directives: Map<u64, u64>, starts: [u64]) -> u64 {
+    let i = cb_skip_trivia(src, body_start, directives)
+    for s in starts {
+        let e = directives.lookup(s) ?? s
+        if e <= i { continue }
+        if s > i { break }
+        i = cb_skip_trivia(src, e, directives)
+    }
+    i
+}
+
+fn cb_skip_trivia(src: str, from: u64, directives: Map<u64, u64>) -> u64 {
+    let i = from
+    loop {
+        i = spaces(src, i)
+        if !src.matches_at(i, "%%") || (src.matches_at(i, "%%{") && directives.contains(i)) { return i }
+        match find_at(src, "\n", i) {
+            .Some(p) => i = p,
+            .None => return src.len(),
+        }
+    }
+    i
+}
+
+fn cb_detect_text(src: str, start: u64, directives: Map<u64, u64>, starts: [u64]) -> str {
+    let text = ""
+    let at = start
+    for s in starts {
+        let e = directives.lookup(s) ?? s
+        if e <= at { continue }
+        if s > at { text.push(src[at..s]) }
+        at = e
+    }
+    text.push(src[at..src.len()])
+    let out = ""
+    let from: u64 = 0
+    let search: u64 = 0
+    while find_at(text, "%%", search) is .Some(c) {
+        let .Some(eol) = find_at(text, "\n", c) else { break }
+        let line = c
+        while line > 0 && text.byte(line - 1) != '\n' { line -= 1 }
+        out.push(text[from..line])
+        out.push(trim_matching(slice(text, line, c), false, true, true))
+        from = eol
+        search = from
+    }
+    if from == 0 { return text }
+    out.push(text[from..text.len()])
+    out
+}
+
+fn cb_parse(src: str) -> CbDoc fails { Fail } {
+    let front = front_matter(src)?
+    let body_start = front.body_start
+    let directives: Map<u64, u64> = Map.new()
+    let starts: Vec<u64> = []
+    let at = body_start
+    while find_at(src, "%%{", at) is .Some(open) {
+        match directive_end(src, open) {
+            .Some(end) => {
+                directives.insert(open, end)
+                starts.push(open)
+                at = end
+            }
+            .None => at = open + 3,
+        }
+    }
+    let start = cb_diagram_start(src, body_start, directives, starts)
+    let body = tail(src, start)
+    let detected = cb_detects(body) || (body.contains("%%") && cb_detects(cb_detect_text(src, start, directives, starts)))
+    if !detected { fail failure("No diagram type detected: a c4-beta diagram starts with `c4-beta`.") }
+    let p = CbParser {
+        src: src.clone(),
+        t: cb_lex(src, body_start, directives),
+        i: 0,
+        nodes: [],
+        top: [],
+        open: [],
+        relations: [],
+        kind: "context",
+        direction: "TB",
+        legend: true,
+        title: .None,
+        acc_title: "",
+        acc_descr: "",
+        styles: [],
+        line_from: 0,
+        line_no: 1,
+    }
+    cb_run(mut p)?
+    cb_build(p)?
+}

@@ -1,0 +1,217 @@
+namespace eel
+
+const LY_NONE: u32 = 4294967295
+const LY_TB: u8 = 0
+const LY_BT: u8 = 1
+const LY_LR: u8 = 2
+const LY_RL: u8 = 3
+const LY_CL_FLAG: u32 = 2147483648
+
+@derive(Copy)
+pub struct LyNode {
+    w: f32
+    h: f32
+}
+
+pub struct LyEdge {
+    from: u64
+    to: u64
+    label: Option<Size>
+    min_len: u32
+}
+
+pub struct LyCluster {
+    nodes: Vec<u64>
+    children: Vec<u64>
+    pad: f32
+    title: Size
+}
+
+@derive(Copy)
+pub struct LyParams {
+    direction: u8
+    node_gap: f32
+    rank_gap: f32
+    edge_gap: f32
+    fan: f32
+    fast: bool
+    sweeps: u64
+}
+
+pub fn LyParams.plain() -> LyParams { LyParams { direction: LY_TB, node_gap: 50.0, rank_gap: 50.0, edge_gap: 20.0, fan: 10.0, fast: false, sweeps: 0 } }
+
+@derive(Copy)
+pub struct LyRect {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+pub struct LyLayout {
+    pos: Vec<Pt>
+    routes: Vec<Vec<Pt>>
+    labels: Vec<Option<Pt>>
+    clusters: Vec<LyRect>
+    size: Pt
+}
+
+@derive(Copy)
+struct LyCInfo {
+    parent: u32
+    xlo: f32
+    xhi: f32
+    ylo: f32
+    yhi: f32
+    min_w: f32
+    min_h: f32
+}
+
+struct LyCompIn {
+    sizes: Vec<Pt>
+    node_cl: Vec<u32>
+    from: Vec<u32>
+    to: Vec<u32>
+    elabel: Vec<Option<Pt>>
+    emin: Vec<u32>
+    cl: Vec<LyCInfo>
+}
+
+struct LyCompOut {
+    pos: Vec<Pt>
+    routes: Vec<Vec<Pt>>
+    labels: Vec<Option<Pt>>
+    clusters: Vec<LyRect>
+    w: f32
+    h: f32
+}
+
+struct LyG {
+    n: u64
+    nr: u64
+    w: Vec<f32>
+    h: Vec<f32>
+    rank: Vec<u32>
+    par: Vec<u32>
+    kind: Vec<u8>
+    up_s: Vec<u32>
+    up_n: Vec<u32>
+    up_g: Vec<u32>
+    dn_s: Vec<u32>
+    dn_n: Vec<u32>
+    dn_g: Vec<u32>
+    up_w: Vec<u32>
+    dn_w: Vec<u32>
+    ns: u64
+    rs: Vec<u32>
+    ord: Vec<u32>
+    pos: Vec<u32>
+}
+
+fn ly(v: u32) -> u64 { v.to_u64() }
+
+fn ly_zeros(n: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(n)
+    for _i in 0..n { out.push(0) }
+    out
+}
+
+fn ly_filled(n: u64, value: u32) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(n)
+    for _i in 0..n { out.push(value) }
+    out
+}
+
+fn ly_floats(n: u64, value: f32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    for _i in 0..n { out.push(value) }
+    out
+}
+
+fn ly_doubles(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    for _i in 0..n { out.push(0.0) }
+    out
+}
+
+fn ly_flags(n: u64) -> Vec<bool> {
+    let out: Vec<bool> = Vec.with_capacity<bool>(n)
+    for _i in 0..n { out.push(false) }
+    out
+}
+
+fn ly_copy(v: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(v.len())
+    for i in 0..v.len() { out.push(v[i]) }
+    out
+}
+
+fn ly_copy_floats(v: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(v.len())
+    for i in 0..v.len() { out.push(v[i]) }
+    out
+}
+
+fn ly_overwrite(mut into: Vec<u32>, from: [u32]) {
+    for i in 0..from.len() { into[i] = from[i] }
+}
+
+fn ly_prefix(mut counts: Vec<u32>) {
+    for i in 1..counts.len() { counts[i] += counts[i - 1] }
+}
+
+struct LyBuckets {
+    start: Vec<u32>
+    list: Vec<u32>
+}
+
+fn ly_buckets(keys: [u32], count: u64) -> LyBuckets {
+    let start = ly_zeros(count + 1)
+    for i in 0..keys.len() {
+        if keys[i] != LY_NONE { start[ly(keys[i]) + 1] += 1 }
+    }
+    ly_prefix(mut start)
+    let fill = ly_copy(start)
+    let list = ly_zeros(ly(start[count]))
+    for i in 0..keys.len() {
+        let k = keys[i]
+        if k != LY_NONE {
+            list[ly(fill[ly(k)])] = i.to_u32()
+            fill[ly(k)] += 1
+        }
+    }
+    LyBuckets { start: move start, list: move list }
+}
+
+fn ly_up_a(g: LyG, v: u64) -> u64 { ly(g.up_s[v]) }
+fn ly_up_b(g: LyG, v: u64) -> u64 { ly(g.up_s[v + 1]) }
+fn ly_dn_a(g: LyG, v: u64) -> u64 { ly(g.dn_s[v]) }
+fn ly_dn_b(g: LyG, v: u64) -> u64 { ly(g.dn_s[v + 1]) }
+fn ly_rank_a(g: LyG, r: u64) -> u64 { ly(g.rs[r]) }
+fn ly_rank_b(g: LyG, r: u64) -> u64 { ly(g.rs[r + 1]) }
+
+fn ly_set_pos(mut g: LyG) {
+    for r in 0..g.nr {
+        let a = ly_rank_a(g, r)
+        let b = ly_rank_b(g, r)
+        for k in a..b { g.pos[ly(g.ord[k])] = (k - a).to_u32() }
+    }
+}
+
+fn ly_depth(cdepth: [u32], c: u32) -> i32 {
+    if c == LY_NONE { -1 } else { cdepth[ly(c)].to_i32() }
+}
+
+fn ly_lca(cl: [LyCInfo], depth: [u32], a: u32, b: u32) -> u32 {
+    let x = a
+    let y = b
+    while x != y {
+        if x == LY_NONE || y == LY_NONE { return LY_NONE }
+        if depth[ly(x)] >= depth[ly(y)] {
+            x = cl[ly(x)].parent
+        } else {
+            y = cl[ly(y)].parent
+        }
+    }
+    x
+}

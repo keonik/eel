@@ -1,0 +1,407 @@
+namespace eel
+
+const CY_HEADER: u8 = 1
+const CY_ARROW: u8 = 2
+const CY_COLON: u8 = 3
+const CY_DOMAIN: u8 = 4
+const CY_ACC_DESCR: u8 = 5
+const CY_ACC_TITLE: u8 = 6
+const CY_TITLE: u8 = 7
+const CY_STRING: u8 = 8
+const CY_NEWLINE: u8 = 9
+const CY_ERROR: u8 = 10
+const CY_EOF: u8 = 11
+const CY_SKIP: u8 = 12
+
+struct CyTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct CyItem {
+    label: str
+    markdown: bool
+}
+
+struct CyBlock {
+    name: u64
+    items: Vec<CyItem>
+}
+
+struct CyTrans {
+    from: u64
+    to: u64
+    label: Option<str>
+    markdown: bool
+}
+
+struct CyDoc {
+    domains: Vec<CyBlock>
+    transitions: Vec<CyTrans>
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+struct CyLexer {
+    n: u64
+    double_fails: u64
+    single_fails: u64
+    yaml_fails: u64
+    directive_fails: u64
+}
+
+fn cy_domain_name(i: u64) -> str {
+    if i == 0 { return "complex" }
+    if i == 1 { return "complicated" }
+    if i == 2 { return "clear" }
+    if i == 3 { return "chaotic" }
+    "confusion"
+}
+
+fn cy_at(s: str, at: u64, word: str) -> bool {
+    at + word.len() <= s.len() && s.matches_at(at, word)
+}
+
+fn cy_blanks(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() && (s.byte(q) == ' ' || s.byte(q) == '\t') { q += 1 }
+    q
+}
+
+fn cy_newline(s: str, q: u64) -> u64 {
+    if q >= s.len() { return 0 }
+    if s.byte(q) == '\n' { return 1 }
+    if s.byte(q) == '\r' { return if q + 1 < s.len() && s.byte(q + 1) == '\n' { 2 } else { 1 } }
+    0
+}
+
+fn cy_line_end(s: str, from: u64) -> u64 {
+    let i = std.num.min<u64>(from, s.len())
+    while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+    i
+}
+
+fn cy_line_tail(s: str, from: u64) -> u64 {
+    let j = from
+    while j < s.len() {
+        let c = s.byte(j)
+        if c == '\n' || c == '\r' || (c == '%' && j + 1 < s.len() && s.byte(j + 1) == '%') { break }
+        j += 1
+    }
+    j
+}
+
+fn cy_space_at(s: str, q: u64) -> bool {
+    ik_spaces(slice(s, q, q + step_at(s, q)), 0) > 0
+}
+
+fn cy_boundary(s: str, q: u64) -> bool {
+    q >= s.len() || cy_at(s, q, "%%") || cy_space_at(s, q)
+}
+
+fn cy_closer(s: str, q: u64) -> Option<u64> {
+    let nl = cy_newline(s, q)
+    if nl > 0 { return .Some(q + nl) }
+    if q >= s.len() || cy_space_at(s, q) { return .Some(q) }
+    .None
+}
+
+fn cy_acc_descr(s: str, r: u64) -> Option<u64> {
+    let colon = cy_blanks(s, r)
+    if colon < s.len() && s.byte(colon) == ':' { return .Some(cy_line_tail(s, colon + 1)) }
+    let b = ik_spaces(s, r)
+    if b >= s.len() || s.byte(b) != '{' { return .None }
+    match find_at(s, "}", b + 1) {
+        .Some(c) => .Some(c + 1),
+        .None => .None,
+    }
+}
+
+fn cy_string(mut lx: CyLexer, s: str, p: u64, quote: u8) -> Option<u64> {
+    let failed: u64 = if quote == '\'' { lx.single_fails } else { lx.double_fails }
+    if p < failed { return .None }
+    let j = p + 1
+    let n = s.len()
+    while j < n {
+        let c = s.byte(j)
+        if c == quote { return .Some(j + 1) }
+        if c == '\\' {
+            let next = j + 1
+            if next >= n || s.byte(next) == '\n' || s.byte(next) == '\r' { break }
+            if next + 2 < n && s.byte(next) == 226 && s.byte(next + 1) == 128 && (s.byte(next + 2) == 168 || s.byte(next + 2) == 169) { break }
+            j = next + step_at(s, next)
+        } else {
+            j += 1
+        }
+    }
+    if quote == '\'' { lx.single_fails = j } else { lx.double_fails = j }
+    .None
+}
+
+fn cy_yaml(mut lx: CyLexer, s: str, p: u64) -> Option<u64> {
+    if !cy_at(s, p, "---") { return .None }
+    let b = cy_blanks(s, p + 3)
+    let nl = cy_newline(s, b)
+    if nl == 0 { return .None }
+    let body = b + nl
+    if body >= lx.yaml_fails { return .None }
+    let k = body + 1
+    while k < s.len() {
+        if (s.byte(k - 1) == '\n' || s.byte(k - 1) == '\r') && cy_at(s, k, "---") {
+            if cy_closer(s, k + 3) is .Some(e) { return .Some(e) }
+        }
+        k += 1
+    }
+    if cy_at(s, body, "---") {
+        if cy_closer(s, body + 3) is .Some(e) { return .Some(e) }
+    }
+    lx.yaml_fails = body
+    .None
+}
+
+fn cy_directive(mut lx: CyLexer, s: str, p: u64) -> Option<u64> {
+    if p + 2 >= s.len() || s.byte(p + 2) != '{' { return .None }
+    let body = p + 3
+    if body >= lx.directive_fails { return .None }
+    let from = body
+    while find_at(s, "}%%", from) is .Some(k) {
+        if cy_closer(s, k + 3) is .Some(e) { return .Some(e) }
+        from = k + 1
+    }
+    lx.directive_fails = body
+    .None
+}
+
+fn cy_scan(mut lx: CyLexer, s: str, p: u64) -> Option<CyTok> {
+    let c = s.byte(p)
+    if c == 'c' && cy_at(s, p, "cynefin-beta") {
+        let q = p + 12
+        if q < s.len() && s.byte(q) == ':' { return .Some(CyTok { k: CY_HEADER, s: p, e: q + 1 }) }
+        if cy_boundary(s, q) { return .Some(CyTok { k: CY_HEADER, s: p, e: q }) }
+    }
+    if c == '-' && cy_at(s, p, "-->") { return .Some(CyTok { k: CY_ARROW, s: p, e: p + 3 }) }
+    if c == ':' { return .Some(CyTok { k: CY_COLON, s: p, e: p + 1 }) }
+    if c == 'c' {
+        for i in 0..5 {
+            let name = cy_domain_name(i)
+            if cy_at(s, p, name) { return .Some(CyTok { k: CY_DOMAIN, s: p, e: p + name.len() }) }
+        }
+    }
+    let q = if c == ' ' || c == '\t' { cy_blanks(s, p) } else { p }
+    if cy_at(s, q, "accDescr") {
+        if cy_acc_descr(s, q + 8) is .Some(e) { return .Some(CyTok { k: CY_ACC_DESCR, s: p, e }) }
+    }
+    if cy_at(s, q, "accTitle") {
+        let r = cy_blanks(s, q + 8)
+        if r < s.len() && s.byte(r) == ':' { return .Some(CyTok { k: CY_ACC_TITLE, s: p, e: cy_line_tail(s, r + 1) }) }
+    }
+    if cy_at(s, q, "title") {
+        let r = q + 5
+        let e = if r < s.len() && (s.byte(r) == ' ' || s.byte(r) == '\t') { cy_line_tail(s, r + 1) } else { r }
+        return .Some(CyTok { k: CY_TITLE, s: p, e })
+    }
+    if c == '"' || c == '\'' {
+        if cy_string(mut lx, s, p, c) is .Some(e) { return .Some(CyTok { k: CY_STRING, s: p, e }) }
+    }
+    if c == '\n' || c == '\r' { return .Some(CyTok { k: CY_NEWLINE, s: p, e: p + cy_newline(s, p) }) }
+    if c == ' ' || c == '\t' { return .Some(CyTok { k: CY_SKIP, s: p, e: cy_blanks(s, p) }) }
+    if c == '-' {
+        return match cy_yaml(mut lx, s, p) {
+            .Some(e) => .Some(CyTok { k: CY_SKIP, s: p, e }),
+            .None => .None,
+        }
+    }
+    if c == '%' && p + 1 < s.len() && s.byte(p + 1) == '%' {
+        return match cy_directive(mut lx, s, p) {
+            .Some(e) => .Some(CyTok { k: CY_SKIP, s: p, e }),
+            .None => .Some(CyTok { k: CY_SKIP, s: p, e: cy_line_end(s, p + 2) }),
+        }
+    }
+    .None
+}
+
+fn cy_lex(s: str) -> Vec<CyTok> {
+    let n = s.len()
+    let lx = CyLexer { n, double_fails: 0, single_fails: 0, yaml_fails: n + 1, directive_fails: n + 1 }
+    let toks: Vec<CyTok> = []
+    let p: u64 = 0
+    let bad = false
+    while p < n {
+        match cy_scan(mut lx, s, p) {
+            .None => {
+                bad = true
+                p += step_at(s, p)
+            }
+            .Some(tok) => {
+                if tok.k != CY_SKIP { toks.push(CyTok { k: tok.k, s: tok.s, e: tok.e }) }
+                p = tok.e
+            }
+        }
+    }
+    if bad { toks.push(CyTok { k: CY_ERROR, s: n, e: n }) }
+    toks.push(CyTok { k: CY_EOF, s: n, e: n })
+    toks
+}
+
+fn cy_raw(text: str, t: CyTok) -> str { decode_placeholders(slice(text, t.s, t.e)) }
+
+fn cy_unquote(image: str) -> str {
+    let body: str = slice(image, 1, image.len() - 1).clone()
+    if !body.contains("\\") { return body }
+    let out = ""
+    let i: u64 = 0
+    let n = body.len()
+    while i < n {
+        let step = step_at(body, i)
+        if body.byte(i) != '\\' {
+            out.push(body[i..i + step])
+            i += step
+            continue
+        }
+        i += 1
+        if i >= n { break }
+        let next = step_at(body, i)
+        let e = body.byte(i)
+        if e == 'b' {
+            out.push("\u{8}")
+        } else if e == 'f' {
+            out.push("\u{c}")
+        } else if e == 'n' {
+            out.push("\n")
+        } else if e == 'r' {
+            out.push("\r")
+        } else if e == 't' {
+            out.push("\t")
+        } else if e == 'v' {
+            out.push("\u{b}")
+        } else if e == '0' {
+            out.push("\0")
+        } else {
+            out.push(body[i..i + next])
+        }
+        i += next
+    }
+    out
+}
+
+fn cy_is_markdown(image: str) -> bool {
+    let n = image.len()
+    if n < 4 || (image.byte(0) != '"' && image.byte(0) != '\'') || image.byte(n - 1) != image.byte(0) || image.byte(1) != '`' || image.byte(n - 2) != '`' { return false }
+    !slice(image, 2, n - 2).contains("`")
+}
+
+fn cy_domain_of(text: str, t: CyTok) -> u64 {
+    let word: str = slice(text, t.s, t.e).clone()
+    for i in 0..5 {
+        if cy_domain_name(i) == word { return i }
+    }
+    4
+}
+
+fn cy_parse(text: str, front_title: Option<str>) -> CyDoc fails { Fail } {
+    let toks = cy_lex(text)
+    for i in 0..toks.len() {
+        if toks[i].k == CY_ERROR { fail failure("unexpected character") }
+    }
+    let pos: u64 = 0
+    while toks[pos].k == CY_NEWLINE { pos += 1 }
+    if toks[pos].k != CY_HEADER { fail failure("a cynefin diagram starts with `cynefin-beta`") }
+    pos += 1
+    let blocks: Vec<CyBlock> = []
+    let transitions: Vec<CyTrans> = []
+    let title = ""
+    let acc_title = ""
+    let acc_descr = ""
+    let last = toks.len() - 1
+    loop {
+        let k = toks[pos].k
+        if k == CY_EOF { break }
+        if k == CY_NEWLINE {
+            pos += 1
+        } else if k == CY_DOMAIN && toks[std.num.min<u64>(pos + 1, last)].k == CY_ARROW {
+            let from = cy_domain_of(text, toks[pos])
+            pos += 2
+            if toks[std.num.min<u64>(pos, last)].k != CY_DOMAIN { fail failure("a transition goes to a domain") }
+            let to = cy_domain_of(text, toks[pos])
+            pos += 1
+            let label: Option<str> = .None
+            let markdown = false
+            if toks[pos].k == CY_COLON {
+                pos += 1
+                if toks[pos].k != CY_STRING { fail failure("a transition label is quoted") }
+                let raw = cy_raw(text, toks[pos])
+                pos += 1
+                let l = cy_unquote(raw)
+                if !l.is_empty() {
+                    markdown = cy_is_markdown(raw)
+                    label = .Some(l)
+                }
+            }
+            if from != to { transitions.push(CyTrans { from, to, label, markdown }) }
+            if toks[pos].k == CY_NEWLINE { pos += 1 } else if toks[pos].k != CY_EOF { fail failure("expected a line break") }
+        } else if k == CY_DOMAIN {
+            let name = cy_domain_of(text, toks[pos])
+            pos += 1
+            let items: Vec<CyItem> = []
+            loop {
+                let j = pos
+                while toks[j].k == CY_NEWLINE { j += 1 }
+                if toks[j].k != CY_STRING { break }
+                pos = j + 1
+                let raw = cy_raw(text, toks[j])
+                items.push(CyItem { label: cy_unquote(raw), markdown: cy_is_markdown(raw) })
+            }
+            let found = false
+            for b in 0..blocks.len() {
+                if blocks[b].name == name {
+                    blocks[b].items = items.clone()
+                    found = true
+                }
+            }
+            if !found { blocks.push(CyBlock { name, items: move items }) }
+        } else if k == CY_TITLE || k == CY_ACC_TITLE || k == CY_ACC_DESCR {
+            let image = cy_raw(text, toks[pos])
+            pos += 1
+            if k == CY_TITLE {
+                title = one_line(tail(image, (find(image, "title") ?? 0) + 5))
+            } else if k == CY_ACC_TITLE {
+                let at = find(image, "accTitle") ?? 0
+                let colon = find_at(image, ":", at) ?? 0
+                acc_title = one_line(tail(image, colon + 1))
+            } else {
+                acc_descr = acc_descr_value(image)
+            }
+            if toks[pos].k == CY_NEWLINE { pos += 1 } else if toks[pos].k != CY_EOF { fail failure("expected a line break") }
+        } else {
+            fail failure("expected a domain, `title`, `accTitle:` or `accDescr`")
+        }
+    }
+    let final_title: Option<str> = .None
+    if !title.is_empty() {
+        final_title = .Some(title)
+    } else if front_title is .Some(t) {
+        final_title = .Some(t.clone())
+    }
+    CyDoc { domains: move blocks, transitions: move transitions, title: final_title, acc_title, acc_descr }
+}
+
+fn cy_detect(text: str) -> bool {
+    let rest: str = trim_matching(text, true, false, true).clone()
+    if !rest.starts_with("cynefin-beta") { return false }
+    if rest.len() == 12 || rest.byte(12) == ':' || cy_space_at(rest, 12) { return true }
+    cy_at(rest, 12, "%%") && tail(rest, 12).contains("\n")
+}
+
+fn cy_detects(src: str) -> bool {
+    let d = sk_directives(src)
+    let i = sk_skip(src, d.dirs, d.body_start)
+    for k in 0..d.dirs.len() {
+        if d.dirs[k].end <= i { continue }
+        if d.dirs[k].start > i { break }
+        i = sk_skip(src, d.dirs, d.dirs[k].end)
+    }
+    if cy_detect(tail(src, std.num.min<u64>(i, src.len()))) { return true }
+    cy_detect(sk_detect_text(src, d.body_start, d.dirs))
+}

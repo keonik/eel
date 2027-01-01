@@ -1,0 +1,185 @@
+namespace eel
+
+pub struct Metrics {
+    upem: f32
+    cmap4: u64
+    cmap12: u64
+    hmtx: u64
+    long_metrics: u64
+}
+
+fn be16(at: u64) -> u32 { ARIMO[at].to_u32() * 256 + ARIMO[at + 1].to_u32() }
+
+fn be32(at: u64) -> u32 { be16(at) * 65536 + be16(at + 2) }
+
+fn table_at(tag: str) -> u64 {
+    let count = be16(4).to_u64()
+    for i in 0..count {
+        let at = 12 + i * 16
+        if ARIMO[at] == tag.byte(0) && ARIMO[at + 1] == tag.byte(1) && ARIMO[at + 2] == tag.byte(2) && ARIMO[at + 3] == tag.byte(3) {
+            return be32(at + 8).to_u64()
+        }
+    }
+    0
+}
+
+pub fn Metrics.new() -> Metrics {
+    let cmap = table_at("cmap")
+    let cmap4: u64 = 0
+    let cmap12: u64 = 0
+    for i in 0..be16(cmap + 2).to_u64() {
+        let record = cmap + 4 + i * 8
+        let platform = be16(record)
+        let sub = cmap + be32(record + 4).to_u64()
+        let format = be16(sub)
+        let unicode = platform == 0 || platform == 3
+        if unicode && format == 4 && cmap4 == 0 { cmap4 = sub }
+        if unicode && format == 12 && cmap12 == 0 { cmap12 = sub }
+    }
+    Metrics {
+        upem: be16(table_at("head") + 18).to_f32(),
+        cmap4,
+        cmap12,
+        hmtx: table_at("hmtx"),
+        long_metrics: be16(table_at("hhea") + 34).to_u64(),
+    }
+}
+
+fn glyph12(sub: u64, c: u32) -> u32 {
+    let groups = be32(sub + 12).to_u64()
+    let lo: u64 = 0
+    let hi = groups
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let at = sub + 16 + mid * 12
+        if c < be32(at) {
+            hi = mid
+        } else if c > be32(at + 4) {
+            lo = mid + 1
+        } else {
+            return be32(at + 8) + (c - be32(at))
+        }
+    }
+    0
+}
+
+fn glyph4(sub: u64, c: u32) -> u32 {
+    if c > 65535 { return 0 }
+    let twice = be16(sub + 6).to_u64()
+    let ends = sub + 14
+    let starts = ends + twice + 2
+    let deltas = starts + twice
+    let ranges = deltas + twice
+    for i in 0..twice / 2 {
+        if c <= be16(ends + i * 2) {
+            let start = be16(starts + i * 2)
+            if c < start { return 0 }
+            let delta = be16(deltas + i * 2)
+            let range = be16(ranges + i * 2).to_u64()
+            if range == 0 { return (c + delta) & 65535 }
+            let glyph = be16(ranges + i * 2 + range + (c - start).to_u64() * 2)
+            if glyph == 0 { return 0 }
+            return (glyph + delta) & 65535
+        }
+    }
+    0
+}
+
+pub fn Metrics.glyph(m: Metrics, c: u32) -> u32 {
+    if m.cmap12 != 0 {
+        let g = glyph12(m.cmap12, c)
+        if g != 0 { return g }
+    }
+    if m.cmap4 != 0 { return glyph4(m.cmap4, c) }
+    0
+}
+
+pub fn Metrics.width(m: Metrics, text: str, size: f32) -> f32 {
+    let w: f32 = 0.0
+    for c_char in text.chars() { let c: u32 = c_char
+        let g = m.glyph(c).to_u64()
+        let advance: f32 = if g == 0 {
+            (m.upem * 0.6).to_u32().to_f32()
+        } else {
+            be16(m.hmtx + std.num.min<u64>(g, m.long_metrics - 1) * 4).to_f32()
+        }
+        w += advance
+    }
+    w * size / m.upem
+}
+
+fn font_signed16(at: u64) -> f32 {
+    let v = be16(at).to_f32()
+    if v >= 32768.0 { v - 65536.0 } else { v }
+}
+
+fn font_bold_delta(hvar: u64, glyph: u64) -> f32 {
+    let store = hvar + be32(hvar + 4).to_u64()
+    let mapping = be32(hvar + 8).to_u64()
+    let outer: u64 = 0
+    let inner = glyph
+    if mapping != 0 {
+        let at = hvar + mapping
+        let format = ARIMO[at]
+        let entry_format = ARIMO[at + 1].to_u64()
+        let count: u64 = if format == 0 { be16(at + 2).to_u64() } else { be32(at + 2).to_u64() }
+        let data = at + if format == 0 { 4 } else { 6 }
+        let size = ((entry_format >> 4) & 3) + 1
+        let entry_at = data + std.num.min<u64>(glyph, count - 1) * size
+        let entry: u64 = 0
+        for i in 0..size { entry = entry * 256 + ARIMO[entry_at + i].to_u64() }
+        let bits = (entry_format & 15) + 1
+        outer = entry >> bits
+        inner = entry & ((1 << bits) - 1)
+    }
+    let regions = store + be32(store + 2).to_u64()
+    let axes = be16(regions).to_u64()
+    let data = store + be32(store + 8 + outer * 4).to_u64()
+    let word_field = be16(data + 2).to_u64()
+    let long = word_field >= 32768
+    let words = word_field & 32767
+    let columns = be16(data + 4).to_u64()
+    let wide: u64 = if long { 4 } else { 2 }
+    let narrow: u64 = if long { 2 } else { 1 }
+    let row_size = words * wide + (columns - words) * narrow
+    let row = data + 6 + columns * 2 + inner * row_size
+    let total: f32 = 0.0
+    let cursor = row
+    for column in 0..columns {
+        let width = if column < words { wide } else { narrow }
+        let value: f32 = 0.0
+        if width == 1 {
+            value = ARIMO[cursor].to_u32().to_f32()
+            if value >= 128.0 { value -= 256.0 }
+        } else if width == 2 {
+            value = font_signed16(cursor)
+        } else {
+            value = font_signed16(cursor) * 65536.0 + be16(cursor + 2).to_f32()
+        }
+        cursor += width
+        let area = be16(data + 6 + column * 2).to_u64()
+        let record = regions + 4 + area * axes * 6
+        let peak = font_signed16(record + 2)
+        if peak == 16384.0 || peak == 0.0 { total += value }
+    }
+    total
+}
+
+pub fn Metrics.bold_width(m: Metrics, hvar: u64, text: str, size: f64) -> f64 {
+    let upem = m.upem.to_f64()
+    let t: f64 = 0.0
+    for c_char in text.chars() {
+        let c: u32 = c_char
+        let g = m.glyph(c).to_u64()
+        if g == 0 {
+            t += upem * 0.6
+        } else {
+            let advance = be16(m.hmtx + std.num.min<u64>(g, m.long_metrics - 1) * 4).to_f32()
+            if hvar != 0 { advance += font_bold_delta(hvar, g) + 0.5 }
+            t += advance.to_u32().to_f64()
+        }
+    }
+    t * size / upem
+}
+
+pub fn font_hvar() -> u64 { table_at("HVAR") }

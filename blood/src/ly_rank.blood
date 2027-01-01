@@ -1,0 +1,346 @@
+namespace eel
+
+struct LyRanks {
+    rev: Vec<bool>
+    rank: Vec<u32>
+}
+
+fn ly_level(c: u32, root: u64) -> u64 { if c == LY_NONE { root } else { ly(c) } }
+
+fn ly_height(chh: [i32], n: u64, x: u32) -> i32 { if ly(x) < n { 0 } else { chh[ly(x) - n] - 1 } }
+
+fn ly_rank_levels(inp: LyCompIn, is_loop: [bool], cdepth: [u32], fast: bool) -> LyRanks {
+    let n = inp.sizes.len()
+    let m = inp.from.len()
+    let ncl = inp.cl.len()
+    let root = ncl
+
+    let dns = ly_zeros(ncl + 2)
+    for v in 0..n { dns[ly_level(inp.node_cl[v], root) + 1] += 1 }
+    ly_prefix(mut dns)
+    let dnl = ly_zeros(n)
+    {
+        let fill = ly_copy(dns)
+        for v in 0..n {
+            let l = ly_level(inp.node_cl[v], root)
+            dnl[ly(fill[l])] = v.to_u32()
+            fill[l] += 1
+        }
+    }
+    let chs = ly_zeros(ncl + 2)
+    for c in 0..ncl { chs[ly_level(inp.cl[c].parent, root) + 1] += 1 }
+    ly_prefix(mut chs)
+    let chl = ly_zeros(ncl)
+    {
+        let fill = ly_copy(chs)
+        for c in 0..ncl {
+            let l = ly_level(inp.cl[c].parent, root)
+            chl[ly(fill[l])] = c.to_u32()
+            fill[l] += 1
+        }
+    }
+    let lo = ly_zeros(ncl)
+    let hi = ly_zeros(ncl)
+    let by_dfs: Vec<u32> = []
+    if ncl > 0 {
+        let stack_c: Vec<u32> = []
+        let stack_i: Vec<u32> = []
+        for ti in ly(chs[root])..ly(chs[root + 1]) {
+            let t = ly(chl[ti])
+            lo[t] = by_dfs.len().to_u32()
+            for i in ly(dns[t])..ly(dns[t + 1]) { by_dfs.push(dnl[i]) }
+            stack_c.push(t.to_u32())
+            stack_i.push(0)
+            while !stack_c.is_empty() {
+                let top = stack_c.len() - 1
+                let c = ly(stack_c[top])
+                if chs[c] + stack_i[top] < chs[c + 1] {
+                    let d = ly(chl[ly(chs[c] + stack_i[top])])
+                    stack_i[top] += 1
+                    lo[d] = by_dfs.len().to_u32()
+                    for i in ly(dns[d])..ly(dns[d + 1]) { by_dfs.push(dnl[i]) }
+                    stack_c.push(d.to_u32())
+                    stack_i.push(0)
+                } else {
+                    hi[c] = by_dfs.len().to_u32()
+                    let _ = stack_c.pop() catch { NotFound => 0 }
+                    let _ = stack_i.pop() catch { NotFound => 0 }
+                }
+            }
+        }
+    }
+
+    let arc_lv: Vec<u32> = Vec.with_capacity<u32>(m)
+    let arc_ea: Vec<u32> = Vec.with_capacity<u32>(m)
+    let arc_eb: Vec<u32> = Vec.with_capacity<u32>(m)
+    let arc_e: Vec<u32> = Vec.with_capacity<u32>(m)
+    for e in 0..m {
+        if is_loop[e] { continue }
+        let u = inp.from[e]
+        let v = inp.to[e]
+        let pa = inp.node_cl[ly(u)]
+        let pb = inp.node_cl[ly(v)]
+        let ea = u
+        let eb = v
+        while pa != pb {
+            if ly_depth(cdepth, pa) >= ly_depth(cdepth, pb) {
+                ea = (n + ly(pa)).to_u32()
+                pa = inp.cl[ly(pa)].parent
+            } else {
+                eb = (n + ly(pb)).to_u32()
+                pb = inp.cl[ly(pb)].parent
+            }
+        }
+        arc_lv.push(ly_level(pa, root).to_u32())
+        arc_ea.push(ea)
+        arc_eb.push(eb)
+        arc_e.push(e.to_u32())
+    }
+    let total = arc_e.len()
+    let as_ = ly_zeros(ncl + 2)
+    for k in 0..total { as_[ly(arc_lv[k]) + 1] += 1 }
+    ly_prefix(mut as_)
+    let arcs = ly_zeros(total)
+    if ncl == 0 {
+        for k in 0..total { arcs[k] = k.to_u32() }
+    } else {
+        let fill = ly_copy(as_)
+        for k in 0..total {
+            let l = ly(arc_lv[k])
+            arcs[ly(fill[l])] = k.to_u32()
+            fill[l] += 1
+        }
+    }
+
+    let rev = ly_flags(m)
+    let chh: Vec<i32> = []
+    for _i in 0..ncl { chh.push(1) }
+    let lrank: Vec<i32> = []
+    for _i in 0..n { lrank.push(0) }
+    let eidx = ly_zeros(n + ncl)
+    let ents: Vec<u32> = []
+    let rounds: u64 = if fast { 1 } else { 2 }
+    let os: Vec<u32> = []
+    let oa: Vec<u32> = []
+    let color: Vec<u8> = []
+    let it: Vec<u32> = []
+    let stack: Vec<u32> = []
+    let arev: Vec<bool> = []
+    let aw: Vec<i32> = []
+    let ca: Vec<u32> = []
+    let cb: Vec<u32> = []
+    let ocs: Vec<u32> = []
+    let oco: Vec<u32> = []
+    let ics: Vec<u32> = []
+    let ico: Vec<u32> = []
+    let indeg: Vec<u32> = []
+    let topo: Vec<u32> = []
+    let base: Vec<i32> = []
+    for step in 0..=ncl {
+        let lvl = if step < ncl { ncl - 1 - step } else { root }
+        let a0 = ly(as_[lvl])
+        let a1 = ly(as_[lvl + 1])
+        if a0 == a1 {
+            if lvl < ncl {
+                let mx: i32 = 0
+                for i in ly(lo[lvl])..ly(hi[lvl]) { mx = std.num.max<i32>(mx, lrank[ly(by_dfs[i])]) }
+                chh[lvl] = mx + 1
+            }
+            continue
+        }
+        ents.clear()
+        for i in ly(dns[lvl])..ly(dns[lvl + 1]) { ents.push(dnl[i]) }
+        for i in ly(chs[lvl])..ly(chs[lvl + 1]) { ents.push((n + ly(chl[i])).to_u32()) }
+        let ne = ents.len()
+        for i in 0..ne { eidx[ly(ents[i])] = i.to_u32() }
+        let na = a1 - a0
+        os.clear()
+        for _i in 0..ne + 1 { os.push(0) }
+        for j in 0..na { os[ly(eidx[ly(arc_ea[ly(arcs[a0 + j])])]) + 1] += 1 }
+        ly_prefix(mut os)
+        oa.clear()
+        for _i in 0..na { oa.push(0) }
+        ocs.clear()
+        for i in 0..os.len() { ocs.push(os[i]) }
+        for j in 0..na {
+            let t = ly(eidx[ly(arc_ea[ly(arcs[a0 + j])])])
+            oa[ly(ocs[t])] = j.to_u32()
+            ocs[t] += 1
+        }
+        color.clear()
+        for _i in 0..ne { color.push(0) }
+        it.clear()
+        for i in 0..ne { it.push(os[i]) }
+        arev.clear()
+        for _i in 0..na { arev.push(false) }
+        indeg.clear()
+        for _i in 0..ne { indeg.push(0) }
+        for j in 0..na { indeg[ly(eidx[ly(arc_eb[ly(arcs[a0 + j])])])] += 1 }
+        for pass in 0..2 {
+            for s in 0..ne {
+                if color[s] != 0 || (pass == 0 && indeg[s] != 0) { continue }
+                color[s] = 1
+                stack.push(s.to_u32())
+                while !stack.is_empty() {
+                    let u = ly(stack[stack.len() - 1])
+                    if it[u] < os[u + 1] {
+                        let j = ly(oa[ly(it[u])])
+                        it[u] += 1
+                        let v = ly(eidx[ly(arc_eb[ly(arcs[a0 + j])])])
+                        if color[v] == 0 {
+                            color[v] = 1
+                            stack.push(v.to_u32())
+                        } else if color[v] == 1 {
+                            arev[j] = true
+                        }
+                    } else {
+                        color[u] = 2
+                        let _ = stack.pop() catch { NotFound => 0 }
+                    }
+                }
+            }
+        }
+        ca.clear()
+        cb.clear()
+        aw.clear()
+        for j in 0..na {
+            let k = ly(arcs[a0 + j])
+            let e = ly(arc_e[k])
+            let ia = eidx[ly(arc_ea[k])]
+            let ib = eidx[ly(arc_eb[k])]
+            let least: i32 = if inp.elabel[e].is_some() { 2 } else { 1 }
+            let asked = std.num.min<u32>(inp.emin[e], 1048576).to_i32()
+            let minlen = std.num.max<i32>(asked, least)
+            if arev[j] {
+                rev[e] = true
+                ca.push(ib)
+                cb.push(ia)
+                aw.push(ly_height(chh, n, arc_eb[k]) + minlen)
+            } else {
+                ca.push(ia)
+                cb.push(ib)
+                aw.push(ly_height(chh, n, arc_ea[k]) + minlen)
+            }
+        }
+        ocs.clear()
+        ics.clear()
+        for _i in 0..ne + 1 {
+            ocs.push(0)
+            ics.push(0)
+        }
+        for j in 0..na {
+            ocs[ly(ca[j]) + 1] += 1
+            ics[ly(cb[j]) + 1] += 1
+        }
+        ly_prefix(mut ocs)
+        ly_prefix(mut ics)
+        oco.clear()
+        ico.clear()
+        for _i in 0..na {
+            oco.push(0)
+            ico.push(0)
+        }
+        {
+            let fo = ly_copy(ocs)
+            let fi = ly_copy(ics)
+            for j in 0..na {
+                oco[ly(fo[ly(ca[j])])] = j.to_u32()
+                fo[ly(ca[j])] += 1
+                ico[ly(fi[ly(cb[j])])] = j.to_u32()
+                fi[ly(cb[j])] += 1
+            }
+        }
+        indeg.clear()
+        for v in 0..ne { indeg.push(ics[v + 1] - ics[v]) }
+        topo.clear()
+        for v in 0..ne {
+            if indeg[v] == 0 { topo.push(v.to_u32()) }
+        }
+        base.clear()
+        for _i in 0..ne { base.push(0) }
+        let head: u64 = 0
+        while head < topo.len() {
+            let u = ly(topo[head])
+            head += 1
+            for q in ly(ocs[u])..ly(ocs[u + 1]) {
+                let j = ly(oco[q])
+                let v = ly(cb[j])
+                let c = base[u] + aw[j]
+                if c > base[v] { base[v] = c }
+                indeg[v] -= 1
+                if indeg[v] == 0 { topo.push(v.to_u32()) }
+            }
+        }
+        for _round in 0..rounds {
+            let back = topo.len()
+            while back > 0 {
+                back -= 1
+                let u = ly(topo[back])
+                let od = ocs[u + 1] - ocs[u]
+                let id = ics[u + 1] - ics[u]
+                if od > id {
+                    let best: i32 = 0
+                    let any = false
+                    for q in ly(ocs[u])..ly(ocs[u + 1]) {
+                        let j = ly(oco[q])
+                        let value = base[ly(cb[j])] - aw[j]
+                        if !any || value < best { best = value }
+                        any = true
+                    }
+                    if any && best > base[u] { base[u] = best }
+                }
+            }
+            for at in 0..topo.len() {
+                let u = ly(topo[at])
+                let od = ocs[u + 1] - ocs[u]
+                let id = ics[u + 1] - ics[u]
+                if id > od {
+                    let best: i32 = 0
+                    let any = false
+                    for q in ly(ics[u])..ly(ics[u + 1]) {
+                        let j = ly(ico[q])
+                        let value = base[ly(ca[j])] + aw[j]
+                        if !any || value > best { best = value }
+                        any = true
+                    }
+                    if any && best < base[u] { base[u] = best }
+                }
+            }
+        }
+        let minr: i32 = 2147483647
+        for i in 0..ne {
+            let x = ly(ents[i])
+            let b = base[i]
+            if x < n {
+                lrank[x] += b
+                minr = std.num.min<i32>(minr, lrank[x])
+            } else {
+                let c = x - n
+                for d in ly(lo[c])..ly(hi[c]) {
+                    let v = ly(by_dfs[d])
+                    lrank[v] += b
+                    minr = std.num.min<i32>(minr, lrank[v])
+                }
+            }
+        }
+        if minr != 0 && minr != 2147483647 {
+            for i in 0..ne {
+                let x = ly(ents[i])
+                if x < n {
+                    lrank[x] -= minr
+                } else {
+                    let c = x - n
+                    for d in ly(lo[c])..ly(hi[c]) { lrank[ly(by_dfs[d])] -= minr }
+                }
+            }
+        }
+        if lvl < ncl {
+            let mx: i32 = 0
+            for i in ly(lo[lvl])..ly(hi[lvl]) { mx = std.num.max<i32>(mx, lrank[ly(by_dfs[i])]) }
+            chh[lvl] = mx + 1
+        }
+    }
+    let rank: Vec<u32> = Vec.with_capacity<u32>(n)
+    for v in 0..n { rank.push(std.num.max<i32>(lrank[v], 0).to_u32()) }
+    LyRanks { rev: move rev, rank: move rank }
+}

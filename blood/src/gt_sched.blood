@@ -1,0 +1,317 @@
+namespace eel
+
+const GT_MAX_PUSHED_DAYS: i64 = 10000
+const GT_MAX_STEPS: u64 = 1500000
+
+struct GtSteps {
+    taken: u64
+}
+
+fn gt_take(mut s: GtSteps, n: u64) fails { Fail } {
+    s.taken += n
+    if s.taken > GT_MAX_STEPS {
+        fail failure("The gantt chart's schedule needs more than $GT_MAX_STEPS steps (it had taken ${s.taken} when it stopped): every day a task spans is walked for its excluded days, on each pass. Shorten the long tasks or drop the excludes.")
+    }
+}
+
+fn gt_day_cost(date_format: str) -> u64 {
+    let t = trim(date_format)
+    let n: u64 = 0
+    for c in t.chars() {
+        let _ = c
+        n += 1
+    }
+    let cost = (n + 9) / 10
+    if cost < 1 { 1 } else { cost }
+}
+
+struct GtScheduled {
+    start: Option<i64>
+    end: Option<i64>
+    render_end: Option<i64>
+    order: i64
+}
+
+struct GtPlan {
+    tasks: Vec<GtScheduled>
+    unknown_ids: Vec<str>
+    bad_durations: Vec<str>
+    unresolved_ids: Vec<str>
+}
+
+struct GtState {
+    start: Option<i64>
+    end: Option<i64>
+    render_end: Option<i64>
+    processed: bool
+}
+
+fn gt_reference(s: str, word: str) -> Option<str> {
+    if !s.starts_with(word) { return .None }
+    let rest = tail(s, word.len())
+    let after = trim_matching(rest, true, false, true)
+    if after.len() == rest.len() { return .None }
+    let end: u64 = 0
+    while end < after.len() {
+        let b = after.byte(end)
+        if !(is_word_b(b) || b == '-' || b == ' ') { break }
+        end += 1
+    }
+    if end > 0 { return .Some(slice(after, 0, end)) }
+    let blanks = slice(rest, 0, rest.len() - after.len())
+    if blanks.len() >= 2 && blanks.ends_with(" ") { return .Some(" ") }
+    .None
+}
+
+fn gt_is_vert(t: GtTask) -> bool { t.tags.contains("vert") }
+
+fn gt_weekday_index(name: str) -> Option<u64> {
+    if name == "sunday" { return .Some(0) }
+    if name == "monday" { return .Some(1) }
+    if name == "tuesday" { return .Some(2) }
+    if name == "wednesday" { return .Some(3) }
+    if name == "thursday" { return .Some(4) }
+    if name == "friday" { return .Some(5) }
+    if name == "saturday" { return .Some(6) }
+    .None
+}
+
+fn gt_weekday_lower(i: i64) -> str {
+    if i == 0 { return "sunday" }
+    gt_weekday_name(i.to_u64() - 1)
+}
+
+struct GtRules {
+    format: str
+    includes: Set<str>
+    excludes: Set<str>
+    date_rules: bool
+    weekend_start: i64
+}
+
+fn gt_rules(doc: GtDoc) -> GtRules {
+    let includes: Set<str> = Set.new()
+    let excludes: Set<str> = Set.new()
+    for x in doc.includes { let _ = includes.insert(x.clone()) }
+    let date_rules = doc.includes.len() > 0
+    for x in doc.excludes {
+        let _ = excludes.insert(x.clone())
+        if x != "weekends" && gt_weekday_index(x).is_none() { date_rules = true }
+    }
+    GtRules { format: js_trim(doc.date_format), includes, excludes, date_rules, weekend_start: if doc.weekend == "friday" { 5 } else { 6 } }
+}
+
+fn gt_is_excluded(date: i64, rules: GtRules) -> bool {
+    let c = gt_civil(date)
+    let iso = if c.weekday == 0 { 7 } else { c.weekday }
+    if rules.date_rules {
+        let formatted = ""
+        let has_format = false
+        if gt_format(date, rules.format) is .Some(f) {
+            formatted = f.clone()
+            has_format = true
+        }
+        let date_only = gt_format(date, "YYYY-MM-DD") ?? ""
+        if (has_format && rules.includes.contains(formatted)) || rules.includes.contains(date_only) { return false }
+        if rules.excludes.contains("weekends") && (iso == rules.weekend_start || iso == rules.weekend_start + 1) { return true }
+        if rules.excludes.contains(gt_weekday_lower(c.weekday)) { return true }
+        return (has_format && rules.excludes.contains(formatted)) || rules.excludes.contains(date_only)
+    }
+    if rules.excludes.contains("weekends") && (iso == rules.weekend_start || iso == rules.weekend_start + 1) { return true }
+    rules.excludes.contains(gt_weekday_lower(c.weekday))
+}
+
+struct GtScheduler {
+    state: Vec<GtState>
+    by_id: Map<str, u64>
+    now: i64
+    today: i64
+    unknown: Vec<str>
+    unknown_seen: Set<str>
+    bad: Vec<str>
+    bad_seen: Set<str>
+    wait_start: Vec<Vec<u64>>
+    wait_end: Vec<Vec<u64>>
+    remaining: Vec<u64>
+    next_wave: Vec<u64>
+    cost: u64
+}
+
+fn gt_defer(mut s: GtScheduler, waiter: u64, deps: Vec<u64>, end_table: bool) {
+    let seen: Set<u64> = Set.new()
+    for dep in deps {
+        if !seen.insert(dep) { continue }
+        if end_table { s.wait_end[dep].push(waiter) } else { s.wait_start[dep].push(waiter) }
+    }
+    s.remaining[waiter] = seen.len()
+}
+
+fn gt_wake(mut s: GtScheduler, target: u64, end_table: bool) {
+    let waiters: Vec<u64> = []
+    if end_table {
+        waiters = s.wait_end[target].clone()
+        s.wait_end[target].clear()
+    } else {
+        waiters = s.wait_start[target].clone()
+        s.wait_start[target].clear()
+    }
+    for w in waiters {
+        if s.remaining[w] <= 1 {
+            s.remaining[w] = 0
+            s.next_wave.push(w)
+        } else {
+            s.remaining[w] = s.remaining[w] - 1
+        }
+    }
+}
+
+fn gt_resolve_ref(mut s: GtScheduler, i: u64, list: str, after: bool) -> Option<i64> {
+    let refs: Vec<u64> = []
+    for id in list.split(" ") {
+        if id.len() == 0 { continue }
+        match s.by_id.lookup(id.clone()) {
+            .Some(at) => refs.push(at),
+            .None => {
+                if s.unknown_seen.insert(id.clone()) { s.unknown.push(id.clone()) }
+            }
+        }
+    }
+    if refs.len() == 0 { return .Some(s.today) }
+    let best: i64 = 0
+    let have = false
+    let pending: Vec<u64> = []
+    for at in refs {
+        let v: Option<i64> = .None
+        if after { v = s.state[at].end } else { v = s.state[at].start }
+        match v {
+            .None => pending.push(at),
+            .Some(x) => {
+                if !have || (after && x > best) || (!after && x < best) { best = x }
+                have = true
+            }
+        }
+    }
+    if pending.len() > 0 {
+        gt_defer(mut s, i, pending, after)
+        return .None
+    }
+    .Some(best)
+}
+
+fn gt_compile_task(mut s: GtScheduler, doc: GtDoc, rules: GtRules, mut steps: GtSteps, i: u64) fails { Fail } {
+    if s.state[i].processed { return }
+    if doc.tasks[i].fields.len() > 3 {
+        fail failure("Task \"${js_trim(doc.tasks[i].text)}\" has too many fields: a task takes tags, then an id, a start, and an end or a duration.")
+    }
+    if s.state[i].start.is_none() {
+        let start: Option<i64> = .None
+        if doc.tasks[i].start is .Some(raw) {
+            let text = js_trim(raw)
+            if gt_reference(text, "after") is .Some(list) {
+                start = gt_resolve_ref(mut s, i, list, true)
+            } else {
+                match gt_read_start_date(text, rules.format, s.now) {
+                    .Some(d) => start = .Some(d),
+                    .None => fail failure("Invalid date:$text (it is not a date in the \"${rules.format}\" format, nor one JavaScript can read)."),
+                }
+            }
+        } else {
+            let prev: Option<u64> = .None
+            if doc.tasks[i].prev_id is .Some(p) { prev = s.by_id.lookup(p.clone()) }
+            match prev {
+                .None => fail failure("Task \"${js_trim(doc.tasks[i].text)}\" has no start: the first task needs a start date or \"after <id>\"."),
+                .Some(at) => {
+                    start = s.state[at].end
+                    if start.is_none() {
+                        let deps: Vec<u64> = [at]
+                        gt_defer(mut s, i, deps, true)
+                    }
+                }
+            }
+        }
+        if start.is_none() { return }
+        s.state[i].start = start
+        gt_wake(mut s, i, false)
+    }
+    let start = s.state[i].start ?? 0
+    let text = js_trim(doc.tasks[i].end)
+    let end: Option<i64> = .None
+    if gt_reference(text, "until") is .Some(list) {
+        end = gt_resolve_ref(mut s, i, list, false)
+    } else if gt_read_end_date(text, rules.format, s.now) is .Some(d) {
+        let shown = if doc.inclusive { gt_add(d, 1.0, 4) ?? d } else { d }
+        end = .Some(shown)
+    } else {
+        match gt_parse_duration(text) {
+            .None => {
+                if s.bad_seen.insert(text.clone()) { s.bad.push(text.clone()) }
+                end = .Some(start)
+            }
+            .Some(d) => end = .Some(gt_add(start, d.v, d.unit) ?? start),
+        }
+    }
+    if end.is_none() { return }
+    s.state[i].end = end
+    s.state[i].processed = true
+    let manual = gt_parse_strict(doc.tasks[i].end, "YYYY-MM-DD", s.now).is_some()
+    if doc.excludes.len() > 0 && !manual { gt_push_end(mut s, doc, rules, mut steps, i)? }
+    gt_wake(mut s, i, true)
+}
+
+fn gt_push_end(mut s: GtScheduler, doc: GtDoc, rules: GtRules, mut steps: GtSteps, i: u64) fails { Fail } {
+    let start = s.state[i].start ?? 0
+    let end = s.state[i].end ?? 0
+    let day = gt_add_days(start, 1) ?? (start + GT_DAY)
+    let limit = gt_add_days(end, GT_MAX_PUSHED_DAYS) ?? std.i64.MAX
+    let invalid = false
+    let render_end: Option<i64> = .None
+    while day <= end {
+        gt_take(mut steps, s.cost)?
+        if !invalid { render_end = .Some(end) }
+        invalid = gt_is_excluded(day, rules)
+        if invalid {
+            end = gt_add_days(end, 1) ?? std.i64.MAX
+            if end > limit {
+                fail failure("Failed to find a valid date that was not excluded by `excludes` after 10,000 iterations (task \"${js_trim(doc.tasks[i].text)}\").")
+            }
+        }
+        day = gt_add_days(day, 1) ?? std.i64.MAX
+    }
+    s.state[i].end = .Some(end)
+    s.state[i].render_end = render_end
+}
+
+fn gt_schedule(doc: GtDoc, now: i64, mut steps: GtSteps) -> GtPlan fails { Fail } {
+    let by_id: Map<str, u64> = Map.new()
+    for i in 0..doc.tasks.len() { by_id.insert(doc.tasks[i].id.clone(), i) }
+    let _ = by_id.remove("__proto__")
+    let s = GtScheduler { state: [], by_id, now, today: gt_start_of_day(now), unknown: [], unknown_seen: Set.new(), bad: [], bad_seen: Set.new(), wait_start: [], wait_end: [], remaining: [], next_wave: [], cost: gt_day_cost(doc.date_format) }
+    for _ in 0..doc.tasks.len() {
+        s.state.push(GtState { start: .None, end: .None, render_end: .None, processed: false })
+        s.wait_start.push([])
+        s.wait_end.push([])
+        s.remaining.push(0)
+    }
+    let rules = gt_rules(doc)
+    for i in 0..doc.tasks.len() { gt_compile_task(mut s, doc, rules, mut steps, i)? }
+    while s.next_wave.len() > 0 {
+        let wave = s.next_wave.clone()
+        s.next_wave.clear()
+        if wave.len() > 1 { wave.sort() }
+        for i in wave { gt_compile_task(mut s, doc, rules, mut steps, i)? }
+    }
+    let order: i64 = 0
+    let unresolved: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let tasks: Vec<GtScheduled> = []
+    for i in 0..doc.tasks.len() {
+        if !s.state[i].processed && seen.insert(doc.tasks[i].id.clone()) { unresolved.push(doc.tasks[i].id.clone()) }
+        let o: i64 = -1
+        if !gt_is_vert(doc.tasks[i]) {
+            o = order
+            order += 1
+        }
+        tasks.push(GtScheduled { start: s.state[i].start, end: s.state[i].end, render_end: s.state[i].render_end, order: o })
+    }
+    GtPlan { tasks, unknown_ids: s.unknown.clone(), bad_durations: s.bad.clone(), unresolved_ids: unresolved }
+}

@@ -1,0 +1,480 @@
+namespace eel
+
+const MM_MINDMAP: u8 = 0
+const MM_SPACE_LINE: u8 = 1
+const MM_SPACE_LIST: u8 = 2
+const MM_NODE_ID: u8 = 3
+const MM_DSTART: u8 = 4
+const MM_DESCR: u8 = 5
+const MM_DEND: u8 = 6
+const MM_ICON: u8 = 7
+const MM_CLASS: u8 = 8
+const MM_NL: u8 = 9
+const MM_EOF: u8 = 10
+const MM_NONE: u8 = 11
+
+const MM_INITIAL: u8 = 0
+const MM_IN_NODE: u8 = 1
+const MM_STR: u8 = 2
+const MM_STR2: u8 = 3
+const MM_IN_ICON: u8 = 4
+const MM_IN_CLASS: u8 = 5
+
+const MM_SHAPE_DEFAULT: u8 = 0
+const MM_SHAPE_RECT: u8 = 1
+const MM_SHAPE_ROUNDED: u8 = 2
+const MM_SHAPE_CIRCLE: u8 = 3
+const MM_SHAPE_CLOUD: u8 = 4
+const MM_SHAPE_BANG: u8 = 5
+const MM_SHAPE_HEXAGON: u8 = 6
+
+struct MmTok {
+    kind: u8
+    start: u64
+    end: u64
+}
+
+struct MmNode {
+    id: str
+    label: str
+    markdown: bool
+    shape: u8
+    level: u64
+    depth: u64
+    parent: Option<u64>
+    classes: Vec<str>
+    icon: Option<str>
+    section: Option<u64>
+}
+
+struct MmPrepared {
+    text: str
+    holes: Vec<u64>
+    title: Option<str>
+    found: bool
+}
+
+fn mm_space_width(t: str, p: u64) -> u64 {
+    let w = step_at(t, p)
+    for c_char in slice(t, p, p + w).chars() {
+        let c: u32 = c_char
+        if is_js_space(c) { return w }
+    }
+    0
+}
+
+fn mm_dot_end(t: str, p: u64) -> u64 { ik_dot_end(t, p) }
+
+fn mm_opener(s: str, p: u64) -> u64 {
+    let c = s.byte(p)
+    let d: u8 = if p + 1 < s.len() { s.byte(p + 1) } else { 0 }
+    if c == '-' { return if d == ')' { 2 } else { 0 } }
+    if c == '(' { return if d == '-' || d == '(' { 2 } else { 1 } }
+    if c == ')' { return if d == ')' { 2 } else { 1 } }
+    if c == '{' { return if d == '{' { 2 } else { 0 } }
+    if c == '[' { return 1 }
+    0
+}
+
+fn mm_closer(s: str, p: u64) -> u64 {
+    let c = s.byte(p)
+    let d: u8 = if p + 1 < s.len() { s.byte(p + 1) } else { 0 }
+    if c == ')' { return if d == ')' { 2 } else { 1 } }
+    if c == ']' { return 1 }
+    if c == '}' { return if d == '}' { 2 } else { 0 } }
+    if c == '(' { return if d == '-' || d == '(' { 2 } else { 1 } }
+    if c == '-' { return if d == ')' { 2 } else { 0 } }
+    0
+}
+
+fn mm_lex_error(p: u64) -> str { "Lexical error at offset $p: unrecognized text" }
+
+fn mm_lex(t: str) -> Vec<MmTok> fails { Fail } {
+    let n = t.len()
+    let out: Vec<MmTok> = []
+    let p: u64 = 0
+    let state = MM_INITIAL
+    let stack: Vec<u8> = []
+    while p < n {
+        if state == MM_INITIAL {
+            let c = t.byte(p)
+            let sp = mm_space_width(t, p) > 0
+            let bb = if sp { ik_spaces(t, p) } else { p }
+            if bb + 1 < n && t.byte(bb) == '%' && t.byte(bb + 1) == '%' {
+                let e = mm_dot_end(t, bb + 2)
+                out.push(MmTok { kind: MM_SPACE_LINE, start: p, end: e })
+                p = e
+                continue
+            }
+            if (c == 'm' || c == 'M') && ik_matches_nocase(t, p, "mindmap") && !(p + 7 < n && ik_word(t.byte(p + 7))) {
+                out.push(MmTok { kind: MM_MINDMAP, start: p, end: p + 7 })
+                p += 7
+                continue
+            }
+            if c == ':' {
+                if p + 2 < n && t.byte(p + 1) == ':' && t.byte(p + 2) == ':' {
+                    stack.push(MM_INITIAL)
+                    state = MM_IN_CLASS
+                    p += 3
+                    continue
+                }
+                if ik_matches_nocase(t, p, "::icon(") {
+                    stack.push(MM_INITIAL)
+                    state = MM_IN_ICON
+                    p += 7
+                    continue
+                }
+            }
+            if sp {
+                let l = bb - 1
+                while l > p && t.byte(l) != '\n' { l -= 1 }
+                if l > p {
+                    out.push(MmTok { kind: MM_SPACE_LINE, start: p, end: l + 1 })
+                    p = l + 1
+                    continue
+                }
+                if c == '\n' {
+                    let e = p + 1
+                    while e < n && t.byte(e) == '\n' { e += 1 }
+                    out.push(MmTok { kind: MM_NL, start: p, end: e })
+                    p = e
+                    continue
+                }
+                out.push(MmTok { kind: MM_SPACE_LIST, start: p, end: bb })
+                p = bb
+                continue
+            }
+            let o = mm_opener(t, p)
+            if o > 0 {
+                out.push(MmTok { kind: MM_DSTART, start: p, end: p + o })
+                stack.push(MM_INITIAL)
+                state = MM_IN_NODE
+                p += o
+                continue
+            }
+            let e = p
+            while e < n {
+                let b = t.byte(e)
+                if b == '(' || b == '[' || b == '\n' || b == ')' || b == '{' || b == '}' { break }
+                e += 1
+            }
+            if e > p {
+                out.push(MmTok { kind: MM_NODE_ID, start: p, end: e })
+                p = e
+            } else {
+                fail failure(mm_lex_error(p))
+            }
+        } else if state == MM_IN_NODE {
+            let c = t.byte(p)
+            if c == '"' {
+                stack.push(MM_IN_NODE)
+                if p + 1 < n && t.byte(p + 1) == '`' {
+                    state = MM_STR2
+                    p += 2
+                } else {
+                    state = MM_STR
+                    p += 1
+                }
+                continue
+            }
+            let cl = mm_closer(t, p)
+            if cl > 0 {
+                out.push(MmTok { kind: MM_DEND, start: p, end: p + cl })
+                state = stack.pop() catch { NotFound => MM_INITIAL }
+                p += cl
+                continue
+            }
+            if c != '}' {
+                let e = p + 1
+                while e < n {
+                    let b = t.byte(e)
+                    if b == ')' || b == ']' || b == '(' || b == '}' { break }
+                    e += 1
+                }
+                out.push(MmTok { kind: MM_DESCR, start: p, end: e })
+                p = e
+            } else {
+                let e = mm_dot_end(t, p)
+                out.push(MmTok { kind: MM_DESCR, start: p, end: e })
+                p = e
+            }
+        } else if state == MM_STR {
+            if t.byte(p) == '"' {
+                state = stack.pop() catch { NotFound => MM_INITIAL }
+                p += 1
+            } else {
+                let e = find_at(t, "\"", p) ?? n
+                out.push(MmTok { kind: MM_DESCR, start: p, end: e })
+                p = e
+            }
+        } else if state == MM_STR2 {
+            let c = t.byte(p)
+            if c != '`' && c != '"' {
+                let e = p + 1
+                while e < n && t.byte(e) != '`' && t.byte(e) != '"' { e += 1 }
+                out.push(MmTok { kind: MM_DESCR, start: p, end: e })
+                p = e
+            } else if c == '`' && p + 1 < n && t.byte(p + 1) == '"' {
+                state = stack.pop() catch { NotFound => MM_INITIAL }
+                p += 2
+            } else {
+                fail failure(mm_lex_error(p))
+            }
+        } else if state == MM_IN_ICON {
+            if t.byte(p) == ')' {
+                state = stack.pop() catch { NotFound => MM_INITIAL }
+                p += 1
+            } else {
+                let e = find_at(t, ")", p) ?? n
+                out.push(MmTok { kind: MM_ICON, start: p, end: e })
+                p = e
+            }
+        } else {
+            let e = mm_dot_end(t, p)
+            if e > p {
+                out.push(MmTok { kind: MM_CLASS, start: p, end: e })
+                state = stack.pop() catch { NotFound => MM_INITIAL }
+                p = e
+            } else if t.byte(p) == '\n' {
+                state = stack.pop() catch { NotFound => MM_INITIAL }
+                p += 1
+            } else {
+                fail failure(mm_lex_error(p))
+            }
+        }
+    }
+    if state == MM_INITIAL { out.push(MmTok { kind: MM_EOF, start: n, end: n }) }
+    out
+}
+
+fn mm_trivia(body: str, dirs: [PhSpan], from: u64) -> u64 {
+    let i = from
+    loop {
+        i = ik_spaces(body, i)
+        let at_directive = false
+        if i + 2 < body.len() && body.byte(i + 2) == '{' {
+            for k in 0..dirs.len() {
+                if dirs[k].start == i { at_directive = true }
+            }
+        }
+        if !(i + 1 < body.len() && body.byte(i) == '%' && body.byte(i + 1) == '%') || at_directive { return i }
+        match find_at(body, "\n", i) {
+            .Some(p) => i = p,
+            .None => return body.len(),
+        }
+    }
+}
+
+fn mm_diagram_start(body: str) -> u64 {
+    let dirs = ph_directives(body)
+    let i = mm_trivia(body, dirs, 0)
+    for k in 0..dirs.len() {
+        if dirs[k].end <= i { continue }
+        if dirs[k].start > i { break }
+        i = mm_trivia(body, dirs, dirs[k].end)
+    }
+    i
+}
+
+fn mm_starts_at(s: str, at: u64, word: str) -> bool {
+    at + word.len() <= s.len() && s.matches_at(at, word)
+}
+
+fn mm_prepare(src: str) -> MmPrepared fails { Fail } {
+    let front = front_matter(src)?
+    let body: str = tail(src, front.body_start).clone()
+    let text: str = body.clone()
+    let mark = !src.contains(PH_HOLE)
+    if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
+    text = tag_quotes(text)
+    text = ph_cut_marked(text, mark)
+    text = drop_style_semicolons_marked(text, mark)
+    text = entities_to_placeholders(text)
+    let s: str = tail(text, ik_spaces(text, 0)).clone()
+    s.push("\n")
+    let holes: Vec<u64> = []
+    if mark && s.contains(PH_HOLE) {
+        let clean = ""
+        let done: u64 = 0
+        while find_at(s, PH_HOLE, done) is .Some(at) {
+            clean.push(s[done..at])
+            holes.push(clean.len())
+            done = at + 3
+        }
+        clean.push(s[done..s.len()])
+        s = clean
+    }
+    let found = mm_starts_at(body, mm_diagram_start(body), "mindmap")
+    let dirs = ph_directives(body)
+    if !found && dirs.len() > 0 {
+        let cut = ""
+        let at: u64 = 0
+        for k in 0..dirs.len() {
+            if dirs[k].start > at { cut.push(body[at..dirs[k].start]) }
+            if dirs[k].end > at { at = dirs[k].end }
+        }
+        cut.push(tail(body, std.num.min<u64>(at, body.len())))
+        found = mm_starts_at(cut, mm_diagram_start(cut), "mindmap")
+    }
+    let title: Option<str> = .None
+    if front.title is .Some(t) { title = .Some(t.clone()) }
+    MmPrepared { text: s, holes: move holes, title, found }
+}
+
+fn mm_shape(open: str, close: str) -> u8 {
+    if open == "[" { return MM_SHAPE_RECT }
+    if open == "(" { return if close == ")" { MM_SHAPE_ROUNDED } else { MM_SHAPE_CLOUD } }
+    if open == "((" { return MM_SHAPE_CIRCLE }
+    if open == ")" { return MM_SHAPE_CLOUD }
+    if open == "))" { return MM_SHAPE_BANG }
+    if open == "{{" { return MM_SHAPE_HEXAGON }
+    MM_SHAPE_DEFAULT
+}
+
+fn mm_kind(toks: [MmTok], i: u64) -> u8 {
+    if i < toks.len() { toks[i].kind } else { MM_NONE }
+}
+
+fn mm_raw(text: str, t: MmTok) -> str { decode_placeholders(slice(text, t.start, t.end)) }
+
+fn mm_error(text: str, toks: [MmTok], i: u64, what: str) -> str {
+    let at = if i < toks.len() { toks[i].start } else { text.len() }
+    let line: u64 = 1
+    for k in 0..std.num.min<u64>(at, text.len()) {
+        if text.byte(k) == '\n' { line += 1 }
+    }
+    "Parse error on line $line: $what"
+}
+
+struct MmBuild {
+    nodes: Vec<MmNode>
+    open: Vec<u64>
+    base: u64
+}
+
+fn mm_add(mut b: MmBuild, id: str, label: str, shape: u8, markdown: bool, indent: u64) fails { Fail } {
+    let first = b.nodes.is_empty()
+    if first { b.base = indent }
+    if !first && indent <= b.base { fail failure("There can be only one root. No parent could be found for (\"$label\").") }
+    let level: u64 = if first { 0 } else { indent - b.base }
+    while b.open.len() > 0 && b.nodes[b.open[b.open.len() - 1]].level >= level {
+        let _ = b.open.pop() catch { NotFound => 0 }
+    }
+    let index = b.nodes.len()
+    let parent: Option<u64> = .None
+    let depth: u64 = 0
+    if b.open.len() > 0 {
+        let p = b.open[b.open.len() - 1]
+        parent = .Some(p)
+        depth = b.nodes[p].depth + 1
+    }
+    b.nodes.push(MmNode { id: id.clone(), label: label.clone(), markdown, shape, level, depth, parent, classes: [], icon: .None, section: .None })
+    b.open.push(index)
+}
+
+fn mm_hole_at(holes: [u64], at: u64) -> bool {
+    for h in holes {
+        if h == at { return true }
+    }
+    false
+}
+
+fn mm_parse(text: str, holes: [u64]) -> Vec<MmNode> fails { Fail } {
+    let toks = mm_lex(text)?
+    let i: u64 = 0
+    if mm_kind(toks, i) == MM_SPACE_LINE {
+        i += 1
+        while mm_kind(toks, i) == MM_SPACE_LINE || mm_kind(toks, i) == MM_NL { i += 1 }
+    }
+    if mm_kind(toks, i) != MM_MINDMAP { fail failure(mm_error(text, toks, i, "expected `mindmap`")) }
+    i += 1
+    if mm_kind(toks, i) == MM_NL { i += 1 }
+    let b = MmBuild { nodes: [], open: [], base: 0 }
+    loop {
+        let indent: u64 = 0
+        let kind = mm_kind(toks, i)
+        let content = false
+        if kind == MM_SPACE_LIST {
+            indent = ik_utf16_len(mm_raw(text, toks[i]))
+            i += 1
+            content = true
+        } else if kind == MM_SPACE_LINE {
+            i += 1
+        } else if kind == MM_NODE_ID || kind == MM_DSTART || kind == MM_ICON || kind == MM_CLASS {
+            content = true
+        } else {
+            fail failure(mm_error(text, toks, i, "expected a node"))
+        }
+        if content {
+            let k = mm_kind(toks, i)
+            if k == MM_NODE_ID || k == MM_DSTART {
+                let node_id: Option<str> = .None
+                if k == MM_NODE_ID {
+                    node_id = .Some(mm_raw(text, toks[i]))
+                    i += 1
+                }
+                let label = ""
+                if node_id is .Some(v) { label = v.clone() }
+                let shape = MM_SHAPE_DEFAULT
+                let markdown = false
+                if mm_kind(toks, i) == MM_DSTART {
+                    let open = mm_raw(text, toks[i])
+                    i += 1
+                    if mm_kind(toks, i) != MM_DESCR { fail failure(mm_error(text, toks, i, "expected the text of the node")) }
+                    let start = toks[i].start
+                    label = mm_raw(text, toks[i])
+                    markdown = start >= 2 && text.byte(start - 2) == '"' && text.byte(start - 1) == '`' && !mm_hole_at(holes, start) && !mm_hole_at(holes, start - 1)
+                    i += 1
+                    if mm_kind(toks, i) != MM_DEND { fail failure(mm_error(text, toks, i, "expected the end of the shape")) }
+                    let close = mm_raw(text, toks[i])
+                    i += 1
+                    shape = mm_shape(open, close)
+                }
+                let id: str = node_id ?? label.clone()
+                mm_add(mut b, id, label, shape, markdown, indent)?
+            } else if k == MM_ICON || k == MM_CLASS {
+                let value = mm_raw(text, toks[i])
+                i += 1
+                if b.nodes.is_empty() { fail failure("A decoration line decorates the node before it, and there is none here.") }
+                let last = b.nodes.len() - 1
+                if k == MM_ICON {
+                    b.nodes[last].icon = .Some(value)
+                } else {
+                    let words: Vec<str> = []
+                    let done: u64 = 0
+                    for at in 0..=value.len() {
+                        let c: u8 = if at < value.len() { value.byte(at) } else { 32 }
+                        if c == '\t' || c == '\n' || c == 12 || c == '\r' || c == ' ' {
+                            if at > done { words.push(slice(value, done, at).clone()) }
+                            done = at + 1
+                        }
+                    }
+                    b.nodes[last].classes = move words
+                }
+            }
+        }
+        let stop = mm_kind(toks, i)
+        if stop != MM_NL && stop != MM_EOF && stop != MM_SPACE_LINE { fail failure(mm_error(text, toks, i, "expected a line break")) }
+        i += 1
+        while mm_kind(toks, i) == MM_NL || mm_kind(toks, i) == MM_EOF { i += 1 }
+        if i >= toks.len() { break }
+    }
+    b.nodes.clone()
+}
+
+fn mm_sections(mut nodes: Vec<MmNode>, depth_mode: bool) {
+    let branch: u64 = 0
+    for i in 0..nodes.len() {
+        let .Some(p) = nodes[i].parent else { continue }
+        let s: Option<u64> = .None
+        if depth_mode {
+            s = .Some((nodes[i].depth - 1) % 11)
+        } else if nodes[i].depth == 1 {
+            s = .Some(branch % 11)
+            branch += 1
+        } else if nodes[p].section is .Some(v) {
+            s = .Some(v)
+        }
+        nodes[i].section = s
+    }
+}

@@ -1,0 +1,670 @@
+namespace eel
+
+const DOT_MAX_DEPTH: u64 = 500
+const DOT_MAX_EDGES: u64 = 1000000
+
+const DT_ID: u8 = 0
+const DT_QUOTED: u8 = 1
+const DT_HTML: u8 = 2
+const DT_ARROW: u8 = 3
+const DT_PUNCT: u8 = 4
+const DT_PLUS: u8 = 5
+const DT_EOF: u8 = 6
+const DT_BAD: u8 = 7
+
+pub struct DotValue {
+    text: str
+    html: bool
+}
+
+pub struct DotAttr {
+    key: str
+    value: DotValue
+}
+
+pub struct DotNode {
+    name: str
+    attrs: Vec<DotAttr>
+}
+
+pub struct DotEdge {
+    tail: u64
+    head: u64
+    attrs: Vec<DotAttr>
+}
+
+pub struct DotSubgraph {
+    name: Option<str>
+    attrs: Vec<DotAttr>
+    nodes: Vec<u64>
+    seen: Set<u64>
+    parent: Option<u64>
+}
+
+pub struct DotGraph {
+    name: Option<str>
+    directed: bool
+    strict: bool
+    attrs: Vec<DotAttr>
+    nodes: Vec<DotNode>
+    edges: Vec<DotEdge>
+    subgraphs: Vec<DotSubgraph>
+}
+
+struct DotToken {
+    kind: u8
+    text: str
+    directed: bool
+    punct: u8
+}
+
+struct DotScope {
+    parent: Option<u64>
+    node_defaults: Vec<DotAttr>
+    edge_defaults: Vec<DotAttr>
+}
+
+struct DotEndpoint {
+    nodes: Vec<u64>
+    ports: Vec<Option<str>>
+}
+
+struct DotParser {
+    src: Vec<u8>
+    at: u64
+    line: u64
+    token: DotToken
+    graph: DotGraph
+    scopes: Vec<DotScope>
+    node_ids: Map<str, u64>
+    subgraph_ids: Map<str, u64>
+    edge_ids: Map<str, u64>
+}
+
+fn dot_value(a: [DotAttr], key: str) -> Option<DotValue> {
+    for i in 0..a.len() {
+        if a[i].key == key { return .Some(DotValue { text: a[i].value.text.clone(), html: a[i].value.html }) }
+    }
+    .None
+}
+
+fn dot_text(a: [DotAttr], key: str) -> str {
+    for i in 0..a.len() {
+        if a[i].key == key { return a[i].value.text.clone() }
+    }
+    ""
+}
+
+fn dot_set(mut a: Vec<DotAttr>, key: str, value: DotValue) {
+    let copy = DotValue { text: value.text.clone(), html: value.html }
+    for i in 0..a.len() {
+        if a[i].key == key {
+            a[i].value = move copy
+            return
+        }
+    }
+    a.push(DotAttr { key: key.clone(), value: move copy })
+}
+
+fn dot_without(a: [DotAttr], key: str) -> Vec<DotAttr> {
+    let out: Vec<DotAttr> = []
+    for i in 0..a.len() {
+        if a[i].key != key { dot_set(mut out, a[i].key, a[i].value) }
+    }
+    out
+}
+
+fn dot_copy(a: [DotAttr]) -> Vec<DotAttr> {
+    let out: Vec<DotAttr> = []
+    for i in 0..a.len() { out.push(DotAttr { key: a[i].key.clone(), value: DotValue { text: a[i].value.text.clone(), html: a[i].value.html } }) }
+    out
+}
+
+fn dot_is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn dot_is_name_start(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80 }
+
+fn dot_decode(src: [u8], from: u64, to: u64) -> str {
+    let out: Vec<u8> = []
+    let i = from
+    while i < to {
+        let b = src[i]
+        if b < 0x80 {
+            out.push(b)
+            i += 1
+            continue
+        }
+        let width: u64 = if b >= 0xc2 && b <= 0xdf { 2 } else if b >= 0xe0 && b <= 0xef { 3 } else if b >= 0xf0 && b <= 0xf4 { 4 } else { 0 }
+        let valid = width > 0 && i + width <= to
+        if valid {
+            let second = src[i + 1]
+            let low: u8 = if b == 0xe0 { 0xa0 } else if b == 0xf0 { 0x90 } else { 0x80 }
+            let high: u8 = if b == 0xed { 0x9f } else if b == 0xf4 { 0x8f } else { 0xbf }
+            valid = second >= low && second <= high
+            for k in 2..width {
+                if valid { valid = src[i + k] >= 0x80 && src[i + k] <= 0xbf }
+            }
+        }
+        if valid {
+            for k in 0..width { out.push(src[i + k]) }
+            i += width
+        } else {
+            out.push(0xc0 + b / 64)
+            out.push(0x80 + b % 64)
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+fn dot_hex_digit(v: u8) -> u8 { if v < 10 { '0' + v } else { 'a' + (v - 10) } }
+
+fn dot_escape(c: u8) -> str {
+    let out = ""
+    if c == '\t' {
+        out.push("\\t")
+    } else if c == '\r' {
+        out.push("\\r")
+    } else if c == '\n' {
+        out.push("\\n")
+    } else if c == '\'' || c == '"' || c == '\\' {
+        out.push("\\")
+        out.push_byte(c)
+    } else if c >= 0x20 && c < 0x7f {
+        out.push_byte(c)
+    } else {
+        out.push("\\x")
+        out.push_byte(dot_hex_digit(c / 16))
+        out.push_byte(dot_hex_digit(c % 16))
+    }
+    out
+}
+
+fn dot_token(kind: u8, text: str) -> DotToken { DotToken { kind, text: text.clone(), directed: false, punct: 0 } }
+
+fn DotParser.peek(p: DotParser, ahead: u64) -> u8 {
+    if p.at + ahead < p.src.len() { p.src[p.at + ahead] } else { 0 }
+}
+
+fn DotParser.skip_line(mut p: DotParser) {
+    while p.at < p.src.len() && p.peek(0) != '\n' { p.at += 1 }
+}
+
+fn DotParser.skip_blank(mut p: DotParser) -> bool {
+    loop {
+        let c = p.peek(0)
+        if c == ' ' || c == '\t' || c == '\r' || c == 0x0c || c == 0x0b {
+            p.at += 1
+        } else if c == '\n' {
+            p.at += 1
+            p.line += 1
+        } else if c == '#' {
+            p.skip_line()
+        } else if c == '/' && p.peek(1) == '/' {
+            p.skip_line()
+        } else if c == '/' && p.peek(1) == '*' {
+            let i = p.at + 2
+            let closed = false
+            let breaks: u64 = 0
+            while i + 1 < p.src.len() {
+                if p.src[i] == '*' && p.src[i + 1] == '/' {
+                    closed = true
+                    break
+                }
+                if p.src[i] == '\n' { breaks += 1 }
+                i += 1
+            }
+            if !closed { return false }
+            p.line += breaks
+            p.at = i + 2
+        } else {
+            return true
+        }
+    }
+}
+
+fn DotParser.scan(mut p: DotParser) -> DotToken {
+    if !p.skip_blank() { return dot_token(DT_BAD, "unterminated comment") }
+    if p.at >= p.src.len() { return dot_token(DT_EOF, "") }
+    let start = p.at
+    let c = p.peek(0)
+    if c == '{' || c == '}' || c == '[' || c == ']' || c == '=' || c == ';' || c == ',' || c == ':' {
+        p.at += 1
+        return DotToken { kind: DT_PUNCT, text: "", directed: false, punct: c }
+    }
+    if c == '+' {
+        p.at += 1
+        return dot_token(DT_PLUS, "")
+    }
+    if c == '-' && (p.peek(1) == '>' || p.peek(1) == '-') {
+        p.at += 2
+        return DotToken { kind: DT_ARROW, text: "", directed: p.src[p.at - 1] == '>', punct: 0 }
+    }
+    if c == '"' { return p.quoted() }
+    if c == '<' { return p.html_string() }
+    if c == '-' || c == '.' || dot_is_digit(c) { return p.number() }
+    if dot_is_name_start(c) {
+        while dot_is_name_start(p.peek(0)) || dot_is_digit(p.peek(0)) { p.at += 1 }
+        return dot_token(DT_ID, dot_decode(p.src, start, p.at))
+    }
+    dot_token(DT_BAD, "unexpected character `${dot_escape(c)}`")
+}
+
+fn DotParser.digits(mut p: DotParser) -> u64 {
+    let start = p.at
+    while dot_is_digit(p.peek(0)) { p.at += 1 }
+    p.at - start
+}
+
+fn DotParser.number(mut p: DotParser) -> DotToken {
+    let start = p.at
+    if p.peek(0) == '-' { p.at += 1 }
+    let whole = p.digits()
+    let fraction: u64 = 0
+    if p.peek(0) == '.' && (whole > 0 || dot_is_digit(p.peek(1))) {
+        p.at += 1
+        fraction = p.digits()
+    }
+    if whole == 0 && fraction == 0 { return dot_token(DT_BAD, "unexpected character `${dot_escape(p.src[start])}`") }
+    dot_token(DT_ID, dot_decode(p.src, start, p.at))
+}
+
+fn DotParser.quoted(mut p: DotParser) -> DotToken {
+    p.at += 1
+    let out: Vec<u8> = []
+    while p.at < p.src.len() {
+        let c = p.peek(0)
+        p.at += 1
+        let after = p.peek(0)
+        if c == '"' { return dot_token(DT_QUOTED, dot_decode(out, 0, out.len())) }
+        if c == '\\' && after == '"' {
+            out.push('"')
+            p.at += 1
+        } else if c == '\\' && after == '\\' {
+            out.push('\\')
+            out.push('\\')
+            p.at += 1
+        } else if c == '\\' && after == '\n' {
+            p.at += 1
+            p.line += 1
+        } else {
+            if c == '\n' { p.line += 1 }
+            out.push(c)
+        }
+    }
+    dot_token(DT_BAD, "unterminated string")
+}
+
+fn DotParser.html_string(mut p: DotParser) -> DotToken {
+    p.at += 1
+    let start = p.at
+    let depth: u64 = 1
+    while p.at < p.src.len() {
+        let c = p.peek(0)
+        if c == '<' {
+            depth += 1
+        } else if c == '>' {
+            depth -= 1
+        } else if c == '\n' {
+            p.line += 1
+        }
+        p.at += 1
+        if depth == 0 { return dot_token(DT_HTML, dot_decode(p.src, start, p.at - 1)) }
+    }
+    dot_token(DT_BAD, "unterminated HTML string")
+}
+
+fn DotParser.bump(mut p: DotParser) {
+    let next = p.scan()
+    p.token = move next
+}
+
+fn dot_first_chars(s: str, count: u64) -> str {
+    let cut: u64 = 0
+    let taken: u64 = 0
+    while cut < s.len() && taken < count {
+        cut += step_at(s, cut)
+        taken += 1
+    }
+    slice(s, 0, cut).clone()
+}
+
+fn DotParser.wanted(p: DotParser, wanted: str) -> Fail {
+    let k = p.token.kind
+    let found = if k == DT_BAD {
+        p.token.text.clone()
+    } else if k == DT_EOF {
+        "expected $wanted, found the end of the file"
+    } else if k == DT_ID || k == DT_QUOTED || k == DT_HTML {
+        "expected $wanted, found `${dot_first_chars(p.token.text, 30)}`"
+    } else if k == DT_ARROW {
+        "expected $wanted, found `${if p.token.directed { "->" } else { "--" }}`"
+    } else if k == DT_PUNCT {
+        "expected $wanted, found `${text_of([p.token.punct.to_u32()])}`"
+    } else {
+        "expected $wanted, found `+`"
+    }
+    failure("line ${p.line}: $found")
+}
+
+fn DotParser.is_punct(p: DotParser, c: u8) -> bool { p.token.kind == DT_PUNCT && p.token.punct == c }
+
+fn DotParser.eat(mut p: DotParser, c: u8) -> bool {
+    let found = p.is_punct(c)
+    if found { p.bump() }
+    found
+}
+
+fn DotParser.expect(mut p: DotParser, c: u8) fails { Fail } {
+    if !p.eat(c) { fail p.wanted("`${text_of([c.to_u32()])}`") }
+}
+
+fn DotParser.keyword(p: DotParser, word: str) -> bool { p.token.kind == DT_ID && std.text.eq_ignore_ascii_case(p.token.text, word) }
+
+fn dot_is_keyword(word: str) -> bool {
+    let low = std.text.ascii_lower_str(word)
+    low == "node" || low == "edge" || low == "graph" || low == "digraph" || low == "subgraph" || low == "strict"
+}
+
+fn DotParser.at_id(p: DotParser) -> bool {
+    if p.token.kind == DT_ID { return !dot_is_keyword(p.token.text) }
+    p.token.kind == DT_QUOTED || p.token.kind == DT_HTML
+}
+
+fn DotParser.id(mut p: DotParser) -> DotValue fails { Fail } {
+    if !p.at_id() { fail p.wanted("a name") }
+    let kind = p.token.kind
+    let text = p.token.text.clone()
+    p.bump()
+    if kind == DT_ID { return DotValue { text: move text, html: false } }
+    while p.token.kind == DT_PLUS {
+        p.bump()
+        if p.token.kind != DT_QUOTED && p.token.kind != DT_HTML { fail p.wanted("a quoted string after `+`") }
+        text.push(p.token.text)
+        p.bump()
+    }
+    DotValue { text: move text, html: kind == DT_HTML }
+}
+
+fn DotParser.header(mut p: DotParser) fails { Fail } {
+    if p.keyword("strict") {
+        p.bump()
+        p.graph.strict = true
+    }
+    if p.keyword("digraph") {
+        p.graph.directed = true
+    } else if !p.keyword("graph") {
+        fail p.wanted("`graph` or `digraph`")
+    }
+    p.bump()
+    if p.at_id() {
+        let name = p.id()?
+        p.graph.name = .Some(name.text.clone())
+    }
+    if !p.is_punct('{') { fail p.wanted("`{`") }
+}
+
+fn DotParser.body(mut p: DotParser, scope: u64, depth: u64) fails { Fail } {
+    if depth > DOT_MAX_DEPTH { fail failure("line ${p.line}: subgraphs nest more than 500 deep") }
+    p.expect('{')?
+    loop {
+        if p.is_punct('}') { return }
+        p.statement(scope, depth)?
+        let _ = p.eat(';')
+    }
+}
+
+fn DotParser.set_graph_attr(mut p: DotParser, scope: u64, key: str, value: DotValue) {
+    if scope == 0 { dot_set(mut p.graph.attrs, key, value) } else { dot_set(mut p.graph.subgraphs[scope - 1].attrs, key, value) }
+}
+
+fn DotParser.statement(mut p: DotParser, scope: u64, depth: u64) fails { Fail } {
+    if p.keyword("graph") || p.keyword("node") || p.keyword("edge") {
+        p.defaults(scope)?
+        return
+    }
+    if p.keyword("subgraph") || p.is_punct('{') {
+        let first = p.subgraph(scope, depth)?
+        if p.token.kind == DT_ARROW {
+            p.edges(scope, depth, move first)?
+            return
+        }
+        p.attr_lists()?
+        return
+    }
+    let name = p.id()?
+    if p.eat('=') {
+        let value = p.id()?
+        p.set_graph_attr(scope, name.text, value)
+        return
+    }
+    let first = p.node_list(scope, name.text)?
+    if p.token.kind == DT_ARROW {
+        p.edges(scope, depth, move first)?
+        return
+    }
+    let attrs = p.attr_lists()?
+    for node in first.nodes {
+        for i in 0..attrs.len() { dot_set(mut p.graph.nodes[node].attrs, attrs[i].key, attrs[i].value) }
+    }
+}
+
+fn DotParser.defaults(mut p: DotParser, scope: u64) fails { Fail } {
+    let kind = std.text.ascii_lower_str(p.token.text)
+    p.bump()
+    if !p.is_punct('[') { fail p.wanted("`[`") }
+    let attrs = p.attr_lists()?
+    for i in 0..attrs.len() {
+        if kind == "node" {
+            dot_set(mut p.scopes[scope].node_defaults, attrs[i].key, attrs[i].value)
+        } else if kind == "edge" {
+            dot_set(mut p.scopes[scope].edge_defaults, attrs[i].key, attrs[i].value)
+        } else {
+            p.set_graph_attr(scope, attrs[i].key, attrs[i].value)
+        }
+    }
+}
+
+fn DotParser.attr_lists(mut p: DotParser) -> Vec<DotAttr> fails { Fail } {
+    let attrs: Vec<DotAttr> = []
+    while p.eat('[') {
+        while !p.eat(']') {
+            let key = p.id()?
+            p.expect('=')?
+            let value = p.id()?
+            dot_set(mut attrs, key.text, value)
+            if !p.eat(';') { let _ = p.eat(',') }
+        }
+    }
+    attrs
+}
+
+fn DotParser.subgraph(mut p: DotParser, parent: u64, depth: u64) -> DotEndpoint fails { Fail } {
+    let name: Option<str> = .None
+    if p.keyword("subgraph") {
+        p.bump()
+        if p.at_id() {
+            let value = p.id()?
+            name = .Some(value.text.clone())
+        }
+    }
+    if !p.is_punct('{') { fail p.wanted("`{`") }
+    let existing: Option<u64> = .None
+    if name is .Some(n) { existing = p.subgraph_ids.lookup("$parent:$n") }
+    let scope: u64 = 0
+    match existing {
+        .Some(found) => scope = found,
+        .None => {
+            let attrs = if parent == 0 { dot_copy(p.graph.attrs) } else { dot_copy(p.graph.subgraphs[parent - 1].attrs) }
+            let above: Option<u64> = if parent == 0 { .None } else { .Some(parent - 1) }
+            p.graph.subgraphs.push(DotSubgraph { name: name.clone(), attrs: move attrs, nodes: [], seen: Set.new(), parent: above })
+            p.scopes.push(DotScope { parent: .Some(parent), node_defaults: [], edge_defaults: [] })
+            scope = p.scopes.len() - 1
+            if name is .Some(n) { p.subgraph_ids.insert("$parent:$n", scope) }
+        }
+    }
+    p.body(scope, depth + 1)?
+    p.expect('}')?
+    let nodes: Vec<u64> = []
+    for n in p.graph.subgraphs[scope - 1].nodes { nodes.push(n) }
+    nodes.sort()
+    let ports: Vec<Option<str>> = []
+    for _i in 0..nodes.len() { ports.push(.None) }
+    DotEndpoint { nodes: move nodes, ports: move ports }
+}
+
+fn DotParser.inherited(p: DotParser, from: u64, edges: bool) -> Vec<DotAttr> {
+    let chain: Vec<u64> = []
+    let scope = from
+    chain.push(scope)
+    loop {
+        match p.scopes[scope].parent {
+            .Some(parent) => {
+                chain.push(parent)
+                scope = parent
+            }
+            .None => break,
+        }
+    }
+    let attrs: Vec<DotAttr> = []
+    let i = chain.len()
+    while i > 0 {
+        i -= 1
+        let at = chain[i]
+        if edges {
+            for k in 0..p.scopes[at].edge_defaults.len() { dot_set(mut attrs, p.scopes[at].edge_defaults[k].key, p.scopes[at].edge_defaults[k].value) }
+        } else {
+            for k in 0..p.scopes[at].node_defaults.len() { dot_set(mut attrs, p.scopes[at].node_defaults[k].key, p.scopes[at].node_defaults[k].value) }
+        }
+    }
+    attrs
+}
+
+fn DotParser.node(mut p: DotParser, scope: u64, name: str) -> u64 {
+    let id: u64 = 0
+    match p.node_ids.lookup(name) {
+        .Some(found) => id = found,
+        .None => {
+            let attrs = p.inherited(scope, false)
+            id = p.graph.nodes.len()
+            p.graph.nodes.push(DotNode { name: name.clone(), attrs: move attrs })
+            p.node_ids.insert(name.clone(), id)
+        }
+    }
+    let at = scope
+    while at > 0 {
+        if !p.graph.subgraphs[at - 1].seen.insert(id) { break }
+        p.graph.subgraphs[at - 1].nodes.push(id)
+        at = match p.graph.subgraphs[at - 1].parent {
+            .Some(above) => above + 1,
+            .None => 0,
+        }
+    }
+    id
+}
+
+fn DotParser.port(mut p: DotParser) -> Option<str> fails { Fail } {
+    if !p.eat(':') { return .None }
+    let first = p.id()?
+    let port = first.text.clone()
+    if p.eat(':') {
+        let compass = p.id()?
+        port.push(":")
+        port.push(compass.text)
+    }
+    .Some(move port)
+}
+
+fn DotParser.node_list(mut p: DotParser, scope: u64, first: str) -> DotEndpoint fails { Fail } {
+    let nodes: Vec<u64> = []
+    let ports: Vec<Option<str>> = []
+    let name = first.clone()
+    loop {
+        let port = p.port()?
+        nodes.push(p.node(scope, name))
+        ports.push(move port)
+        if !p.eat(',') { break }
+        let next = p.id()?
+        name = next.text.clone()
+    }
+    DotEndpoint { nodes: move nodes, ports: move ports }
+}
+
+fn DotParser.edges(mut p: DotParser, scope: u64, depth: u64, move first: DotEndpoint) fails { Fail } {
+    let chain: Vec<DotEndpoint> = []
+    chain.push(move first)
+    while p.token.kind == DT_ARROW {
+        if p.token.directed != p.graph.directed { fail p.wanted(if p.graph.directed { "`->` in a digraph" } else { "`--` in a graph" }) }
+        p.bump()
+        if p.keyword("subgraph") || p.is_punct('{') {
+            let next = p.subgraph(scope, depth)?
+            chain.push(move next)
+        } else {
+            let name = p.id()?
+            let next = p.node_list(scope, name.text)?
+            chain.push(move next)
+        }
+    }
+    let attrs = p.attr_lists()?
+    let key: Option<str> = .None
+    if dot_value(attrs, "key") is .Some(v) { key = .Some(v.text.clone()) }
+    let rest = dot_without(attrs, "key")
+    let defaults = p.inherited(scope, true)
+    for w in 0..chain.len() - 1 {
+        for i in 0..chain[w].nodes.len() {
+            for j in 0..chain[w + 1].nodes.len() {
+                let tail_port = chain[w].ports[i].clone()
+                let head_port = chain[w + 1].ports[j].clone()
+                p.edge(chain[w].nodes[i], tail_port, chain[w + 1].nodes[j], head_port, key, defaults, rest)?
+            }
+        }
+    }
+}
+
+fn DotParser.edge(mut p: DotParser, tail: u64, tail_port: Option<str>, head: u64, head_port: Option<str>, key: Option<str>, defaults: [DotAttr], attrs: [DotAttr]) fails { Fail } {
+    let ordered = p.graph.directed || tail <= head
+    let a = if ordered { tail } else { head }
+    let b = if ordered { head } else { tail }
+    let identity: Option<str> = .None
+    if p.graph.strict {
+        identity = .Some("$a,$b")
+    } else {
+        if key is .Some(k) { identity = .Some("$a,$b=$k") }
+    }
+    let existing: Option<u64> = .None
+    if identity is .Some(id) { existing = p.edge_ids.lookup(id) }
+    let at: u64 = 0
+    match existing {
+        .Some(found) => at = found,
+        .None => {
+            if p.graph.edges.len() >= DOT_MAX_EDGES { fail failure("line ${p.line}: more than 1000000 edges") }
+            at = p.graph.edges.len()
+            p.graph.edges.push(DotEdge { tail, head, attrs: dot_without(defaults, "key") })
+            if identity is .Some(id) { p.edge_ids.insert(id.clone(), at) }
+        }
+    }
+    let reversed = p.graph.edges[at].tail != tail
+    let near = if reversed { head_port.clone() } else { tail_port.clone() }
+    let far = if reversed { tail_port.clone() } else { head_port.clone() }
+    if near is .Some(port) {
+        if !port.is_empty() { dot_set(mut p.graph.edges[at].attrs, "tailport", DotValue { text: port.clone(), html: false }) }
+    }
+    if far is .Some(port) {
+        if !port.is_empty() { dot_set(mut p.graph.edges[at].attrs, "headport", DotValue { text: port.clone(), html: false }) }
+    }
+    for i in 0..attrs.len() { dot_set(mut p.graph.edges[at].attrs, attrs[i].key, attrs[i].value) }
+}
+
+pub fn parse_dot(move src: Vec<u8>) -> DotGraph fails { Fail } {
+    let graph = DotGraph { name: .None, directed: false, strict: false, attrs: [], nodes: [], edges: [], subgraphs: [] }
+    let scopes: Vec<DotScope> = []
+    scopes.push(DotScope { parent: .None, node_defaults: [], edge_defaults: [] })
+    let parser = DotParser { src: move src, at: 0, line: 1, token: dot_token(DT_EOF, ""), graph: move graph, scopes: move scopes, node_ids: Map.new(), subgraph_ids: Map.new(), edge_ids: Map.new() }
+    parser.bump()
+    if parser.token.kind == DT_EOF { fail failure("the file holds no graph") }
+    parser.header()?
+    parser.body(0, 0)?
+    let out = DotGraph { name: .None, directed: false, strict: false, attrs: [], nodes: [], edges: [], subgraphs: [] }
+    std.mem.swap(mut out, mut parser.graph)
+    out
+}

@@ -1,0 +1,431 @@
+namespace eel
+
+const GT_NONE: i64 = -9223372036854775807
+
+@derive(Copy)
+struct GtDt {
+    kind: u8
+    value: i64
+    len: u64
+    symbol: u32
+    kw: u8
+}
+
+fn gt_dt(kind: u8, value: i64, len: u64, symbol: u32, kw: u8) -> GtDt { GtDt { kind, value, len, symbol, kw } }
+
+fn gt_dt_plain(kind: u8) -> GtDt { gt_dt(kind, 0, 0, 0, 0) }
+
+fn gt_dt_end() -> u8 { 0 }
+fn gt_dt_invalid() -> u8 { 1 }
+fn gt_dt_number() -> u8 { 2 }
+fn gt_dt_symbol() -> u8 { 3 }
+fn gt_dt_keyword() -> u8 { 4 }
+fn gt_dt_white() -> u8 { 5 }
+fn gt_dt_unknown() -> u8 { 6 }
+
+fn gt_kw_invalid() -> u8 { 0 }
+fn gt_kw_month() -> u8 { 1 }
+fn gt_kw_ampm() -> u8 { 2 }
+fn gt_kw_zone() -> u8 { 3 }
+fn gt_kw_time() -> u8 { 4 }
+
+fn gt_is_ws(c: u32) -> bool { is_js_space(c) && c != 10 && c != 13 && c != 8232 && c != 8233 }
+
+struct GtScan {
+    s: Vec<u32>
+    i: u64
+    peeked: Option<GtDt>
+}
+
+fn gt_keyword_match(word: str, len: u64) -> GtDt {
+    let months = "janfebmaraprmayjunjulaugsepoctnovdec"
+    if word.len() == 3 {
+        for m in 0..12 {
+            if word == slice(months, m * 3, m * 3 + 3) { return gt_dt(gt_dt_keyword(), (m + 1).to_i64(), len, 0, gt_kw_month()) }
+        }
+    }
+    if len <= 3 {
+        if word == "am" { return gt_dt(gt_dt_keyword(), 0, len, 0, gt_kw_ampm()) }
+        if word == "pm" { return gt_dt(gt_dt_keyword(), 12, len, 0, gt_kw_ampm()) }
+        if word == "ut" || word == "utc" || word == "z" || word == "gmt" { return gt_dt(gt_dt_keyword(), 0, len, 0, gt_kw_zone()) }
+        if word == "cdt" || word == "est" { return gt_dt(gt_dt_keyword(), -5, len, 0, gt_kw_zone()) }
+        if word == "cst" || word == "mdt" { return gt_dt(gt_dt_keyword(), -6, len, 0, gt_kw_zone()) }
+        if word == "edt" { return gt_dt(gt_dt_keyword(), -4, len, 0, gt_kw_zone()) }
+        if word == "mst" || word == "pdt" { return gt_dt(gt_dt_keyword(), -7, len, 0, gt_kw_zone()) }
+        if word == "pst" { return gt_dt(gt_dt_keyword(), -8, len, 0, gt_kw_zone()) }
+        if word == "t" { return gt_dt(gt_dt_keyword(), 0, len, 0, gt_kw_time()) }
+    }
+    gt_dt(gt_dt_keyword(), 0, len, 0, gt_kw_invalid())
+}
+
+fn gt_scan(mut sc: GtScan) -> GtDt {
+    let n = sc.s.len()
+    if sc.i >= n { return gt_dt_plain(gt_dt_end()) }
+    let c = sc.s[sc.i]
+    if c >= 48 && c <= 57 {
+        let start = sc.i
+        let v: i64 = 0
+        let digits: u64 = 0
+        while sc.i < n && sc.s[sc.i] >= 48 && sc.s[sc.i] <= 57 {
+            if digits < 9 { v = v * 10 + (sc.s[sc.i] - 48).to_i64() }
+            digits += 1
+            sc.i += 1
+        }
+        return gt_dt(gt_dt_number(), v, sc.i - start, 0, 0)
+    }
+    if c == ':' || c == '-' || c == '+' || c == '.' || c == ')' {
+        sc.i += 1
+        return gt_dt(gt_dt_symbol(), 0, 0, c, 0)
+    }
+    if c >= 65 && !gt_is_ws(c) {
+        let pre: Vec<u32> = []
+        let len: u64 = 0
+        while sc.i < n && sc.s[sc.i] >= 65 && !gt_is_ws(sc.s[sc.i]) {
+            if len < 3 {
+                let d = sc.s[sc.i]
+                let low: u32 = if d >= 65 && d <= 90 { d + 32 } else if d < 128 { d } else { 255 }
+                pre.push(low)
+            }
+            len += 1
+            sc.i += 1
+        }
+        return gt_keyword_match(text_of(pre), len)
+    }
+    if gt_is_ws(c) {
+        while sc.i < n && gt_is_ws(sc.s[sc.i]) { sc.i += 1 }
+        return gt_dt_plain(gt_dt_white())
+    }
+    if c == '(' {
+        let depth: i64 = 0
+        while sc.i < n {
+            if sc.s[sc.i] == '(' { depth += 1 }
+            if sc.s[sc.i] == ')' { depth -= 1 }
+            sc.i += 1
+            if depth == 0 { break }
+        }
+        return gt_dt_plain(gt_dt_unknown())
+    }
+    sc.i += 1
+    gt_dt_plain(gt_dt_unknown())
+}
+
+fn gt_sc_next(mut sc: GtScan) -> GtDt {
+    if sc.peeked is .Some(t) {
+        let out = t
+        sc.peeked = .None
+        return out
+    }
+    gt_scan(mut sc)
+}
+
+fn gt_sc_peek(mut sc: GtScan) -> GtDt {
+    if sc.peeked is .Some(t) { return t }
+    let t = gt_scan(mut sc)
+    sc.peeked = .Some(t)
+    t
+}
+
+fn gt_is_symbol(t: GtDt, c: u32) -> bool { t.kind == gt_dt_symbol() && t.symbol == c }
+
+fn gt_skip_symbol(mut sc: GtScan, c: u32) -> bool {
+    if gt_is_symbol(gt_sc_peek(mut sc), c) {
+        sc.peeked = .None
+        return true
+    }
+    false
+}
+
+fn gt_fixed(t: GtDt, n: u64) -> Option<i64> {
+    if t.kind == gt_dt_number() && t.len == n { .Some(t.value) } else { .None }
+}
+
+fn gt_is_month(n: i64) -> bool { n >= 1 && n <= 12 }
+fn gt_is_day(n: i64) -> bool { n >= 1 && n <= 31 }
+fn gt_is_hour(n: i64) -> bool { n >= 0 && n <= 23 }
+fn gt_is_minute(n: i64) -> bool { n >= 0 && n <= 59 }
+fn gt_is_ms(n: i64) -> bool { n >= 0 && n <= 999 }
+
+struct GtParts {
+    day: Vec<i64>
+    named_month: Option<i64>
+    iso: bool
+    time: Vec<i64>
+    hour_offset: i64
+    sign: i64
+    hour: i64
+    minute: i64
+}
+
+fn gt_day_add(mut p: GtParts, n: i64) -> bool {
+    if p.day.len() >= 3 { return false }
+    p.day.push(n)
+    true
+}
+
+fn gt_time_add(mut p: GtParts, n: i64) -> bool {
+    if p.time.len() >= 4 { return false }
+    p.time.push(n)
+    true
+}
+
+fn gt_time_final(mut p: GtParts, n: i64) {
+    if !gt_time_add(mut p, n) { return }
+    while p.time.len() < 4 { p.time.push(0) }
+}
+
+fn gt_time_expecting(p: GtParts, n: i64) -> bool {
+    let k = p.time.len()
+    (k == 1 && gt_is_minute(n)) || (k == 2 && gt_is_minute(n)) || (k == 3 && gt_is_ms(n))
+}
+
+fn gt_zone_set(mut p: GtParts, hours: i64) {
+    p.sign = if hours < 0 { -1 } else { 1 }
+    p.hour = if hours < 0 { 0 - hours } else { hours }
+    p.minute = 0
+}
+
+fn gt_milliseconds(value: i64, len: u64) -> i64 {
+    if len == 1 { return value * 100 }
+    if len == 2 { return value * 10 }
+    if len == 3 { return value }
+    let digits = if len < 9 { len } else { 9 }
+    let factor: i64 = 1
+    while digits > 3 {
+        factor *= 10
+        digits -= 1
+    }
+    value / factor
+}
+
+fn gt_es5(mut sc: GtScan, mut p: GtParts) -> GtDt {
+    let head = gt_sc_peek(mut sc)
+    if gt_is_symbol(head, '+') || gt_is_symbol(head, '-') {
+        let sign_token = gt_sc_next(mut sc)
+        let year: i64 = 0
+        match gt_fixed(gt_sc_peek(mut sc), 6) {
+            .Some(v) => year = v,
+            .None => return sign_token,
+        }
+        let sign: i64 = if head.symbol == '+' { 1 } else { -1 }
+        let _ = gt_sc_next(mut sc)
+        if sign < 0 && year == 0 { return sign_token }
+        let _ = gt_day_add(mut p, sign * year)
+    } else if gt_fixed(head, 4) is .Some(year) {
+        let _ = gt_sc_next(mut sc)
+        let _ = gt_day_add(mut p, year)
+    } else {
+        return gt_sc_next(mut sc)
+    }
+    if gt_skip_symbol(mut sc, '-') {
+        let m = gt_fixed(gt_sc_peek(mut sc), 2) ?? 0
+        if !gt_is_month(m) { return gt_sc_next(mut sc) }
+        let _ = gt_sc_next(mut sc)
+        let _ = gt_day_add(mut p, m)
+        if gt_skip_symbol(mut sc, '-') {
+            let d = gt_fixed(gt_sc_peek(mut sc), 2) ?? 0
+            if !gt_is_day(d) { return gt_sc_next(mut sc) }
+            let _ = gt_sc_next(mut sc)
+            let _ = gt_day_add(mut p, d)
+        }
+    }
+    let separator = gt_sc_peek(mut sc)
+    if !(separator.kind == gt_dt_keyword() && separator.kw == gt_kw_time()) {
+        if separator.kind != gt_dt_end() { return gt_sc_next(mut sc) }
+    } else {
+        let _ = gt_sc_next(mut sc)
+        let invalid = gt_dt_plain(gt_dt_invalid())
+        let hour = gt_fixed(gt_sc_peek(mut sc), 2) ?? -1
+        if hour < 0 || hour > 24 { return invalid }
+        let late = hour == 24
+        let _ = gt_sc_next(mut sc)
+        let _ = gt_time_add(mut p, hour)
+        if !gt_skip_symbol(mut sc, ':') { return invalid }
+        let minute = gt_fixed(gt_sc_peek(mut sc), 2) ?? -1
+        if !gt_is_minute(minute) || (late && minute > 0) { return invalid }
+        let _ = gt_sc_next(mut sc)
+        let _ = gt_time_add(mut p, minute)
+        if gt_skip_symbol(mut sc, ':') {
+            let second = gt_fixed(gt_sc_peek(mut sc), 2) ?? -1
+            if !gt_is_minute(second) || (late && second > 0) { return invalid }
+            let _ = gt_sc_next(mut sc)
+            let _ = gt_time_add(mut p, second)
+            if gt_skip_symbol(mut sc, '.') {
+                let t = gt_sc_peek(mut sc)
+                if t.kind != gt_dt_number() || (late && t.value > 0) { return invalid }
+                let _ = gt_sc_next(mut sc)
+                let _ = gt_time_add(mut p, gt_milliseconds(t.value, t.len))
+            }
+        }
+        let z = gt_sc_peek(mut sc)
+        if z.kind == gt_dt_keyword() && z.kw == gt_kw_zone() && z.len == 1 {
+            let _ = gt_sc_next(mut sc)
+            gt_zone_set(mut p, 0)
+        } else if gt_is_symbol(z, '+') || gt_is_symbol(z, '-') {
+            let _ = gt_sc_next(mut sc)
+            p.sign = if z.symbol == '+' { 1 } else { -1 }
+            if gt_fixed(gt_sc_peek(mut sc), 4) is .Some(hm) {
+                let _ = gt_sc_next(mut sc)
+                let h = hm / 100
+                let m = hm % 100
+                if !gt_is_hour(h) || !gt_is_minute(m) { return invalid }
+                p.hour = h
+                p.minute = m
+            } else {
+                let h = gt_fixed(gt_sc_peek(mut sc), 2) ?? -1
+                if !gt_is_hour(h) { return invalid }
+                let _ = gt_sc_next(mut sc)
+                p.hour = h
+                if !gt_skip_symbol(mut sc, ':') { return invalid }
+                let m = gt_fixed(gt_sc_peek(mut sc), 2) ?? -1
+                if !gt_is_minute(m) { return invalid }
+                let _ = gt_sc_next(mut sc)
+                p.minute = m
+            }
+        }
+        if gt_sc_peek(mut sc).kind != gt_dt_end() { return invalid }
+    }
+    if p.hour == GT_NONE && p.time.len() == 0 { gt_zone_set(mut p, 0) }
+    p.iso = true
+    gt_dt_plain(gt_dt_end())
+}
+
+fn gt_js_date(text: str) -> Option<i64> {
+    let sc = GtScan { s: chars_of(text), i: 0, peeked: .None }
+    let p = GtParts { day: [], named_month: .None, iso: false, time: [], hour_offset: GT_NONE, sign: GT_NONE, hour: GT_NONE, minute: GT_NONE }
+    let token = gt_es5(mut sc, mut p)
+    if token.kind == gt_dt_invalid() { return .None }
+    let has_number = p.day.len() > 0
+    while token.kind != gt_dt_end() {
+        if token.kind == gt_dt_number() {
+            let n = token.value
+            has_number = true
+            if gt_skip_symbol(mut sc, ':') {
+                if gt_skip_symbol(mut sc, ':') {
+                    if p.time.len() > 0 { return .None }
+                    p.time.push(n)
+                    p.time.push(0)
+                } else {
+                    if !gt_time_add(mut p, n) { return .None }
+                    if gt_is_symbol(gt_sc_peek(mut sc), '.') { let _ = gt_sc_next(mut sc) }
+                }
+            } else if gt_skip_symbol(mut sc, '.') && gt_time_expecting(p, n) {
+                let _ = gt_time_add(mut p, n)
+                let t = gt_sc_peek(mut sc)
+                if t.kind != gt_dt_number() { return .None }
+                let _ = gt_sc_next(mut sc)
+                gt_time_final(mut p, gt_milliseconds(t.value, t.len))
+            } else if p.hour != GT_NONE && p.minute == GT_NONE && gt_is_minute(n) {
+                p.minute = n
+            } else if gt_time_expecting(p, n) {
+                gt_time_final(mut p, n)
+                let t = gt_sc_peek(mut sc)
+                let ok = t.kind == gt_dt_end() || t.kind == gt_dt_white() || gt_is_symbol(t, '+') || gt_is_symbol(t, '-') || (t.kind == gt_dt_keyword() && t.kw == gt_kw_zone() && t.len == 1)
+                if !ok { return .None }
+            } else {
+                if !gt_day_add(mut p, n) { return .None }
+                let _ = gt_skip_symbol(mut sc, '-')
+            }
+        } else if token.kind == gt_dt_keyword() {
+            if token.kw == gt_kw_ampm() && p.time.len() > 0 {
+                p.hour_offset = token.value
+            } else if token.kw == gt_kw_month() {
+                p.named_month = .Some(token.value)
+                let _ = gt_skip_symbol(mut sc, '-')
+            } else if token.kw == gt_kw_zone() && has_number {
+                gt_zone_set(mut p, token.value)
+            } else {
+                if has_number { return .None }
+                if gt_sc_peek(mut sc).kind == gt_dt_number() { return .None }
+            }
+        } else if (gt_is_symbol(token, '+') || gt_is_symbol(token, '-')) && ((p.hour == 0 && p.minute == 0) || p.time.len() > 0) {
+            p.sign = if token.symbol == '+' { 1 } else { -1 }
+            let n: i64 = 0
+            let length: u64 = 0
+            let t = gt_sc_peek(mut sc)
+            if t.kind == gt_dt_number() {
+                let _ = gt_sc_next(mut sc)
+                n = t.value
+                length = t.len
+            }
+            has_number = true
+            if gt_is_symbol(gt_sc_peek(mut sc), ':') {
+                p.hour = n
+                p.minute = GT_NONE
+            } else if length == 1 || length == 2 {
+                p.hour = n
+                p.minute = 0
+            } else if length == 3 || length == 4 {
+                p.hour = n / 100
+                p.minute = n % 100
+            } else {
+                return .None
+            }
+        } else if (gt_is_symbol(token, '+') || gt_is_symbol(token, '-') || gt_is_symbol(token, ')')) && has_number {
+            return .None
+        }
+        token = gt_sc_next(mut sc)
+    }
+    gt_js_finish(mut p)
+}
+
+fn gt_js_finish(mut p: GtParts) -> Option<i64> {
+    if p.day.len() < 1 { return .None }
+    while p.day.len() < 3 { p.day.push(1) }
+    let a = p.day[0]
+    let b = p.day[1]
+    let c = p.day[2]
+    let year: i64 = 0
+    let month: i64 = 0
+    let day: i64 = 0
+    match p.named_month {
+        .None => {
+            if p.iso || !gt_is_day(a) {
+                year = a
+                month = b
+                day = c
+            } else {
+                month = a
+                day = b
+                year = c
+            }
+        }
+        .Some(m) => {
+            month = m
+            if !gt_is_day(a) {
+                year = a
+                day = b
+            } else {
+                day = a
+                year = b
+            }
+        }
+    }
+    if !p.iso {
+        if year >= 0 && year <= 49 {
+            year += 2000
+        } else if year >= 50 && year <= 99 {
+            year += 1900
+        }
+    }
+    if !(gt_is_month(month) && gt_is_day(day)) { return .None }
+    while p.time.len() < 4 { p.time.push(0) }
+    let hour = p.time[0]
+    let minute = p.time[1]
+    let second = p.time[2]
+    let ms = p.time[3]
+    if p.hour_offset != GT_NONE {
+        if hour < 0 || hour > 12 { return .None }
+        hour = hour % 12 + p.hour_offset
+    }
+    if !(gt_is_hour(hour) && gt_is_minute(minute) && gt_is_minute(second) && gt_is_ms(ms)) && !(hour == 24 && minute == 0 && second == 0 && ms == 0) { return .None }
+    let t: i64 = 0
+    match gt_make_with(year.to_f64(), (month - 1).to_f64(), day.to_f64(), hour.to_f64(), minute.to_f64(), second.to_f64(), ms.to_f64(), false) {
+        .Some(v) => t = v,
+        .None => return .None,
+    }
+    if p.sign == GT_NONE { return .Some(t) }
+    let zone_hour: i64 = if p.hour == GT_NONE { 0 } else { p.hour }
+    let zone_minute: i64 = if p.minute == GT_NONE { 0 } else { p.minute }
+    let offset = p.sign * (zone_hour * 3600 + zone_minute * 60)
+    gt_from_f64(t.to_f64() - offset.to_f64() * 1000.0)
+}

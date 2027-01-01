@@ -1,0 +1,570 @@
+namespace eel
+
+const AR_LEFT: u64 = 0
+const AR_RIGHT: u64 = 1
+const AR_TOP: u64 = 2
+const AR_BOTTOM: u64 = 3
+const AR_SMALL: i64 = 64
+
+fn ar_dx(side: u64) -> i64 { if side == AR_LEFT { -1 } else if side == AR_RIGHT { 1 } else { 0 } }
+fn ar_dy(side: u64) -> i64 { if side == AR_TOP { -1 } else if side == AR_BOTTOM { 1 } else { 0 } }
+
+@derive(Copy)
+struct ArGridEdge {
+    a: u64
+    b: u64
+    sa: u64
+    sb: u64
+}
+
+@derive(Copy)
+struct ArHint {
+    row: bool
+    a: u64
+    b: u64
+}
+
+struct ArGrid {
+    col: Vec<i64>
+    row: Vec<i64>
+    group_col: Vec<i64>
+    group_row: Vec<i64>
+    group_cols: Vec<i64>
+    group_rows: Vec<i64>
+    group_empty: Vec<bool>
+}
+
+@derive(Copy)
+struct ArCell {
+    x: i64
+    y: i64
+}
+
+struct ArPlacer {
+    n: u64
+    g: u64
+    root: u64
+    parent: Vec<u64>
+    depth: Vec<i64>
+    kids: Vec<Vec<u64>>
+    link_a: Vec<u64>
+    link_b: Vec<u64>
+    side_a: Vec<u64>
+    side_b: Vec<u64>
+    item_a: Vec<u64>
+    item_b: Vec<u64>
+    hint_links: Vec<Vec<u64>>
+    edge_links: Vec<Vec<u64>>
+    x: Vec<i64>
+    y: Vec<i64>
+    w: Vec<i64>
+    h: Vec<i64>
+    placed: Vec<bool>
+    order: Vec<u64>
+    cells: Map<i64, u64>
+    large: Vec<u64>
+    reach: Map<str, i64>
+    first: u64
+    hints: u64
+    ax: i64
+    ay: i64
+}
+
+fn ar_sign(v: i64) -> i64 { if v > 0 { 1 } else if v < 0 { -1 } else { 0 } }
+fn ar_abs(v: i64) -> i64 { if v < 0 { 0 - v } else { v } }
+
+fn ar_cell_key(cx: i64, cy: i64) -> i64 {
+    let offset: i64 = 33554432
+    let span: i64 = 67108864
+    (cx + offset) * span + cy + offset
+}
+
+fn ar_new_placer(n: u64, node_parent: [i64], group_parent: [i64]) -> ArPlacer {
+    let g = group_parent.len()
+    let p = ArPlacer { n, g, root: g, parent: [], depth: [], kids: [], link_a: [], link_b: [], side_a: [], side_b: [], item_a: [], item_b: [], hint_links: [], edge_links: [], x: [], y: [], w: [], h: [], placed: [], order: [], cells: Map.new(), large: [], reach: Map.new(), first: 0, hints: 0, ax: 0, ay: 0 }
+    for i in 0..n + g {
+        p.parent.push(g)
+        p.hint_links.push([])
+        p.edge_links.push([])
+        p.x.push(0)
+        p.y.push(0)
+        p.w.push(1)
+        p.h.push(1)
+        p.placed.push(false)
+    }
+    for i in 0..g + 1 {
+        p.depth.push(0)
+        p.kids.push([])
+    }
+    for gi in 0..g {
+        let q = group_parent[gi]
+        if q >= 0 && q.to_u64() != gi {
+            p.parent[n + gi] = q.to_u64()
+            p.depth[gi] = p.depth[q.to_u64()] + 1
+        } else {
+            p.depth[gi] = 1
+        }
+    }
+    for i in 0..n {
+        let q = node_parent[i]
+        if q >= 0 { p.parent[i] = q.to_u64() }
+        let c = p.parent[i]
+        p.kids[c].push(i)
+    }
+    for gi in 0..g {
+        let c = p.parent[n + gi]
+        p.kids[c].push(n + gi)
+    }
+    p
+}
+
+struct ArMeet {
+    a: u64
+    b: u64
+    c: u64
+}
+
+fn ar_meet(p: ArPlacer, a: u64, b: u64) -> ArMeet {
+    let ia = a
+    let ib = b
+    let ca = p.parent[a]
+    let cb = p.parent[b]
+    while ca != cb {
+        if p.depth[ca] >= p.depth[cb] {
+            ia = p.n + ca
+            ca = p.parent[ia]
+        } else {
+            ib = p.n + cb
+            cb = p.parent[ib]
+        }
+    }
+    ArMeet { a: ia, b: ib, c: ca }
+}
+
+fn ar_inside(p: ArPlacer, i: u64, c: u64) -> bool {
+    let q = p.parent[i]
+    while q != c && q != p.root { q = p.parent[p.n + q] }
+    q == c
+}
+
+fn ar_add_link(mut p: ArPlacer, a: u64, b: u64, sa: u64, sb: u64, hint: bool) {
+    if a == b { return }
+    let m = ar_meet(p, a, b)
+    let k = p.link_a.len()
+    p.link_a.push(a)
+    p.link_b.push(b)
+    p.side_a.push(sa)
+    p.side_b.push(sb)
+    p.item_a.push(m.a)
+    p.item_b.push(m.b)
+    if hint {
+        p.hint_links[m.a].push(k)
+        p.hint_links[m.b].push(k)
+    } else {
+        p.edge_links[m.a].push(k)
+        p.edge_links[m.b].push(k)
+    }
+}
+
+fn ar_anchor(mut p: ArPlacer, node: u64, item: u64) {
+    p.ax = 0
+    p.ay = 0
+    let cur = node
+    while cur != item {
+        p.ax += p.x[cur]
+        p.ay += p.y[cur]
+        cur = p.n + p.parent[cur]
+    }
+}
+
+fn ar_put(mut p: ArPlacer, item: u64, px: i64, py: i64) {
+    p.x[item] = px
+    p.y[item] = py
+    p.placed[item] = true
+    p.order.push(item)
+    let w = p.w[item]
+    let h = p.h[item]
+    if w * h > AR_SMALL {
+        p.large.push(item)
+        return
+    }
+    let cy = py
+    while cy < py + h {
+        let cx = px
+        while cx < px + w {
+            p.cells.insert(ar_cell_key(cx, cy), item)
+            cx += 1
+        }
+        cy += 1
+    }
+}
+
+fn ar_overlaps(p: ArPlacer, item: u64, rx: i64, ry: i64, rw: i64, rh: i64) -> bool {
+    p.x[item] < rx + rw && rx < p.x[item] + p.w[item] && p.y[item] < ry + rh && ry < p.y[item] + p.h[item]
+}
+
+fn ar_collide(p: ArPlacer, rx: i64, ry: i64, rw: i64, rh: i64) -> Option<u64> {
+    if rw * rh > AR_SMALL {
+        for i in p.first..p.order.len() {
+            if ar_overlaps(p, p.order[i], rx, ry, rw, rh) { return .Some(p.order[i]) }
+        }
+        return .None
+    }
+    let cy = ry
+    while cy < ry + rh {
+        let cx = rx
+        while cx < rx + rw {
+            if p.cells.lookup(ar_cell_key(cx, cy)) is .Some(hit) { return .Some(hit) }
+            cx += 1
+        }
+        cy += 1
+    }
+    for i in 0..p.large.len() {
+        if ar_overlaps(p, p.large[i], rx, ry, rw, rh) { return .Some(p.large[i]) }
+    }
+    .None
+}
+
+fn ar_slide(mut p: ArPlacer, rx: i64, ry: i64, rw: i64, rh: i64, sx: i64, sy: i64) -> i64 {
+    let key = "$rx,$ry,$rw,$rh,$sx,$sy"
+    let k = p.reach.lookup(key.clone()) ?? 0
+    loop {
+        let .Some(hit) = ar_collide(p, rx + k * sx, ry + k * sy, rw, rh) else { break }
+        k = if sx > 0 { p.x[hit] + p.w[hit] - rx } else if sx < 0 { rx + rw - p.x[hit] } else if sy > 0 { p.y[hit] + p.h[hit] - ry } else { ry + rh - p.y[hit] }
+    }
+    p.reach.insert(move key, k)
+    k
+}
+
+fn ar_further(a: i64, b: i64) -> i64 { if ar_abs(a) > ar_abs(b) { a } else { b } }
+
+fn ar_shortfall(o: ArCell, t: ArCell, so: u64, st: u64) -> Option<ArCell> {
+    let mx: i64 = 0
+    let my: i64 = 0
+    for pass in 0..2 {
+        let ux = if pass == 0 { ar_dx(so) } else { 0 - ar_dx(st) }
+        let uy = if pass == 0 { ar_dy(so) } else { 0 - ar_dy(st) }
+        if ux != 0 && (t.x - o.x) * ux < 1 { mx = o.x + ux - t.x }
+        if uy != 0 && (t.y - o.y) * uy < 1 { my = o.y + uy - t.y }
+    }
+    if mx == 0 && my == 0 { .None } else { .Some(ArCell { x: mx, y: my }) }
+}
+
+fn ar_need(mut p: ArPlacer, j: u64, to: u64, px: i64, py: i64, skip: u64) -> Option<ArCell> {
+    let to_is_b = p.item_b[j] == to
+    let other = if to_is_b { p.item_a[j] } else { p.item_b[j] }
+    let so = if to_is_b { p.side_a[j] } else { p.side_b[j] }
+    let st = if to_is_b { p.side_b[j] } else { p.side_a[j] }
+    if other == to || other == skip || !p.placed[other] || so == st { return .None }
+    let first = if to_is_b { p.link_a[j] } else { p.link_b[j] }
+    ar_anchor(mut p, first, other)
+    let o = ArCell { x: p.x[other] + p.ax, y: p.y[other] + p.ay }
+    let second = if to_is_b { p.link_b[j] } else { p.link_a[j] }
+    ar_anchor(mut p, second, to)
+    ar_shortfall(o, ArCell { x: px + p.ax, y: py + p.ay }, so, st)
+}
+
+fn ar_links_of(p: ArPlacer, to: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..p.edge_links[to].len() { out.push(p.edge_links[to][i]) }
+    out
+}
+
+fn ar_asked(mut p: ArPlacer, to: u64, from: u64, k: u64, bx: i64, by: i64) -> Option<ArCell> {
+    let nx: i64 = 0
+    let ny: i64 = 0
+    let list = ar_links_of(p, to)
+    for i in 0..list.len() {
+        let j = list[i]
+        if j == k { continue }
+        let .Some(need) = ar_need(mut p, j, to, bx, by, from) else { continue }
+        if need.x * nx < 0 || need.y * ny < 0 { return .None }
+        nx = ar_further(need.x, nx)
+        ny = ar_further(need.y, ny)
+    }
+    if nx == 0 && ny == 0 { .None } else { .Some(ArCell { x: nx, y: ny }) }
+}
+
+fn ar_settle(mut p: ArPlacer, to: u64, from: u64, k: u64, bx: i64, by: i64) -> ArCell {
+    let .Some(n) = ar_asked(mut p, to, from, k, bx, by) else { return ArCell { x: bx, y: by } }
+    let sx = if n.y == 0 { ar_sign(n.x) } else { 0 }
+    let sy = ar_sign(n.y)
+    let w = p.w[to]
+    let h = p.h[to]
+    let far = ar_slide(mut p, bx + n.x, by + n.y, w, h, sx, sy)
+    let cx = bx + n.x + sx * far
+    let cy = by + n.y + sy * far
+    let list = ar_links_of(p, to)
+    let fails = false
+    for i in 0..list.len() {
+        let j = list[i]
+        if ar_need(mut p, j, to, cx, cy, if j == k { std.u64.MAX } else { from }).is_some() {
+            fails = true
+            break
+        }
+    }
+    if fails { ArCell { x: bx, y: by } } else { ArCell { x: cx, y: cy } }
+}
+
+fn ar_wanted_at(mut p: ArPlacer, j: u64, to: u64, sp: u64, sq: u64, dx: i64) -> Option<i64> {
+    let to_is_b = p.item_b[j] == to
+    let other = if to_is_b { p.item_a[j] } else { p.item_b[j] }
+    if !p.placed[other] || (if to_is_b { p.side_a[j] } else { p.side_b[j] }) != sp || (if to_is_b { p.side_b[j] } else { p.side_a[j] }) != sq { return .None }
+    let first = if to_is_b { p.link_a[j] } else { p.link_b[j] }
+    ar_anchor(mut p, first, other)
+    let at = if dx != 0 { p.y[other] + p.ay } else { p.x[other] + p.ax }
+    let second = if to_is_b { p.link_b[j] } else { p.link_a[j] }
+    ar_anchor(mut p, second, to)
+    .Some(at - (if dx != 0 { p.ay } else { p.ax }))
+}
+
+fn ar_line_up(mut p: ArPlacer, to: u64, sp: u64, sq: u64, dx: i64, x0: i64, y0: i64) -> ArCell {
+    let bx = x0
+    let by = y0
+    let list = ar_links_of(p, to)
+    if list.len() > 1 {
+        let wanted: Vec<i64> = []
+        for i in 0..list.len() {
+            if ar_wanted_at(mut p, list[i], to, sp, sq, dx) is .Some(at) { wanted.push(at) }
+        }
+        if wanted.len() > 1 {
+            wanted.sort()
+            let mid = wanted[(wanted.len() - 1) / 2]
+            if dx != 0 { by = mid } else { bx = mid }
+        }
+    }
+    let w = p.w[to]
+    let h = p.h[to]
+    let px: i64 = if dx == 0 { 1 } else { 0 }
+    let py = 1 - px
+    let forth = ar_slide(mut p, bx, by, w, h, px, py)
+    let back: i64 = if forth == 0 { 0 } else { ar_slide(mut p, bx, by, w, h, 0 - px, 0 - py) }
+    let near = if forth <= back { forth } else { 0 - back }
+    ArCell { x: bx + px * near, y: by + py * near }
+}
+
+fn ar_follow(mut p: ArPlacer, from: u64, k: u64) {
+    let forward = p.item_a[k] == from
+    let to = if forward { p.item_b[k] } else { p.item_a[k] }
+    if p.placed[to] { return }
+    let sp = if forward { p.side_a[k] } else { p.side_b[k] }
+    let sq = if forward { p.side_b[k] } else { p.side_a[k] }
+    let first = if forward { p.link_a[k] } else { p.link_b[k] }
+    ar_anchor(mut p, first, from)
+    let pax = p.ax
+    let pay = p.ay
+    let second = if forward { p.link_b[k] } else { p.link_a[k] }
+    ar_anchor(mut p, second, to)
+    let dx = ar_dx(sp)
+    let dy = ar_dy(sp)
+    let shift_x: i64 = 0
+    let shift_y: i64 = 0
+    let facing = ar_dx(sp) + ar_dx(sq) == 0 && ar_dy(sp) + ar_dy(sq) == 0
+    if sp == sq {
+        dx = if ar_dx(sp) == 0 { 1 } else { 0 }
+        dy = 1 - dx
+    } else if !facing {
+        shift_x = 0 - ar_dx(sq)
+        shift_y = 0 - ar_dy(sq)
+    }
+    let bx: i64 = 0
+    let by: i64 = 0
+    if dx != 0 {
+        bx = if dx > 0 { p.x[from] + p.w[from] } else { p.x[from] - p.w[to] }
+        by = p.y[from] + pay + shift_y - p.ay
+    } else {
+        by = if dy > 0 { p.y[from] + p.h[from] } else { p.y[from] - p.h[to] }
+        bx = p.x[from] + pax + shift_x - p.ax
+    }
+    if facing {
+        let at = ar_line_up(mut p, to, sp, sq, dx, bx, by)
+        bx = at.x
+        by = at.y
+    } else {
+        let w = p.w[to]
+        let h = p.h[to]
+        let far = ar_slide(mut p, bx, by, w, h, dx, dy)
+        bx += dx * far
+        by += dy * far
+    }
+    let spot = if k < p.hints { ArCell { x: bx, y: by } } else { ar_settle(mut p, to, from, k, bx, by) }
+    ar_put(mut p, to, spot.x, spot.y)
+}
+
+fn ar_grow(mut p: ArPlacer, start: u64) {
+    p.cells = Map.new()
+    p.large.clear()
+    p.reach = Map.new()
+    ar_put(mut p, start, 0, 0)
+    let hint_at = p.first
+    let edge_at = p.first
+    let link_at: u64 = 0
+    loop {
+        if hint_at < p.order.len() {
+            let from = p.order[hint_at]
+            hint_at += 1
+            let idx: u64 = 0
+            while idx < p.hint_links[from].len() {
+                let k = p.hint_links[from][idx]
+                ar_follow(mut p, from, k)
+                idx += 1
+            }
+            continue
+        }
+        if edge_at >= p.order.len() { break }
+        let from = p.order[edge_at]
+        if link_at >= p.edge_links[from].len() {
+            edge_at += 1
+            link_at = 0
+            continue
+        }
+        let k = p.edge_links[from][link_at]
+        link_at += 1
+        ar_follow(mut p, from, k)
+    }
+}
+
+fn ar_pack(mut p: ArPlacer, starts: [u64]) -> ArCell {
+    let count = starts.len() - 1
+    let min_x: Vec<i64> = []
+    let min_y: Vec<i64> = []
+    let part_w: Vec<i64> = []
+    let part_h: Vec<i64> = []
+    let area = 0.0
+    let widest: i64 = 0
+    for part in 0..count {
+        let x0: i64 = 2147483647
+        let y0: i64 = 2147483647
+        let x1: i64 = -2147483648
+        let y1: i64 = -2147483648
+        for i in starts[part]..starts[part + 1] {
+            let item = p.order[i]
+            x0 = std.num.min(x0, p.x[item])
+            y0 = std.num.min(y0, p.y[item])
+            x1 = std.num.max(x1, p.x[item] + p.w[item])
+            y1 = std.num.max(y1, p.y[item] + p.h[item])
+        }
+        min_x.push(x0)
+        min_y.push(y0)
+        part_w.push(x1 - x0)
+        part_h.push(y1 - y0)
+        area += (x1 - x0).to_f64() * (y1 - y0).to_f64()
+        widest = std.num.max(widest, x1 - x0)
+    }
+    let limit = std.num.max(widest, std.f64.to_i64(std.f64.ceil(std.f64.sqrt(area * 2.0))))
+    let cx: i64 = 0
+    let cy: i64 = 0
+    let shelf: i64 = 0
+    let width: i64 = 0
+    for part in 0..count {
+        if cx > 0 && cx + part_w[part] > limit {
+            cy += shelf
+            cx = 0
+            shelf = 0
+        }
+        for i in starts[part]..starts[part + 1] {
+            let it = p.order[i]
+            p.x[it] = p.x[it] + cx - min_x[part]
+            p.y[it] = p.y[it] + cy - min_y[part]
+        }
+        cx += part_w[part]
+        shelf = std.num.max(shelf, part_h[part])
+        width = std.num.max(width, cx)
+    }
+    ArCell { x: width, y: cy + shelf }
+}
+
+fn ar_layout_container(mut p: ArPlacer, c: u64) {
+    let items: Vec<u64> = []
+    for i in 0..p.kids[c].len() { items.push(p.kids[c][i]) }
+    if items.len() == 0 { return }
+    p.order.clear()
+    let starts: Vec<u64> = []
+    for i in 0..items.len() {
+        let start = items[i]
+        if p.placed[start] { continue }
+        p.first = p.order.len()
+        starts.push(p.first)
+        ar_grow(mut p, start)
+    }
+    starts.push(p.order.len())
+    let size = ar_pack(mut p, starts)
+    if c < p.g {
+        p.w[p.n + c] = size.x
+        p.h[p.n + c] = size.y
+    }
+}
+
+fn ar_offset(sp: u64, sq: u64) -> Option<ArCell> {
+    if sp == sq { return .None }
+    if ar_dx(sp) + ar_dx(sq) == 0 && ar_dy(sp) + ar_dy(sq) == 0 { return .Some(ArCell { x: ar_dx(sp), y: ar_dy(sp) }) }
+    .Some(ArCell { x: ar_dx(sp) - ar_dx(sq), y: ar_dy(sp) - ar_dy(sq) })
+}
+
+@derive(Copy)
+struct ArTwin {
+    end: u64
+    x: i64
+    y: i64
+}
+
+fn ar_add_twin(mut p: ArPlacer, mut last: Map<u64, ArTwin>, o: u64, so: u64, end: u64, se: u64) {
+    let .Some(off) = ar_offset(so, se) else { return }
+    let before = last.lookup(o)
+    last.insert(o, ArTwin { end, x: off.x, y: off.y })
+    let .Some(prev) = before else { return }
+    if prev.end == end { return }
+    let m = ar_meet(p, prev.end, end)
+    if ar_inside(p, o, m.c) { return }
+    let dx = ar_sign(off.x - prev.x)
+    let dy = ar_sign(off.y - prev.y)
+    if dx == 0 && dy == 0 { return }
+    let sa = if dx != 0 { if dx > 0 { AR_RIGHT } else { AR_LEFT } } else { if dy > 0 { AR_BOTTOM } else { AR_TOP } }
+    let sb = if dy != 0 { if dy > 0 { AR_TOP } else { AR_BOTTOM } } else { if dx > 0 { AR_LEFT } else { AR_RIGHT } }
+    ar_add_link(mut p, prev.end, end, sa, sb, false)
+}
+
+fn ar_place_on_grid(n: u64, node_parent: [i64], group_parent: [i64], edges: [ArGridEdge], hints: [ArHint]) -> ArGrid {
+    let p = ar_new_placer(n, node_parent, group_parent)
+    for i in 0..hints.len() {
+        let h = hints[i]
+        ar_add_link(mut p, h.a, h.b, if h.row { AR_RIGHT } else { AR_BOTTOM }, if h.row { AR_LEFT } else { AR_TOP }, true)
+    }
+    p.hints = p.link_a.len()
+    for pass in 0..2 {
+        let like = pass == 1
+        for i in 0..edges.len() {
+            let e = edges[i]
+            if (e.sa == e.sb) != like { continue }
+            ar_add_link(mut p, e.a, e.b, e.sa, e.sb, false)
+        }
+    }
+    let last: Map<u64, ArTwin> = Map.new()
+    for i in 0..edges.len() {
+        let e = edges[i]
+        ar_add_twin(mut p, mut last, e.a, e.sa, e.b, e.sb)
+        ar_add_twin(mut p, mut last, e.b, e.sb, e.a, e.sa)
+    }
+    let c = p.g
+    while c > 0 {
+        c -= 1
+        ar_layout_container(mut p, c)
+    }
+    let root = p.root
+    ar_layout_container(mut p, root)
+    let out = ArGrid { col: [], row: [], group_col: [], group_row: [], group_cols: [], group_rows: [], group_empty: [] }
+    for gi in 0..p.g {
+        let q = p.parent[p.n + gi]
+        out.group_col.push(p.x[p.n + gi] + (if q == p.root { 0 } else { out.group_col[q] }))
+        out.group_row.push(p.y[p.n + gi] + (if q == p.root { 0 } else { out.group_row[q] }))
+        out.group_empty.push(p.kids[gi].len() == 0)
+        out.group_cols.push(p.w[p.n + gi])
+        out.group_rows.push(p.h[p.n + gi])
+    }
+    for i in 0..p.n {
+        let q = p.parent[i]
+        out.col.push(p.x[i] + (if q == p.root { 0 } else { out.group_col[q] }))
+        out.row.push(p.y[i] + (if q == p.root { 0 } else { out.group_row[q] }))
+    }
+    out
+}

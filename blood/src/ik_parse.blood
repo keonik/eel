@@ -1,0 +1,338 @@
+namespace eel
+
+const IK_ISHIKAWA: u8 = 0
+const IK_COMMENT: u8 = 1
+const IK_SPACE_LINE: u8 = 2
+const IK_SPACE_LIST: u8 = 3
+const IK_TEXT: u8 = 4
+const IK_NEWLINE: u8 = 5
+const IK_EOF: u8 = 6
+const IK_END: u8 = 7
+
+struct IkTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct IkNode {
+    text: str
+    kids: Vec<u64>
+}
+
+struct IkDoc {
+    effect: Option<str>
+    nodes: Vec<IkNode>
+    tops: Vec<u64>
+}
+
+fn ik_word(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+fn ik_matches_nocase(t: str, at: u64, word: str) -> bool {
+    if at + word.len() > t.len() { return false }
+    for i in 0..word.len() {
+        let b = t.byte(at + i)
+        let lowered = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        if lowered != word.byte(i) { return false }
+    }
+    true
+}
+
+fn ik_keyword_at(t: str, at: u64) -> u64 {
+    for round in 0..2 {
+        let word = if round == 0 { "ishikawa-beta" } else { "ishikawa" }
+        let after = at + word.len()
+        if after > t.len() { continue }
+        if after < t.len() && ik_word(t.byte(after)) { continue }
+        if ik_matches_nocase(t, at, word) { return word.len() }
+    }
+    0
+}
+
+fn ik_spaces(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let step = step_at(s, i)
+        for c_char in slice(s, i, i + step).chars() {
+            let c: u32 = c_char
+            if !is_js_space(c) { return i }
+        }
+        i += step
+    }
+    i
+}
+
+fn ik_dot_end(s: str, at: u64) -> u64 {
+    let i = at
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        if b == '\n' || b == '\r' { return i }
+        if b == 226 && i + 2 < n && s.byte(i + 1) == 128 && (s.byte(i + 2) == 168 || s.byte(i + 2) == 169) { return i }
+        i += 1
+    }
+    n
+}
+
+fn ik_lex(s: str) -> Vec<IkTok> {
+    let n = s.len()
+    let toks: Vec<IkTok> = []
+    let p: u64 = 0
+    let next_lf: u64 = 0
+    let found_lf = false
+    while p < n {
+        let c = s.byte(p)
+        let blank_end = ik_spaces(s, p)
+        if blank_end + 1 < n && s.byte(blank_end) == '%' && s.byte(blank_end + 1) == '%' {
+            let e = ik_dot_end(s, blank_end + 2)
+            toks.push(IkTok { k: IK_COMMENT, s: p, e })
+            p = e
+            continue
+        }
+        if c == 'i' || c == 'I' {
+            let k = ik_keyword_at(s, p)
+            if k > 0 {
+                toks.push(IkTok { k: IK_ISHIKAWA, s: p, e: p + k })
+                p += k
+                continue
+            }
+        }
+        if blank_end > p {
+            let last = blank_end - 1
+            while last > p && s.byte(last) != '\n' { last -= 1 }
+            let kind = IK_SPACE_LIST
+            let e = blank_end
+            if last > p {
+                kind = IK_SPACE_LINE
+                e = last + 1
+            } else if c == '\n' {
+                kind = IK_NEWLINE
+                e = p + 1
+            }
+            toks.push(IkTok { k: kind, s: p, e })
+            p = e
+            continue
+        }
+        if !found_lf || next_lf < p {
+            next_lf = match find_at(s, "\n", p) {
+                .Some(x) => x,
+                .None => n,
+            }
+            found_lf = true
+        }
+        toks.push(IkTok { k: IK_TEXT, s: p, e: next_lf })
+        p = next_lf
+    }
+    toks.push(IkTok { k: IK_EOF, s: n, e: n })
+    toks.push(IkTok { k: IK_END, s: n, e: n })
+    toks
+}
+
+fn ik_utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        n += if c >= 65536 { 2 } else { 1 }
+    }
+    n
+}
+
+struct IkParser {
+    pos: u64
+    effect: Option<str>
+    nodes: Vec<IkNode>
+    tops: Vec<u64>
+    levels: Vec<u64>
+    owners: Vec<u64>
+    baseline: Option<u64>
+}
+
+const IK_EFFECT_OWNER: u64 = 18446744073709551615
+
+fn ik_next(mut p: IkParser, toks: [IkTok]) -> u64 {
+    let j = p.pos
+    if toks[j].k != IK_END { p.pos += 1 }
+    j
+}
+
+fn ik_line(mut p: IkParser, text: str, toks: [IkTok], indent: u64) {
+    let j = ik_next(mut p, toks)
+    let raw = decode_placeholders(slice(text, toks[j].s, toks[j].e))
+    let value: str = js_trim(raw).clone()
+    if p.effect.is_none() {
+        p.effect = .Some(value)
+        p.levels.push(0)
+        p.owners.push(IK_EFFECT_OWNER)
+        return
+    }
+    if p.baseline.is_none() { p.baseline = .Some(indent) }
+    let baseline = p.baseline ?? indent
+    let level: u64 = if indent + 1 > baseline { indent + 1 - baseline } else { 1 }
+    while p.levels.len() > 1 && p.levels[p.levels.len() - 1] >= level {
+        let _ = p.levels.pop() catch { NotFound => 0 }
+        let _ = p.owners.pop() catch { NotFound => 0 }
+    }
+    let idx = p.nodes.len()
+    p.nodes.push(IkNode { text: value, kids: [] })
+    let owner = p.owners[p.owners.len() - 1]
+    if owner == IK_EFFECT_OWNER { p.tops.push(idx) } else { p.nodes[owner].kids.push(idx) }
+    p.levels.push(level)
+    p.owners.push(idx)
+}
+
+fn ik_parse(text: str) -> IkDoc fails { Fail } {
+    let toks = ik_lex(text)
+    let p = IkParser { pos: 0, effect: .None, nodes: [], tops: [], levels: [], owners: [], baseline: .None }
+    let k = toks[0].k
+    if k == IK_SPACE_LINE || k == IK_COMMENT {
+        let _ = ik_next(mut p, toks)
+        while toks[p.pos].k == IK_SPACE_LINE || toks[p.pos].k == IK_COMMENT || toks[p.pos].k == IK_NEWLINE { let _ = ik_next(mut p, toks) }
+    }
+    if toks[p.pos].k != IK_ISHIKAWA { fail failure("an Ishikawa diagram starts with `ishikawa` or `ishikawa-beta`") }
+    let _ = ik_next(mut p, toks)
+    if toks[p.pos].k == IK_NEWLINE { let _ = ik_next(mut p, toks) }
+    let first = true
+    while first || toks[p.pos].k != IK_END {
+        first = false
+        let kind = toks[p.pos].k
+        if kind == IK_SPACE_LIST {
+            let j = ik_next(mut p, toks)
+            let indent = ik_utf16_len(decode_placeholders(slice(text, toks[j].s, toks[j].e)))
+            if toks[p.pos].k == IK_TEXT { ik_line(mut p, text, toks, indent) }
+        } else if kind == IK_TEXT {
+            ik_line(mut p, text, toks, 0)
+        } else if kind == IK_SPACE_LINE || kind == IK_COMMENT {
+            let _ = ik_next(mut p, toks)
+        } else if kind == IK_ISHIKAWA {
+            fail failure("a line may not start with the keyword")
+        } else {
+            fail failure("expected a line of text: the effect or a cause")
+        }
+        let after = toks[p.pos].k
+        if after != IK_NEWLINE && after != IK_EOF && after != IK_SPACE_LINE && after != IK_COMMENT { fail failure("expected a line break") }
+        let _ = ik_next(mut p, toks)
+        while toks[p.pos].k == IK_NEWLINE || toks[p.pos].k == IK_EOF { let _ = ik_next(mut p, toks) }
+    }
+    IkDoc { effect: p.effect.clone(), nodes: p.nodes.clone(), tops: p.tops.clone() }
+}
+
+fn ik_detect(text: str) -> bool {
+    let rest = trim_matching(text, true, false, true)
+    let short = ik_matches_nocase(rest, 0, "ishikawa") && !(rest.len() > 8 && ik_word(rest.byte(8)))
+    short || (ik_matches_nocase(rest, 0, "ishikawa-beta") && !(rest.len() > 13 && ik_word(rest.byte(13))))
+}
+
+fn ik_detects(src: str) -> bool {
+    let d = sk_directives(src)
+    let i = sk_skip(src, d.dirs, d.body_start)
+    for k in 0..d.dirs.len() {
+        if d.dirs[k].end <= i { continue }
+        if d.dirs[k].start > i { break }
+        i = sk_skip(src, d.dirs, d.dirs[k].end)
+    }
+    if ik_detect(tail(src, std.num.min<u64>(i, src.len()))) { return true }
+    ik_detect(sk_detect_text(src, d.body_start, d.dirs))
+}
+
+fn ik_collapse(line: str) -> str {
+    let out = ""
+    let space = true
+    let i: u64 = 0
+    while i < line.len() {
+        let step = step_at(line, i)
+        let b = line.byte(i)
+        if b == ' ' || b == '\t' {
+            if !space { out.push(" ") }
+            space = true
+        } else {
+            out.push(line[i..i + step])
+            space = false
+        }
+        i += step
+    }
+    if out.ends_with(" ") { return out[0..out.len() - 1].clone() }
+    out
+}
+
+fn ik_drop_blank_lines(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        if s.byte(i) == '\n' {
+            let j = i + 1
+            let last = i
+            while j < n && (s.byte(j) == ' ' || s.byte(j) == '\t' || s.byte(j) == '\n' || s.byte(j) == '\r') {
+                if s.byte(j) == '\n' { last = j }
+                j += 1
+            }
+            out.push("\n")
+            i = last + 1
+        } else {
+            let step = step_at(s, i)
+            out.push(s[i..i + step])
+            i += step
+        }
+    }
+    out
+}
+
+fn ik_known_tag(name: str) -> bool {
+    name == "b" || name == "strong" || name == "i" || name == "em" || name == "sub" || name == "sup" || name == "u" || name == "ins" || name == "s" || name == "strike" || name == "del" || name == "br"
+}
+
+fn ik_tag_attrs(attrs: str) -> bool {
+    if attrs.is_empty() || trim(attrs) == "/" { return true }
+    for c_char in slice(attrs, 0, step_at(attrs, 0)).chars() {
+        let c: u32 = c_char
+        return c == 133 || (c != 65279 && is_js_space(c))
+    }
+    false
+}
+
+fn ik_read_tags(s: str) -> str {
+    if !s.contains("<") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let n = s.len()
+    while find_at(s, "<", done) is .Some(at) {
+        out.push(s[done..at])
+        let body = at + 1
+        if body < n && s.byte(body) == '/' { body += 1 }
+        let e = body
+        while e < n && ((s.byte(e) >= 'a' && s.byte(e) <= 'z') || (s.byte(e) >= 'A' && s.byte(e) <= 'Z')) { e += 1 }
+        let name: str = std.text.ascii_lower_str(slice(s, body, e))
+        let consumed: u64 = 0
+        if e > body && ik_known_tag(name) {
+            let i = e
+            while i < n && s.byte(i) != '<' && s.byte(i) != '>' { i += 1 }
+            if i < n && s.byte(i) == '>' && ik_tag_attrs(slice(s, e, i)) {
+                consumed = i + 1
+                if name == "br" { out.push("\n") }
+            }
+        }
+        if consumed > 0 {
+            done = consumed
+        } else {
+            out.push("\u{e000}")
+            done = at + 1
+        }
+    }
+    out.push(s[done..n])
+    out
+}
+
+fn ik_read_lines(text: str, markdown: bool) -> Vec<str> {
+    let src = if markdown && text.len() >= 2 && text.starts_with("`") && text.ends_with("`") { slice(text, 1, text.len() - 1) } else { text.clone() }
+    let s = src.replace("\\n", "<br>").replace("\\N", "<br>")
+    let plain = flow_plain_label(ik_read_tags(ik_drop_blank_lines(s)), if markdown { FL_MARKDOWN } else { FL_TEXT })
+    let back = plain.replace("\u{e000}", "<").replace("\r", "\n")
+    let lines: Vec<str> = []
+    for line in back.split("\n") { lines.push(ik_collapse(line)) }
+    while lines.len() > 0 && lines[lines.len() - 1].is_empty() {
+        let _ = lines.pop() catch { NotFound => "" }
+    }
+    lines
+}

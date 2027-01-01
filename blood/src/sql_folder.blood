@@ -1,0 +1,271 @@
+namespace eel
+
+fn sql_join(dir: str, name: str) -> str {
+    if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" }
+}
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.list(path) catch { _ => return false }
+    true
+}
+
+fn sql_is_file(path: str) -> bool needs { std.sys.Fs } {
+    if is_dir(path) { return false }
+    std.sys.Fs.exists(path) catch { _ => false }
+}
+
+fn sql_walk(dir: str, mut files: Vec<str>) needs { std.sys.Fs } fails { Fail } {
+    let entries = std.sys.Fs.list(dir) catch { e => fail failure("$dir: ${io_text(e)}") }
+    for i in 0..entries.len() {
+        let path = sql_join(dir, entries[i].name)
+        let name = std.text.ascii_lower_str(entries[i].name)
+        if is_dir(path) {
+            if !name.starts_with(".") && !(name == "meta" || name == "node_modules" || name == "target") { sql_walk(path, mut files)? }
+        } else if name.ends_with(".sql") && name != "down.sql" && !name.ends_with(".down.sql") {
+            files.push(path)
+        }
+    }
+}
+
+struct Flyway {
+    rank: u8
+    version: Vec<u64>
+    description: str
+    path: str
+}
+
+fn sql_file_name(path: str) -> str {
+    match rfind(path, "/") {
+        .Some(at) => tail(path, at + 1),
+        .None => path.clone(),
+    }
+}
+
+fn flyway_of(path: str) -> Option<Flyway> {
+    let name = sql_file_name(path)
+    let .Some(at) = find(name, "__") else { return .None }
+    let head = slice(name, 0, at)
+    let description = tail(name, at + 2)
+    if head == "R" { return .Some(Flyway { rank: 2, version: [], description, path: path.clone() }) }
+    if head.is_empty() { return .None }
+    let kind = char_at(head, 0) ?? 0
+    let version: Vec<u64> = []
+    let piece = ""
+    let digits = tail(head, utf8_width(kind))
+    for i in 0..=digits.len() {
+        if i == digits.len() || digits.byte(i) == '.' || digits.byte(i) == '_' {
+            let n = std.num.parse_u64(piece) catch { _ => return .None }
+            version.push(n)
+            piece = ""
+        } else {
+            piece.push_scalar(digits.byte(i).to_u32())
+        }
+    }
+    if kind == sql_cp('V') { return .Some(Flyway { rank: 1, version: move version, description: "", path: path.clone() }) }
+    if kind == sql_cp('B') { return .Some(Flyway { rank: 0, version: move version, description: "", path: path.clone() }) }
+    .None
+}
+
+fn sql_compare_versions(a: [u64], b: [u64]) -> Ordering {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] < b[i] { return .Less }
+        if a[i] > b[i] { return .Greater }
+    }
+    if a.len() < b.len() { .Less } else if a.len() > b.len() { .Greater } else { .Equal }
+}
+
+fn sql_compare_paths(a: str, b: str) -> Ordering {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x != y {
+            if x == '/' { return .Less }
+            if y == '/' { return .Greater }
+            return if x < y { .Less } else { .Greater }
+        }
+        i += 1
+    }
+    if a.len() < b.len() { .Less } else if a.len() > b.len() { .Greater } else { .Equal }
+}
+
+fn flyway_compare(a: Flyway, b: Flyway) -> Ordering {
+    if a.rank != b.rank { return if a.rank < b.rank { .Less } else { .Greater } }
+    let by_version = sql_compare_versions(a.version, b.version)
+    if by_version != .Equal { return by_version }
+    let by_description = std.text.cmp(a.description, b.description)
+    if by_description != .Equal { return by_description }
+    sql_compare_paths(a.path, b.path)
+}
+
+fn flyway_order(files: [str]) -> Vec<str> {
+    let named: Vec<Flyway> = []
+    for i in 0..files.len() {
+        if flyway_of(files[i]) is .Some(f) { named.push(Flyway { rank: f.rank, version: sql_copy_versions(f.version), description: f.description.clone(), path: f.path.clone() }) }
+    }
+    let baseline: Vec<u64> = []
+    let has_baseline = false
+    for i in 0..named.len() {
+        if named[i].rank == 0 && (!has_baseline || sql_compare_versions(named[i].version, baseline) == .Greater) {
+            baseline = sql_copy_versions(named[i].version)
+            has_baseline = true
+        }
+    }
+    let kept: Vec<Flyway> = []
+    for i in 0..named.len() {
+        let keep = if named[i].rank == 0 {
+            has_baseline && sql_compare_versions(named[i].version, baseline) == .Equal
+        } else if named[i].rank == 1 {
+            !has_baseline || sql_compare_versions(named[i].version, baseline) == .Greater
+        } else {
+            true
+        }
+        if keep { kept.push(Flyway { rank: named[i].rank, version: sql_copy_versions(named[i].version), description: named[i].description.clone(), path: named[i].path.clone() }) }
+    }
+    kept.sort_by { a, b => flyway_compare(a, b) }
+    let out: Vec<str> = []
+    for i in 0..kept.len() { out.push(kept[i].path.clone()) }
+    out
+}
+
+fn sql_copy_versions(v: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in v { out.push(x) }
+    out
+}
+
+fn sql_digits(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && is_digit(s.byte(i).to_u32()) { i += 1 }
+    i - from
+}
+
+fn sql_natural(a: str, b: str) -> Ordering {
+    let x: u64 = 0
+    let y: u64 = 0
+    loop {
+        let n = sql_digits(a, x)
+        let m = sql_digits(b, y)
+        if n > 0 && m > 0 {
+            let p = x
+            let q = y
+            while p < x + n && a.byte(p) == '0' { p += 1 }
+            while q < y + m && b.byte(q) == '0' { q += 1 }
+            let left = slice(a, p, x + n)
+            let right = slice(b, q, y + m)
+            if left.len() != right.len() { return if left.len() < right.len() { .Less } else { .Greater } }
+            let order = std.text.cmp(left, right)
+            if order != .Equal { return order }
+            x += n
+            y += m
+            continue
+        }
+        let c = char_at(a, x)
+        let d = char_at(b, y)
+        if c is .Some(left) {
+            if d is .Some(right) {
+                if left == right {
+                    x += utf8_width(left)
+                    y += utf8_width(right)
+                    continue
+                }
+                return if left < right { .Less } else { .Greater }
+            }
+            return .Greater
+        }
+        if d.is_some() { return .Less }
+        return std.text.cmp(a, b)
+    }
+}
+
+fn sql_relative(dir: str, file: str) -> str {
+    let prefix = if dir.ends_with("/") { dir.clone() } else { "$dir/" }
+    strip_prefix(file, prefix) ?? file.clone()
+}
+
+fn sql_journaled(dir: str, journal: str) -> Vec<str> needs { std.sys.Fs } fails { Fail } {
+    let text = read_text(journal) catch { e => fail failure("$journal: ${e.message}") }
+    let doc = Json.parse(text) catch { e => fail failure("$journal: ${e.message}") }
+    let entries: Vec<Json> = []
+    let found = false
+    if doc.get("entries") is .Some(value) {
+        match value {
+            .Arr { items } => {
+                found = true
+                for i in 0..items.len() { entries.push(items[i].clone()) }
+            }
+            _ => {}
+        }
+    }
+    if !found { fail failure("$journal: no `entries`") }
+    let tags: Vec<str> = []
+    let order: Vec<u64> = []
+    for i in 0..entries.len() {
+        let index: Option<u64> = .None
+        let tag: Option<str> = .None
+        if entries[i].get("idx") is .Some(value) {
+            match value {
+                .Int { v } => if v >= 0 { index = .Some(std.num.parse_u64("$v") catch { _ => 0 }) },
+                _ => {}
+            }
+        }
+        if entries[i].get("tag") is .Some(value) { tag = value.as_str() }
+        let .Some(at) = index else { fail failure("$journal: every entry needs `idx` and `tag`") }
+        let .Some(name) = tag else { fail failure("$journal: every entry needs `idx` and `tag`") }
+        let place = order.len()
+        order.push(at)
+        tags.push(name.clone())
+        while place > 0 && (order[place - 1] > order[place] || (order[place - 1] == order[place] && std.text.cmp(tags[place - 1], tags[place]) == .Greater)) {
+            let n = order[place - 1]
+            order[place - 1] = order[place]
+            order[place] = n
+            let held = tags[place - 1].clone()
+            tags[place - 1] = tags[place].clone()
+            tags[place] = held
+            place -= 1
+        }
+    }
+    let files: Vec<str> = []
+    for i in 0..tags.len() {
+        let file = sql_join(dir, "${tags[i]}.sql")
+        if !sql_is_file(file) { fail failure("$journal: names ${tags[i]}, but $file is missing") }
+        files.push(file)
+    }
+    files
+}
+
+fn sql_in_order(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Fail } {
+    let journal = sql_join(dir, "meta/_journal.json")
+    if sql_is_file(journal) { return sql_journaled(dir, journal)? }
+    let nested = sql_join(dir, "migrations")
+    if is_dir(nested) { return sql_in_order(nested)? }
+    let files: Vec<str> = []
+    sql_walk(dir, mut files)?
+    for i in 0..files.len() {
+        if flyway_of(files[i]).is_some() { return flyway_order(files) }
+    }
+    files.sort_by { a, b => sql_natural(sql_relative(dir, a), sql_relative(dir, b)) }
+    files
+}
+
+pub fn parse_sql_dir(dir: str) -> Model needs { std.sys.Fs } fails { Fail } {
+    let files = sql_in_order(dir)?
+    if files.is_empty() { fail failure("no .sql migrations found") }
+    let scripts: Vec<str> = []
+    for i in 0..files.len() {
+        let bytes = read_bytes(files[i]) catch { e => fail failure("${files[i]}: ${e.message}") }
+        scripts.push(std.text.from_utf8_lossy(bytes))
+    }
+    let mysql = false
+    let dump = false
+    for i in 0..scripts.len() {
+        if sql_looks_like_mysql(scripts[i]) { mysql = true }
+        if scripts[i].contains("PostgreSQL database dump") { dump = true }
+    }
+    let schema = SqlSchema.new()
+    for i in 0..files.len() { sql_script(mut schema, sql_without_down_sections(scripts[i]), mysql && !dump) catch { e => fail failure("${files[i]}: ${e.message}") } }
+    let model = sql_finished(schema)?
+    model.notes.push("replayed ${files.len()} migration files")
+    model
+}

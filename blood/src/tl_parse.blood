@@ -1,0 +1,274 @@
+namespace eel
+
+const TL_NEWLINE: u8 = 0
+const TL_TIMELINE: u8 = 1
+const TL_TIMELINE_LR: u8 = 2
+const TL_TIMELINE_TD: u8 = 3
+const TL_TITLE: u8 = 4
+const TL_ACC_TITLE: u8 = 5
+const TL_ACC_TITLE_VALUE: u8 = 6
+const TL_ACC_DESCR: u8 = 7
+const TL_ACC_DESCR_VALUE: u8 = 8
+const TL_ACC_ML_START: u8 = 9
+const TL_ACC_ML_VALUE: u8 = 10
+const TL_ACC_ML_END: u8 = 11
+const TL_SECTION: u8 = 12
+const TL_PERIOD: u8 = 13
+const TL_EVENT: u8 = 14
+const TL_INVALID: u8 = 15
+const TL_EOF: u8 = 16
+
+struct TlTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+fn tl_percent_after(t: str, p: u64) -> Option<u64> {
+    let w: u64 = 1
+    if char_at(t, p) is .Some(c) { w = utf8_width(c) }
+    let q = p + w
+    if w < 4 && byte_at(t, q) == '%' && byte_at(t, q + 1) == '%' { return .Some(q) }
+    .None
+}
+
+fn tl_lex(t: str) -> Vec<TlTok> fails { Fail } {
+    let n = t.len()
+    let out: Vec<TlTok> = []
+    let p: u64 = 0
+    let state: u8 = 0
+    while p < n {
+        if state == 1 || state == 2 {
+            let e = bk_line_end(t, p)
+            out.push(TlTok { k: if state == 1 { TL_ACC_TITLE_VALUE } else { TL_ACC_DESCR_VALUE }, s: p, e })
+            p = e
+            state = 0
+            continue
+        }
+        if state == 3 {
+            if t.byte(p) == '}' {
+                out.push(TlTok { k: TL_ACC_ML_END, s: p, e: p + 1 })
+                p += 1
+                state = 0
+            } else {
+                let e = find_at(t, "}", p) ?? n
+                out.push(TlTok { k: TL_ACC_ML_VALUE, s: p, e })
+                p = e
+            }
+            continue
+        }
+        let c = t.byte(p)
+        if c == '%' && byte_at(t, p + 1) != '{' {
+            p = bk_line_end(t, p)
+            continue
+        }
+        if c != '}' {
+            if tl_percent_after(t, p) is .Some(q) {
+                p = bk_line_end(t, q)
+                continue
+            }
+        }
+        if c == '\n' {
+            let e = p + 1
+            while byte_at(t, e) == '\n' { e += 1 }
+            out.push(TlTok { k: TL_NEWLINE, s: p, e })
+            p = e
+            continue
+        }
+        if bk_space_len(t, p) > 0 {
+            p = spaces(t, p)
+            continue
+        }
+        if c == '#' {
+            p = bk_line_end(t, p)
+            continue
+        }
+        let l = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if l == 't' {
+            if bk_lit_ci(t, p, "timeline") {
+                let e = p + 8
+                let j = e
+                while byte_at(t, j) == ' ' || byte_at(t, j) == '\t' { j += 1 }
+                if j > e && (bk_lit_ci(t, j, "lr") || bk_lit_ci(t, j, "td")) && !is_word_b(byte_at(t, j + 2)) {
+                    let lr = t.byte(j) == 'l' || t.byte(j) == 'L'
+                    out.push(TlTok { k: if lr { TL_TIMELINE_LR } else { TL_TIMELINE_TD }, s: p, e: j + 2 })
+                    p = j + 2
+                    continue
+                }
+                if !is_word_b(byte_at(t, e)) {
+                    out.push(TlTok { k: TL_TIMELINE, s: p, e })
+                    p = e
+                    continue
+                }
+            }
+            if bk_lit_ci(t, p, "title") {
+                let w = bk_space_len(t, p + 5)
+                if w > 0 {
+                    let e = bk_line_end(t, p + 5 + w)
+                    if e > p + 5 + w {
+                        out.push(TlTok { k: TL_TITLE, s: p, e })
+                        p = e
+                        continue
+                    }
+                }
+            }
+        }
+        if l == 'a' {
+            let title = bk_lit_ci(t, p, "acctitle")
+            if title || bk_lit_ci(t, p, "accdescr") {
+                let j = spaces(t, p + 8)
+                if byte_at(t, j) == ':' {
+                    let e = spaces(t, j + 1)
+                    out.push(TlTok { k: if title { TL_ACC_TITLE } else { TL_ACC_DESCR }, s: p, e })
+                    p = e
+                    state = if title { 1 } else { 2 }
+                    continue
+                }
+                if !title && byte_at(t, j) == '{' {
+                    let e = spaces(t, j + 1)
+                    out.push(TlTok { k: TL_ACC_ML_START, s: p, e: j + 1 })
+                    p = e
+                    state = 3
+                    continue
+                }
+            }
+        }
+        if l == 's' && bk_lit_ci(t, p, "section") {
+            let w = bk_space_len(t, p + 7)
+            if w > 0 {
+                let q = p + 7 + w
+                let e = q
+                while e < n && t.byte(e) != ':' && t.byte(e) != '\n' { e += 1 }
+                if e > q {
+                    out.push(TlTok { k: TL_SECTION, s: p, e })
+                    p = e
+                    continue
+                }
+            }
+        }
+        if c == ':' {
+            let w = bk_space_len(t, p + 1)
+            if w > 0 {
+                let q = p + 1 + w
+                let e = q
+                while e < n && t.byte(e) != '\n' && !(t.byte(e) == ':' && bk_space_len(t, e + 1) > 0) { e += 1 }
+                if e > q {
+                    out.push(TlTok { k: TL_EVENT, s: p, e })
+                    p = e
+                    continue
+                }
+            }
+            out.push(TlTok { k: TL_INVALID, s: p, e: p + 1 })
+            p += 1
+            continue
+        }
+        let e = p + 1
+        while e < n && t.byte(e) != '#' && t.byte(e) != ':' && t.byte(e) != '\n' { e += 1 }
+        out.push(TlTok { k: TL_PERIOD, s: p, e })
+        p = e
+    }
+    if state == 1 { fail failure("Expected the accessible title after `accTitle:`, got the end of the text.") }
+    if state == 2 { fail failure("Expected the accessible description after `accDescr:`, got the end of the text.") }
+    if state == 3 { fail failure("Unclosed description: `accDescr {` has no closing `}`.") }
+    out.push(TlTok { k: TL_EOF, s: n, e: n })
+    out
+}
+
+struct TlPeriod {
+    text: str
+    section: i64
+    events: Vec<str>
+}
+
+struct TlDoc {
+    top_down: bool
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+    sections: Vec<str>
+    periods: Vec<TlPeriod>
+}
+
+fn tl_cook(t: str, s: u64, e: u64) -> str { decode_placeholders(slice(t, s, e)) }
+
+fn tl_say(t: str, k: u8, s: u64, e: u64) -> str {
+    if k == TL_EOF { return "the end of the text" }
+    if k == TL_NEWLINE { return "a line break" }
+    bk_describe(slice(t, s, e))
+}
+
+fn tl_parse(src: str) -> TlDoc fails { Fail } {
+    if !bk_detects(src, "timeline")? { fail failure("No diagram type detected: a timeline starts with `timeline`.") }
+    let prepared = prepare(src)?
+    let t = prepared.text.clone()
+    let toks = tl_lex(t)?
+    let top_down = false
+    let first = toks[0].k
+    if first == TL_TIMELINE_TD {
+        top_down = true
+    } else if first != TL_TIMELINE && first != TL_TIMELINE_LR {
+        fail failure("Expected `timeline`, got ${tl_say(t, first, toks[0].s, toks[0].e)}: a timeline starts with `timeline`, `timeline LR` or `timeline TD`.")
+    }
+    let i: u64 = 1
+    let title: Option<str> = .None
+    let acc_title = ""
+    let acc_descr = ""
+    let sections: Vec<str> = []
+    let periods: Vec<TlPeriod> = []
+    loop {
+        let k = toks[i].k
+        let s = toks[i].s
+        let e = toks[i].e
+        if k == TL_EOF { break }
+        if k == TL_NEWLINE {
+            i += 1
+        } else if k == TL_PERIOD {
+            periods.push(TlPeriod { text: tl_cook(t, s, e), section: sections.len().to_i64() - 1, events: [] })
+            i += 1
+        } else if k == TL_EVENT {
+            if periods.is_empty() { fail failure("An event needs a time period before it: write it as `<period> : <event>`, e.g. `2002 : LinkedIn`.") }
+            let last = periods.len() - 1
+            periods[last].events.push(bk_skip_keyword(tl_cook(t, s, e), 1))
+            i += 1
+        } else if k == TL_SECTION {
+            sections.push(bk_skip_keyword(tl_cook(t, s, e), 7))
+            i += 1
+        } else if k == TL_TITLE {
+            title = .Some(bk_skip_keyword(tl_cook(t, s, e), 5))
+            i += 1
+        } else if k == TL_ACC_TITLE || k == TL_ACC_DESCR {
+            let value = js_trim(tl_cook(t, toks[i + 1].s, toks[i + 1].e))
+            if k == TL_ACC_TITLE {
+                acc_title = value
+            } else {
+                acc_descr = bk_collapse_indents(value)
+            }
+            i += 2
+        } else if k == TL_ACC_ML_START {
+            i += 1
+            let text: Option<str> = .None
+            if toks[i].k == TL_ACC_ML_VALUE {
+                text = .Some(bk_collapse_indents(js_trim(tl_cook(t, toks[i].s, toks[i].e))))
+                i += 1
+            }
+            if toks[i].k != TL_ACC_ML_END { fail failure("Unclosed description: `accDescr {` has no closing `}`.") }
+            i += 1
+            if text is .Some(x) { acc_descr = x.clone() }
+        } else {
+            let why = if k == TL_TIMELINE || k == TL_TIMELINE_LR || k == TL_TIMELINE_TD { "`timeline` starts the diagram and comes only once" } else if k == TL_INVALID { "an event is `:`, a blank and its text, e.g. `2002 : LinkedIn`" } else { "" }
+            fail failure("Expected a statement, got ${tl_say(t, k, s, e)}: $why.")
+        }
+    }
+    let final_title: Option<str> = .None
+    match title {
+        .Some(x) => {
+            if !js_trim(x).is_empty() || prepared.title.is_none() {
+                final_title = .Some(x.clone())
+            } else {
+                final_title = prepared.title.clone()
+            }
+        }
+        .None => final_title = prepared.title.clone(),
+    }
+    TlDoc { top_down, title: move final_title, acc_title, acc_descr, sections, periods }
+}

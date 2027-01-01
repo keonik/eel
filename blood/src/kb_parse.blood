@@ -1,0 +1,558 @@
+namespace eel
+
+struct KbItem {
+    id: str
+    label: str
+    markdown: bool
+    ticket: Option<str>
+    assigned: Option<str>
+    priority: Option<str>
+    icon: Option<str>
+}
+
+struct KbColumn {
+    item: u64
+    cards: Vec<u64>
+}
+
+struct KbData {
+    map: Json
+    multiline: bool
+    text: str
+    prefix: u64
+}
+
+struct KbParser {
+    t: str
+    toks: Vec<KbTok>
+    i: u64
+    items: Vec<KbItem>
+    columns: Vec<KbColumn>
+    by_id: Map<str, u64>
+    active: u64
+    count: u64
+    base: u64
+    shallow: bool
+    last: Option<u64>
+    acc_title: str
+    acc_descr: str
+    after_blank: bool
+}
+
+fn kb_skip(mut p: KbParser) {
+    while p.i < p.toks.len() && kb_skipped(p.toks[p.i].k) { p.i += 1 }
+}
+
+fn kb_kind(p: KbParser) -> u8 { if p.i < p.toks.len() { p.toks[p.i].k } else { KB_NONE } }
+
+fn kb_next(mut p: KbParser) -> u64 {
+    let j = p.i
+    p.i += 1
+    kb_skip(mut p)
+    j
+}
+
+fn kb_raw(p: KbParser, j: u64) -> str { tl_cook(p.t, p.toks[j].s, p.toks[j].e) }
+
+fn kb_describe(p: KbParser) -> str {
+    if p.i >= p.toks.len() || p.toks[p.i].k == KB_EOF { return "the end of the text" }
+    if p.toks[p.i].k == KB_NEWLINE { return "a line break" }
+    let cs = chars_of(js_trim(slice(p.t, p.toks[p.i].s, p.toks[p.i].e)))
+    let cut: Vec<u32> = []
+    for i in 0..std.num.min<u64>(cs.len(), 24) { cut.push(cs[i]) }
+    "`${text_of(cut)}`"
+}
+
+fn kb_expected(p: KbParser, expected: str) -> str { "Expected $expected, got ${kb_describe(p)}." }
+
+fn kb_is_stop(p: KbParser) -> bool {
+    let k = kb_kind(p)
+    k == KB_NEWLINE || k == KB_EOF || k == KB_SPACE_LINE
+}
+
+fn kb_start(mut p: KbParser) fails { Fail } {
+    kb_skip(mut p)
+    if kb_kind(p) == KB_SPACE_LINE {
+        let _ = kb_next(mut p)
+        while kb_kind(p) == KB_SPACE_LINE || kb_kind(p) == KB_NEWLINE { let _ = kb_next(mut p) }
+    }
+    if kb_kind(p) != KB_KANBAN { fail failure(kb_expected(p, "`kanban`: a kanban board starts with `kanban`")) }
+    let _ = kb_next(mut p)
+    if kb_kind(p) == KB_NEWLINE { let _ = kb_next(mut p) }
+}
+
+fn kb_stop(mut p: KbParser) fails { Fail } {
+    if kb_is_stop(p) {
+        if p.i < p.toks.len() {
+            let _ = kb_next(mut p)
+            while kb_kind(p) == KB_NEWLINE || kb_kind(p) == KB_EOF { let _ = kb_next(mut p) }
+        }
+        return
+    }
+    if p.i >= p.toks.len() { fail failure("The text ends inside an icon, a shape, a string or shape data.") }
+    let bare_class = p.i > 0 && p.toks[p.i - 1].k == KB_CLASS_END
+    if p.after_blank || bare_class {
+        fail failure("Expected a line break, got ${kb_describe(p)}: a line may not follow two blank or comment lines in a row, one right after `kanban`, or a bare `:::`.")
+    }
+    fail failure(kb_expected(p, "a line break"))
+}
+
+fn kb_statement(mut p: KbParser) fails { Fail } {
+    let kind = kb_kind(p)
+    if kind == KB_NONE { return }
+    p.after_blank = false
+    if kind == KB_SPACE_LIST {
+        let j = kb_next(mut p)
+        let indent = utf16_len(slice(p.t, p.toks[j].s, p.toks[j].e))
+        let n = kb_kind(p)
+        if n == KB_NONE { return }
+        if kb_content(mut p, n, indent)? { return }
+        if n == KB_SPACE_LIST && p.i > 0 && p.toks[p.i - 1].k == KB_CLASS_END { fail failure("Expected a line break after a bare `:::`.") }
+        if !kb_is_stop(p) { fail failure(kb_expected(p, "an item such as `todo` or `id[text]`, or a `::icon(…)` or `:::class` line")) }
+        return
+    }
+    if kind == KB_SPACE_LINE {
+        let _ = kb_next(mut p)
+        p.after_blank = true
+        return
+    }
+    if !kb_content(mut p, kind, 0)? { fail failure(kb_expected(p, "an item such as `todo` or `id[text]`, or a `::icon(…)` or `:::class` line")) }
+}
+
+fn kb_content(mut p: KbParser, kind: u8, indent: u64) -> bool fails { Fail } {
+    if kind == KB_NODE_ID || kind == KB_NODE_START {
+        kb_node(mut p, indent)?
+    } else if kind == KB_ICON || kind == KB_CLASS {
+        kb_decoration(mut p)?
+    } else if kind == KB_ACC_TITLE || kind == KB_ACC_DESCR {
+        kb_accessibility(mut p)?
+    } else {
+        return false
+    }
+    true
+}
+
+fn kb_node(mut p: KbParser, indent: u64) fails { Fail } {
+    let node_id: Option<str> = .None
+    if kb_kind(p) == KB_NODE_ID {
+        let j = kb_next(mut p)
+        node_id = .Some(kb_raw(p, j))
+    }
+    let text = ""
+    if node_id is .Some(id) { text = id.clone() }
+    let has_shape = false
+    let markdown = false
+    if kb_kind(p) == KB_NODE_START {
+        let _ = kb_next(mut p)
+        if kb_kind(p) != KB_NODE_DESCR {
+            if p.i >= p.toks.len() { fail failure("The text ends inside a shape.") }
+            fail failure(kb_expected(p, "the text of the item"))
+        }
+        let at = p.i
+        let j = kb_next(mut p)
+        text = kb_raw(p, j)
+        has_shape = true
+        markdown = at > 0 && p.toks[at - 1].k == KB_MD_START
+        if kb_kind(p) != KB_NODE_END {
+            if p.i >= p.toks.len() { fail failure("The text ends inside a shape.") }
+            fail failure(kb_expected(p, "the closer of the shape"))
+        }
+        let _ = kb_next(mut p)
+    }
+    let data: Option<KbData> = .None
+    if kb_is_data(kb_kind(p)) { data = kb_shape_data(mut p)? }
+    let id = node_id ?? text.clone()
+    kb_add(mut p, id, text, has_shape, markdown, indent, data)?
+}
+
+fn kb_entities_back(s: str) -> str { s.replace("ﬂ°°", "&#").replace("ﬂ°", "&").replace("¶ß", ";") }
+
+fn kb_from_placeholders(v: Json) -> Json {
+    match v {
+        .Str { v: s } => .Str { v: kb_entities_back(s) },
+        .Arr { items } => {
+            let out: Vec<Json> = []
+            for i in 0..items.len() { out.push(kb_from_placeholders(items[i].clone())) }
+            .Arr { items: move out }
+        }
+        .Obj { keys, values } => {
+            let out = Json.object()
+            for i in 0..keys.len() { out.set(kb_entities_back(keys[i]), kb_from_placeholders(values[i].clone())) }
+            out
+        }
+        _ => v.clone(),
+    }
+}
+
+fn kb_encode_entities(s: str) -> str {
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '&' {
+            let j = i + 1
+            let numeric = byte_at(s, j) == '#'
+            if numeric { j += 1 }
+            let w = j
+            j = word_end(s, j)
+            if j > w && byte_at(s, j) == ';' {
+                out.push(s[done..i])
+                out.push(if numeric { "ﬂ°°" } else { "ﬂ°" })
+                out.push(s[w..j])
+                out.push("¶ß")
+                done = j + 1
+                i = j + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(tail(s, done))
+    out
+}
+
+fn kb_shape_data(mut p: KbParser) -> Option<KbData> fails { Fail } {
+    let text = ""
+    let closed = false
+    let placed = false
+    let starts: u64 = 0
+    let breaks = false
+    let prefix: u64 = 0
+    while kb_is_data(kb_kind(p)) {
+        let j = p.i
+        let k = p.toks[j].k
+        let s = p.toks[j].s
+        let raw = slice(p.t, s, p.toks[j].e)
+        if raw.contains("ﬂ°") { placed = true }
+        if k == KB_DATA_START {
+            starts += 1
+            let line = s
+            while line > 0 && p.t.byte(line - 1) != '\n' { line -= 1 }
+            prefix = s - line + 2
+        } else if k == KB_DATA_STR {
+            let c = decode_placeholders(raw)
+            let i: u64 = 0
+            let seg: u64 = 0
+            while i < c.len() {
+                if c.byte(i) == '\n' {
+                    breaks = true
+                    text.push(c[seg..i])
+                    text.push("<br/>")
+                    i = spaces(c, i + 1)
+                    seg = i
+                } else {
+                    i += 1
+                }
+            }
+            text.push(tail(c, seg))
+        } else {
+            text.push(decode_placeholders(raw))
+        }
+        let _ = kb_next(mut p)
+        closed = p.i > 0 && p.toks[p.i - 1].k == KB_DATA_END
+    }
+    if !closed {
+        if p.i >= p.toks.len() { fail failure("The text ends inside shape data.") }
+        fail failure(kb_expected(p, "`}`"))
+    }
+    let multiline = text.contains("\n") || text.contains("\r")
+    let data = if placed { kb_encode_entities(text) } else { text.clone() }
+    let wrapped = if multiline { "$data\n" } else { "{\n$data\n}" }
+    let kept: u64 = if starts == 1 && !breaks && !placed && !text.contains("#") { prefix } else { 0 }
+    let value = yaml_parse(wrapped, "") catch { e => fail failure("Invalid YAML: ${e.message}") }
+    if placed { value = kb_from_placeholders(value) }
+    if value is .Null { fail failure("The `@{ … }` data is empty or `null`.") }
+    if !value.is_object() { return .None }
+    if value.get("shape") is .Some(shape) {
+        if js_truthy(shape) {
+            let fine = false
+            if shape.as_str() is .Some(name) {
+                fine = name == std.text.ascii_lower_str(name) && !name.contains("_") && nonfinite(shape).is_none()
+            }
+            if !fine { fail failure("No such shape: ${js_string(shape)}. Shape names are lower case, with no `_`.") }
+        }
+    }
+    .Some(KbData { map: value.clone(), multiline, text: data, prefix: kept })
+}
+
+fn kb_flow_end(text: str, from: u64) -> u64 {
+    let depth: i64 = 0
+    let quote: u8 = 0
+    for i in from..text.len() {
+        let c = text.byte(i)
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '[' || c == '{' {
+            depth += 1
+        } else if c == ']' || c == '}' {
+            depth -= 1
+            if depth <= 0 { return i + 1 }
+        }
+    }
+    text.len()
+}
+
+fn kb_unquote(k: str) -> str {
+    let t = trim(k)
+    let n = t.len()
+    if n >= 2 && ((t.byte(0) == '"' && t.byte(n - 1) == '"') || (t.byte(0) == '\'' && t.byte(n - 1) == '\'')) { return slice(t, 1, n - 1) }
+    t
+}
+
+struct KbRange {
+    s: u64
+    e: u64
+}
+
+fn kb_flow_value(text: str, s: u64, e: u64, key: str) -> Option<KbRange> {
+    let seg = slice(text, s, e)
+    let depth: i64 = 0
+    let quote: u8 = 0
+    for i in 0..seg.len() {
+        let c = seg.byte(i)
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '[' || c == '{' {
+            depth += 1
+        } else if c == ']' || c == '}' {
+            depth -= 1
+        } else if c == ':' && depth == 0 {
+            if kb_unquote(slice(seg, 0, i)) != key { return .None }
+            let v = tail(seg, i + 1)
+            let lead = v.len() - trim_matching(v, true, false, true).len()
+            let vs = s + i + 1 + lead
+            let ve = s + i + 1 + trim_matching(v, false, true, true).len()
+            return .Some(KbRange { s: vs, e: std.num.max<u64>(ve, vs) })
+        }
+    }
+    .None
+}
+
+fn kb_indent(l: str) -> u64 {
+    let n: u64 = 0
+    while n < l.len() && l.byte(n) == ' ' { n += 1 }
+    n
+}
+
+fn kb_value_range(text: str, multiline: bool, key: str) -> Option<KbRange> {
+    if !multiline {
+        let depth: i64 = 0
+        let quote: u8 = 0
+        let start: u64 = 0
+        for i in 0..text.len() {
+            let c = text.byte(i)
+            if quote != 0 {
+                if c == quote { quote = 0 }
+            } else if c == '"' || c == '\'' {
+                quote = c
+            } else if c == '[' || c == '{' {
+                depth += 1
+            } else if c == ']' || c == '}' {
+                depth -= 1
+            } else if c == ',' && depth == 0 {
+                if kb_flow_value(text, start, i, key) is .Some(r) { return .Some(KbRange { s: r.s, e: r.e }) }
+                start = i + 1
+            }
+        }
+        return kb_flow_value(text, start, text.len(), key)
+    }
+    let lines = text.split("\n")
+    let offs: Vec<u64> = []
+    let off: u64 = 0
+    for l in lines {
+        offs.push(off)
+        off += l.len() + 1
+    }
+    let base: u64 = 0
+    for i in 0..lines.len() {
+        if !trim(lines[i]).is_empty() && !trim_matching(lines[i], true, false, false).starts_with("#") {
+            base = kb_indent(lines[i])
+            break
+        }
+    }
+    for li in 0..lines.len() {
+        let line = lines[li].clone()
+        if kb_indent(line) != base { continue }
+        let rest = trim_matching(line, true, false, false)
+        let .Some(ci) = find_at(rest, ":", 0) else { continue }
+        if kb_unquote(slice(rest, 0, ci)) != key { continue }
+        let lo = offs[li]
+        let after = lo + kb_indent(line) + ci + 1
+        let v = slice(text, after, lo + line.len())
+        let lead: u64 = 0
+        while lead < v.len() && v.byte(lead) == ' ' { lead += 1 }
+        let vs = after + lead
+        let vline = slice(text, vs, lo + line.len())
+        if find_at(vline, " #", 0) is .Some(h) { vline = slice(vline, 0, h) }
+        vline = trim_matching(vline, false, true, true)
+        if !vline.is_empty() {
+            let end = if vline.starts_with("[") || vline.starts_with("{") { kb_flow_end(text, vs) } else { vs + vline.len() }
+            let cut = trim_matching(slice(text, vs, end), false, true, true).len() + vs
+            return .Some(KbRange { s: vs, e: cut })
+        }
+        let first: Option<u64> = .None
+        let last_end: u64 = 0
+        for k in li + 1..lines.len() {
+            let l = lines[k].clone()
+            if trim(l).is_empty() { continue }
+            let ind = kb_indent(l)
+            if ind > base || (ind == base && trim_matching(l, true, false, false).starts_with("- ")) {
+                if first.is_none() { first = .Some(offs[k] + ind) }
+                last_end = offs[k] + trim_matching(l, false, true, true).len()
+            } else {
+                break
+            }
+        }
+        let .Some(f) = first else { return .None }
+        return .Some(KbRange { s: f, e: std.num.max<u64>(last_end, f) })
+    }
+    .None
+}
+
+fn kb_lead_spaces(l: str) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while char_at(l, i) is .Some(c) {
+        if !is_js_space(c) { break }
+        i += utf8_width(c)
+        n += 1
+    }
+    n
+}
+
+fn kb_drop_chars(l: str, count: u64) -> str {
+    let i: u64 = 0
+    for _k in 0..count {
+        if i >= l.len() { break }
+        i += step_at(l, i)
+    }
+    tail(l, i)
+}
+
+fn kb_value_text(text: str, multiline: bool, key: str, prefix: u64) -> str {
+    let .Some(r) = kb_value_range(text, multiline, key) else { return "" }
+    let line_start = r.s
+    while line_start > 0 && text.byte(line_start - 1) != '\n' { line_start -= 1 }
+    let column = r.s - line_start + (if line_start == 0 { prefix } else { 0 })
+    let padded = ""
+    for _k in 0..column { padded.push(" ") }
+    padded.push(text[r.s..r.e])
+    let lines = padded.split("\n")
+    let cut: u64 = std.u64.MAX
+    for l in lines {
+        if !trim(l).is_empty() { cut = std.num.min<u64>(cut, kb_lead_spaces(l)) }
+    }
+    if cut == std.u64.MAX { cut = 0 }
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(kb_drop_chars(lines[i], std.num.min<u64>(kb_lead_spaces(lines[i]), cut)))
+    }
+    out
+}
+
+fn kb_truthy(map: Json, key: str) -> Option<Json> {
+    let .Some(v) = map.get(key) else { return .None }
+    if !js_truthy(v) { return .None }
+    .Some(v.clone())
+}
+
+fn kb_apply(mut item: KbItem, data: Option<KbData>) {
+    let .Some(d) = data else { return }
+    if kb_truthy(d.map, "label") is .Some(v) {
+        item.label = js_string(v)
+        item.markdown = false
+    }
+    if kb_truthy(d.map, "icon") is .Some(v) { item.icon = .Some(js_string(v)) }
+    if kb_truthy(d.map, "assigned") is .Some(v) { item.assigned = .Some(js_string(v)) }
+    if kb_truthy(d.map, "ticket") is .Some(v) { item.ticket = .Some(js_string(v)) }
+    if kb_truthy(d.map, "priority") is .Some(v) {
+        if v.as_str() is .Some(s) {
+            item.priority = .Some(s.clone())
+        } else {
+            item.priority = .Some(kb_entities_back(kb_value_text(d.text, d.multiline, "priority", d.prefix)))
+        }
+    }
+}
+
+fn kb_add(mut p: KbParser, id: str, text: str, has_shape: bool, markdown: bool, indent: u64, data: Option<KbData>) fails { Fail } {
+    let first = p.count == 0
+    if first { p.base = indent }
+    if p.shallow { fail failure("Items without section detected: an item is indented less than the first column.") }
+    p.count += 1
+    let is_column = first || indent == p.base
+    if is_column {
+        if p.by_id.lookup(id.clone()) is .Some(ci) {
+            let idx = p.columns[ci].item
+            if has_shape {
+                p.items[idx].label = text.clone()
+                p.items[idx].markdown = markdown
+            }
+            kb_apply(mut p.items[idx], data)
+            p.last = .Some(idx)
+            p.active = ci
+            return
+        }
+    }
+    let col = if is_column { p.columns.len() } else { p.active }
+    let item = KbItem { id: id.clone(), label: text.clone(), markdown, ticket: .None, assigned: .None, priority: .None, icon: .None }
+    kb_apply(mut item, data)
+    if indent < p.base { p.shallow = true }
+    let index = p.items.len()
+    if is_column {
+        p.by_id.insert(id.clone(), col)
+        let cards: Vec<u64> = []
+        p.columns.push(KbColumn { item: index, cards: move cards })
+        p.active = col
+    } else if col < p.columns.len() {
+        p.columns[col].cards.push(index)
+    }
+    p.items.push(move item)
+    p.last = .Some(index)
+}
+
+fn kb_accessibility(mut p: KbParser) fails { Fail } {
+    let title = kb_kind(p) == KB_ACC_TITLE
+    let j = kb_next(mut p)
+    let kind = if title { "accTitle" } else { "accDescr" }
+    let raw = kb_raw(p, j)
+    let image = kind.clone()
+    image.push(tail(raw, std.num.min<u64>(kind.len(), raw.len())))
+    if !title && !image.ends_with("}") {
+        if byte_at(image, tv_skip_blanks(image, 8)) == '{' { fail failure("Unclosed description: `accDescr {` has no closing `}`.") }
+    }
+    if title {
+        p.acc_title = kit_acc_title_value(image)
+    } else {
+        p.acc_descr = kit_acc_descr_value(image)
+    }
+}
+
+fn kb_decoration(mut p: KbParser) fails { Fail } {
+    let icon = kb_kind(p) == KB_ICON
+    let j = kb_next(mut p)
+    let text = kb_raw(p, j)
+    let .Some(last) = p.last else {
+        let what = if icon { "An `::icon(…)`" } else { "A `:::class`" }
+        fail failure("$what line decorates the item before it, and there is none here.")
+    }
+    if icon { p.items[last].icon = .Some(text) }
+}
+
+fn kb_parse(src: str) -> KbParser fails { Fail } {
+    if !bk_detects(src, "kanban")? { fail failure("No diagram type detected: a kanban board starts with `kanban`.") }
+    let prepared = prepare(src)?
+    let t = prepared.text.clone()
+    let toks = kb_lex(t)?
+    let p = KbParser { t: t.clone(), toks: move toks, i: 0, items: [], columns: [], by_id: Map.new(), active: 0, count: 0, base: 0, shallow: false, last: .None, acc_title: "", acc_descr: "", after_blank: false }
+    kb_start(mut p)?
+    while p.i < p.toks.len() {
+        kb_statement(mut p)?
+        kb_stop(mut p)?
+    }
+    p
+}

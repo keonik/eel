@@ -1,0 +1,524 @@
+namespace eel
+
+fn ly_count_crossings(g: LyG, mut fen: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    let last = if g.nr > 0 { g.nr - 1 } else { 0 }
+    for r in 0..last {
+        let low_len = ly_rank_b(g, r + 1) - ly_rank_a(g, r + 1)
+        fen.clear()
+        for _i in 0..low_len + 1 { fen.push(0) }
+        let inserted: u64 = 0
+        for k in ly_rank_a(g, r)..ly_rank_b(g, r) {
+            let v = ly(g.ord[k])
+            for e in ly_dn_a(g, v)..ly_dn_b(g, v) {
+                let i = ly(g.pos[ly(g.dn_n[e])]) + 1
+                let le: u64 = 0
+                while i > 0 {
+                    le += fen[i]
+                    i &= i - 1
+                }
+                total += ly(g.dn_w[e]) * (inserted - le)
+            }
+            for e in ly_dn_a(g, v)..ly_dn_b(g, v) {
+                let i = ly(g.pos[ly(g.dn_n[e])]) + 1
+                let w = ly(g.dn_w[e])
+                while i <= low_len {
+                    fen[i] += w
+                    let zero: u64 = 0
+                    i += i & zero.wrapping_sub(i)
+                }
+                inserted += w
+            }
+        }
+    }
+    total
+}
+
+fn ly_reorder_rank(mut g: LyG, r: u64, use_up: bool, mut keys: Vec<u64>, mut slots: Vec<u32>, mut tmp: Vec<u32>) {
+    let b0 = ly_rank_a(g, r)
+    let b1 = ly_rank_b(g, r)
+    keys.clear()
+    slots.clear()
+    for k in b0..b1 {
+        let v = ly(g.ord[k])
+        let from = if use_up { ly_up_a(g, v) } else { ly_dn_a(g, v) }
+        let to = if use_up { ly_up_b(g, v) } else { ly_dn_b(g, v) }
+        if from >= to { continue }
+        let s: u64 = 0
+        let ws: u64 = 0
+        for e in from..to {
+            let nb = if use_up { g.up_n[e] } else { g.dn_n[e] }
+            let w = if use_up { ly(g.up_w[e]) } else { ly(g.dn_w[e]) }
+            s += ly(g.pos[ly(nb)]) * w
+            ws += w
+        }
+        let bary = s.to_f32() / ws.to_f32()
+        keys.push(std.f32.to_bits(bary).to_u64() * 4294967296 + (k - b0))
+        slots.push((k - b0).to_u32())
+    }
+    if keys.len() < 2 { return }
+    keys.sort()
+    tmp.clear()
+    for k in b0..b1 { tmp.push(g.ord[k]) }
+    for t in 0..keys.len() {
+        let src = keys[t] & 4294967295
+        let dst = ly(slots[t])
+        let v = tmp[src]
+        g.ord[b0 + dst] = v
+        g.pos[ly(v)] = dst.to_u32()
+    }
+}
+
+fn ly_transpose(mut g: LyG, same_parent: bool) -> bool {
+    let any = false
+    for r in 0..g.nr {
+        let a = ly_rank_a(g, r)
+        let b = ly_rank_b(g, r)
+        if b - a < 2 { continue }
+        for k in a..b - 1 {
+            let u = ly(g.ord[k])
+            let v = ly(g.ord[k + 1])
+            if same_parent && g.par[u] != g.par[v] { continue }
+            let c_uv: u64 = 0
+            let c_vu: u64 = 0
+            for side in 0..2 {
+                let u0 = if side == 0 { ly_up_a(g, u) } else { ly_dn_a(g, u) }
+                let u1 = if side == 0 { ly_up_b(g, u) } else { ly_dn_b(g, u) }
+                let v0 = if side == 0 { ly_up_a(g, v) } else { ly_dn_a(g, v) }
+                let v1 = if side == 0 { ly_up_b(g, v) } else { ly_dn_b(g, v) }
+                if (u1 - u0) * (v1 - v0) > 2048 {
+                    c_uv = 0
+                    c_vu = 0
+                    break
+                }
+                for eu in u0..u1 {
+                    let na = if side == 0 { g.up_n[eu] } else { g.dn_n[eu] }
+                    let wa = if side == 0 { g.up_w[eu] } else { g.dn_w[eu] }
+                    let pa = g.pos[ly(na)]
+                    for ev in v0..v1 {
+                        let nb = if side == 0 { g.up_n[ev] } else { g.dn_n[ev] }
+                        let wb = if side == 0 { g.up_w[ev] } else { g.dn_w[ev] }
+                        let pb = g.pos[ly(nb)]
+                        let w = ly(wa) * ly(wb)
+                        if pa > pb {
+                            c_uv += w
+                        } else if pa < pb {
+                            c_vu += w
+                        }
+                    }
+                }
+            }
+            if c_vu < c_uv {
+                let held = g.ord[k]
+                g.ord[k] = g.ord[k + 1]
+                g.ord[k + 1] = held
+                g.pos[u] = (k + 1 - a).to_u32()
+                g.pos[v] = (k - a).to_u32()
+                any = true
+            }
+        }
+    }
+    any
+}
+
+fn ly_sweep_budget(g: LyG, sweeps: u64, fast: bool) -> u64 {
+    if sweeps > 0 { return sweeps }
+    let work = std.num.max<u64>(g.n + g.up_n.len(), 1)
+    let maxit: u64 = if fast { 4 } else { 40 }
+    std.num.clamp<u64>(1000000 / work, 2, maxit)
+}
+
+fn ly_order_plain(mut g: LyG, sweeps: u64, fast: bool, stall_lim: u64) {
+    if g.nr < 2 { return }
+    let iters = ly_sweep_budget(g, sweeps, fast)
+    let keys: Vec<u64> = []
+    let slots: Vec<u32> = []
+    let tmp: Vec<u32> = []
+    let fen: Vec<u64> = []
+    if g.n > 1000000 && sweeps == 0 {
+        for r in 1..g.nr { ly_reorder_rank(mut g, r, true, mut keys, mut slots, mut tmp) }
+        for i in 1..g.nr { ly_reorder_rank(mut g, g.nr - 1 - i, false, mut keys, mut slots, mut tmp) }
+        return
+    }
+    let best = ly_count_crossings(g, mut fen)
+    let best_ord = ly_copy(g.ord)
+    let stall: u64 = 0
+    let big = g.n > 10000
+    for _round in 0..iters {
+        if best == 0 { break }
+        for r in 1..g.nr { ly_reorder_rank(mut g, r, true, mut keys, mut slots, mut tmp) }
+        for i in 1..g.nr { ly_reorder_rank(mut g, g.nr - 1 - i, false, mut keys, mut slots, mut tmp) }
+        if !fast { let _ = ly_transpose(mut g, false) }
+        let c = ly_count_crossings(g, mut fen)
+        if c < best {
+            if big && (best - c) * 200 < best {
+                stall += 1
+            } else {
+                stall = 0
+            }
+            best = c
+            ly_overwrite(mut best_ord, g.ord)
+        } else {
+            stall += 1
+        }
+        if stall >= (if stall_lim > 0 { stall_lim } else if big { 3 } else { 6 }) { break }
+    }
+    ly_overwrite(mut g.ord, best_ord)
+    ly_set_pos(mut g)
+}
+
+@derive(Copy)
+struct LyEntry {
+    group: u32
+    key: f32
+    tie: u32
+    item: u32
+}
+
+@derive(Copy)
+struct LyClusterId {
+    pi: f32
+    cluster: u32
+    slot: u64
+}
+
+@derive(Copy)
+struct LyGroup {
+    group: u64
+    lo: u32
+    clusters: u32
+}
+
+struct LyHier {
+    stamp: Vec<u32>
+    epoch: u32
+    present: Vec<u32>
+    bsum: Vec<f32>
+    bpos: Vec<f32>
+    bcnt: Vec<u32>
+    entries: Vec<LyEntry>
+    glo: Vec<u32>
+    ghi: Vec<u32>
+    out: Vec<u32>
+    stack_lo: Vec<u32>
+    stack_hi: Vec<u32>
+    cl_keys: Vec<f32>
+    cl_ids: Vec<LyClusterId>
+    gcl: Vec<LyGroup>
+}
+
+fn ly_compare_floats(a: f32, b: f32) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+fn ly_cluster_pi(g: LyG, cl: [LyCInfo], mut pi: Vec<f32>) {
+    let ncl = cl.len()
+    let sum = ly_doubles(ncl)
+    let cnt = ly_zeros(ncl)
+    for r in 0..g.nr {
+        let a = ly_rank_a(g, r)
+        let b = ly_rank_b(g, r)
+        let len = (b - a).to_f64()
+        for k in a..b {
+            let v = ly(g.ord[k])
+            let c = g.par[v]
+            if c != LY_NONE {
+                sum[ly(c)] += (g.pos[v].to_f64() + 0.5) / len
+                cnt[ly(c)] += 1
+            }
+        }
+    }
+    for i in 0..ncl {
+        let c = ncl - 1 - i
+        let q = cl[c].parent
+        if q != LY_NONE {
+            sum[ly(q)] += sum[c]
+            cnt[ly(q)] += cnt[c]
+        }
+    }
+    for c in 0..ncl { pi[c] = if cnt[c] > 0 { (sum[c] / cnt[c].to_f64()).to_f32() } else { 0.0 } }
+}
+
+fn ly_slot(c: u32, ncl: u64) -> u64 { if c == LY_NONE { ncl } else { ly(c) } }
+
+fn ly_place(mut sc: LyHier, q: u64, mut off: u32) {
+    let cnt = sc.ghi[q]
+    sc.gcl.push(LyGroup { group: q, lo: off, clusters: sc.glo[q] })
+    sc.glo[q] = off
+    sc.ghi[q] = off
+    off += cnt
+}
+
+fn ly_hier_sort(mut g: LyG, r: u64, key: [f32], pi: [f32], cl: [LyCInfo], cdepth: [u32], active: i32, mut sc: LyHier) {
+    let ncl = cl.len()
+    let a = ly_rank_a(g, r)
+    let b = ly_rank_b(g, r)
+    sc.epoch += 1
+    let epoch = sc.epoch
+    sc.present.clear()
+    for k in a..b {
+        let c = g.par[ly(g.ord[k])]
+        while c != LY_NONE && sc.stamp[ly(c)] != epoch {
+            sc.stamp[ly(c)] = epoch
+            sc.present.push(c)
+            sc.bsum[ly(c)] = 0.0
+            sc.bpos[ly(c)] = 0.0
+            sc.bcnt[ly(c)] = 0
+            c = cl[ly(c)].parent
+        }
+    }
+    for k in a..b {
+        let v = ly(g.ord[k])
+        let c = g.par[v]
+        if c != LY_NONE {
+            sc.bsum[ly(c)] += key[v]
+            sc.bpos[ly(c)] += ly(g.pos[v]).to_f32()
+            sc.bcnt[ly(c)] += 1
+        }
+    }
+    if sc.present.len() > 1 {
+        sc.present.sort_by { x, y => if x > y { .Less } else if x < y { .Greater } else { .Equal } }
+        for i in 0..sc.present.len() {
+            let c = ly(sc.present[i])
+            let q = cl[c].parent
+            if q != LY_NONE {
+                let up = ly(q)
+                sc.bsum[up] += sc.bsum[c]
+                sc.bpos[up] += sc.bpos[c]
+                sc.bcnt[up] += sc.bcnt[c]
+            }
+        }
+    }
+    sc.ghi[ncl] = 0
+    sc.glo[ncl] = 0
+    for i in 0..sc.present.len() {
+        let c = ly(sc.present[i])
+        sc.ghi[c] = 0
+        sc.glo[c] = 0
+    }
+    for k in a..b { sc.ghi[ly_slot(g.par[ly(g.ord[k])], ncl)] += 1 }
+    for i in 0..sc.present.len() {
+        let q = ly_slot(cl[ly(sc.present[i])].parent, ncl)
+        sc.ghi[q] += 1
+        sc.glo[q] += 1
+    }
+    sc.gcl.clear()
+    let off: u32 = 0
+    if sc.ghi[ncl] > 0 { ly_place(mut sc, ncl, mut off) }
+    for i in 0..sc.present.len() {
+        let c = ly(sc.present[i])
+        if sc.ghi[c] > 0 { ly_place(mut sc, c, mut off) }
+    }
+    let total = ly(off)
+    sc.entries.clear()
+    for _i in 0..total { sc.entries.push(LyEntry { group: 0, key: 0.0, tie: 0, item: 0 }) }
+    for k in a..b {
+        let v = g.ord[k]
+        let par = g.par[ly(v)]
+        let kv = if ly_depth(cdepth, par) == active { key[ly(v)] } else { ly(g.pos[ly(v)]).to_f32() }
+        let q = ly_slot(par, ncl)
+        sc.entries[ly(sc.ghi[q])] = LyEntry { group: q.to_u32(), key: kv, tie: (k + ncl + 1).to_u32(), item: v }
+        sc.ghi[q] += 1
+    }
+    for i in 0..sc.present.len() {
+        let c = sc.present[i]
+        let qc = cl[ly(c)].parent
+        let sum = if ly_depth(cdepth, qc) == active { sc.bsum[ly(c)] } else { sc.bpos[ly(c)] }
+        let q = ly_slot(qc, ncl)
+        sc.entries[ly(sc.ghi[q])] = LyEntry { group: q.to_u32(), key: sum / ly(sc.bcnt[ly(c)]).to_f32(), tie: c, item: c | LY_CL_FLAG }
+        sc.ghi[q] += 1
+    }
+    for gi in 0..sc.gcl.len() {
+        let group = sc.gcl[gi].group
+        let ncls = sc.gcl[gi].clusters
+        let i = ly(sc.gcl[gi].lo)
+        let j = ly(sc.ghi[group])
+        let qd: i32 = if group == ncl { -1 } else { cdepth[group].to_i32() }
+        if ncls == 0 && qd != active { continue }
+        if ncls > 1 {
+            sc.cl_keys.clear()
+            sc.cl_ids.clear()
+            for t in i..j {
+                let item = sc.entries[t].item
+                if item & LY_CL_FLAG != 0 {
+                    sc.cl_keys.push(sc.entries[t].key)
+                    let c = item - LY_CL_FLAG
+                    sc.cl_ids.push(LyClusterId { pi: pi[ly(c)], cluster: c, slot: t })
+                }
+            }
+            sc.cl_keys.sort_by { x, y => ly_compare_floats(x, y) }
+            sc.cl_ids.sort_by { x, y => if x.pi < y.pi { .Less } else if x.pi > y.pi { .Greater } else if x.cluster < y.cluster { .Less } else if x.cluster > y.cluster { .Greater } else { .Equal } }
+            for k in 0..sc.cl_ids.len() {
+                let slot = sc.cl_ids[k].slot
+                sc.entries[slot].key = sc.cl_keys[k]
+            }
+        }
+        let part: Vec<LyEntry> = []
+        for t in i..j { part.push(sc.entries[t]) }
+        part.sort_by { x, y => ly_compare_entries(x, y) }
+        for t in i..j { sc.entries[t] = part[t - i] }
+    }
+    sc.out.clear()
+    sc.stack_lo.clear()
+    sc.stack_hi.clear()
+    if !sc.gcl.is_empty() && sc.gcl[0].group == ncl {
+        sc.stack_lo.push(sc.glo[ncl])
+        sc.stack_hi.push(sc.ghi[ncl])
+    }
+    while !sc.stack_lo.is_empty() {
+        let top = sc.stack_lo.len() - 1
+        if sc.stack_lo[top] >= sc.stack_hi[top] {
+            let _ = sc.stack_lo.pop() catch { NotFound => 0 }
+            let _ = sc.stack_hi.pop() catch { NotFound => 0 }
+            continue
+        }
+        let item = sc.entries[ly(sc.stack_lo[top])].item
+        sc.stack_lo[top] += 1
+        if item & LY_CL_FLAG == 0 {
+            sc.out.push(item)
+        } else {
+            let c = ly(item - LY_CL_FLAG)
+            sc.stack_lo.push(sc.glo[c])
+            sc.stack_hi.push(sc.ghi[c])
+        }
+    }
+    for t in 0..sc.out.len() {
+        let v = sc.out[t]
+        g.ord[a + t] = v
+        g.pos[ly(v)] = t.to_u32()
+    }
+}
+
+fn ly_compare_entries(x: LyEntry, y: LyEntry) -> Ordering {
+    let a = std.f32.to_bits(x.key)
+    let b = std.f32.to_bits(y.key)
+    if a < b { .Less } else if a > b { .Greater } else if x.tie < y.tie { .Less } else if x.tie > y.tie { .Greater } else { .Equal }
+}
+
+fn ly_order_hier(mut g: LyG, sweeps: u64, fast: bool, cl: [LyCInfo], cdepth: [u32]) {
+    let ncl = cl.len()
+    let sc = LyHier { stamp: ly_zeros(ncl), epoch: 0, present: [], bsum: ly_floats(ncl, 0.0), bpos: ly_floats(ncl, 0.0), bcnt: ly_zeros(ncl), entries: [], glo: ly_zeros(ncl + 1), ghi: ly_zeros(ncl + 1), out: [], stack_lo: [], stack_hi: [], cl_keys: [], cl_ids: [], gcl: [] }
+    let pi = ly_floats(ncl, 0.0)
+    let key = ly_floats(g.n, 0.0)
+    let anc = ly_filled(g.n, LY_NONE)
+    let nk = ly_floats(g.n, 0.0)
+    let fen: Vec<u64> = []
+    let maxd: i32 = 0
+    for c in 0..cdepth.len() { maxd = std.num.max<i32>(maxd, cdepth[c].to_i32()) }
+    let rank_len: Vec<f64> = []
+    for r in 0..g.nr { rank_len.push((ly_rank_b(g, r) - ly_rank_a(g, r)).to_f64()) }
+    let iters = std.num.min<u64>(ly_sweep_budget(g, sweeps, fast), if fast { 2 } else { 5 })
+    let root: u32 = LY_NONE - 1
+    let work = g.n + g.up_n.len()
+    let flat_sweeps: u64 = if work > 150000 { 1 } else if work > 60000 { 2 } else { 4 }
+    ly_order_plain(mut g, if sweeps > 0 { sweeps } else { flat_sweeps }, fast, 2)
+    ly_cluster_pi(g, cl, mut pi)
+    for r in 0..g.nr {
+        for k in ly_rank_a(g, r)..ly_rank_b(g, r) {
+            let v = ly(g.ord[k])
+            key[v] = ly(g.pos[v]).to_f32()
+        }
+        ly_hier_sort(mut g, r, key, pi, cl, cdepth, -2147483647, mut sc)
+    }
+    if g.nr < 2 { return }
+    let best = ly_count_crossings(g, mut fen)
+    let best_ord = ly_copy(g.ord)
+    for level in 0..=(maxd + 1) {
+        let active = maxd - level
+        for v in 0..g.n {
+            let c = g.par[v]
+            let d = ly_depth(cdepth, c)
+            if d < active {
+                anc[v] = LY_NONE
+                continue
+            }
+            while d > active {
+                c = cl[ly(c)].parent
+                d -= 1
+            }
+            anc[v] = if active < 0 { root } else { c }
+        }
+        let rank_live = ly_flags(g.nr)
+        for v in 0..g.n {
+            if anc[v] != LY_NONE { rank_live[ly(g.rank[v])] = true }
+        }
+        ly_overwrite(mut g.ord, best_ord)
+        ly_set_pos(mut g)
+        let stall: u64 = 0
+        for _round in 0..iters {
+            ly_cluster_pi(g, cl, mut pi)
+            {
+                let sum = ly_doubles(ncl)
+                let cnt = ly_zeros(ncl)
+                for v in 0..g.n {
+                    let pv = g.par[v]
+                    if anc[v] == LY_NONE || pv == LY_NONE || cdepth[ly(pv)].to_i32() <= active { continue }
+                    let s: f64 = 0.0
+                    let w: f64 = 0.0
+                    for side in 0..2 {
+                        let from = if side == 0 { ly_up_a(g, v) } else { ly_dn_a(g, v) }
+                        let to = if side == 0 { ly_up_b(g, v) } else { ly_dn_b(g, v) }
+                        for e in from..to {
+                            let nb = ly(if side == 0 { g.up_n[e] } else { g.dn_n[e] })
+                            let weight = if side == 0 { g.up_w[e] } else { g.dn_w[e] }
+                            if anc[nb] != anc[v] { continue }
+                            let len = rank_len[ly(g.rank[nb])]
+                            let wt = weight.to_f64()
+                            s += (g.pos[nb].to_f64() + 0.5) / len * wt
+                            w += wt
+                        }
+                    }
+                    nk[v] = if w > 0.0 { (s / w).to_f32() } else { ((g.pos[v].to_f64() + 0.5) / rank_len[ly(g.rank[v])]).to_f32() }
+                    let c = g.par[v]
+                    while c != LY_NONE && cdepth[ly(c)].to_i32() > active {
+                        sum[ly(c)] += nk[v].to_f64()
+                        cnt[ly(c)] += 1
+                        c = cl[ly(c)].parent
+                    }
+                }
+                for c in 0..ncl {
+                    if cdepth[c].to_i32() == active + 1 && cnt[c] > 0 { pi[c] = (sum[c] / cnt[c].to_f64()).to_f32() }
+                }
+            }
+            for dir in 0..2 {
+                let up = dir == 0
+                for step in 1..g.nr {
+                    let r = if up { step } else { g.nr - 1 - step }
+                    if !rank_live[r] { continue }
+                    for k in ly_rank_a(g, r)..ly_rank_b(g, r) {
+                        let v = ly(g.ord[k])
+                        let from = if up { ly_up_a(g, v) } else { ly_dn_a(g, v) }
+                        let to = if up { ly_up_b(g, v) } else { ly_dn_b(g, v) }
+                        let s: f32 = 0.0
+                        let ws: f32 = 0.0
+                        if anc[v] != LY_NONE {
+                            for e in from..to {
+                                let nb = ly(if up { g.up_n[e] } else { g.dn_n[e] })
+                                let weight = if up { g.up_w[e] } else { g.dn_w[e] }
+                                if anc[nb] != anc[v] { continue }
+                                let w = ly(weight).to_f32()
+                                s += ly(g.pos[nb]).to_f32() * w
+                                ws += w
+                            }
+                        }
+                        key[v] = if ws > 0.0 { s / ws } else { ly(g.pos[v]).to_f32() }
+                    }
+                    ly_hier_sort(mut g, r, key, pi, cl, cdepth, active, mut sc)
+                }
+            }
+            if !fast { let _ = ly_transpose(mut g, true) }
+            let c = ly_count_crossings(g, mut fen)
+            let gain_small = c >= best || (best - c) * 200 < best
+            if c < best {
+                best = c
+                ly_overwrite(mut best_ord, g.ord)
+            }
+            if gain_small {
+                stall += 1
+            } else {
+                stall = 0
+            }
+            if stall >= 1 { break }
+        }
+    }
+    ly_overwrite(mut g.ord, best_ord)
+    ly_set_pos(mut g)
+}

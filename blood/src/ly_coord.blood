@@ -1,0 +1,578 @@
+namespace eel
+
+@derive(Copy)
+struct LyCand {
+    at: u32
+    u: u32
+    sg: u32
+}
+
+fn ly_compare_cands(a: LyCand, b: LyCand) -> Ordering {
+    if a.at != b.at { return if a.at < b.at { .Less } else { .Greater } }
+    if a.u != b.u { return if a.u < b.u { .Less } else { .Greater } }
+    if a.sg < b.sg { .Less } else if a.sg > b.sg { .Greater } else { .Equal }
+}
+
+fn ly_bk_variant(g: LyG, sep_after: [f32], marked: [bool], down: bool, mirror: bool) -> Vec<f32> {
+    let ni = g.n
+    let nr = g.nr
+    let root: Vec<u32> = Vec.with_capacity<u32>(ni)
+    for v in 0..ni { root.push(v.to_u32()) }
+    let align = ly_copy(root)
+    let cand: Vec<LyCand> = []
+    for ri in 0..nr {
+        let r = if down { ri } else { nr - 1 - ri }
+        let a0 = ly_rank_a(g, r)
+        let len = ly_rank_b(g, r) - a0
+        let rr: i64 = -1
+        for kv in 0..len {
+            let a = if mirror { len - 1 - kv } else { kv }
+            let v = ly(g.ord[a0 + a])
+            let from = if down { ly_up_a(g, v) } else { ly_dn_a(g, v) }
+            let to = if down { ly_up_b(g, v) } else { ly_dn_b(g, v) }
+            if from >= to { continue }
+            if to - from == 1 {
+                let u = ly(if down { g.up_n[from] } else { g.dn_n[from] })
+                let sg = ly(if down { g.up_g[from] } else { g.dn_g[from] })
+                let ulen = (ly_rank_b(g, ly(g.rank[u])) - ly_rank_a(g, ly(g.rank[u]))).to_u32()
+                let pu = g.pos[u]
+                let vp = if mirror { ulen - 1 - pu } else { pu }
+                if align[v] == v.to_u32() && !marked[sg] && rr < vp.to_i64() {
+                    align[u] = v.to_u32()
+                    root[v] = root[u]
+                    align[v] = root[v]
+                    rr = vp.to_i64()
+                }
+                continue
+            }
+            cand.clear()
+            for e in from..to {
+                let u = if down { g.up_n[e] } else { g.dn_n[e] }
+                let sg = if down { g.up_g[e] } else { g.dn_g[e] }
+                let ulen = (ly_rank_b(g, ly(g.rank[ly(u)])) - ly_rank_a(g, ly(g.rank[ly(u)]))).to_u32()
+                let pu = g.pos[ly(u)]
+                cand.push(LyCand { at: if mirror { ulen - 1 - pu } else { pu }, u, sg })
+            }
+            if cand.len() > 1 { cand.sort_by { x, y => ly_compare_cands(x, y) } }
+            let d = cand.len()
+            let m0 = (d - 1) / 2
+            let m1 = d / 2
+            for step in 0..2 {
+                if step == 1 && m1 == m0 { break }
+                let mi = if step == 0 { m0 } else { m1 }
+                if align[v] == v.to_u32() {
+                    let vp = cand[mi].at
+                    let u = ly(cand[mi].u)
+                    let sg = ly(cand[mi].sg)
+                    if !marked[sg] && rr < vp.to_i64() {
+                        align[u] = v.to_u32()
+                        root[v] = root[u]
+                        align[v] = root[v]
+                        rr = vp.to_i64()
+                    }
+                }
+            }
+        }
+    }
+    let bf: Vec<u32> = Vec.with_capacity<u32>(ni)
+    let bt: Vec<u32> = Vec.with_capacity<u32>(ni)
+    let bw: Vec<f32> = Vec.with_capacity<f32>(ni)
+    for r in 0..nr {
+        let a0 = ly_rank_a(g, r)
+        let len = ly_rank_b(g, r) - a0
+        for kv in 1..std.num.max<u64>(len, 1) {
+            let ap = if mirror { len - kv } else { kv - 1 }
+            let ac = if mirror { len - kv - 1 } else { kv }
+            let si = if mirror { len - kv - 1 } else { kv - 1 }
+            let ru = root[ly(g.ord[a0 + ap])]
+            let rv = root[ly(g.ord[a0 + ac])]
+            if ru != rv {
+                bf.push(ru)
+                bt.push(rv)
+                bw.push(sep_after[a0 + si])
+            }
+        }
+    }
+    let ne = bf.len()
+    let bs = ly_zeros(ni + 1)
+    let indeg = ly_zeros(ni)
+    for e in 0..ne {
+        bs[ly(bf[e]) + 1] += 1
+        indeg[ly(bt[e])] += 1
+    }
+    ly_prefix(mut bs)
+    let ot = ly_zeros(ne)
+    let ow = ly_floats(ne, 0.0)
+    {
+        let fill = ly_copy(bs)
+        for e in 0..ne {
+            let f = ly(bf[e])
+            ot[ly(fill[f])] = bt[e]
+            ow[ly(fill[f])] = bw[e]
+            fill[f] += 1
+        }
+    }
+    let xs = ly_floats(ni, 0.0)
+    let queue: Vec<u32> = []
+    for v in 0..ni {
+        if root[v] == v.to_u32() && indeg[v] == 0 { queue.push(v.to_u32()) }
+    }
+    let head: u64 = 0
+    while head < queue.len() {
+        let u = ly(queue[head])
+        head += 1
+        for e in ly(bs[u])..ly(bs[u + 1]) {
+            let v = ly(ot[e])
+            let cand_x = xs[u] + ow[e]
+            if cand_x > xs[v] { xs[v] = cand_x }
+            indeg[v] -= 1
+            if indeg[v] == 0 { queue.push(v.to_u32()) }
+        }
+    }
+    let out: Vec<f32> = Vec.with_capacity<f32>(ni)
+    for v in 0..ni { out.push(if mirror { -xs[ly(root[v])] } else { xs[ly(root[v])] }) }
+    out
+}
+
+fn ly_brandes_koepf(g: LyG, sep_after: [f32], sweeps: u64, fast: bool) -> Vec<f32> needs { std.tasks.Tasks } {
+    let ni = g.n
+    let nr = g.nr
+    let marked = ly_flags(g.ns)
+    for r in 0..std.num.max<u64>(nr, 1) - 1 {
+        let ulen = ly_rank_b(g, r) - ly_rank_a(g, r)
+        let l0 = ly_rank_a(g, r + 1)
+        let llen = ly_rank_b(g, r + 1) - l0
+        if ulen == 0 || llen == 0 { continue }
+        let k0: u64 = 0
+        let l: u64 = 0
+        for l1 in 0..llen {
+            let v = ly(g.ord[l0 + l1])
+            let inner: Option<u64> = .None
+            if g.kind[v] != 0 && ly_up_b(g, v) - ly_up_a(g, v) == 1 {
+                let u = ly(g.up_n[ly_up_a(g, v)])
+                if g.kind[u] != 0 { inner = .Some(ly(g.pos[u])) }
+            }
+            if l1 == llen - 1 || inner.is_some() {
+                let k1 = inner ?? (ulen - 1)
+                while l <= l1 {
+                    let w = ly(g.ord[l0 + l])
+                    for e in ly_up_a(g, w)..ly_up_b(g, w) {
+                        let k = ly(g.pos[ly(g.up_n[e])])
+                        if k < k0 || k > k1 { marked[ly(g.up_g[e])] = true }
+                    }
+                    l += 1
+                }
+                k0 = k1
+            }
+        }
+    }
+    let four = !(fast || (ni > 1000000 && sweeps == 0))
+    let mirrors: Vec<bool> = []
+    let variants: u64 = if four { 4 } else { 2 }
+    for k in 0..variants { mirrors.push(k % 2 == 1) }
+    let xs: Vec<Vec<f32>> = []
+    if ni >= 40000 {
+        xs = std.tasks.run_workers(mirrors.len()) { k => ly_bk_variant(g, sep_after, marked, k < 2, k % 2 == 1) }
+    } else {
+        for k in 0..mirrors.len() { xs.push(ly_bk_variant(g, sep_after, marked, k < 2, k % 2 == 1)) }
+    }
+    let lo: Vec<f32> = []
+    let hi: Vec<f32> = []
+    for k in 0..xs.len() {
+        let low = std.f32.INFINITY
+        let high = std.f32.NEG_INFINITY
+        for i in 0..ni {
+            low = min32(low, xs[k][i] - g.w[i] * 0.5)
+            high = max32(high, xs[k][i] + g.w[i] * 0.5)
+        }
+        lo.push(low)
+        hi.push(high)
+    }
+    let s: u64 = 0
+    for k in 1..xs.len() {
+        if hi[k] - lo[k] < hi[s] - lo[s] { s = k }
+    }
+    let shifts: Vec<f32> = []
+    for k in 0..xs.len() { shifts.push(if mirrors[k] { hi[s] - hi[k] } else { lo[s] - lo[k] }) }
+    let out: Vec<f32> = Vec.with_capacity<f32>(ni)
+    let c: Vec<f32> = []
+    for i in 0..ni {
+        if xs.len() == 4 {
+            c.clear()
+            for k in 0..4 { c.push(xs[k][i] + shifts[k]) }
+            c.sort_by { a, b => ly_compare_floats(a, b) }
+            out.push((c[1] + c[2]) * 0.5)
+        } else {
+            out.push((xs[0][i] + shifts[0] + xs[1][i] + shifts[1]) * 0.5)
+        }
+    }
+    out
+}
+
+struct LyCons {
+    is_: Vec<u32>
+    ic: Vec<u32>
+    l: Vec<u32>
+    r: Vec<u32>
+    gap: Vec<f32>
+}
+
+fn ly_cons_add(mut from: Vec<u32>, mut to: Vec<u32>, mut gap: Vec<f32>, f: u32, t: u32, g: f32) {
+    from.push(f)
+    to.push(t)
+    gap.push(g)
+}
+
+fn ly_cluster_fix(g: LyG, cl: [LyCInfo], cdepth: [u32], p: LyParams, refine: bool, mut x: Vec<f32>, mut left: Vec<f32>, mut right: Vec<f32>) {
+    let ni = g.n
+    let ncl = cl.len()
+    let nv = ni + 2 * ncl
+    let cf: Vec<u32> = []
+    let ct: Vec<u32> = []
+    let cgap: Vec<f32> = []
+    for i in 0..ni {
+        let c = g.par[i]
+        if c != LY_NONE {
+            let q = ly(c)
+            ly_cons_add(mut cf, mut ct, mut cgap, (ni + 2 * q).to_u32(), i.to_u32(), cl[q].xlo + g.w[i] * 0.5)
+            ly_cons_add(mut cf, mut ct, mut cgap, i.to_u32(), (ni + 2 * q + 1).to_u32(), g.w[i] * 0.5 + cl[q].xhi)
+        }
+    }
+    for c in 0..ncl {
+        let q = cl[c].parent
+        if q != LY_NONE {
+            let up = ly(q)
+            ly_cons_add(mut cf, mut ct, mut cgap, (ni + 2 * up).to_u32(), (ni + 2 * c).to_u32(), cl[up].xlo)
+            ly_cons_add(mut cf, mut ct, mut cgap, (ni + 2 * c + 1).to_u32(), (ni + 2 * up + 1).to_u32(), cl[up].xhi)
+        }
+        ly_cons_add(mut cf, mut ct, mut cgap, (ni + 2 * c).to_u32(), (ni + 2 * c + 1).to_u32(), cl[c].min_w)
+    }
+    for r in 0..g.nr {
+        let a0 = ly_rank_a(g, r)
+        let b0 = ly_rank_b(g, r)
+        for k in a0..std.num.max<u64>(b0, a0 + 1) - 1 {
+            let a = ly(g.ord[k])
+            let b = ly(g.ord[k + 1])
+            let ga = if g.kind[a] == 0 { p.node_gap } else { p.edge_gap }
+            let gb = if g.kind[b] == 0 { p.node_gap } else { p.edge_gap }
+            let gap = (ga + gb) * 0.5
+            let pa = g.par[a]
+            let pb = g.par[b]
+            let ea = a.to_u32()
+            let eb = b.to_u32()
+            let ac = false
+            let bc = false
+            while pa != pb {
+                if ly_depth(cdepth, pa) >= ly_depth(cdepth, pb) {
+                    ea = pa
+                    ac = true
+                    pa = cl[ly(pa)].parent
+                } else {
+                    eb = pb
+                    bc = true
+                    pb = cl[ly(pb)].parent
+                }
+            }
+            let fv = if ac { (ni + 2 * ly(ea) + 1).to_u32() } else { ea }
+            let fo: f32 = if ac { 0.0 } else { g.w[ly(ea)] * 0.5 }
+            let tv = if bc { (ni + 2 * ly(eb)).to_u32() } else { eb }
+            let to: f32 = if bc { 0.0 } else { g.w[ly(eb)] * 0.5 }
+            ly_cons_add(mut cf, mut ct, mut cgap, fv, tv, fo + gap + to)
+        }
+    }
+    let ne = cf.len()
+    let is_ = ly_zeros(nv + 1)
+    for k in 0..ne { is_[ly(ct[k]) + 1] += 1 }
+    ly_prefix(mut is_)
+    let ic = ly_zeros(ne)
+    {
+        let fill = ly_copy(is_)
+        for k in 0..ne {
+            let t = ly(ct[k])
+            ic[ly(fill[t])] = k.to_u32()
+            fill[t] += 1
+        }
+    }
+    let cs = ly_zeros(nv + 1)
+    let indeg = ly_zeros(nv)
+    for k in 0..ne {
+        cs[ly(cf[k]) + 1] += 1
+        indeg[ly(ct[k])] += 1
+    }
+    ly_prefix(mut cs)
+    let ot = ly_zeros(ne)
+    let ow = ly_floats(ne, 0.0)
+    {
+        let fill = ly_copy(cs)
+        for k in 0..ne {
+            let f = ly(cf[k])
+            ot[ly(fill[f])] = ct[k]
+            ow[ly(fill[f])] = cgap[k]
+            fill[f] += 1
+        }
+    }
+
+    let v0 = ly_floats(nv, 0.0)
+    for i in 0..ni { v0[i] = x[i] }
+    let tmin = ly_floats(ncl, std.f32.INFINITY)
+    let tmax = ly_floats(ncl, std.f32.NEG_INFINITY)
+    for i in 0..ni {
+        let c = g.par[i]
+        if c != LY_NONE {
+            tmin[ly(c)] = min32(tmin[ly(c)], x[i] - g.w[i] * 0.5)
+            tmax[ly(c)] = max32(tmax[ly(c)], x[i] + g.w[i] * 0.5)
+        }
+    }
+    for i in 0..ncl {
+        let c = ncl - 1 - i
+        let l = if std.f32.is_finite(tmin[c]) { tmin[c] - cl[c].xlo } else { 0.0 }
+        let r = if std.f32.is_finite(tmax[c]) { max32(tmax[c] + cl[c].xhi, l + cl[c].min_w) } else { l + cl[c].min_w }
+        v0[ni + 2 * c] = l
+        v0[ni + 2 * c + 1] = r
+        let q = cl[c].parent
+        if q != LY_NONE {
+            tmin[ly(q)] = min32(tmin[ly(q)], l)
+            tmax[ly(q)] = max32(tmax[ly(q)], r)
+        }
+    }
+
+    let topo: Vec<u32> = Vec.with_capacity<u32>(nv)
+    for v in 0..nv {
+        if indeg[v] == 0 { topo.push(v.to_u32()) }
+    }
+    let head: u64 = 0
+    while head < topo.len() {
+        let u = ly(topo[head])
+        head += 1
+        for e in ly(cs[u])..ly(cs[u + 1]) {
+            let v = ly(ot[e])
+            indeg[v] -= 1
+            if indeg[v] == 0 { topo.push(v.to_u32()) }
+        }
+    }
+    let solved = topo.len() == nv
+    let xf = ly_copy_floats(v0)
+    if solved {
+        let xr = ly_copy_floats(v0)
+        for at in 0..topo.len() {
+            let u = ly(topo[at])
+            for e in ly(cs[u])..ly(cs[u + 1]) {
+                let v = ly(ot[e])
+                let c = xr[u] + ow[e]
+                if c > xr[v] { xr[v] = c }
+            }
+        }
+        let xl = ly_copy_floats(v0)
+        let back = topo.len()
+        while back > 0 {
+            back -= 1
+            let u = ly(topo[back])
+            for e in ly(cs[u])..ly(cs[u + 1]) {
+                let c = xl[ly(ot[e])] - ow[e]
+                if c < xl[u] { xl[u] = c }
+            }
+        }
+        for i in 0..nv { xf[i] = (xr[i] + xl[i]) * 0.5 }
+        if refine {
+            let cons = LyCons { is_: move is_, ic: move ic, l: move cf, r: move ct, gap: move cgap }
+            ly_refine_hier(g, cl, cdepth, cons, p.fast, mut xf)
+        }
+    }
+    for i in 0..ni { x[i] = xf[i] }
+
+    for c in 0..ncl {
+        tmin[c] = std.f32.INFINITY
+        tmax[c] = std.f32.NEG_INFINITY
+    }
+    for i in 0..ni {
+        let c = g.par[i]
+        if c != LY_NONE {
+            tmin[ly(c)] = min32(tmin[ly(c)], xf[i] - g.w[i] * 0.5)
+            tmax[ly(c)] = max32(tmax[ly(c)], xf[i] + g.w[i] * 0.5)
+        }
+    }
+    for i in 0..ncl {
+        let c = ncl - 1 - i
+        let l = if std.f32.is_finite(tmin[c]) { tmin[c] - cl[c].xlo } else { xf[ni + 2 * c] }
+        let r = if std.f32.is_finite(tmax[c]) { tmax[c] + cl[c].xhi } else { xf[ni + 2 * c + 1] }
+        let need = cl[c].min_w
+        if r - l < need {
+            let extra = need - (r - l)
+            let lo = if solved { xf[ni + 2 * c] } else { std.f32.NEG_INFINITY }
+            let hi = if solved { xf[ni + 2 * c + 1] - need } else { std.f32.INFINITY }
+            l = max32(min32(l - extra * 0.5, hi), lo)
+            r = l + need
+        }
+        left[c] = l
+        right[c] = r
+        let q = cl[c].parent
+        if q != LY_NONE {
+            tmin[ly(q)] = min32(tmin[ly(q)], l)
+            tmax[ly(q)] = max32(tmax[ly(q)], r)
+        }
+    }
+}
+
+@derive(Copy)
+struct LyHeapItem {
+    slack: f32
+    k: u32
+}
+
+fn ly_total_order(v: f32) -> u32 {
+    let bits = std.f32.to_bits(v)
+    if bits >= 2147483648 { 4294967295 - bits } else { bits + 2147483648 }
+}
+
+fn ly_before(a: LyHeapItem, b: LyHeapItem) -> bool {
+    let x = ly_total_order(a.slack)
+    let y = ly_total_order(b.slack)
+    x < y || (x == y && a.k < b.k)
+}
+
+fn ly_heap_push(mut heap: Vec<LyHeapItem>, item: LyHeapItem) {
+    heap.push(item)
+    let at = heap.len() - 1
+    while at > 0 {
+        let up = (at - 1) / 2
+        if !ly_before(item, heap[up]) { break }
+        heap[at] = heap[up]
+        at = up
+    }
+    heap[at] = item
+}
+
+fn ly_heap_pop(mut heap: Vec<LyHeapItem>) {
+    if heap.is_empty() { return }
+    let end = heap.len() - 1
+    let item = heap[end]
+    let _ = heap.pop() catch { NotFound => LyHeapItem { slack: 0.0, k: 0 } }
+    if heap.is_empty() { return }
+    let at: u64 = 0
+    let n = heap.len()
+    loop {
+        let child = 2 * at + 1
+        if child >= n { break }
+        if child + 1 < n && ly_before(heap[child + 1], heap[child]) { child += 1 }
+        if !ly_before(heap[child], item) { break }
+        heap[at] = heap[child]
+        at = child
+    }
+    heap[at] = item
+}
+
+struct LyVpsc {
+    blk: Vec<u32>
+    off: Vec<f32>
+    pos: Vec<f32>
+    wsum: Vec<f32>
+    wd: Vec<f32>
+    mem: Vec<Vec<u32>>
+    heap: Vec<Vec<LyHeapItem>>
+}
+
+fn LyVpsc.new(nv: u64) -> LyVpsc {
+    let mem: Vec<Vec<u32>> = []
+    let heap: Vec<Vec<LyHeapItem>> = []
+    for _i in 0..nv {
+        mem.push([])
+        heap.push([])
+    }
+    LyVpsc { blk: ly_zeros(nv), off: ly_floats(nv, 0.0), pos: ly_floats(nv, 0.0), wsum: ly_floats(nv, 0.0), wd: ly_floats(nv, 0.0), mem: move mem, heap: move heap }
+}
+
+fn ly_vx(s: LyVpsc, v: u64) -> f32 { s.pos[ly(s.blk[v])] + s.off[v] }
+
+fn ly_slack(s: LyVpsc, l: [u32], r: [u32], gap: [f32], k: u64) -> f32 { ly_vx(s, ly(r[k])) - ly_vx(s, ly(l[k])) - gap[k] }
+
+fn ly_solve(mut s: LyVpsc, is_: [u32], ic: [u32], l: [u32], r: [u32], gap: [f32], topo: [u32], d: [f32], w: [f32], mut out: Vec<f32>) {
+    let satisfied = true
+    for k in 0..l.len() {
+        if !(d[ly(r[k])] - d[ly(l[k])] >= gap[k] - 1e-3) {
+            satisfied = false
+            break
+        }
+    }
+    if satisfied {
+        for i in 0..d.len() { out[i] = d[i] }
+        return
+    }
+    for t in 0..topo.len() {
+        let vi = ly(topo[t])
+        s.blk[vi] = topo[t]
+        s.off[vi] = 0.0
+        s.pos[vi] = d[vi]
+        s.wsum[vi] = w[vi]
+        s.wd[vi] = w[vi] * d[vi]
+        s.mem[vi].clear()
+        s.mem[vi].push(topo[t])
+        s.heap[vi].clear()
+        for q in ly(is_[vi])..ly(is_[vi + 1]) {
+            let k = ic[q]
+            let slack = ly_slack(s, l, r, gap, ly(k))
+            ly_heap_push(mut s.heap[vi], LyHeapItem { slack, k })
+        }
+        let b = vi
+        loop {
+            let found: Option<LyHeapItem> = .None
+            while !s.heap[b].is_empty() {
+                let top = s.heap[b][0]
+                let ku = ly(top.k)
+                if ly(s.blk[ly(l[ku])]) == b {
+                    ly_heap_pop(mut s.heap[b])
+                    continue
+                }
+                let slack = ly_slack(s, l, r, gap, ku)
+                if abs32(slack - top.slack) > 1e-3 {
+                    ly_heap_pop(mut s.heap[b])
+                    ly_heap_push(mut s.heap[b], LyHeapItem { slack, k: top.k })
+                    continue
+                }
+                found = .Some(LyHeapItem { slack, k: top.k })
+                break
+            }
+            let .Some(best) = found else { break }
+            if best.slack >= -1e-3 { break }
+            let ku = ly(best.k)
+            let a = ly(s.blk[ly(l[ku])])
+            let lv = ly(l[ku])
+            let rv = ly(r[ku])
+            let bigger = s.mem[a].len() > s.mem[b].len()
+            let keep = if bigger { a } else { b }
+            let gone = if bigger { b } else { a }
+            let shift = if bigger { s.off[lv] + gap[ku] - s.off[rv] } else { s.off[rv] - gap[ku] - s.off[lv] }
+            for i in 0..s.mem[gone].len() {
+                let m = s.mem[gone][i]
+                let mi = ly(m)
+                s.off[mi] += shift
+                s.blk[mi] = keep.to_u32()
+                s.wsum[keep] += w[mi]
+                s.wd[keep] += w[mi] * (d[mi] - s.off[mi])
+                s.mem[keep].push(m)
+            }
+            s.mem[gone].clear()
+            if s.heap[keep].len() < s.heap[gone].len() {
+                let smaller = std.mem.take(mut s.heap[keep])
+                let larger = std.mem.take(mut s.heap[gone])
+                s.heap[keep] = move larger
+                s.heap[gone] = move smaller
+            }
+            for i in 0..s.heap[gone].len() {
+                let item = s.heap[gone][i]
+                ly_heap_push(mut s.heap[keep], item)
+            }
+            s.heap[gone].clear()
+            s.pos[keep] = s.wd[keep] / s.wsum[keep]
+            b = keep
+        }
+    }
+    for t in 0..topo.len() {
+        let vi = ly(topo[t])
+        let xv = ly_vx(s, vi)
+        for q in ly(is_[vi])..ly(is_[vi + 1]) {
+            let k = ly(ic[q])
+            xv = max32(xv, out[ly(l[k])] + gap[k])
+        }
+        out[vi] = xv
+    }
+}

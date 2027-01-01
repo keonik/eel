@@ -1,0 +1,699 @@
+namespace eel
+
+const YD_SCALAR: u8 = 0
+const YD_SEQ: u8 = 1
+const YD_MAP: u8 = 2
+const YD_ALIAS: u8 = 3
+
+const YD_NULL: u8 = 0
+const YD_BOOL: u8 = 1
+const YD_NUM: u8 = 2
+const YD_STR: u8 = 3
+
+const YD_PLAIN: u8 = 0
+const YD_SINGLE: u8 = 1
+const YD_DOUBLE: u8 = 2
+const YD_LITERAL: u8 = 3
+const YD_FOLDED: u8 = 4
+
+struct YdScalar {
+    kind: u8
+    flag: bool
+    number: f64
+    text: str
+}
+
+struct YdNode {
+    kind: u8
+    value: YdScalar
+    style: u8
+    start: u64
+    end: u64
+    items: Vec<u64>
+    keys: Vec<str>
+    key_starts: Vec<u64>
+    key_ends: Vec<u64>
+    name: str
+    target: u64
+}
+
+struct YdAnchor {
+    name: str
+    end: u64
+}
+
+struct YdReader {
+    y: Yaml
+    nodes: Vec<YdNode>
+    node: Option<u64>
+    anchors: Map<str, u64>
+    pending: Option<YdAnchor>
+}
+
+struct YdTree {
+    nodes: Vec<YdNode>
+    root: Option<u64>
+    src: Vec<u32>
+}
+
+fn yd_null() -> YdScalar { YdScalar { kind: YD_NULL, flag: false, number: 0.0, text: "" } }
+
+fn yd_str(move text: str) -> YdScalar { YdScalar { kind: YD_STR, flag: false, number: 0.0, text } }
+
+fn yd_copy_scalar(v: YdScalar) -> YdScalar { YdScalar { kind: v.kind, flag: v.flag, number: v.number, text: v.text.clone() } }
+
+fn yd_push(mut r: YdReader, kind: u8, move value: YdScalar, style: u8, start: u64, end: u64) -> u64 {
+    let items: Vec<u64> = []
+    let keys: Vec<str> = []
+    let key_starts: Vec<u64> = []
+    let key_ends: Vec<u64> = []
+    r.nodes.push(YdNode { kind, value, style, start, end, items, keys, key_starts, key_ends, name: "", target: 0 })
+    r.nodes.len() - 1
+}
+
+fn yd_take(mut r: YdReader, at: u64) -> u64 {
+    let have = r.node
+    r.node = .None
+    if have is .Some(n) { return n }
+    yd_push(mut r, YD_SCALAR, yd_null(), YD_PLAIN, at, at)
+}
+
+fn yd_save_anchor(mut r: YdReader, name: str, node: u64) {
+    if r.nodes[node].kind == YD_ALIAS { return }
+    if r.anchors.contains(name) { let _ = r.anchors.remove(name.clone()) }
+    r.anchors.insert(name.clone(), node)
+}
+
+fn yd_take_pending(mut r: YdReader, node: u64) {
+    let name = ""
+    let have = false
+    if r.pending is .Some(p) {
+        name = p.name.clone()
+        have = true
+    }
+    r.pending = .None
+    if have { yd_save_anchor(mut r, name, node) }
+}
+
+fn yd_leaf(mut r: YdReader, move value: YdScalar, start: u64, end: u64, style: u8) -> u64 {
+    let n = yd_push(mut r, YD_SCALAR, value, style, start, end)
+    r.node = .Some(n)
+    yd_take_pending(mut r, n)
+    n
+}
+
+fn yd_empty_scalar_anchor(mut r: YdReader, name: str, at: u64) {
+    let n = yd_push(mut r, YD_SCALAR, yd_null(), YD_PLAIN, at, at)
+    r.node = .Some(n)
+    yd_save_anchor(mut r, name, n)
+}
+
+fn yd_empty_pending(mut r: YdReader) -> bool {
+    let name = ""
+    let end: u64 = 0
+    let have = false
+    if r.pending is .Some(p) {
+        name = p.name.clone()
+        end = p.end
+        have = true
+    }
+    if !have { return false }
+    r.pending = .None
+    yd_empty_scalar_anchor(mut r, name, end)
+    true
+}
+
+fn yd_js_num(f: f64) -> str {
+    if std.f64.is_nan(f) { return "NaN" }
+    if f == 0.0 { return "0" }
+    if std.f64.is_infinite(f) { return if f > 0.0 { "Infinity" } else { "-Infinity" } }
+    let shown = num(std.f64.abs(f))
+    let digits = std.bytes.Bytes.new()
+    let point: i64 = -1
+    let count: i64 = 0
+    let leading_zeros: i64 = 0
+    let seen = false
+    for i in 0..shown.len() {
+        let c = shown.byte(i)
+        if c == '.' {
+            point = count
+            continue
+        }
+        count += 1
+        if c == '0' && !seen {
+            leading_zeros += 1
+            continue
+        }
+        seen = true
+        digits.push_byte(c)
+    }
+    if point < 0 { point = count }
+    let text = digits.to_str() catch { _ => "" }
+    let keep = text.len()
+    while keep > 1 && text.byte(keep - 1) == '0' { keep -= 1 }
+    let d = slice(text, 0, keep)
+    let k = d.len().to_i64()
+    let n = point - leading_zeros
+    let out = if f < 0.0 { "-" } else { "" }
+    if k <= n && n <= 21 {
+        out.push(d)
+        for _ in 0..(n - k).to_u64() { out.push("0") }
+    } else if 0 < n && n <= 21 {
+        out.push(slice(d, 0, n.to_u64()))
+        out.push(".")
+        out.push(tail(d, n.to_u64()))
+    } else if -6 < n && n <= 0 {
+        out.push("0.")
+        for _ in 0..(0 - n).to_u64() { out.push("0") }
+        out.push(d)
+    } else {
+        out.push(slice(d, 0, 1))
+        if k > 1 {
+            out.push(".")
+            out.push(tail(d, 1))
+        }
+        out.push("e")
+        out.push(if n - 1 >= 0 { "+" } else { "-" })
+        let exponent = if n - 1 >= 0 { n - 1 } else { 1 - n }
+        out.push("$exponent")
+    }
+    out
+}
+
+fn yd_key_string(nodes: Vec<YdNode>, at: u64, mut seen: Set<u64>) -> str {
+    if nodes[at].kind == YD_ALIAS { return yd_key_string(nodes, nodes[at].target, mut seen) }
+    if nodes[at].kind == YD_MAP { return "[object Object]" }
+    if nodes[at].kind == YD_SEQ {
+        if !seen.insert(at) { return "" }
+        let out = ""
+        for i in 0..nodes[at].items.len() {
+            if i > 0 { out.push(",") }
+            out.push(yd_key_string(nodes, nodes[at].items[i], mut seen))
+        }
+        return out
+    }
+    let kind = nodes[at].value.kind
+    if kind == YD_NULL { return "null" }
+    if kind == YD_BOOL { return if nodes[at].value.flag { "true" } else { "false" } }
+    if kind == YD_NUM { return yd_js_num(nodes[at].value.number) }
+    nodes[at].value.text.clone()
+}
+
+fn yd_scalar(raw: [u32]) -> YdScalar fails { Fail } {
+    let s = text_of(trimmed(raw))
+    if s == "" || s == "~" || s == "null" || s == "Null" || s == "NULL" { return yd_null() }
+    if s == "true" || s == "True" || s == "TRUE" { return YdScalar { kind: YD_BOOL, flag: true, number: 0.0, text: "" } }
+    if s == "false" || s == "False" || s == "FALSE" { return YdScalar { kind: YD_BOOL, flag: false, number: 0.0, text: "" } }
+    let c = ch(s)
+    if c == 33 || c == 38 || c == 42 { fail failure("tags (`!`) are not supported") }
+    if c == 64 || c == 96 {
+        let shown = ""
+        shown.push_scalar(c)
+        fail failure("`$shown` is reserved and cannot start a plain value")
+    }
+    if c != 45 && c != 43 && c != 46 && !is_digit(c) { return yd_str(move s) }
+    if plain_number(s) is .Some(f) { return YdScalar { kind: YD_NUM, flag: false, number: f, text: "" } }
+    yd_str(move s)
+}
+
+fn yd_ref_name_end(r: YdReader, pos: u64, limit: u64) -> u64 {
+    let end = pos + 1
+    while end < limit && !is_sob(r.y.src[end]) && !is_flow_indicator(r.y.src[end]) { end += 1 }
+    end
+}
+
+fn yd_read_ref(r: YdReader, pos: u64, limit: u64, kind: str) -> YdAnchor fails { Fail } {
+    let end = yd_ref_name_end(r, pos, limit)
+    if end == pos + 1 { fail failure("name of an $kind node must contain at least one character") }
+    r.y.printable(pos + 1, end)?
+    YdAnchor { name: text_of(copy32(r.y.src, pos + 1, end)), end }
+}
+
+fn yd_take_anchor(r: YdReader, pos: u64, limit: u64) -> YdAnchor fails { Fail } {
+    if r.pending.is_some() { fail failure("duplication of an anchor property") }
+    yd_read_ref(r, pos, limit, "anchor")?
+}
+
+fn yd_resolve_alias(mut r: YdReader, pos: u64, limit: u64) -> FlowAt fails { Fail } {
+    if r.pending.is_some() { fail failure("alias node should not have any properties") }
+    let found = yd_read_ref(r, pos, limit, "alias")?
+    let .Some(target) = r.anchors.lookup(found.name) else { fail failure("unidentified alias `${found.name}`") }
+    let n = yd_push(mut r, YD_ALIAS, yd_null(), YD_PLAIN, pos, found.end)
+    r.nodes[n].name = found.name.clone()
+    r.nodes[n].target = target
+    r.node = .Some(n)
+    FlowAt { value: target, next: found.end }
+}
+
+@derive(Copy)
+struct FlowAt {
+    value: u64
+    next: u64
+}
+
+fn yd_open_col(mut r: YdReader, seq: bool, start: u64) -> u64 {
+    let n = yd_push(mut r, if seq { YD_SEQ } else { YD_MAP }, yd_null(), YD_PLAIN, start, start)
+    r.node = .Some(n)
+    yd_take_pending(mut r, n)
+    n
+}
+
+fn yd_stored_key(key: str) -> bool { !(key == "__proto__" || key == "constructor" || key == "prototype") }
+
+fn yd_flow_entry(mut r: YdReader, col: u64, is_map: bool, from: u64, limit: u64, depth: u64, separated: bool) -> u64 fails { Fail } {
+    if !separated { fail failure("missed comma between flow collection entries") }
+    let pos = from
+    if pos < r.y.src.len() && r.y.src[pos] == 44 { fail failure("expected the node content, but found ','") }
+    if !is_map {
+        let entry = yd_flow(mut r, pos, limit, ",]", depth + 1)?
+        let node = yd_take(mut r, entry.next)
+        r.nodes[col].items.push(node)
+        return entry.next
+    }
+    let key = yd_flow(mut r, pos, limit, ":,}", depth + 1)?
+    let has_range = false
+    let key_start: u64 = 0
+    let key_end: u64 = 0
+    if r.node is .Some(n) {
+        has_range = true
+        key_start = r.nodes[n].start
+        key_end = r.nodes[n].end
+    }
+    r.node = .None
+    let seen: Set<u64> = Set.new()
+    let name = yd_key_string(r.nodes, key.value, mut seen)
+    pos = r.y.skip(key.next, limit)
+    if pos < r.y.src.len() && r.y.src[pos] == 58 {
+        let entry = yd_flow(mut r, pos + 1, limit, ",}", depth + 1)?
+        pos = entry.next
+    }
+    if yd_stored_key(name) && has_range {
+        let value = yd_take(mut r, key_end)
+        r.nodes[col].keys.push(name.clone())
+        r.nodes[col].key_starts.push(key_start)
+        r.nodes[col].key_ends.push(key_end)
+        r.nodes[col].items.push(value)
+    }
+    pos
+}
+
+fn yd_flow(mut r: YdReader, pos: u64, limit: u64, stops: str, depth: u64) -> FlowAt fails { Fail } {
+    let at = r.y.skip(pos, limit)
+    if at >= limit { return yd_flow_base(mut r, at, limit, stops, depth)? }
+    let c = r.y.src[at]
+    if c == 42 { return yd_resolve_alias(mut r, at, limit)? }
+    if c == 38 {
+        let anchor = yd_take_anchor(r, at, limit)?
+        let cur = r.y.skip(anchor.end, limit)
+        let next: u32 = if cur < limit { r.y.src[cur] } else { 0 }
+        if cur < limit && next == 38 { fail failure("duplication of an anchor property") }
+        if cur < limit && next == 42 { fail failure("alias node should not have any properties") }
+        if cur >= limit || one_of(next, stops) {
+            yd_empty_scalar_anchor(mut r, anchor.name, anchor.end)
+            let n = r.node ?? 0
+            return FlowAt { value: n, next: cur }
+        }
+        r.pending = .Some(move anchor)
+        return yd_flow_base(mut r, cur, limit, stops, depth)?
+    }
+    yd_flow_base(mut r, at, limit, stops, depth)?
+}
+
+fn yd_plain_leaf(mut r: YdReader, move value: YdScalar, start: u64, end: u64) -> u64 {
+    let e = end
+    while e > start && is_sob(r.y.src[e - 1]) { e -= 1 }
+    yd_leaf(mut r, value, start, e, YD_PLAIN)
+}
+
+fn yd_flow_base(mut r: YdReader, from: u64, limit: u64, stops: str, depth: u64) -> FlowAt fails { Fail } {
+    let pos = r.y.skip(from, limit)
+    let c0: u32 = if pos < r.y.src.len() { r.y.src[pos] } else { 0 }
+    let shown = ""
+    shown.push_scalar(c0)
+    let open = pos
+    if pos < limit && (c0 == 123 || c0 == 91) {
+        if depth + 1 > YAML_MAX_DEPTH { fail failure("nesting is deeper than $YAML_MAX_DEPTH levels") }
+        let is_map = c0 == 123
+        let close: u32 = if is_map { 125 } else { 93 }
+        let col = yd_open_col(mut r, !is_map, open)
+        pos += 1
+        let separated = true
+        loop {
+            pos = r.y.skip(pos, limit)
+            if pos >= limit {
+                let closing = if is_map { "}" } else { "]" }
+                fail failure("this `$shown` is never closed with `$closing`")
+            }
+            if r.y.src[pos] == close {
+                r.nodes[col].end = pos + 1
+                r.node = .Some(col)
+                return FlowAt { value: col, next: pos + 1 }
+            }
+            pos = yd_flow_entry(mut r, col, is_map, pos, limit, depth, separated)?
+            pos = r.y.skip(pos, limit)
+            separated = pos < r.y.src.len() && r.y.src[pos] == 44
+            if separated { pos += 1 }
+        }
+    }
+    if c0 == 34 || c0 == 39 {
+        let double = c0 == 34
+        let next: u64 = 0
+        if quoted_end(r.y.src, pos, limit) is .Some(n) {
+            next = n
+        } else {
+            let kind = if double { "double" } else { "single" }
+            fail failure("this $kind quoted value is never closed")
+        }
+        let raw = copy32(r.y.src, pos + 1, next - 1)
+        r.y.printable_quoted(pos + 1, next - 1)?
+        let value = if double { unescape_double(raw)? } else { text_of(fold(raw)).replace("''", "'") }
+        let n = yd_leaf(mut r, yd_str(move value), open, next, if double { YD_DOUBLE } else { YD_SINGLE })
+        return FlowAt { value: n, next }
+    }
+    let end = pos
+    let in_flow = stops.len() > 0
+    if in_flow && (c0 == 62 || c0 == 124 || c0 == 37) { fail failure("`$shown` cannot start a plain value inside `{…}` or `[…]`") }
+    if in_flow && (c0 == 45 || c0 == 63) {
+        let has_next = pos + 1 < r.y.src.len()
+        let next: u32 = if has_next { r.y.src[pos + 1] } else { 0 }
+        if pos + 1 >= limit || (has_next && is_flow_indicator(next)) || (c0 == 45 && has_next && is_sob(next)) { fail failure("missed comma between flow collection entries") }
+    }
+    while end < limit {
+        let c = r.y.src[end]
+        let hit = one_of(c, stops) || (in_flow && ((c == 58 && one_of(125, stops)) || is_flow_indicator(c)))
+        if hit && (c != 58 || end + 1 >= limit || end + 1 >= r.y.src.len() || is_js_space(r.y.src[end + 1]) || is_flow_indicator(r.y.src[end + 1])) { break }
+        if c == 35 && end > pos && is_js_space(r.y.src[end - 1]) {
+            r.y.printable(pos, end)?
+            let value = yd_scalar(fold(trimmed(copy32(r.y.src, pos, end))))?
+            let n = yd_plain_leaf(mut r, move value, pos, end)
+            let e = end
+            while e < r.y.src.len() && r.y.src[e] != 10 && r.y.src[e] != 13 { e += 1 }
+            return FlowAt { value: n, next: std.num.min<u64>(e, limit) }
+        }
+        end += 1
+    }
+    r.y.printable(pos, end)?
+    let value = yd_scalar(fold(trimmed(copy32(r.y.src, pos, end))))?
+    let n = yd_plain_leaf(mut r, move value, pos, end)
+    FlowAt { value: n, next: end }
+}
+
+fn yd_inline_alias(mut r: YdReader, at: u64) fails { Fail } {
+    let out = yd_resolve_alias(mut r, at, r.y.end)?
+    r.y.end_flow(out.next)?
+}
+
+fn yd_inline_value(mut r: YdReader, rest: [u32], at: u64, indent: i64, depth: u64, after_key: bool) fails { Fail } {
+    let first = at32(rest, 0)
+    if first == 38 {
+        yd_inline_anchored(mut r, at, indent, depth, after_key)?
+        return
+    }
+    if first == 42 {
+        yd_inline_alias(mut r, at)?
+        return
+    }
+    yd_inline_base(mut r, rest, at, indent, depth, after_key)?
+}
+
+fn yd_inline_anchored(mut r: YdReader, at: u64, indent: i64, depth: u64, after_key: bool) fails { Fail } {
+    let line_end_pos = r.y.at[r.y.i - 1] + r.y.lines[r.y.i - 1].len()
+    let anchor = yd_take_anchor(r, at, line_end_pos)?
+    let after = copy32(r.y.src, anchor.end, line_end_pos)
+    let next_at = anchor.end + leading(after)
+    let next_rest = trimmed(after)
+    if at32(next_rest, 0) == 38 { fail failure("duplication of an anchor property") }
+    if blank_line(copy32(next_rest, 0, comment_cut(next_rest))) {
+        yd_anchor_block_or_empty(mut r, move anchor, indent, depth, after_key)?
+        return
+    }
+    r.pending = .Some(move anchor)
+    if at32(next_rest, 0) == 42 {
+        yd_inline_alias(mut r, next_at)?
+        return
+    }
+    yd_inline_base(mut r, next_rest, next_at, indent, depth, after_key)?
+}
+
+fn yd_anchor_block_or_empty(mut r: YdReader, move anchor: YdAnchor, indent: i64, depth: u64, after_key: bool) fails { Fail } {
+    r.y.skip_blank()
+    let next: i64 = -1
+    if r.y.i < r.y.lines.len() { next = (r.y.indent(false)?).to_i64() }
+    let seq = false
+    if after_key && next >= 0 {
+        let line = r.y.line(r.y.i)
+        seq = is_seq_item(copy32(line, std.num.min<u64>(next.to_u64(), line.len()), line.len()))
+    }
+    if next > indent || (seq && next == indent) {
+        r.pending = .Some(move anchor)
+        yd_block(mut r, if seq { indent } else { indent + 1 }, depth)?
+        return
+    }
+    yd_empty_scalar_anchor(mut r, anchor.name, anchor.end)
+}
+
+fn yd_inline_base(mut r: YdReader, rest: [u32], at: u64, indent: i64, depth: u64, after_key: bool) fails { Fail } {
+    let first = at32(rest, 0)
+    if (first == 124 || first == 62) && is_block_header(rest) {
+        let value = r.y.block_scalar(rest, indent)?
+        let _ = yd_leaf(mut r, yd_str(move value), at, at, if first == 124 { YD_LITERAL } else { YD_FOLDED })
+        return
+    }
+    if first == 123 || first == 91 || first == 34 || first == 39 {
+        let out = yd_flow(mut r, at, r.y.end, "", depth)?
+        r.y.end_flow(out.next)?
+        return
+    }
+    let cut = comment_cut(rest)
+    let text = trimmed(copy32(rest, 0, cut))
+    let text_end = at + text.len()
+    r.y.printable(at, text_end)?
+    if r.y.anchors_mapping(text, indent) { fail failure("tags, anchors and aliases (`!`, `&`, `*`) are not supported") }
+    plain_start(text, after_key)?
+    if mapping_indicator(text, true) { fail failure("bad indentation of a mapping entry") }
+    let commented = cut < rest.len()
+    let broken = false
+    let tabs = indent < 0 && !(r.y.lines[r.y.i - 1].len() > 0 && r.y.lines[r.y.i - 1][0] == 32)
+    while r.y.i < r.y.lines.len() {
+        let line = r.y.lines[r.y.i].clone()
+        if blank_line(line) {
+            let j = r.y.i
+            while j < r.y.lines.len() && blank_line(r.y.lines[j]) { j += 1 }
+            if j >= r.y.lines.len() || leading(r.y.lines[j]).to_i64() <= indent { break }
+            for _k in 0..j - r.y.i { text.push(10) }
+            broken = true
+            r.y.i = j
+            continue
+        }
+        let lead = leading(line)
+        if lead.to_i64() <= indent { break }
+        let from = r.y.at[r.y.i] + lead
+        if at32(line, lead) == 35 {
+            commented = true
+            r.y.i += 1
+            continue
+        }
+        if !tabs && at32(line, 0) == 9 { fail failure("tab characters must not be used in indentation") }
+        if commented { fail failure("bad indentation of a mapping entry") }
+        let body = comment_cut(line)
+        let more = trimmed(copy32(line, 0, body))
+        if body < line.len() { commented = true }
+        if mapping_indicator(more, false) { fail failure("bad indentation of a mapping entry") }
+        r.y.printable(from, from + more.len())?
+        if !broken { text.push(32) }
+        for c in more { text.push(c) }
+        broken = false
+        text_end = from + more.len()
+        r.y.i += 1
+    }
+    let keep = text.len()
+    while keep > 0 && text[keep - 1] == 10 { keep -= 1 }
+    text.truncate(keep)
+    let value = yd_scalar(text)?
+    let _ = yd_leaf(mut r, move value, at, text_end, YD_PLAIN)
+}
+
+fn yd_block(mut r: YdReader, min_indent: i64, depth: u64) fails { Fail } {
+    r.y.skip_blank()
+    let inside = false
+    if r.y.i < r.y.lines.len() { inside = (r.y.indent(depth == 0)?).to_i64() >= min_indent }
+    if !inside {
+        if yd_empty_pending(mut r) { return }
+        yd_block_base(mut r, min_indent, depth)?
+        return
+    }
+    let indent = r.y.indent(depth == 0)?
+    let full = r.y.line(r.y.i)
+    let line = copy32(full, std.num.min<u64>(indent, full.len()), full.len())
+    if split_key(line).is_none() && !is_seq_item(line) && at32(line, 0) == 38 {
+        let line_at = r.y.at[r.y.i] + indent
+        let line_end_pos = r.y.at[r.y.i] + full.len()
+        let anchor = yd_take_anchor(r, line_at, line_end_pos)?
+        let after = copy32(r.y.src, anchor.end, line_end_pos)
+        if blank_line(copy32(after, 0, comment_cut(after))) {
+            r.y.i += 1
+            r.pending = .Some(move anchor)
+            yd_block(mut r, indent.to_i64(), depth)?
+            return
+        }
+    }
+    yd_block_base(mut r, min_indent, depth)?
+}
+
+fn yd_block_base(mut r: YdReader, min_indent: i64, depth: u64) fails { Fail } {
+    r.node = .None
+    r.y.skip_blank()
+    if r.y.i >= r.y.lines.len() { return }
+    let indent = r.y.indent(depth == 0)?
+    if indent.to_i64() < min_indent { return }
+    let line_at = r.y.at[r.y.i] + indent
+    if depth + 1 > YAML_MAX_DEPTH { fail failure("nesting is deeper than $YAML_MAX_DEPTH levels") }
+    let raw = r.y.line(r.y.i)
+    let line = copy32(raw, std.num.min<u64>(indent, raw.len()), raw.len())
+
+    if is_seq_item(line) {
+        let seq = yd_open_col(mut r, true, line_at)
+        while r.y.i < r.y.lines.len() {
+            r.y.skip_blank()
+            if r.y.i >= r.y.lines.len() { break }
+            if r.y.indent(false)? != indent { break }
+            let full = r.y.line(r.y.i)
+            let cur = copy32(full, std.num.min<u64>(indent, full.len()), full.len())
+            if !is_seq_item(cur) { break }
+            let rest = copy32(cur, 1, cur.len())
+            let pad = leading(rest) + 1
+            let rest_at = r.y.at[r.y.i] + indent + pad
+            let body = trimmed(copy32(rest, 0, comment_cut(rest)))
+            if body.len() == 0 {
+                r.y.i += 1
+                yd_block(mut r, indent.to_i64() + 1, depth + 1)?
+            } else if split_key(body).is_some() || is_seq_item(body) {
+                let nl: Vec<u32> = []
+                for _k in 0..indent + pad { nl.push(32) }
+                for k in leading(rest)..rest.len() { nl.push(rest[k]) }
+                r.y.lines[r.y.i] = move nl
+                yd_block(mut r, (indent + pad).to_i64(), depth + 1)?
+            } else {
+                r.y.i += 1
+                yd_inline_value(mut r, trimmed(rest), rest_at, indent.to_i64(), depth + 1, false)?
+            }
+            let node = yd_take(mut r, rest_at - pad + 1)
+            r.nodes[seq].items.push(node)
+        }
+        r.node = .Some(seq)
+        return
+    }
+
+    if split_key(line).is_none() {
+        r.y.i += 1
+        let tab: i64 = -1
+        for k in 0..std.num.min<u64>(indent, raw.len()) {
+            if raw[k] == 9 {
+                tab = k.to_i64()
+                break
+            }
+        }
+        let min = std.num.max<i64>(min_indent, tab)
+        yd_inline_value(mut r, trimmed(line), line_at, min - 1, depth, false)?
+        return
+    }
+
+    let map = yd_open_col(mut r, false, line_at)
+    while r.y.i < r.y.lines.len() {
+        r.y.skip_blank()
+        if r.y.i >= r.y.lines.len() { break }
+        let k = r.y.indent(false)?
+        if k < indent { break }
+        if k > indent { fail failure("bad indentation of a mapping entry") }
+        let full = r.y.line(r.y.i)
+        let cur = copy32(full, std.num.min<u64>(indent, full.len()), full.len())
+        let key_len: u64 = 0
+        let length: u64 = 0
+        if split_key(cur) is .Some(found) {
+            key_len = found.end
+            length = found.length
+        } else {
+            fail failure("can not read a block mapping entry")
+        }
+        let key_at = r.y.at[r.y.i] + indent
+        let key_end = key_at + key_len
+        let kv = yd_flow(mut r, key_at, key_end, "", depth)?
+        let seen: Set<u64> = Set.new()
+        let key = yd_key_string(r.nodes, kv.value, mut seen)
+        let rest = copy32(cur, std.num.min<u64>(length, cur.len()), cur.len())
+        let rest_at = key_at + length
+        r.y.i += 1
+        r.node = .None
+        if blank_line(copy32(rest, 0, comment_cut(rest))) {
+            r.y.skip_blank()
+            if r.y.i < r.y.lines.len() {
+                let next = r.y.indent(false)?
+                let nl = r.y.line(r.y.i)
+                let seq = is_seq_item(copy32(nl, std.num.min<u64>(next, nl.len()), nl.len()))
+                if next > indent || (seq && next == indent) {
+                    yd_block(mut r, if seq { indent.to_i64() } else { indent.to_i64() + 1 }, depth + 1)?
+                }
+            }
+        } else {
+            yd_inline_value(mut r, trimmed(rest), rest_at, indent.to_i64(), depth + 1, true)?
+        }
+        let node = yd_take(mut r, rest_at)
+        if yd_stored_key(key) {
+            r.nodes[map].keys.push(key.clone())
+            r.nodes[map].key_starts.push(key_at)
+            r.nodes[map].key_ends.push(key_end)
+            r.nodes[map].items.push(node)
+        }
+    }
+    r.node = .Some(map)
+}
+
+fn yd_read_root(mut r: YdReader) -> Option<u64> fails { Fail } {
+    let from = r.y.skip(0, r.y.end)
+    let l: u64 = 0
+    while l + 1 < r.y.raw.len() && r.y.raw[l + 1] <= from { l += 1 }
+    if from == r.y.at[l] && is_marker(r.y.lines[l], 45) { from = r.y.skip(from + 3, r.y.end) }
+    let flow_at = from
+    if from < r.y.src.len() && r.y.src[from] == 38 { flow_at = r.y.skip(yd_ref_name_end(r, from, r.y.end), r.y.end) }
+    let c: u32 = if flow_at < r.y.src.len() { r.y.src[flow_at] } else { 0 }
+    if flow_at < r.y.end && (c == 123 || c == 91) {
+        let out = yd_flow(mut r, from, r.y.end, "", 0)?
+        if r.y.skip(out.next, r.y.end) >= r.y.end {
+            if r.node is .Some(n) { return .Some(n) }
+            return .None
+        }
+        r.pending = .None
+        r.anchors = Map.new()
+    }
+    r.y.skip_blank()
+    if r.y.i >= r.y.lines.len() || text_of(trimmed(r.y.lines[r.y.i])) == "..." { return .None }
+    let from_line = r.y.i
+    yd_block(mut r, 0, 0)?
+    if r.y.i == from_line { r.y.i += 1 }
+    let root: Option<u64> = .None
+    if r.node is .Some(n) { root = .Some(n) }
+    r.y.skip_blank()
+    if r.y.i < r.y.lines.len() && text_of(trimmed(r.y.lines[r.y.i])) != "..." { fail failure("end of the stream or a document separator is expected") }
+    root
+}
+
+fn yd_read(text: str, indent: str) -> YdTree fails { Fail } {
+    let y = yaml_new(text, indent)
+    let nodes: Vec<YdNode> = []
+    let r = YdReader { y: move y, nodes, node: .None, anchors: Map.new(), pending: .None }
+    if has32(r.y.src, 0) { fail failure("null byte is not allowed in input") }
+    let root = yd_read_root(mut r)?
+    let src = copy32(r.y.src, 0, r.y.src.len())
+    let done: Vec<YdNode> = []
+    for i in 0..r.nodes.len() {
+        let items: Vec<u64> = []
+        for k in 0..r.nodes[i].items.len() { items.push(r.nodes[i].items[k]) }
+        let keys = jd_copy_strings(r.nodes[i].keys)
+        let key_starts: Vec<u64> = []
+        for k in 0..r.nodes[i].key_starts.len() { key_starts.push(r.nodes[i].key_starts[k]) }
+        let key_ends: Vec<u64> = []
+        for k in 0..r.nodes[i].key_ends.len() { key_ends.push(r.nodes[i].key_ends[k]) }
+        done.push(YdNode { kind: r.nodes[i].kind, value: yd_copy_scalar(r.nodes[i].value), style: r.nodes[i].style, start: r.nodes[i].start, end: r.nodes[i].end, items, keys, key_starts, key_ends, name: r.nodes[i].name.clone(), target: r.nodes[i].target })
+    }
+    YdTree { nodes: done, root, src }
+}

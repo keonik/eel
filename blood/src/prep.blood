@@ -1,0 +1,711 @@
+namespace eel
+
+pub struct Prepared {
+    text: str
+    title: Option<str>
+    front: Option<Json>
+    body_start: u64
+    fence_start: u64
+}
+
+pub struct Front {
+    body_start: u64
+    title: Option<str>
+    value: Option<Json>
+    fence_start: u64
+}
+
+pub fn is_word_b(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }
+
+pub fn byte_at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+fn is_boundary(s: str, i: u64) -> bool { i >= s.len() || (s.byte(i) & 192) != 128 }
+
+pub fn step_at(s: str, i: u64) -> u64 { utf8_width(char_at(s, i) ?? 0) }
+
+pub fn spaces(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let b = s.byte(i)
+        if b < 128 {
+            if b == ' ' || (b >= 9 && b <= 13) { i += 1 } else { break }
+        } else {
+            match char_at(s, i) {
+                .Some(c) => {
+                    if !is_js_space(c) { break }
+                    i += utf8_width(c)
+                }
+                .None => break,
+            }
+        }
+    }
+    i
+}
+
+pub fn word_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && is_word_b(s.byte(i)) { i += 1 }
+    i
+}
+
+pub fn hspace(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let b = s.byte(i)
+        if b < 128 {
+            if b != '\n' && b != '\r' && (b == ' ' || (b >= 9 && b <= 13)) { i += 1 } else { break }
+        } else {
+            match char_at(s, i) {
+                .Some(c) => {
+                    if !is_js_space(c) { break }
+                    i += utf8_width(c)
+                }
+                .None => break,
+            }
+        }
+    }
+    i
+}
+
+pub fn line_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+    i
+}
+
+pub fn newline_len(s: str, at: u64) -> u64 {
+    if byte_at(s, at) == '\n' {
+        1
+    } else if byte_at(s, at) == '\r' {
+        if byte_at(s, at + 1) == '\n' { 2 } else { 1 }
+    } else {
+        0
+    }
+}
+
+pub fn next_line(s: str, at: u64) -> u64 { at + newline_len(s, at) }
+
+fn is_fence(s: str, start: u64, end: u64, indent: str) -> bool {
+    if !s.matches_at(start, indent) { return false }
+    let dash = start + indent.len()
+    s.matches_at(dash, "---") && hspace(s, dash + 3) == end
+}
+
+fn skippable_line(s: str, start: u64) -> Option<u64> {
+    let first = hspace(s, start)
+    let end = line_end(s, first)
+    if end >= s.len() { return .None }
+    if end > first {
+        if !s.matches_at(first, "%%") { return .None }
+        if byte_at(s, first + 2) == '{' {
+            match find_at(s, "}%%", first + 3) {
+                .Some(close) => {
+                    if close >= end || hspace(s, close + 3) != end { return .None }
+                }
+                .None => return .None,
+            }
+        }
+    }
+    .Some(next_line(s, end))
+}
+
+pub fn front_matter_error_at(src: str) -> u64 {
+    let line_start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
+    while skippable_line(src, line_start) is .Some(next) { line_start = next }
+    let dash = hspace(src, line_start)
+    let open_end = line_end(src, dash)
+    let indent = slice(src, line_start, dash)
+    let yaml_start = next_line(src, open_end)
+    let closer: Option<u64> = .None
+    let at = yaml_start
+    while at < src.len() {
+        let end = line_end(src, at)
+        if is_fence(src, at, end, indent) {
+            closer = .Some(at)
+            if at != yaml_start { break }
+        }
+        at = next_line(src, end)
+    }
+    let .Some(found) = closer else { return src.len() }
+    let end = found
+    if end > yaml_start && src.byte(end - 1) == '\n' { end -= 1 }
+    if end > yaml_start && src.byte(end - 1) == '\r' { end -= 1 }
+    yaml_start + yaml_error_offset(slice(src, yaml_start, std.num.max<u64>(end, yaml_start)), indent)
+}
+
+pub fn front_matter(src: str) -> Front fails { Fail } {
+    if !src.contains("---") { return Front { body_start: 0, title: .None, value: .None, fence_start: 0 } }
+    let line_start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
+    while skippable_line(src, line_start) is .Some(next) { line_start = next }
+    let dash = hspace(src, line_start)
+    let open_end = line_end(src, dash)
+    let indent = slice(src, line_start, dash)
+    if !is_fence(src, line_start, open_end, indent) { return Front { body_start: 0, title: .None, value: .None, fence_start: 0 } }
+    let yaml_start = next_line(src, open_end)
+    let closer: Option<u64> = .None
+    let unindented: Option<u64> = .None
+    let at = yaml_start
+    while at < src.len() {
+        let end = line_end(src, at)
+        if is_fence(src, at, end, indent) {
+            closer = .Some(at)
+            if at != yaml_start { break }
+        } else if unindented.is_none() && indent.len() > 0 && is_fence(src, at, end, "") {
+            unindented = .Some(at)
+        }
+        at = next_line(src, end)
+    }
+    if closer is .Some(found) {
+        let body_start = next_line(src, line_end(src, found))
+        let end = found
+        if end > yaml_start && src.byte(end - 1) == '\n' { end -= 1 }
+        if end > yaml_start && src.byte(end - 1) == '\r' { end -= 1 }
+        let text = slice(src, yaml_start, std.num.max<u64>(end, yaml_start))
+        let value = yaml_parse(text, indent) catch { e => fail failure("Invalid YAML: ${e.message}") }
+        let title: Option<str> = .None
+        if value.get("title") is .Some(t) {
+            if js_truthy(t) { title = .Some(js_string(t)) }
+        }
+        return Front { body_start, title, value: .Some(value.clone()), fence_start: line_start }
+    }
+    if unindented is .Some(u) { return Front { body_start: next_line(src, line_end(src, u)), title: .None, value: .None, fence_start: line_start } }
+    fail failure("The front matter is never closed.")
+}
+
+pub fn tag_quotes(text: str) -> str {
+    if !text.contains("<") || !text.contains("=\"") { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    let changed = false
+    while find_at(text, "<", i) is .Some(lt) {
+        i = lt + 1
+        if !is_word_b(byte_at(text, lt + 1)) { continue }
+        let j = word_end(text, lt + 1)
+        let gt: u64 = 0
+        match find_at(text, ">", j) {
+            .Some(at) => gt = at,
+            .None => break,
+        }
+        let attrs = slice(text, j, gt)
+        if attrs.contains("=\"") {
+            let k: u64 = 0
+            let seg = ""
+            let any = false
+            while k < attrs.len() {
+                if attrs.byte(k) == '=' && byte_at(attrs, k + 1) == '"' {
+                    if find_at(attrs, "\"", k + 2) is .Some(q) {
+                        seg.push("='")
+                        seg.push(attrs[k + 2..q])
+                        seg.push("'")
+                        k = q + 1
+                        any = true
+                        continue
+                    }
+                }
+                let n = step_at(attrs, k)
+                seg.push(attrs[k..k + n])
+                k += n
+            }
+            if any {
+                out.push(text[done..j])
+                out.push(seg)
+                done = gt
+                changed = true
+            }
+        }
+        i = gt + 1
+    }
+    if !changed { return text.clone() }
+    out.push(text[done..text.len()])
+    out
+}
+
+fn find_separator(text: str, from: u64) -> u64 {
+    let a = find_at(text, "\u{2028}", from) ?? text.len()
+    let b = find_at(text, "\u{2029}", from) ?? text.len()
+    std.num.min<u64>(a, b)
+}
+
+pub fn directive_end(text: str, at: u64) -> Option<u64> {
+    let name_start = spaces(text, at + 3)
+    let name_end = word_end(text, name_start)
+    if name_end == name_start { return .None }
+    let a = spaces(text, name_end)
+    if byte_at(text, a) == ':' { a = spaces(text, a + 1) }
+    match find_at(text, "}%%", at + 3) {
+        .Some(c) => .Some(c + 3),
+        .None => {
+            let b = word_end(text, a)
+            if b == a { b = find_separator(text, b) }
+            .Some(spaces(text, b))
+        }
+    }
+}
+
+pub fn remove_directives(text: str) -> str {
+    if !text.contains("%%{") { return text.clone() }
+    let out = ""
+    let i: u64 = 0
+    while find_at(text, "%%{", i) is .Some(at) {
+        out.push(text[i..at])
+        match directive_end(text, at) {
+            .None => {
+                out.push("%%{")
+                i = at + 3
+            }
+            .Some(end) => i = end,
+        }
+    }
+    out.push(text[std.num.min<u64>(i, text.len())..text.len()])
+    out
+}
+
+fn js_line_break(text: str, from: u64) -> Option<u64> {
+    let i = from
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\n' || b == '\r' { return .Some(i) }
+        if b == 226 && byte_at(text, i + 1) == 128 && (byte_at(text, i + 2) == 168 || byte_at(text, i + 2) == 169) { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+pub fn remove_comments(text: str) -> str {
+    if !text.contains("%%") { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let changed = false
+    let i: u64 = 0
+    loop {
+        let j = spaces(text, i)
+        if byte_at(text, j) == '%' && byte_at(text, j + 1) == '%' && byte_at(text, j + 2) != '{' {
+            let k = find_at(text, "\n", std.num.min<u64>(j + 2, text.len())) ?? text.len()
+            if k > j + 2 {
+                out.push(text[done..i])
+                done = if k < text.len() { k + 1 } else { k }
+                changed = true
+                i = done
+                if i >= text.len() { break }
+                continue()
+            }
+        }
+        match js_line_break(text, std.num.max<u64>(j, i)) {
+            .Some(at) => i = at + step_at(text, at),
+            .None => break,
+        }
+    }
+    if !changed { return text.clone() }
+    out.push(text[done..text.len()])
+    out
+}
+
+fn style_semicolon(l: [u32], word: str) -> Option<u64> {
+    let w = chars_of(word)
+    if l.len() < w.len() { return .None }
+    let k: u64 = 0
+    let found = false
+    while k + w.len() <= l.len() {
+        found = true
+        for n in 0..w.len() {
+            if l[k + n] != w[n] { found = false }
+        }
+        if found { break }
+        k += 1
+    }
+    if !found { return .None }
+    let colon = false
+    let hash: Option<u64> = .None
+    for j in k + w.len()..l.len() {
+        let c = l[j]
+        if c == 58 {
+            colon = true
+        } else if c == 35 && colon {
+            hash = .Some(j)
+            break
+        } else if is_js_space(c) {
+            colon = false
+        }
+    }
+    if hash is .Some(h) {
+        let j = l.len()
+        while j > h + 1 {
+            j -= 1
+            if l[j] == 59 { return .Some(j) }
+        }
+    }
+    .None
+}
+
+pub fn drop_style_semicolons(text: str) -> str { drop_style_semicolons_marked(text, false) }
+
+pub fn drop_style_semicolons_marked(text: str, mark: bool) -> str {
+    if !text.contains(";") || !(text.contains("style") || text.contains("classDef")) { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let changed = false
+    let ls: u64 = 0
+    loop {
+        let le = js_line_break(text, ls) ?? text.len()
+        let line = slice(text, ls, le)
+        if line.contains(";") && (line.contains("style") || line.contains("classDef")) {
+            let cs = chars_of(line)
+            let drop_any = false
+            for w in 0..2 {
+                let word = if w == 0 { "style" } else { "classDef" }
+                if style_semicolon(cs, word) is .Some(m) {
+                    if mark && semicolon_after_quote(cs, m) { cs[m] = 63741 } else { let _ = cs.remove(m) ?? 0 }
+                    drop_any = true
+                }
+            }
+            if drop_any {
+                out.push(text[done..ls])
+                out.push(text_of(cs))
+                done = le
+                changed = true
+            }
+        }
+        if le >= text.len() { break }
+        ls = le + step_at(text, le)
+    }
+    if !changed { return text.clone() }
+    out.push(text[done..text.len()])
+    out
+}
+
+fn semicolon_after_quote(cs: [u32], m: u64) -> bool {
+    let first: u32 = 0
+    let second: u32 = 0
+    let i = m
+    while i > 0 && second == 0 {
+        i -= 1
+        if cs[i] == 63741 { continue }
+        if first == 0 { first = cs[i] } else { second = cs[i] }
+    }
+    (first == 96 && second == 34) || (first == 34 && m + 1 < cs.len() && cs[m + 1] == 96)
+}
+
+pub const PH_OPEN: str = "ﬂ°"
+pub const PH_OPEN_DIGITS: str = "ﬂ°°"
+pub const PH_CLOSE: str = "¶ß"
+
+pub fn entities_to_placeholders(text: str) -> str {
+    if !text.contains("#") { return text.clone() }
+    let out = ""
+    let done: u64 = 0
+    let changed = false
+    let i: u64 = 0
+    while find_at(text, "#", i) is .Some(at) {
+        let j = word_end(text, at + 1)
+        if j > at + 1 && byte_at(text, j) == ';' {
+            out.push(text[done..at])
+            let digits = true
+            for k in at + 1..j {
+                if !(text.byte(k) >= '0' && text.byte(k) <= '9') { digits = false }
+            }
+            out.push(if digits { PH_OPEN_DIGITS } else { PH_OPEN })
+            out.push(text[at + 1..j])
+            out.push(PH_CLOSE)
+            done = j + 1
+            changed = true
+            i = j + 1
+        } else {
+            i = at + 1
+        }
+    }
+    if !changed { return text.clone() }
+    out.push(text[done..text.len()])
+    out
+}
+
+const LEGACY_ENTITIES: str = " amp lt gt quot nbsp shy copy reg deg plusmn times divide middot sect para pound yen cent laquo raquo "
+const NAMED_ENTITIES: str = " apos trade bull hellip ndash mdash lsquo rsquo ldquo rdquo euro larr rarr uarr darr harr rArr lArr hArr ne le ge infin check hearts colon semi vert verbar lpar rpar lsqb rsqb lcub rcub num excl quest commat equals plus comma period sol bsol grave lowbar percnt dollar ast "
+
+pub fn known_entity(name: str) -> bool {
+    let needle = " $name "
+    if LEGACY_ENTITIES.contains(needle) || NAMED_ENTITIES.contains(needle) { return true }
+    let n = name.len()
+    while n >= 2 {
+        if is_boundary(name, n) && LEGACY_ENTITIES.contains(" ${slice(name, 0, n)} ") { return true }
+        n -= 1
+    }
+    false
+}
+
+pub fn decode_placeholders(text: str) -> str {
+    if !text.contains("ﬂ") && !text.contains(PH_CLOSE) { return text.clone() }
+    let mid = ""
+    let rest = text.clone()
+    while find(rest, PH_OPEN) is .Some(at) {
+        mid.push(rest[0..at])
+        let after = tail(rest, at + PH_OPEN.len())
+        let j = word_end(after, 0)
+        if !after.starts_with("°") && j > 0 && after.matches_at(j, PH_CLOSE) && !known_entity(slice(after, 0, j)) {
+            mid.push("#")
+            mid.push(after[0..j])
+            mid.push(";")
+            rest = tail(after, j + PH_CLOSE.len())
+        } else {
+            mid.push(PH_OPEN)
+            rest = move after
+        }
+    }
+    mid.push(rest)
+    mid.replace("ﬂ°°", "&#").replace(PH_OPEN, "&").replace(PH_CLOSE, ";")
+}
+
+pub fn prepare(src: str) -> Prepared fails { Fail } { prepare_with(src, true)? }
+
+pub fn prepare_with(src: str, placeholders: bool) -> Prepared fails { Fail } { prepare_full(src, placeholders, false)? }
+
+pub fn prepare_v12(src: str) -> Prepared fails { Fail } { prepare_full(src, true, true)? }
+
+fn prep_remove_directives_v12(text: str) -> str {
+    if !text.contains("%%{") { return text.clone() }
+    let out = ""
+    let copied: u64 = 0
+    let from: u64 = 0
+    let n = text.len()
+    while find_at(text, "%%{", from) is .Some(at) {
+        let name_start = spaces(text, at + 3)
+        let name_end = word_end(text, name_start)
+        if name_end == name_start {
+            from = at + 1
+            continue
+        }
+        let colon = spaces(text, name_end)
+        let i = spaces(text, if byte_at(text, colon) == ':' { colon + 1 } else { name_end })
+        let word = word_end(text, i)
+        if word > i {
+            i = word
+        } else {
+            while i < n {
+                if text.matches_at(i, "\u{2028}") || text.matches_at(i, "\u{2029}") || (text.byte(i) == '}' && text.matches_at(i + 1, "%%")) { break }
+                i += step_at(text, i)
+            }
+        }
+        i = spaces(text, i)
+        if byte_at(text, i) == '}' && text.matches_at(i + 1, "%%") { i += 3 }
+        out.push(text[copied..at])
+        copied = i
+        from = i
+    }
+    out.push(text[copied..n])
+    out
+}
+
+fn prepare_full(src: str, placeholders: bool, v12: bool) -> Prepared fails { Fail } {
+    let front = front_matter(src)?
+    let text = tail(src, front.body_start)
+    if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
+    text = tag_quotes(text)
+    text = if v12 { prep_remove_directives_v12(text) } else { remove_directives(text) }
+    text = remove_comments(text)
+    text = drop_style_semicolons(text)
+    if placeholders { text = entities_to_placeholders(text) }
+    let lead = spaces(text, 0)
+    let s = tail(text, lead)
+    s.push("\n")
+    Prepared { text: s, title: front.title.clone(), front: front.value.clone(), body_start: front.body_start, fence_start: front.fence_start }
+}
+
+pub fn detect_start(text: str) -> str {
+    let i: u64 = 0
+    loop {
+        i = spaces(text, i)
+        if !text.matches_at(i, "%%") { return tail(text, i) }
+        match find_at(text, "\n", i) {
+            .Some(p) => i = p,
+            .None => return "",
+        }
+    }
+}
+
+pub fn configs(src: str) -> Vec<Json> {
+    let out: Vec<Json> = []
+    let front = front_matter(src) catch { _ => return out }
+    if front.value is .Some(v) {
+        if v.get("config") is .Some(c) { out.push(c.clone()) }
+    }
+    for part in 0..2 {
+        let area = if part == 0 { slice(src, 0, front.fence_start) } else { tail(src, front.body_start) }
+        let i: u64 = 0
+        while find_at(area, "%%{", i) is .Some(at) {
+            i = at + 3
+            let name_start = spaces(area, at + 3)
+            let name_end = word_end(area, name_start)
+            if name_end == name_start { continue }
+            let name = slice(area, name_start, name_end)
+            if name != "init" && name != "initialize" { continue }
+            let a = spaces(area, name_end)
+            if byte_at(area, a) == ':' { a = spaces(area, a + 1) }
+            match find_at(area, "}%%", i) {
+                .Some(close) => {
+                    if close <= a { continue }
+                    if read_directive(js_trim(slice(area, a, close))) is .Some(v) { out.push(v.clone()) }
+                }
+                .None => {}
+            }
+        }
+    }
+    out
+}
+
+struct Lenient {
+    text: str
+}
+
+struct Read {
+    value: Json
+    next: u64
+}
+
+fn lenient_skip(r: Lenient, from: u64) -> u64 {
+    let i = from
+    while i < r.text.len() && (r.text.byte(i) == ' ' || r.text.byte(i) == '\t' || r.text.byte(i) == '\n' || r.text.byte(i) == '\r') { i += 1 }
+    i
+}
+
+fn lenient_string(r: Lenient, open: u64) -> Option<Read> {
+    if byte_at(r.text, open) != '"' && byte_at(r.text, open) != '\'' { return .None }
+    let out = ""
+    let i = open + 1
+    loop {
+        if i >= r.text.len() { return .None }
+        let b = r.text.byte(i)
+        if b == '"' || b == '\'' { return .Some(Read { value: .Str { v: out }, next: i + 1 }) }
+        if b < 32 { return .None }
+        if b != '\\' {
+            let n = step_at(r.text, i)
+            out.push(r.text[i..i + n])
+            i += n
+            continue()
+        }
+        if i + 1 >= r.text.len() { return .None }
+        let e = r.text.byte(i + 1)
+        if e == 'u' {
+            if i + 6 > r.text.len() { return .None }
+            let code: u32 = 0
+            for k in i + 2..i + 6 {
+                let h = r.text.byte(k)
+                let d: u32 = if h >= '0' && h <= '9' { (h - '0').to_u32() } else if h >= 'a' && h <= 'f' { (h - 'a').to_u32() + 10 } else if h >= 'A' && h <= 'F' { (h - 'A').to_u32() + 10 } else { return .None }
+                code = code * 16 + d
+            }
+            out.push_scalar(if code >= 55296 && code < 57344 { 65533 } else { code })
+            i += 6
+        } else {
+            if e == '"' || e == '\'' {
+                out.push("\"")
+            } else if e == '\\' {
+                out.push("\\")
+            } else if e == '/' {
+                out.push("/")
+            } else if e == 'b' {
+                out.push_scalar(8)
+            } else if e == 'f' {
+                out.push_scalar(12)
+            } else if e == 'n' {
+                out.push("\n")
+            } else if e == 'r' {
+                out.push("\r")
+            } else if e == 't' {
+                out.push("\t")
+            } else {
+                return .None
+            }
+            i += 2
+        }
+    }
+}
+
+fn digits_from(s: str, from: u64) -> u64 {
+    let j = from
+    while j < s.len() && s.byte(j) >= '0' && s.byte(j) <= '9' { j += 1 }
+    j
+}
+
+fn lenient_number(r: Lenient, i: u64) -> Option<Read> {
+    let j = i
+    if byte_at(r.text, j) == '-' { j += 1 }
+    let int = j
+    j = if byte_at(r.text, j) == '0' { j + 1 } else { digits_from(r.text, j) }
+    if j == int { return .None }
+    if byte_at(r.text, j) == '.' {
+        let f = digits_from(r.text, j + 1)
+        if f == j + 1 { return .None }
+        j = f
+    }
+    if byte_at(r.text, j) == 'e' || byte_at(r.text, j) == 'E' {
+        let f = j + 1
+        if byte_at(r.text, f) == '+' || byte_at(r.text, f) == '-' { f += 1 }
+        let e = digits_from(r.text, f)
+        if e == f { return .None }
+        j = e
+    }
+    let value = std.num.parse_f64(slice(r.text, i, j)) catch { _ => return .None }
+    .Some(Read { value: number_value(value), next: j })
+}
+
+fn lenient_value(r: Lenient, at: u64, depth: u64) -> Option<Read> {
+    let i = lenient_skip(r, at)
+    if i >= r.text.len() { return .None }
+    let c = r.text.byte(i)
+    if c == '{' || c == '[' {
+        if depth > 64 { return .None }
+        let cursor = lenient_skip(r, i + 1)
+        if c == '[' {
+            let out: Vec<Json> = []
+            if byte_at(r.text, cursor) == ']' { return .Some(Read { value: .Arr { items: move out }, next: cursor + 1 }) }
+            loop {
+                match lenient_value(r, cursor, depth + 1) {
+                    .None => return .None,
+                    .Some(found) => {
+                        out.push(found.value.clone())
+                        cursor = lenient_skip(r, found.next)
+                    }
+                }
+                if byte_at(r.text, cursor) == ']' { return .Some(Read { value: .Arr { items: move out }, next: cursor + 1 }) }
+                if byte_at(r.text, cursor) != ',' { return .None }
+                cursor += 1
+            }
+        }
+        let out = Json.object()
+        if byte_at(r.text, cursor) == '}' { return .Some(Read { value: move out, next: cursor + 1 }) }
+        loop {
+            cursor = lenient_skip(r, cursor)
+            let key = ""
+            match lenient_string(r, cursor) {
+                .None => return .None,
+                .Some(found) => {
+                    key = found.value.as_str() ?? ""
+                    cursor = lenient_skip(r, found.next)
+                }
+            }
+            if byte_at(r.text, cursor) != ':' { return .None }
+            match lenient_value(r, cursor + 1, depth + 1) {
+                .None => return .None,
+                .Some(found) => {
+                    if key != "__proto__" && key != "constructor" && key != "prototype" { out.set(key, found.value.clone()) }
+                    cursor = lenient_skip(r, found.next)
+                }
+            }
+            if byte_at(r.text, cursor) == '}' { return .Some(Read { value: move out, next: cursor + 1 }) }
+            if byte_at(r.text, cursor) != ',' { return .None }
+            cursor += 1
+        }
+    }
+    if c == '"' || c == '\'' { return lenient_string(r, i) }
+    if r.text.matches_at(i, "true") { return .Some(Read { value: .Bool { v: true }, next: i + 4 }) }
+    if r.text.matches_at(i, "false") { return .Some(Read { value: .Bool { v: false }, next: i + 5 }) }
+    if r.text.matches_at(i, "null") { return .Some(Read { value: .Null, next: i + 4 }) }
+    lenient_number(r, i)
+}
+
+pub fn read_directive(text: str) -> Option<Json> {
+    let r = Lenient { text: text.clone() }
+    match lenient_value(r, 0, 1) {
+        .None => .None,
+        .Some(found) => if lenient_skip(r, found.next) == r.text.len() { .Some(found.value.clone()) } else { .None },
+    }
+}

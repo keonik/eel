@@ -1,0 +1,608 @@
+namespace eel
+
+fn sql_script(mut s: SqlSchema, src: str, mysql: bool) fails { Fail } {
+    let lexer = SqlLexer.new(src, mysql)
+    let toks: Vec<SqlTok> = []
+    while sql_next_statement(mut lexer, mut toks)? { sql_statement(mut s, toks, 0, lexer.src)? }
+}
+
+fn sql_statement(mut s: SqlSchema, t: [SqlTok], from: u64, src: str) fails { Fail } {
+    let c = SqlCursor.over(from, t.len())
+    if sc_eat(t, mut c, "create unique index") {
+        sql_unique_index(mut s, t, c)
+    } else if sc_eat(t, mut c, "create") {
+        let _ = sc_eat(t, mut c, "or replace")
+        while sc_eat(t, mut c, "global") || sc_eat(t, mut c, "local") || sc_eat(t, mut c, "temporary") || sc_eat(t, mut c, "temp") || sc_eat(t, mut c, "unlogged") {}
+        if sc_eat(t, mut c, "table") {
+            sql_create_table(mut s, t, c) catch { e => fail failure("line ${sql_line_of(src, t[from].at)}: ${e.message}") }
+        } else if sc_eat(t, mut c, "type") {
+            if sc_name(t, mut c) is .Some(name) {
+                if sc_eat(t, mut c, "as enum") {
+                    let values: Vec<str> = []
+                    if sc_group(t, mut c) is .Some(inner) { values = sql_strings(t, inner.start, inner.end) }
+                    s.enums.insert(std.text.lower(sql_qualified(name)), move values)
+                }
+            }
+        }
+    } else if sc_eat(t, mut c, "alter table") {
+        sql_alter_table(mut s, t, c)
+    } else if sc_eat(t, mut c, "alter type") {
+        sql_alter_type(mut s, t, c)
+    } else if sc_eat(t, mut c, "alter index") {
+        sql_alter_index(mut s, t, c)
+    } else if sc_eat(t, mut c, "drop") {
+        sql_drop_statement(mut s, t, c)
+    } else if sc_eat(t, mut c, "rename table") {
+        sql_rename_tables(mut s, t, c)
+    } else if sc_eat(t, mut c, "comment on column") {
+        sql_column_comment(mut s, t, c)
+    } else if sc_eat(t, mut c, "do") {
+        sql_anonymous_block(mut s, t, c)?
+    } else if sc_eat(t, mut c, "reading") {
+        for i in from..t.len() - 1 {
+            if sql_is(t[i], "create") && (sql_is(t[i + 1], "table") || sql_is(t[i + 1], "type")) {
+                sql_statement(mut s, t, i, src)?
+                break
+            }
+        }
+    }
+}
+
+fn sql_anonymous_block(mut s: SqlSchema, t: [SqlTok], c: SqlCursor) fails { Fail } {
+    for i in c.i..c.end {
+        if t[i].kind != SQL_STR || !t[i].text.starts_with("$$") { continue }
+        let tag: u64 = match find_at(t[i].text, "$$", 1) {
+            .Some(at) => at + 1,
+            .None => 1,
+        }
+        if t[i].text.len() < tag * 2 { continue }
+        let body = slice(t[i].text, tag, t[i].text.len() - tag)
+        let lexer = SqlLexer.new(body, false)
+        let toks: Vec<SqlTok> = []
+        while sql_next_statement(mut lexer, mut toks)? {
+            for k in 0..toks.len() {
+                if sql_is(toks[k], "create") || sql_is(toks[k], "alter") || sql_is(toks[k], "drop") {
+                    sql_statement(mut s, toks, k, body)?
+                    break
+                }
+            }
+        }
+    }
+}
+
+fn sql_create_table(mut s: SqlSchema, t: [SqlTok], cursor: SqlCursor) fails { Fail } {
+    let c = cursor
+    let _ = sc_eat(t, mut c, "if not exists")
+    let .Some(name) = sc_name(t, mut c) else { fail failure("CREATE TABLE without a table name") }
+    if std.text.lower(name.name).starts_with("sqlite_") || s.index.contains(sql_key(name)) { return }
+    if sc_eat(t, mut c, "partition of") {
+        if sc_name(t, mut c) is .Some(parent) { s.partition_parents.insert(sql_key(name), sql_name_copy(parent)) }
+        return
+    }
+    if !sc_peek_is(t, c, 0, "(") { return }
+    let .Some(body) = sc_group(t, mut c) else { fail failure("CREATE TABLE ${name.name} has no closing `)`") }
+    let at = s.tables.len()
+    s.index.insert(sql_key(name), at)
+    s.tables.push(SqlTable { live: true, name: sql_name_copy(name), columns: [], primary: [], primary_name: .None, unique: [], foreign: [] })
+    for part in sc_split(t, body.start, body.end) { sql_element(mut s, at, t, part) }
+}
+
+fn sql_element(mut s: SqlSchema, at: u64, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    let named = sc_eat(t, mut c, "constraint")
+    let name: Option<str> = .None
+    if named && !(sc_peek_is(t, c, 0, "primary") || sc_peek_is(t, c, 0, "unique") || sc_peek_is(t, c, 0, "foreign") || sc_peek_is(t, c, 0, "check")) { name = sc_ident(t, mut c) }
+    if !sql_table_constraint(mut s, at, t, mut c, name) && !named && !sql_is_index(t, c) { sql_column(mut s, at, t, c, .None) }
+}
+
+fn sql_index_name(t: [SqlTok], mut c: SqlCursor) -> Option<str> {
+    if !sc_eat(t, mut c, "key") { let _ = sc_eat(t, mut c, "index") }
+    if sc_peek_is(t, c, 0, "(") || sc_peek_is(t, c, 0, "using") { .None } else { sc_ident(t, mut c) }
+}
+
+fn sql_table_constraint(mut s: SqlSchema, at: u64, t: [SqlTok], mut c: SqlCursor, name: Option<str>) -> bool {
+    if sc_eat(t, mut c, "primary key") {
+        let columns = sc_column_list(t, mut c)
+        if s.tables[at].live && !columns.is_empty() {
+            s.tables[at].primary = move columns
+            s.tables[at].primary_name = name.clone()
+        }
+    } else if sc_eat(t, mut c, "unique") {
+        let chosen = name.clone()
+        if chosen.is_none() { chosen = sql_index_name(t, mut c) }
+        let columns = sc_column_list(t, mut c)
+        sql_add_unique(mut s, at, chosen, move columns)
+    } else if sc_eat(t, mut c, "foreign key") {
+        let chosen = name.clone()
+        if chosen.is_none() { chosen = sql_index_name(t, mut c) }
+        let columns = sc_column_list(t, mut c)
+        if sc_eat(t, mut c, "references") { sql_references(mut s, at, chosen, move columns, t, mut c) }
+    } else {
+        return false
+    }
+    true
+}
+
+fn sql_add_unique(mut s: SqlSchema, at: u64, name: Option<str>, move columns: Vec<str>) {
+    if !s.tables[at].live || columns.is_empty() { return }
+    let chosen = name.clone() ?? "${s.tables[at].name.name}_${std.text.join(sql_copy_strings(columns), "_")}_key"
+    s.tables[at].unique.push(SqlUnique { name: chosen, columns: move columns })
+}
+
+fn sql_references(mut s: SqlSchema, at: u64, name: Option<str>, move columns: Vec<str>, t: [SqlTok], mut c: SqlCursor) {
+    let .Some(target) = sc_name(t, mut c) else { return }
+    let _ = sc_group(t, mut c)
+    let seq = s.next_key
+    s.next_key += 1
+    if !s.tables[at].live || columns.is_empty() { return }
+    let chosen = name.clone() ?? "${s.tables[at].name.name}_${std.text.join(sql_copy_strings(columns), "_")}_fkey"
+    s.tables[at].foreign.push(SqlForeign { seq, name: chosen, columns: move columns, target: sql_name_copy(target) })
+}
+
+fn sql_column(mut s: SqlSchema, at: u64, t: [SqlTok], cursor: SqlCursor, replaces: Option<str>) {
+    let c = cursor
+    let .Some(name) = sc_ident(t, mut c) else { return }
+    let start = c.i
+    while !sc_done(c) && !sql_ends_type(t, c) { sc_skip_one(t, mut c) }
+    let stop = if c.i < c.end { c.i } else { c.end }
+    let listed = start < stop && (sql_is(t[start], "enum") || sql_is(t[start], "set"))
+    let column = SqlColumn { name: name.clone(), ty: if listed { std.text.lower(t[start].text) } else { sql_type_text(t, start, stop) }, not_null: false, comment: "", values: [] }
+    if listed { column.values = sql_strings(t, start, stop) }
+    let replaced: Option<u64> = .None
+    if replaces is .Some(old) {
+        sql_rename_column(mut s, at, old, name)
+        if s.tables[at].live { replaced = sql_column_at(s.tables[at], name) }
+    }
+    let constraint: Option<str> = .None
+    while !sc_done(c) {
+        if sc_eat(t, mut c, "not null") {
+            column.not_null = true
+        } else if sc_eat(t, mut c, "constraint") {
+            constraint = sc_ident(t, mut c)
+        } else if sc_eat(t, mut c, "unique key") || sc_eat(t, mut c, "unique") {
+            let held = constraint.clone()
+            constraint = .None
+            let columns: Vec<str> = [name.clone()]
+            sql_add_unique(mut s, at, held, move columns)
+        } else if sc_eat(t, mut c, "primary key") || sc_eat(t, mut c, "key") {
+            let held = constraint.clone()
+            constraint = .None
+            if s.tables[at].live && !sql_holds(s.tables[at].primary, name) {
+                s.tables[at].primary.push(name.clone())
+                if held.is_some() { s.tables[at].primary_name = held.clone() }
+            }
+        } else if sc_eat(t, mut c, "references") {
+            let held = constraint.clone()
+            constraint = .None
+            let columns: Vec<str> = [name.clone()]
+            sql_references(mut s, at, held, move columns, t, mut c)
+        } else if sc_eat(t, mut c, "comment") {
+            column.comment = sc_ident(t, mut c) ?? ""
+        } else if sc_eat(t, mut c, "default") || !sc_eat(t, mut c, "set null") {
+            sc_skip_one(t, mut c)
+        }
+    }
+    if !s.tables[at].live { return }
+    if replaced is .Some(i) {
+        s.tables[at].columns[i] = move column
+    } else if sql_column_at(s.tables[at], column.name).is_none() {
+        s.tables[at].columns.push(move column)
+    }
+}
+
+fn sql_unique_index(mut s: SqlSchema, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    let _ = sc_eat(t, mut c, "concurrently")
+    let _ = sc_eat(t, mut c, "if not exists")
+    let name: Option<str> = .None
+    if !sc_peek_is(t, c, 0, "on") {
+        if sc_name(t, mut c) is .Some(n) { name = .Some(n.name.clone()) }
+    }
+    while !sc_done(c) && !sc_eat(t, mut c, "on") { c.i += 1 }
+    let _ = sc_eat(t, mut c, "only")
+    let .Some(table) = sc_name(t, mut c) else { return }
+    while !sc_done(c) && !sc_peek_is(t, c, 0, "(") { c.i += 1 }
+    let .Some(inner) = sc_group(t, mut c) else { return }
+    let .Some(columns) = sql_plain_columns(t, inner) else { return }
+    for i in c.i..c.end {
+        if sql_is(t[i], "where") { return }
+    }
+    if sql_find(s, table, "") is .Some(at) { sql_add_unique(mut s, at, name, sql_copy_strings(columns)) }
+}
+
+fn sql_alter_table(mut s: SqlSchema, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    let _ = sc_eat(t, mut c, "if exists")
+    let _ = sc_eat(t, mut c, "only")
+    let .Some(name) = sc_name(t, mut c) else { return }
+    let _ = sc_eat(t, mut c, "*")
+    if sc_eat(t, mut c, "attach partition") {
+        if sc_name(t, mut c) is .Some(child) { s.partition_parents.insert(sql_key(child), sql_name_copy(name)) }
+        return
+    }
+    if sc_eat(t, mut c, "detach partition") {
+        if sc_name(t, mut c) is .Some(child) { let _ = s.partition_parents.remove(sql_key(child)) }
+        return
+    }
+    let .Some(at) = sql_find(s, name, "") else { return }
+    for part in sc_split(t, c.i, c.end) {
+        let action = part
+        if sc_eat(t, mut action, "add") {
+            sql_add(mut s, at, t, action)
+        } else if sc_eat(t, mut action, "drop") {
+            sql_drop_part(mut s, at, t, action)
+        } else if sc_eat(t, mut action, "rename") {
+            sql_rename_part(mut s, at, t, action)
+        } else if sc_eat(t, mut action, "alter") {
+            let _ = sc_eat(t, mut action, "column")
+            sql_alter_column(mut s, at, t, action)
+        } else if sc_eat(t, mut action, "modify") {
+            let _ = sc_eat(t, mut action, "column")
+            if action.i < action.end {
+                let old = sql_unquoted(t[action.i])
+                sql_column(mut s, at, t, action, .Some(old))
+            }
+        } else if sc_eat(t, mut action, "change") {
+            let _ = sc_eat(t, mut action, "column")
+            if sc_ident(t, mut action) is .Some(old) { sql_column(mut s, at, t, action, .Some(old.clone())) }
+        } else if sc_eat(t, mut action, "set schema") {
+            if sc_ident(t, mut action) is .Some(schema) {
+                if s.tables[at].live {
+                    let moved = SqlName { schema: schema.clone(), name: s.tables[at].name.name.clone() }
+                    sql_rename_table(mut s, at, moved)
+                }
+            }
+        }
+    }
+}
+
+fn sql_add(mut s: SqlSchema, at: u64, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    if sc_eat(t, mut c, "column") {
+        let _ = sc_eat(t, mut c, "if not exists")
+        sql_column(mut s, at, t, c, .None)
+    } else if sc_group(t, mut c) is .Some(many) {
+        for part in sc_split(t, many.start, many.end) { sql_element(mut s, at, t, part) }
+    } else {
+        sql_element(mut s, at, t, c)
+    }
+}
+
+fn sql_drop_part(mut s: SqlSchema, at: u64, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    if !s.tables[at].live { return }
+    if sc_eat(t, mut c, "primary key") {
+        s.tables[at].primary.clear()
+    } else if sc_eat(t, mut c, "foreign key") || sc_eat(t, mut c, "constraint") || sc_eat(t, mut c, "index") || sc_eat(t, mut c, "key") {
+        let _ = sc_eat(t, mut c, "if exists")
+        if sc_ident(t, mut c) is .Some(name) { sql_drop_constraint(mut s.tables[at], name) }
+    } else if !sc_peek_is(t, c, 0, "partition") {
+        let _ = sc_eat(t, mut c, "column")
+        let _ = sc_eat(t, mut c, "if exists")
+        if sc_ident(t, mut c) is .Some(column) { sql_drop_column(mut s.tables[at], column) }
+    }
+}
+
+fn sql_rename_part(mut s: SqlSchema, at: u64, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    if sc_eat(t, mut c, "to") || sc_eat(t, mut c, "as") {
+        if sc_name(t, mut c) is .Some(new) {
+            let schema = if s.tables[at].live { s.tables[at].name.schema.clone() } else { "" }
+            if !new.schema.is_empty() { schema = new.schema.clone() }
+            sql_rename_table(mut s, at, SqlName { schema, name: new.name.clone() })
+        }
+    } else if sc_eat(t, mut c, "constraint") || sc_eat(t, mut c, "index") || sc_eat(t, mut c, "key") {
+        if sc_ident(t, mut c) is .Some(old) {
+            if sc_eat(t, mut c, "to") {
+                if sc_ident(t, mut c) is .Some(new) {
+                    if s.tables[at].live { sql_rename_constraint(mut s.tables[at], old, new) }
+                }
+            }
+        }
+    } else {
+        let _ = sc_eat(t, mut c, "column")
+        if sc_ident(t, mut c) is .Some(old) {
+            if sc_eat(t, mut c, "to") {
+                if sc_ident(t, mut c) is .Some(new) { sql_rename_column(mut s, at, old, new) }
+            }
+        }
+    }
+}
+
+fn sql_rename_column(mut s: SqlSchema, at: u64, old: str, new: str) {
+    if !s.tables[at].live { return }
+    let .Some(i) = sql_column_at(s.tables[at], old) else { return }
+    s.tables[at].columns[i].name = new.clone()
+    for u in 0..s.tables[at].unique.len() {
+        for k in 0..s.tables[at].unique[u].columns.len() {
+            if std.text.eq_ignore_ascii_case(s.tables[at].unique[u].columns[k], old) { s.tables[at].unique[u].columns[k] = new.clone() }
+        }
+    }
+    for f in 0..s.tables[at].foreign.len() {
+        for k in 0..s.tables[at].foreign[f].columns.len() {
+            if std.text.eq_ignore_ascii_case(s.tables[at].foreign[f].columns[k], old) { s.tables[at].foreign[f].columns[k] = new.clone() }
+        }
+    }
+    for k in 0..s.tables[at].primary.len() {
+        if std.text.eq_ignore_ascii_case(s.tables[at].primary[k], old) { s.tables[at].primary[k] = new.clone() }
+    }
+}
+
+fn sql_refers_to(s: SqlSchema, table: u64, key: u64, at: u64) -> bool {
+    if sql_find(s, s.tables[table].foreign[key].target, sql_scope(s.tables[table].name)) is .Some(found) { return found == at }
+    false
+}
+
+fn sql_rename_table(mut s: SqlSchema, at: u64, new: SqlName) {
+    let tables: Vec<u64> = []
+    let keys: Vec<u64> = []
+    for i in 0..s.tables.len() {
+        if !s.tables[i].live { continue }
+        for k in 0..s.tables[i].foreign.len() {
+            if sql_refers_to(s, i, k, at) {
+                tables.push(i)
+                keys.push(k)
+            }
+        }
+    }
+    for n in 0..tables.len() { s.tables[tables[n]].foreign[keys[n]].target = sql_name_copy(new) }
+    if !s.tables[at].live { return }
+    let old_key = sql_key(s.tables[at].name)
+    s.tables[at].name = sql_name_copy(new)
+    let _ = s.index.remove(old_key)
+    s.index.insert(sql_key(new), at)
+}
+
+fn sql_rename_tables(mut s: SqlSchema, t: [SqlTok], c: SqlCursor) {
+    if c.i > c.end { return }
+    for found in sc_split(t, c.i, c.end) {
+        let part = found
+        let .Some(old) = sc_name(t, mut part) else { continue }
+        if !sc_eat(t, mut part, "to") { continue }
+        let .Some(new) = sc_name(t, mut part) else { continue }
+        if sql_find(s, old, "") is .Some(at) { sql_rename_table(mut s, at, new) }
+    }
+}
+
+fn sql_alter_column(mut s: SqlSchema, at: u64, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    let .Some(name) = sc_ident(t, mut c) else { return }
+    if !s.tables[at].live { return }
+    let .Some(i) = sql_column_at(s.tables[at], name) else { return }
+    if sc_eat(t, mut c, "set not null") {
+        s.tables[at].columns[i].not_null = true
+    } else if sc_eat(t, mut c, "drop not null") {
+        s.tables[at].columns[i].not_null = false
+    } else if sc_eat(t, mut c, "type") || sc_eat(t, mut c, "set data type") {
+        let start = c.i
+        while !sc_done(c) && !sc_peek_is(t, c, 0, "using") && !sql_ends_type(t, c) { sc_skip_one(t, mut c) }
+        let stop = if c.i < c.end { c.i } else { c.end }
+        s.tables[at].columns[i].ty = sql_type_text(t, start, stop)
+        s.tables[at].columns[i].values.clear()
+    }
+}
+
+fn sql_has(values: [str], value: str) -> bool {
+    for i in 0..values.len() {
+        if values[i] == value { return true }
+    }
+    false
+}
+
+fn sql_alter_type(mut s: SqlSchema, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    let .Some(name) = sc_name(t, mut c) else { return }
+    let key = std.text.lower(sql_qualified(name))
+    if sc_eat(t, mut c, "add value") {
+        let _ = sc_eat(t, mut c, "if not exists")
+        let .Some(value) = sc_ident(t, mut c) else { return }
+        let before = sc_eat(t, mut c, "before")
+        let neighbour: Option<str> = .None
+        if before || sc_eat(t, mut c, "after") { neighbour = sc_ident(t, mut c) }
+        let .Some(values) = s.enums.lookup(key) else { return }
+        if sql_has(values, value) { return }
+        let at = values.len()
+        if neighbour is .Some(n) {
+            for i in 0..values.len() {
+                if values[i] == n {
+                    at = if before { i } else { i + 1 }
+                    break
+                }
+            }
+        }
+        let next: Vec<str> = []
+        for i in 0..=values.len() {
+            if i == at { next.push(value.clone()) }
+            if i < values.len() { next.push(values[i].clone()) }
+        }
+        s.enums.insert(key, move next)
+    } else if sc_eat(t, mut c, "rename value") {
+        let .Some(old) = sc_ident(t, mut c) else { return }
+        if !sc_eat(t, mut c, "to") { return }
+        let .Some(new) = sc_ident(t, mut c) else { return }
+        let .Some(values) = s.enums.lookup(key) else { return }
+        let next = sql_copy_strings(values)
+        for i in 0..next.len() {
+            if next[i] == old {
+                next[i] = new.clone()
+                break
+            }
+        }
+        s.enums.insert(key, move next)
+    } else if sc_eat(t, mut c, "rename to") {
+        let .Some(bare) = sc_ident(t, mut c) else { return }
+        let new = sql_qualified(SqlName { schema: name.schema.clone(), name: bare.clone() })
+        if s.enums.remove(key) is .Some(values) { s.enums.insert(std.text.lower(new), sql_copy_strings(values)) }
+        for i in 0..s.tables.len() {
+            if !s.tables[i].live { continue }
+            for k in 0..s.tables[i].columns.len() {
+                let ty = s.tables[i].columns[k].ty.clone()
+                let base = ty.len()
+                while base >= 2 && ty.byte(base - 2) == '[' && ty.byte(base - 1) == ']' { base -= 2 }
+                if std.text.eq_ignore_ascii_case(slice(ty, 0, base), key) { s.tables[i].columns[k].ty = "$new${tail(ty, base)}" }
+            }
+        }
+    }
+}
+
+fn sql_alter_index(mut s: SqlSchema, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    let _ = sc_eat(t, mut c, "if exists")
+    let .Some(old) = sc_name(t, mut c) else { return }
+    if !sc_eat(t, mut c, "rename to") { return }
+    let .Some(new) = sc_ident(t, mut c) else { return }
+    for i in 0..s.tables.len() {
+        if s.tables[i].live { sql_rename_constraint(mut s.tables[i], old.name, new) }
+    }
+}
+
+struct SqlDropped {
+    names: Vec<SqlName>
+    cascade: bool
+}
+
+fn sql_dropped(t: [SqlTok], mut c: SqlCursor) -> SqlDropped {
+    let _ = sc_eat(t, mut c, "if exists")
+    let names: Vec<SqlName> = []
+    loop {
+        let .Some(name) = sc_name(t, mut c) else { break }
+        names.push(sql_name_copy(name))
+        if !sc_eat(t, mut c, ",") { break }
+    }
+    let cascade = false
+    if c.i < c.end {
+        for i in c.i..c.end {
+            if sql_is(t[i], "cascade") { cascade = true }
+        }
+    }
+    SqlDropped { names: move names, cascade }
+}
+
+fn sql_drop_statement(mut s: SqlSchema, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    if sc_eat(t, mut c, "table") || sc_eat(t, mut c, "temporary table") {
+        let found = sql_dropped(t, mut c)
+        for i in 0..found.names.len() {
+            if sql_find(s, found.names[i], "") is .Some(at) { sql_drop_table(mut s, at, found.cascade) }
+        }
+    } else if sc_eat(t, mut c, "type") {
+        let found = sql_dropped(t, mut c)
+        for i in 0..found.names.len() { let _ = s.enums.remove(std.text.lower(sql_qualified(found.names[i]))) }
+    } else if sc_eat(t, mut c, "index") {
+        let _ = sc_eat(t, mut c, "concurrently")
+        let found = sql_dropped(t, mut c)
+        let on: Option<u64> = .None
+        if sc_eat(t, mut c, "on") {
+            if sc_name(t, mut c) is .Some(table) { on = sql_find(s, table, "") }
+        }
+        for at in 0..s.tables.len() {
+            if !s.tables[at].live { continue }
+            if on is .Some(only) {
+                if only != at { continue }
+            }
+            let kept: Vec<SqlUnique> = []
+            for u in 0..s.tables[at].unique.len() {
+                let gone = false
+                for n in 0..found.names.len() {
+                    if std.text.eq_ignore_ascii_case(s.tables[at].unique[u].name, found.names[n].name) { gone = true }
+                }
+                if !gone { kept.push(sql_copy_unique(s.tables[at].unique[u])) }
+            }
+            s.tables[at].unique = move kept
+        }
+    } else if sc_eat(t, mut c, "schema") {
+        let found = sql_dropped(t, mut c)
+        if !found.cascade { return }
+        let inside: Vec<u64> = []
+        for i in 0..s.tables.len() {
+            if !s.tables[i].live { continue }
+            for n in 0..found.names.len() {
+                if std.text.eq_ignore_ascii_case(s.tables[i].name.schema, found.names[n].name) {
+                    inside.push(i)
+                    break
+                }
+            }
+        }
+        for at in inside { sql_drop_table(mut s, at, true) }
+    }
+}
+
+fn sql_drop_table(mut s: SqlSchema, at: u64, cascade: bool) {
+    if cascade {
+        let tables: Vec<u64> = []
+        let seqs: Vec<u64> = []
+        for i in 0..s.tables.len() {
+            if !s.tables[i].live { continue }
+            for k in 0..s.tables[i].foreign.len() {
+                if sql_refers_to(s, i, k, at) {
+                    tables.push(i)
+                    seqs.push(s.tables[i].foreign[k].seq)
+                }
+            }
+        }
+        for n in 0..tables.len() {
+            let i = tables[n]
+            let kept: Vec<SqlForeign> = []
+            for k in 0..s.tables[i].foreign.len() {
+                if s.tables[i].foreign[k].seq != seqs[n] { kept.push(sql_copy_foreign(s.tables[i].foreign[k])) }
+            }
+            s.tables[i].foreign = move kept
+        }
+    }
+    if !s.tables[at].live { return }
+    s.tables[at].live = false
+    let key = sql_key(s.tables[at].name)
+    let _ = s.index.remove(key)
+    let _ = s.partition_parents.remove(key)
+}
+
+fn sql_column_comment(mut s: SqlSchema, t: [SqlTok], cursor: SqlCursor) {
+    let c = cursor
+    let parts: Vec<str> = []
+    loop {
+        let .Some(part) = sc_ident(t, mut c) else { break }
+        parts.push(part.clone())
+        if !sc_eat(t, mut c, ".") { break }
+    }
+    if !sc_eat(t, mut c, "is") { return }
+    if c.i >= c.end || t[c.i].kind != SQL_STR { return }
+    let text = sql_unquoted(t[c.i])
+    if parts.len() < 2 { return }
+    let column = parts[parts.len() - 1].clone()
+    let name = SqlName { schema: if parts.len() > 2 { parts[parts.len() - 3].clone() } else { "" }, name: parts[parts.len() - 2].clone() }
+    let .Some(at) = sql_find(s, name, "") else { return }
+    if !s.tables[at].live { return }
+    if sql_column_at(s.tables[at], column) is .Some(i) { s.tables[at].columns[i].comment = text }
+}
+
+fn sql_marks(line: str, a: str, b: str, c: str) -> bool {
+    let cut = trim_start(line)
+    sql_prefix_ignoring_case(cut, a) || sql_prefix_ignoring_case(cut, b) || sql_prefix_ignoring_case(cut, c)
+}
+
+fn sql_prefix_ignoring_case(s: str, prefix: str) -> bool {
+    s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && std.text.eq_ignore_ascii_case(slice(s, 0, prefix.len()), prefix)
+}
+
+fn sql_without_down_sections(src: str) -> str {
+    let all = lines(src)
+    let any = false
+    for i in 0..all.len() {
+        if sql_marks(all[i], "-- migrate:down", "-- +goose down", "-- +migrate down") { any = true }
+    }
+    if !any { return src.clone() }
+    let down = false
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    for i in 0..all.len() {
+        down = sql_marks(all[i], "-- migrate:down", "-- +goose down", "-- +migrate down") || (down && !sql_marks(all[i], "-- migrate:up", "-- +goose up", "-- +migrate up"))
+        if i > 0 { out.push_byte('\n') }
+        if !down { out.push_str(all[i]) }
+    }
+    out.to_str() catch { std.Malformed { .. } => src.clone() }
+}
+
+pub fn parse_sql(src: str) -> Model fails { Fail } {
+    let schema = SqlSchema.new()
+    sql_script(mut schema, sql_without_down_sections(src), sql_looks_like_mysql(src))?
+    sql_finished(schema)?
+}

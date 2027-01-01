@@ -1,0 +1,356 @@
+namespace eel
+
+@derive(Copy)
+struct LySeg {
+    u: u32
+    v: u32
+    w: f32
+    level: u32
+}
+
+@derive(Copy)
+struct LyPull {
+    ju: u32
+    jv: u32
+    off: f32
+    w: f32
+}
+
+@derive(Copy)
+struct LyAt {
+    top: u32
+    off: f32
+}
+
+fn ly_owner(g: LyG, cl: [LyCInfo], v: u64) -> u64 {
+    if v < g.n { ly_level(g.par[v], cl.len()) } else { ly_level(cl[(v - g.n) / 2].parent, cl.len()) }
+}
+
+fn ly_entity(ni: u64, v: u64) -> u64 { if v < ni { v } else { ni + (v - ni) / 2 } }
+
+fn ly_cons_level(g: LyG, cl: [LyCInfo], cons: LyCons, k: u64) -> Option<u64> {
+    let f = ly(cons.l[k])
+    let t = ly(cons.r[k])
+    let o = ly_owner(g, cl, f)
+    if o == ly_owner(g, cl, t) && ly_entity(g.n, f) != ly_entity(g.n, t) { .Some(o) } else { .None }
+}
+
+fn ly_endpoint(v: u64, ni: u64, top: [u32], rel: [f32], btop: [u32], brel_l: [f32], brel_r: [f32], cw: [f32]) -> LyAt {
+    if v < ni { return LyAt { top: top[v], off: rel[v] } }
+    let kk = (v - ni) / 2
+    let right = (v - ni) % 2 == 1
+    let b = btop[kk]
+    let own = ly(b) == ni + kk
+    let l: f32 = if own { 0.0 } else { brel_l[kk] }
+    let r = if own { cw[kk] } else { brel_r[kk] }
+    LyAt { top: b, off: if right { r } else { l } }
+}
+
+fn ly_port(e: u32, r: f32, ni: u64, cw: [f32]) -> f32 {
+    if ly(e) < ni { return r }
+    let m = cw[ly(e) - ni] * 0.5
+    let lam: f32 = 0.15
+    m + lam * (r - m)
+}
+
+fn ly_refine_hier(g: LyG, cl: [LyCInfo], cdepth: [u32], c: LyCons, fast: bool, mut x: Vec<f32>) {
+    let ni = g.n
+    let ncl = cl.len()
+    let root = ncl
+    let ne = c.l.len()
+    let cks = ly_zeros(ncl + 2)
+    for k in 0..ne {
+        if ly_cons_level(g, cl, c, k) is .Some(o) { cks[o + 1] += 1 }
+    }
+    ly_prefix(mut cks)
+    let ckl = ly_zeros(ly(cks[ncl + 1]))
+    {
+        let fill = ly_copy(cks)
+        for k in 0..ne {
+            if ly_cons_level(g, cl, c, k) is .Some(o) {
+                ckl[ly(fill[o])] = k.to_u32()
+                fill[o] += 1
+            }
+        }
+    }
+    let segs: Vec<LySeg> = []
+    for u in 0..ni {
+        for e in ly_dn_a(g, u)..ly_dn_b(g, u) {
+            let v = ly(g.dn_n[e])
+            let level = if ncl == 0 { root } else { ly_level(ly_lca(cl, cdepth, g.par[u], g.par[v]), root) }
+            segs.push(LySeg { u: u.to_u32(), v: v.to_u32(), w: ly(g.dn_w[e]).to_f32(), level: level.to_u32() })
+        }
+    }
+    ly_sort_like_rust_unstable(mut segs)
+    let sgs = ly_zeros(ncl + 2)
+    for i in 0..segs.len() { sgs[ly(segs[i].level) + 1] += 1 }
+    ly_prefix(mut sgs)
+    let es = ly_zeros(ncl + 2)
+    for i in 0..ni { es[ly_level(g.par[i], root) + 1] += 1 }
+    for k in 0..ncl { es[ly_level(cl[k].parent, root) + 1] += 1 }
+    ly_prefix(mut es)
+    let el = ly_zeros(ly(es[ncl + 1]))
+    {
+        let fill = ly_copy(es)
+        for i in 0..ni {
+            let o = ly_level(g.par[i], root)
+            el[ly(fill[o])] = i.to_u32()
+            fill[o] += 1
+        }
+        for k in 0..ncl {
+            let o = ly_level(cl[k].parent, root)
+            el[ly(fill[o])] = (ni + k).to_u32()
+            fill[o] += 1
+        }
+    }
+    let nent = ni + ncl
+    let top: Vec<u32> = Vec.with_capacity<u32>(ni)
+    for i in 0..ni { top.push(i.to_u32()) }
+    let rel = ly_floats(ni, 0.0)
+    let xref: Vec<f32> = Vec.with_capacity<f32>(nent)
+    for e in 0..nent { xref.push(if e < ni { x[e] } else { x[ni + 2 * (e - ni)] }) }
+    let cw = ly_floats(ncl, 0.0)
+    let brel_l = ly_floats(ncl, 0.0)
+    let brel_r = ly_floats(ncl, 0.0)
+    let btop: Vec<u32> = []
+    for k in 0..ncl { btop.push((ni + k).to_u32()) }
+    let members: Vec<Vec<u32>> = []
+    for _i in 0..nent { members.push([]) }
+    let cmembers: Vec<Vec<u32>> = []
+    for _i in 0..ncl { cmembers.push([]) }
+
+    let loc = ly_filled(nent, LY_NONE)
+    let widest: u64 = 1
+    for i in 0..ncl + 1 { widest = std.num.max<u64>(widest, ly(es[i + 1] - es[i])) }
+    let vp = LyVpsc.new(widest)
+    let d: Vec<f32> = []
+    let w: Vec<f32> = []
+    let nx: Vec<f32> = []
+    let cur: Vec<f32> = []
+    let prev: Vec<f32> = []
+    let y: Vec<f32> = []
+    let lp: Vec<LyPull> = []
+    let half: Vec<f32> = []
+    let tol: f32 = 0.25
+    let gam: f32 = 0.1
+    let lis: Vec<u32> = []
+    let lic: Vec<u32> = []
+    let ll: Vec<u32> = []
+    let lr: Vec<u32> = []
+    let lg: Vec<f32> = []
+    let indeg: Vec<u32> = []
+    let topo: Vec<u32> = []
+    let los: Vec<u32> = []
+    let lot: Vec<u32> = []
+    let beta: f32 = 0.05
+    for step in 0..=ncl {
+        let lv = if step < ncl { ncl - 1 - step } else { root }
+        let ea = ly(es[lv])
+        let k = ly(es[lv + 1]) - ea
+        if k == 0 {
+            if lv < ncl { cw[lv] = cl[lv].min_w }
+            continue
+        }
+        for j in 0..k { loc[ly(el[ea + j])] = j.to_u32() }
+        ll.clear()
+        lr.clear()
+        lg.clear()
+        for q in ly(cks[lv])..ly(cks[lv + 1]) {
+            let kk = ly(ckl[q])
+            let from = ly_endpoint(ly(c.l[kk]), ni, top, rel, btop, brel_l, brel_r, cw)
+            let to = ly_endpoint(ly(c.r[kk]), ni, top, rel, btop, brel_l, brel_r, cw)
+            let lf = loc[ly(from.top)]
+            let lt = loc[ly(to.top)]
+            if lf == LY_NONE || lt == LY_NONE || lf == lt { continue }
+            ll.push(lf)
+            lr.push(lt)
+            lg.push(c.gap[kk] + from.off - to.off)
+        }
+        let nc = ll.len()
+        lis.clear()
+        for _i in 0..k + 1 { lis.push(0) }
+        for j in 0..nc { lis[ly(lr[j]) + 1] += 1 }
+        ly_prefix(mut lis)
+        lic.clear()
+        for _i in 0..nc { lic.push(0) }
+        {
+            let fill = ly_copy(lis)
+            for j in 0..nc {
+                lic[ly(fill[ly(lr[j])])] = j.to_u32()
+                fill[ly(lr[j])] += 1
+            }
+        }
+        indeg.clear()
+        for _i in 0..k { indeg.push(0) }
+        for j in 0..nc { indeg[ly(lr[j])] += 1 }
+        los.clear()
+        for _i in 0..k + 1 { los.push(0) }
+        for j in 0..nc { los[ly(ll[j]) + 1] += 1 }
+        ly_prefix(mut los)
+        lot.clear()
+        for _i in 0..nc { lot.push(0) }
+        {
+            let fill = ly_copy(los)
+            for j in 0..nc {
+                lot[ly(fill[ly(ll[j])])] = lr[j]
+                fill[ly(ll[j])] += 1
+            }
+        }
+        topo.clear()
+        for v in 0..k {
+            if indeg[v] == 0 { topo.push(v.to_u32()) }
+        }
+        let h: u64 = 0
+        while h < topo.len() {
+            let u = ly(topo[h])
+            h += 1
+            for q in ly(los[u])..ly(los[u + 1]) {
+                let v = ly(lot[q])
+                indeg[v] -= 1
+                if indeg[v] == 0 { topo.push(v.to_u32()) }
+            }
+        }
+        if topo.len() == k {
+            cur.clear()
+            for j in 0..k { cur.push(xref[ly(el[ea + j])]) }
+            d.clear()
+            w.clear()
+            nx.clear()
+            for _i in 0..k {
+                d.push(0.0)
+                w.push(0.0)
+                nx.push(0.0)
+            }
+            lp.clear()
+            for si in ly(sgs[lv])..ly(sgs[lv + 1]) {
+                let u = ly(segs[si].u)
+                let v = ly(segs[si].v)
+                let eu = top[u]
+                let ev = top[v]
+                let ju = loc[ly(eu)]
+                let jv = loc[ly(ev)]
+                if ju == jv || ju == LY_NONE || jv == LY_NONE { continue }
+                let ru = ly_port(eu, rel[u], ni, cw)
+                let rv = ly_port(ev, rel[v], ni, cw)
+                lp.push(LyPull { ju, jv, off: ru - rv, w: segs[si].w })
+            }
+            let iters: u64 = if fast || k > 20000 { 8 } else if k > 2000 { 30 } else { 60 }
+            prev.clear()
+            y.clear()
+            for j in 0..k {
+                prev.push(cur[j])
+                y.push(cur[j])
+            }
+            let t: f32 = 1.0
+            half.clear()
+            for j in 0..k {
+                let e = ly(el[ea + j])
+                half.push(if e < ni { 0.0 } else { cw[e - ni] * 0.5 })
+            }
+            for _round in 0..iters {
+                let ctr: f32 = 0.0
+                for j in 0..k { ctr += y[j] + half[j] }
+                ctr /= k.to_f32()
+                for j in 0..k {
+                    d[j] = beta * y[j] + gam * (ctr - half[j])
+                    w[j] = beta + gam
+                }
+                for i in 0..lp.len() {
+                    let ju = ly(lp[i].ju)
+                    let jv = ly(lp[i].jv)
+                    let off = lp[i].off
+                    let ww = lp[i].w
+                    d[ju] += ww * (y[jv] - off)
+                    w[ju] += ww
+                    d[jv] += ww * (y[ju] + off)
+                    w[jv] += ww
+                }
+                for j in 0..k { d[j] = 0.5 * (y[j] + d[j] / w[j]) }
+                ly_solve(mut vp, lis, lic, ll, lr, lg, topo, d, w, mut nx)
+                let delta: f32 = 0.0
+                let dot: f32 = 0.0
+                for j in 0..k {
+                    delta = max32(delta, abs32(nx[j] - cur[j]))
+                    dot += (y[j] - nx[j]) * (nx[j] - cur[j])
+                }
+                let tn = (1.0 + std.f32.sqrt(1.0 + 4.0 * t * t)) * 0.5
+                let mom = (t - 1.0) / tn
+                t = tn
+                if dot > 0.0 {
+                    t = 1.0
+                    mom = 0.0
+                }
+                std.mem.swap(mut prev, mut cur)
+                std.mem.swap(mut cur, mut nx)
+                for j in 0..k { y[j] = cur[j] + mom * (cur[j] - prev[j]) }
+                if delta < tol { break }
+            }
+            for j in 0..k { xref[ly(el[ea + j])] = cur[j] }
+        }
+        for j in 0..k { loc[ly(el[ea + j])] = LY_NONE }
+        if lv == root { break }
+        let lo = std.f32.INFINITY
+        let hi = std.f32.NEG_INFINITY
+        for j in 0..k {
+            let e = ly(el[ea + j])
+            if e < ni {
+                lo = min32(lo, xref[e] - g.w[e] * 0.5)
+                hi = max32(hi, xref[e] + g.w[e] * 0.5)
+            } else {
+                lo = min32(lo, xref[e])
+                hi = max32(hi, xref[e] + cw[e - ni])
+            }
+        }
+        let l = lo - cl[lv].xlo
+        let r0 = hi + cl[lv].xhi
+        let need = cl[lv].min_w
+        if r0 - l < need { l -= (need - (r0 - l)) * 0.5 }
+        let me = ni + lv
+        xref[me] = l
+        cw[lv] = max32(r0 - l, need)
+        let mine: Vec<u32> = []
+        let cmine: Vec<u32> = []
+        for j in 0..k {
+            let e = ly(el[ea + j])
+            if e < ni {
+                top[e] = me.to_u32()
+                rel[e] = xref[e] - l
+                mine.push(e.to_u32())
+            } else {
+                let kk = e - ni
+                let s = xref[e] - l
+                for i in 0..members[e].len() {
+                    let item = members[e][i]
+                    top[ly(item)] = me.to_u32()
+                    rel[ly(item)] += s
+                    mine.push(item)
+                }
+                members[e].clear()
+                for i in 0..cmembers[kk].len() {
+                    let q = cmembers[kk][i]
+                    btop[ly(q)] = me.to_u32()
+                    brel_l[ly(q)] += s
+                    brel_r[ly(q)] += s
+                    cmine.push(q)
+                }
+                cmembers[kk].clear()
+                btop[kk] = me.to_u32()
+                brel_l[kk] = s
+                brel_r[kk] = s + cw[kk]
+                cmine.push(kk.to_u32())
+            }
+        }
+        members[me] = move mine
+        cmembers[lv] = move cmine
+    }
+    for i in 0..ni {
+        let t = ly(top[i])
+        x[i] = if t == i { xref[i] } else { xref[t] + rel[i] }
+    }
+    for kk in 0..ncl {
+        let b = ly(btop[kk])
+        let own = b == ni + kk
+        x[ni + 2 * kk] = if own { xref[b] } else { xref[b] + brel_l[kk] }
+        x[ni + 2 * kk + 1] = if own { xref[b] + cw[kk] } else { xref[b] + brel_r[kk] }
+    }
+}

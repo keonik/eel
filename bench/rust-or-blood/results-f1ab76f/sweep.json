@@ -1,0 +1,3127 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "blood": "blood 0.0.25 (store vintage #e480e909)",
+  "rust_ref": "v0.8.0 35a80e811f74ababceae31bc5ff1c41d03838a5a",
+  "blood_ref": "f1ab76f025b2546c642c66136bcfbae0bb27f091",
+  "binary_sha256": {
+   "rust": "2fc362c7d6093469875d0261cf194bc26305eb5cdbf3fb362ee5a9011ab908ba",
+   "blood": "87c6613244247ce3488b5d15c44ab8407e05d6532e6b1785c07197978a78cd42",
+   "rust-nopng": "d1a41ddabafce6b426b8544ce8b54e6a22a4d251d91608afd407ecd573b4fc93",
+   "blood-nopng": "1854c65e5ddd700634c5af02a22d063250032597229a6a13512005deb80627f3"
+  },
+  "BLOOD_THREADS": "unset"
+ },
+ "run": {
+  "phase": "sweep",
+  "start": "2026-12-29T03:17:11-05:00",
+  "load_at_start": [
+   5.69921875,
+   6.73046875,
+   6.74365234375
+  ],
+  "end": "2026-12-29T04:26:32-05:00",
+  "load_at_end": [
+   3.68310546875,
+   3.29248046875,
+   4.07666015625
+  ],
+  "pauses": [
+   {
+    "from": "2026-12-29T03:16:41-05:00",
+    "reason": "1-minute load over 6",
+    "to": "2026-12-29T03:17:11-05:00"
+   },
+   {
+    "from": "2026-12-29T03:17:48-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:18:18-05:00"
+   },
+   {
+    "from": "2026-12-29T03:18:50-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:19:20-05:00"
+   },
+   {
+    "from": "2026-12-29T03:19:49-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:20:19-05:00"
+   },
+   {
+    "from": "2026-12-29T03:20:49-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:21:19-05:00"
+   },
+   {
+    "from": "2026-12-29T03:21:43-05:00",
+    "reason": "1-minute load over 8",
+    "to": "2026-12-29T03:22:43-05:00"
+   },
+   {
+    "from": "2026-12-29T03:22:50-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:23:20-05:00"
+   },
+   {
+    "from": "2026-12-29T03:24:13-05:00",
+    "reason": "1-minute load over 8",
+    "to": "2026-12-29T03:26:13-05:00"
+   },
+   {
+    "from": "2026-12-29T03:26:52-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:27:22-05:00"
+   },
+   {
+    "from": "2026-12-29T03:27:52-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:29:22-05:00"
+   },
+   {
+    "from": "2026-12-29T03:30:23-05:00",
+    "reason": "1-minute load over 8",
+    "to": "2026-12-29T03:32:24-05:00"
+   },
+   {
+    "from": "2026-12-29T03:33:36-05:00",
+    "reason": "1-minute load over 8",
+    "to": "2026-12-29T03:35:06-05:00"
+   },
+   {
+    "from": "2026-12-29T03:35:53-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:36:23-05:00"
+   },
+   {
+    "from": "2026-12-29T03:37:53-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:38:24-05:00"
+   },
+   {
+    "from": "2026-12-29T03:39:51-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:40:21-05:00"
+   },
+   {
+    "from": "2026-12-29T03:41:02-05:00",
+    "reason": "1-minute load over 8",
+    "to": "2026-12-29T03:42:32-05:00"
+   },
+   {
+    "from": "2026-12-29T03:46:55-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T03:48:26-05:00"
+   },
+   {
+    "from": "2026-12-29T03:55:10-05:00",
+    "reason": "reserved hourly window (:55-:10)",
+    "to": "2026-12-29T04:10:11-05:00"
+   },
+   {
+    "from": "2026-12-29T04:10:59-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T04:11:30-05:00"
+   },
+   {
+    "from": "2026-12-29T04:13:09-05:00",
+    "reason": "1-minute load over 8",
+    "to": "2026-12-29T04:14:39-05:00"
+   },
+   {
+    "from": "2026-12-29T04:17:01-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T04:17:31-05:00"
+   },
+   {
+    "from": "2026-12-29T04:19:31-05:00",
+    "reason": "live local model request",
+    "to": "2026-12-29T04:20:31-05:00"
+   }
+  ],
+  "load_1min_median": 4.7,
+  "load_1min_max": 9.53
+ },
+ "rows": [
+  {
+   "kind": "flowchart-dag",
+   "nodes": 100,
+   "output": "svg",
+   "source_bytes": 3196,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     14.961,
+     2.468,
+     2.378,
+     2.601,
+     3.019
+    ],
+    "peak_rss_bytes": [
+     4096000,
+     4128768,
+     4079616,
+     4030464,
+     4046848
+    ],
+    "median_ms": 2.601,
+    "median_rss_bytes": 4079616
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     21.318,
+     2.511,
+     2.528,
+     2.68,
+     2.554
+    ],
+    "peak_rss_bytes": [
+     4980736,
+     4964352,
+     4980736,
+     4980736,
+     4980736
+    ],
+    "median_ms": 2.554,
+    "median_rss_bytes": 4980736
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 100,
+   "output": "png",
+   "source_bytes": 3196,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     262.16,
+     257.514,
+     254.315,
+     264.287,
+     254.811
+    ],
+    "peak_rss_bytes": [
+     291815424,
+     291815424,
+     291782656,
+     292978688,
+     291848192
+    ],
+    "median_ms": 257.514,
+    "median_rss_bytes": 291815424
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     622.408,
+     619.511,
+     617.038,
+     609.753,
+     613.311
+    ],
+    "peak_rss_bytes": [
+     344965120,
+     344031232,
+     345866240,
+     344031232,
+     345866240
+    ],
+    "median_ms": 617.038,
+    "median_rss_bytes": 344965120
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 250,
+   "output": "svg",
+   "source_bytes": 8799,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     3.846,
+     3.242,
+     3.266,
+     3.274,
+     3.414
+    ],
+    "peak_rss_bytes": [
+     4816896,
+     4800512,
+     4800512,
+     4767744,
+     4767744
+    ],
+    "median_ms": 3.274,
+    "median_rss_bytes": 4800512
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     3.861,
+     3.627,
+     3.442,
+     3.651,
+     3.744
+    ],
+    "peak_rss_bytes": [
+     5734400,
+     5603328,
+     5603328,
+     5734400,
+     5603328
+    ],
+    "median_ms": 3.651,
+    "median_rss_bytes": 5603328
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 250,
+   "output": "png",
+   "source_bytes": 8799,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     406.766,
+     406.736,
+     426.736,
+     408.328,
+     411.203
+    ],
+    "peak_rss_bytes": [
+     418676736,
+     419102720,
+     418463744,
+     419151872,
+     418856960
+    ],
+    "median_ms": 408.328,
+    "median_rss_bytes": 418856960
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     948.303,
+     959.27,
+     1011.828,
+     983.033,
+     949.174
+    ],
+    "peak_rss_bytes": [
+     570720256,
+     570998784,
+     572833792,
+     572080128,
+     570720256
+    ],
+    "median_ms": 959.27,
+    "median_rss_bytes": 570998784
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 500,
+   "output": "svg",
+   "source_bytes": 18397,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     5.269,
+     4.974,
+     5.095,
+     5.153,
+     5.218
+    ],
+    "peak_rss_bytes": [
+     5881856,
+     5881856,
+     5947392,
+     6012928,
+     5881856
+    ],
+    "median_ms": 5.153,
+    "median_rss_bytes": 5881856
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     6.003,
+     5.832,
+     6.581,
+     6.022,
+     5.952
+    ],
+    "peak_rss_bytes": [
+     6881280,
+     6881280,
+     6897664,
+     6897664,
+     6881280
+    ],
+    "median_ms": 6.003,
+    "median_rss_bytes": 6881280
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 500,
+   "output": "png",
+   "source_bytes": 18397,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     457.544,
+     460.257,
+     461.802,
+     460.978,
+     468.461
+    ],
+    "peak_rss_bytes": [
+     427065344,
+     424984576,
+     425000960,
+     424902656,
+     424968192
+    ],
+    "median_ms": 460.978,
+    "median_rss_bytes": 424984576
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     1279.094,
+     1273.281,
+     1277.412,
+     1272.485,
+     1280.576
+    ],
+    "peak_rss_bytes": [
+     792657920,
+     792625152,
+     793608192,
+     792952832,
+     792592384
+    ],
+    "median_ms": 1277.412,
+    "median_rss_bytes": 792657920
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 1000,
+   "output": "svg",
+   "source_bytes": 37287,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     8.476,
+     8.517,
+     8.286,
+     8.279,
+     8.291
+    ],
+    "peak_rss_bytes": [
+     7716864,
+     7716864,
+     7684096,
+     7700480,
+     7667712
+    ],
+    "median_ms": 8.291,
+    "median_rss_bytes": 7700480
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     10.101,
+     9.817,
+     9.881,
+     9.816,
+     9.887
+    ],
+    "peak_rss_bytes": [
+     7979008,
+     7979008,
+     7962624,
+     7962624,
+     7962624
+    ],
+    "median_ms": 9.881,
+    "median_rss_bytes": 7962624
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 1000,
+   "output": "png",
+   "source_bytes": 37287,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     954.541,
+     959.883,
+     966.813,
+     981.033,
+     970.235
+    ],
+    "peak_rss_bytes": [
+     441860096,
+     441794560,
+     441581568,
+     442105856,
+     442236928
+    ],
+    "median_ms": 966.813,
+    "median_rss_bytes": 441860096
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     1603.356,
+     1622.236,
+     1600.835,
+     1638.821,
+     1624.645
+    ],
+    "peak_rss_bytes": [
+     736755712,
+     737624064,
+     736509952,
+     737509376,
+     737525760
+    ],
+    "median_ms": 1622.236,
+    "median_rss_bytes": 737509376
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 1500,
+   "output": "svg",
+   "source_bytes": 57929,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     12.071,
+     11.807,
+     12.198,
+     12.082,
+     11.953
+    ],
+    "peak_rss_bytes": [
+     10403840,
+     10436608,
+     10485760,
+     10436608,
+     10403840
+    ],
+    "median_ms": 12.071,
+    "median_rss_bytes": 10436608
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     14.803,
+     14.388,
+     14.544,
+     14.809,
+     14.273
+    ],
+    "peak_rss_bytes": [
+     10207232,
+     10321920,
+     10240000,
+     10240000,
+     10240000
+    ],
+    "median_ms": 14.544,
+    "median_rss_bytes": 10240000
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 1500,
+   "output": "png",
+   "source_bytes": 57929,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     1469.269,
+     1415.879,
+     1413.859,
+     1418.311,
+     1417.467
+    ],
+    "peak_rss_bytes": [
+     456851456,
+     456867840,
+     456638464,
+     456572928,
+     457539584
+    ],
+    "median_ms": 1417.467,
+    "median_rss_bytes": 456851456
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     2067.499,
+     2083.019,
+     2040.562,
+     2045.218,
+     2065.506
+    ],
+    "peak_rss_bytes": [
+     877068288,
+     877199360,
+     877592576,
+     879968256,
+     877723648
+    ],
+    "median_ms": 2065.506,
+    "median_rss_bytes": 877592576
+   },
+   "outputs_match": false
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 2000,
+   "output": "svg",
+   "source_bytes": 78472,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     15.903,
+     15.988,
+     16.366,
+     16.609,
+     15.837
+    ],
+    "peak_rss_bytes": [
+     16957440,
+     17039360,
+     19054592,
+     17039360,
+     17006592
+    ],
+    "median_ms": 15.988,
+    "median_rss_bytes": 17039360
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     22.818,
+     22.007,
+     21.89,
+     21.968,
+     22.026
+    ],
+    "peak_rss_bytes": [
+     22839296,
+     22085632,
+     21954560,
+     21479424,
+     22822912
+    ],
+    "median_ms": 22.007,
+    "median_rss_bytes": 22085632
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 2000,
+   "output": "png",
+   "source_bytes": 78472,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     1671.09,
+     1660.688,
+     1665.806,
+     1683.585,
+     1656.804
+    ],
+    "peak_rss_bytes": [
+     470958080,
+     469647360,
+     472104960,
+     470695936,
+     469303296
+    ],
+    "median_ms": 1665.806,
+    "median_rss_bytes": 470695936
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     2443.832,
+     2430.175,
+     2417.428,
+     2413.657,
+     2416.133
+    ],
+    "peak_rss_bytes": [
+     828145664,
+     826064896,
+     828604416,
+     826277888,
+     827277312
+    ],
+    "median_ms": 2417.428,
+    "median_rss_bytes": 827277312
+   },
+   "outputs_match": false
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 4000,
+   "output": "svg",
+   "source_bytes": 160666,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     34.578,
+     34.574,
+     35.723,
+     34.371,
+     34.652
+    ],
+    "peak_rss_bytes": [
+     59375616,
+     59342848,
+     59457536,
+     60522496,
+     60522496
+    ],
+    "median_ms": 34.578,
+    "median_rss_bytes": 59457536
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     52.502,
+     52.293,
+     54.154,
+     55.019,
+     53.657
+    ],
+    "peak_rss_bytes": [
+     65503232,
+     65961984,
+     70500352,
+     65486848,
+     66535424
+    ],
+    "median_ms": 53.657,
+    "median_rss_bytes": 65961984
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 4000,
+   "output": "png",
+   "source_bytes": 160666,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     2612.897,
+     2632.156,
+     2613.618,
+     2638.627,
+     2629.643
+    ],
+    "peak_rss_bytes": [
+     551649280,
+     551223296,
+     551092224,
+     552222720,
+     551190528
+    ],
+    "median_ms": 2629.643,
+    "median_rss_bytes": 551223296
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     3666.62,
+     3666.126,
+     3655.487,
+     3673.9,
+     3648.039
+    ],
+    "peak_rss_bytes": [
+     1197588480,
+     1196523520,
+     1197670400,
+     1194786816,
+     1197686784
+    ],
+    "median_ms": 3666.126,
+    "median_rss_bytes": 1197588480
+   },
+   "outputs_match": false
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 8000,
+   "output": "svg",
+   "source_bytes": 327554,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     98.178
+    ],
+    "peak_rss_bytes": [
+     191266816
+    ],
+    "median_ms": 98.178,
+    "median_rss_bytes": 191266816
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     169.347
+    ],
+    "peak_rss_bytes": [
+     249970688
+    ],
+    "median_ms": 169.347,
+    "median_rss_bytes": 249970688
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 16000,
+   "output": "svg",
+   "source_bytes": 682627,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     208.028
+    ],
+    "peak_rss_bytes": [
+     536772608
+    ],
+    "median_ms": 208.028,
+    "median_rss_bytes": 536772608
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     321.633
+    ],
+    "peak_rss_bytes": [
+     670679040
+    ],
+    "median_ms": 321.633,
+    "median_rss_bytes": 670679040
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 32000,
+   "output": "svg",
+   "source_bytes": 1414647,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     748.084
+    ],
+    "peak_rss_bytes": [
+     2055110656
+    ],
+    "median_ms": 748.084,
+    "median_rss_bytes": 2055110656
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     1292.202
+    ],
+    "peak_rss_bytes": [
+     2329526272
+    ],
+    "median_ms": 1292.202,
+    "median_rss_bytes": 2329526272
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-dag",
+   "nodes": 64000,
+   "output": "svg",
+   "source_bytes": 2876625,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     3390.681
+    ],
+    "peak_rss_bytes": [
+     8031027200
+    ],
+    "median_ms": 3390.681,
+    "median_rss_bytes": 8031027200
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     5826.014
+    ],
+    "peak_rss_bytes": [
+     8880259072
+    ],
+    "median_ms": 5826.014,
+    "median_rss_bytes": 8880259072
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 100,
+   "output": "svg",
+   "source_bytes": 3263,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     2.601,
+     2.461,
+     2.673,
+     2.531,
+     2.428
+    ],
+    "peak_rss_bytes": [
+     4063232,
+     4063232,
+     4079616,
+     4079616,
+     4079616
+    ],
+    "median_ms": 2.531,
+    "median_rss_bytes": 4079616
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     2.62,
+     2.794,
+     2.586,
+     2.515,
+     2.428
+    ],
+    "peak_rss_bytes": [
+     4980736,
+     4980736,
+     5029888,
+     4980736,
+     4980736
+    ],
+    "median_ms": 2.586,
+    "median_rss_bytes": 4980736
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 250,
+   "output": "svg",
+   "source_bytes": 9228,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     3.954,
+     3.216,
+     3.297,
+     3.099,
+     3.241
+    ],
+    "peak_rss_bytes": [
+     4702208,
+     4718592,
+     4767744,
+     4718592,
+     4718592
+    ],
+    "median_ms": 3.241,
+    "median_rss_bytes": 4718592
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     3.398,
+     3.616,
+     3.239,
+     3.167,
+     3.263
+    ],
+    "peak_rss_bytes": [
+     5570560,
+     5554176,
+     5554176,
+     5554176,
+     5554176
+    ],
+    "median_ms": 3.263,
+    "median_rss_bytes": 5554176
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 500,
+   "output": "svg",
+   "source_bytes": 18887,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     4.179,
+     4.089,
+     4.068,
+     4.179,
+     4.12
+    ],
+    "peak_rss_bytes": [
+     5636096,
+     5586944,
+     5570560,
+     5554176,
+     5586944
+    ],
+    "median_ms": 4.12,
+    "median_rss_bytes": 5586944
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     4.218,
+     4.253,
+     4.353,
+     4.332,
+     4.455
+    ],
+    "peak_rss_bytes": [
+     6684672,
+     6651904,
+     6635520,
+     6701056,
+     6635520
+    ],
+    "median_ms": 4.332,
+    "median_rss_bytes": 6651904
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 1000,
+   "output": "svg",
+   "source_bytes": 38575,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     7.756,
+     7.491,
+     7.413,
+     7.702,
+     7.681
+    ],
+    "peak_rss_bytes": [
+     7225344,
+     7241728,
+     7208960,
+     7127040,
+     7225344
+    ],
+    "median_ms": 7.681,
+    "median_rss_bytes": 7225344
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     8.278,
+     8.282,
+     8.788,
+     8.335,
+     8.495
+    ],
+    "peak_rss_bytes": [
+     8339456,
+     8224768,
+     8208384,
+     8224768,
+     8208384
+    ],
+    "median_ms": 8.335,
+    "median_rss_bytes": 8224768
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 1500,
+   "output": "svg",
+   "source_bytes": 59991,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     9.244,
+     10.014,
+     15.52,
+     10.066,
+     8.875
+    ],
+    "peak_rss_bytes": [
+     9060352,
+     9125888,
+     9142272,
+     9175040,
+     9158656
+    ],
+    "median_ms": 10.014,
+    "median_rss_bytes": 9142272
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     10.424,
+     10.101,
+     10.738,
+     12.13,
+     9.657
+    ],
+    "peak_rss_bytes": [
+     11141120,
+     10289152,
+     11698176,
+     10305536,
+     10289152
+    ],
+    "median_ms": 10.424,
+    "median_rss_bytes": 10305536
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 2000,
+   "output": "svg",
+   "source_bytes": 81695,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     14.551,
+     15.039,
+     14.214,
+     22.842,
+     15.524
+    ],
+    "peak_rss_bytes": [
+     10469376,
+     10502144,
+     10551296,
+     10518528,
+     10584064
+    ],
+    "median_ms": 15.039,
+    "median_rss_bytes": 10518528
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     16.032,
+     19.701,
+     16.172,
+     19.301,
+     16.001
+    ],
+    "peak_rss_bytes": [
+     12500992,
+     12615680,
+     12402688,
+     13549568,
+     12435456
+    ],
+    "median_ms": 16.172,
+    "median_rss_bytes": 12500992
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 4000,
+   "output": "svg",
+   "source_bytes": 168421,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     30.356,
+     24.818,
+     27.111,
+     25.048,
+     26.949
+    ],
+    "peak_rss_bytes": [
+     18219008,
+     16941056,
+     19169280,
+     17498112,
+     16875520
+    ],
+    "median_ms": 26.949,
+    "median_rss_bytes": 17498112
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     25.461,
+     28.112,
+     30.663,
+     28.612,
+     25.364
+    ],
+    "peak_rss_bytes": [
+     21954560,
+     24346624,
+     24100864,
+     21954560,
+     21938176
+    ],
+    "median_ms": 28.112,
+    "median_rss_bytes": 21954560
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 8000,
+   "output": "svg",
+   "source_bytes": 341854,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     51.332
+    ],
+    "peak_rss_bytes": [
+     29687808
+    ],
+    "median_ms": 51.332,
+    "median_rss_bytes": 29687808
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     44.091
+    ],
+    "peak_rss_bytes": [
+     37126144
+    ],
+    "median_ms": 44.091,
+    "median_rss_bytes": 37126144
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 16000,
+   "output": "svg",
+   "source_bytes": 717593,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     75.976
+    ],
+    "peak_rss_bytes": [
+     53395456
+    ],
+    "median_ms": 75.976,
+    "median_rss_bytes": 53395456
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     76.345
+    ],
+    "peak_rss_bytes": [
+     76677120
+    ],
+    "median_ms": 76.345,
+    "median_rss_bytes": 76677120
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 32000,
+   "output": "svg",
+   "source_bytes": 1481049,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     155.15
+    ],
+    "peak_rss_bytes": [
+     121126912
+    ],
+    "median_ms": 155.15,
+    "median_rss_bytes": 121126912
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     156.5
+    ],
+    "peak_rss_bytes": [
+     157990912
+    ],
+    "median_ms": 156.5,
+    "median_rss_bytes": 157990912
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-layers",
+   "nodes": 64000,
+   "output": "svg",
+   "source_bytes": 3015396,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     298.042
+    ],
+    "peak_rss_bytes": [
+     238731264
+    ],
+    "median_ms": 298.042,
+    "median_rss_bytes": 238731264
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     298.718
+    ],
+    "peak_rss_bytes": [
+     308871168
+    ],
+    "median_ms": 298.718,
+    "median_rss_bytes": 308871168
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 100,
+   "output": "svg",
+   "source_bytes": 2914,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     3.329,
+     3.149,
+     2.842,
+     3.136,
+     9.145
+    ],
+    "peak_rss_bytes": [
+     4259840,
+     4292608,
+     4292608,
+     4292608,
+     4276224
+    ],
+    "median_ms": 3.149,
+    "median_rss_bytes": 4292608
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     9.295,
+     2.816,
+     3.722,
+     6.149,
+     3.049
+    ],
+    "peak_rss_bytes": [
+     5226496,
+     5193728,
+     5259264,
+     5193728,
+     5193728
+    ],
+    "median_ms": 3.722,
+    "median_rss_bytes": 5193728
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 250,
+   "output": "svg",
+   "source_bytes": 8094,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     4.993,
+     5.299,
+     14.354,
+     5.209,
+     7.468
+    ],
+    "peak_rss_bytes": [
+     5488640,
+     5488640,
+     5636096,
+     5423104,
+     5423104
+    ],
+    "median_ms": 5.299,
+    "median_rss_bytes": 5488640
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     6.615,
+     7.531,
+     5.397,
+     5.711,
+     6.27
+    ],
+    "peak_rss_bytes": [
+     6160384,
+     6324224,
+     6160384,
+     6160384,
+     6160384
+    ],
+    "median_ms": 6.27,
+    "median_rss_bytes": 6160384
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 500,
+   "output": "svg",
+   "source_bytes": 16620,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     7.907,
+     8.402,
+     8.552,
+     10.086,
+     8.276
+    ],
+    "peak_rss_bytes": [
+     7471104,
+     7503872,
+     7782400,
+     7487488,
+     7405568
+    ],
+    "median_ms": 8.402,
+    "median_rss_bytes": 7487488
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     9.523,
+     9.506,
+     9.89,
+     9.38,
+     11.073
+    ],
+    "peak_rss_bytes": [
+     8159232,
+     8159232,
+     8339456,
+     8142848,
+     8192000
+    ],
+    "median_ms": 9.523,
+    "median_rss_bytes": 8159232
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 1000,
+   "output": "svg",
+   "source_bytes": 33794,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     22.363,
+     23.661,
+     21.925,
+     22.086,
+     22.114
+    ],
+    "peak_rss_bytes": [
+     14188544,
+     13352960,
+     14172160,
+     13352960,
+     13811712
+    ],
+    "median_ms": 22.114,
+    "median_rss_bytes": 13811712
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     25.783,
+     26.019,
+     27.732,
+     26.457,
+     33.464
+    ],
+    "peak_rss_bytes": [
+     14106624,
+     14123008,
+     14172160,
+     14106624,
+     14598144
+    ],
+    "median_ms": 26.457,
+    "median_rss_bytes": 14123008
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 1500,
+   "output": "svg",
+   "source_bytes": 52280,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     13.63,
+     14.956,
+     15.308,
+     14.832,
+     28.736
+    ],
+    "peak_rss_bytes": [
+     13795328,
+     14155776,
+     13697024,
+     13844480,
+     14614528
+    ],
+    "median_ms": 14.956,
+    "median_rss_bytes": 13844480
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     18.328,
+     19.015,
+     18.739,
+     18.953,
+     20.486
+    ],
+    "peak_rss_bytes": [
+     16613376,
+     16334848,
+     17121280,
+     18006016,
+     17760256
+    ],
+    "median_ms": 18.953,
+    "median_rss_bytes": 17121280
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 2000,
+   "output": "svg",
+   "source_bytes": 71229,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     20.227,
+     22.053,
+     22.077,
+     22.538,
+     23.068
+    ],
+    "peak_rss_bytes": [
+     27623424,
+     29016064,
+     28033024,
+     29802496,
+     27361280
+    ],
+    "median_ms": 22.077,
+    "median_rss_bytes": 28033024
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     32.287,
+     31.827,
+     29.896,
+     29.948,
+     30.561
+    ],
+    "peak_rss_bytes": [
+     29917184,
+     29818880,
+     29769728,
+     28737536,
+     30851072
+    ],
+    "median_ms": 30.561,
+    "median_rss_bytes": 29818880
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 4000,
+   "output": "svg",
+   "source_bytes": 146078,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     59.725,
+     56.206,
+     55.959,
+     56.775,
+     56.052
+    ],
+    "peak_rss_bytes": [
+     88997888,
+     89964544,
+     89899008,
+     89980928,
+     89964544
+    ],
+    "median_ms": 56.206,
+    "median_rss_bytes": 89964544
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     101.145,
+     97.824,
+     92.093,
+     89.304,
+     92.191
+    ],
+    "peak_rss_bytes": [
+     93569024,
+     90079232,
+     90718208,
+     93356032,
+     89079808
+    ],
+    "median_ms": 92.191,
+    "median_rss_bytes": 90718208
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 8000,
+   "output": "svg",
+   "source_bytes": 296045,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     221.51
+    ],
+    "peak_rss_bytes": [
+     344064000
+    ],
+    "median_ms": 221.51,
+    "median_rss_bytes": 344064000
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     366.49
+    ],
+    "peak_rss_bytes": [
+     363036672
+    ],
+    "median_ms": 366.49,
+    "median_rss_bytes": 363036672
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 16000,
+   "output": "svg",
+   "source_bytes": 615753,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     797.023
+    ],
+    "peak_rss_bytes": [
+     1074167808
+    ],
+    "median_ms": 797.023,
+    "median_rss_bytes": 1074167808
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     1209.162
+    ],
+    "peak_rss_bytes": [
+     992755712
+    ],
+    "median_ms": 1209.162,
+    "median_rss_bytes": 992755712
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 32000,
+   "output": "svg",
+   "source_bytes": 1268502,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     3347.161
+    ],
+    "peak_rss_bytes": [
+     4223598592
+    ],
+    "median_ms": 3347.161,
+    "median_rss_bytes": 4223598592
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     5758.546
+    ],
+    "peak_rss_bytes": [
+     3591929856
+    ],
+    "median_ms": 5758.546,
+    "median_rss_bytes": 3591929856
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "flowchart-clusters",
+   "nodes": 64000,
+   "output": "svg",
+   "source_bytes": 2573872,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     15500.252
+    ],
+    "peak_rss_bytes": [
+     16174972928
+    ],
+    "median_ms": 15500.252,
+    "median_rss_bytes": 16174972928
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     23054.064
+    ],
+    "peak_rss_bytes": [
+     13465944064
+    ],
+    "median_ms": 23054.064,
+    "median_rss_bytes": 13465944064
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 100,
+   "output": "svg",
+   "source_bytes": 25274,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     5.374,
+     4.024,
+     4.173,
+     4.23,
+     4.085
+    ],
+    "peak_rss_bytes": [
+     5193728,
+     5160960,
+     5193728,
+     5177344,
+     5177344
+    ],
+    "median_ms": 4.173,
+    "median_rss_bytes": 5177344
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     5.46,
+     4.432,
+     4.623,
+     4.465,
+     4.381
+    ],
+    "peak_rss_bytes": [
+     5996544,
+     5996544,
+     6111232,
+     6012928,
+     5996544
+    ],
+    "median_ms": 4.465,
+    "median_rss_bytes": 5996544
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 250,
+   "output": "svg",
+   "source_bytes": 62580,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     11.974,
+     11.576,
+     11.734,
+     11.882,
+     11.927
+    ],
+    "peak_rss_bytes": [
+     7405568,
+     7372800,
+     7471104,
+     7405568,
+     7372800
+    ],
+    "median_ms": 11.882,
+    "median_rss_bytes": 7405568
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     13.315,
+     14.164,
+     13.824,
+     13.694,
+     13.489
+    ],
+    "peak_rss_bytes": [
+     8765440,
+     8536064,
+     8536064,
+     8536064,
+     8568832
+    ],
+    "median_ms": 13.694,
+    "median_rss_bytes": 8536064
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 500,
+   "output": "svg",
+   "source_bytes": 126394,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     29.594,
+     31.423,
+     31.731,
+     30.912,
+     30.702
+    ],
+    "peak_rss_bytes": [
+     14106624,
+     13959168,
+     14123008,
+     13893632,
+     14123008
+    ],
+    "median_ms": 30.912,
+    "median_rss_bytes": 14106624
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     38.84,
+     36.292,
+     36.465,
+     36.087,
+     38.283
+    ],
+    "peak_rss_bytes": [
+     15155200,
+     15138816,
+     15155200,
+     15122432,
+     17186816
+    ],
+    "median_ms": 36.465,
+    "median_rss_bytes": 15155200
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 1000,
+   "output": "svg",
+   "source_bytes": 254248,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     58.528,
+     59.277,
+     59.786,
+     59.52,
+     63.5
+    ],
+    "peak_rss_bytes": [
+     26918912,
+     26755072,
+     26869760,
+     26918912,
+     26689536
+    ],
+    "median_ms": 59.52,
+    "median_rss_bytes": 26869760
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     67.74,
+     66.832,
+     67.728,
+     68.304,
+     72.82
+    ],
+    "peak_rss_bytes": [
+     40189952,
+     42532864,
+     40189952,
+     40222720,
+     40173568
+    ],
+    "median_ms": 67.74,
+    "median_rss_bytes": 40189952
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 1500,
+   "output": "svg",
+   "source_bytes": 383796,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     42.416,
+     44.679,
+     41.364,
+     43.156,
+     43.07
+    ],
+    "peak_rss_bytes": [
+     33275904,
+     33161216,
+     31440896,
+     32915456,
+     32292864
+    ],
+    "median_ms": 43.07,
+    "median_rss_bytes": 32915456
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     68.338,
+     68.514,
+     68.463,
+     69.058,
+     67.699
+    ],
+    "peak_rss_bytes": [
+     38993920,
+     40042496,
+     40468480,
+     41861120,
+     40697856
+    ],
+    "median_ms": 68.463,
+    "median_rss_bytes": 40468480
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 2000,
+   "output": "svg",
+   "source_bytes": 514099,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     60.798,
+     57.191,
+     54.386,
+     62.533,
+     65.071
+    ],
+    "peak_rss_bytes": [
+     51822592,
+     53116928,
+     51118080,
+     51675136,
+     52887552
+    ],
+    "median_ms": 60.798,
+    "median_rss_bytes": 51822592
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     136.072,
+     106.99,
+     92.585,
+     100.918,
+     100.342
+    ],
+    "peak_rss_bytes": [
+     66469888,
+     65683456,
+     63193088,
+     65191936,
+     65880064
+    ],
+    "median_ms": 100.918,
+    "median_rss_bytes": 65683456
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 4000,
+   "output": "svg",
+   "source_bytes": 1031936,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     166.11,
+     164.441,
+     162.45,
+     159.958,
+     159.858
+    ],
+    "peak_rss_bytes": [
+     155287552,
+     136134656,
+     135725056,
+     133398528,
+     138182656
+    ],
+    "median_ms": 162.45,
+    "median_rss_bytes": 136134656
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     276.057,
+     275.441,
+     274.951,
+     273.771,
+     273.038
+    ],
+    "peak_rss_bytes": [
+     161267712,
+     156925952,
+     172113920,
+     164397056,
+     162643968
+    ],
+    "median_ms": 274.951,
+    "median_rss_bytes": 162643968
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 8000,
+   "output": "svg",
+   "source_bytes": 2067455,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     511.069
+    ],
+    "peak_rss_bytes": [
+     390545408
+    ],
+    "median_ms": 511.069,
+    "median_rss_bytes": 390545408
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     896.843
+    ],
+    "peak_rss_bytes": [
+     500482048
+    ],
+    "median_ms": 896.843,
+    "median_rss_bytes": 500482048
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 16000,
+   "output": "svg",
+   "source_bytes": 4170349,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     1846.357
+    ],
+    "peak_rss_bytes": [
+     1339179008
+    ],
+    "median_ms": 1846.357,
+    "median_rss_bytes": 1339179008
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     3445.951
+    ],
+    "peak_rss_bytes": [
+     1312145408
+    ],
+    "median_ms": 3445.951,
+    "median_rss_bytes": 1312145408
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 32000,
+   "output": "svg",
+   "source_bytes": 8382946,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     7671.253
+    ],
+    "peak_rss_bytes": [
+     5056954368
+    ],
+    "median_ms": 7671.253,
+    "median_rss_bytes": 5056954368
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     14049.972
+    ],
+    "peak_rss_bytes": [
+     4858740736
+    ],
+    "median_ms": 14049.972,
+    "median_rss_bytes": 4858740736
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "class",
+   "nodes": 64000,
+   "output": "svg",
+   "source_bytes": 16839911,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     30128.001
+    ],
+    "peak_rss_bytes": [
+     19589857280
+    ],
+    "median_ms": 30128.001,
+    "median_rss_bytes": 19589857280
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     60803.847
+    ],
+    "peak_rss_bytes": [
+     17972150272
+    ],
+    "median_ms": 60803.847,
+    "median_rss_bytes": 17972150272
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 100,
+   "output": "svg",
+   "source_bytes": 4481,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     4.569,
+     3.078,
+     3.309,
+     3.07,
+     3.14
+    ],
+    "peak_rss_bytes": [
+     4587520,
+     4554752,
+     4505600,
+     4587520,
+     4521984
+    ],
+    "median_ms": 3.14,
+    "median_rss_bytes": 4554752
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     5.606,
+     3.474,
+     3.562,
+     3.464,
+     3.82
+    ],
+    "peak_rss_bytes": [
+     5619712,
+     5767168,
+     5619712,
+     5619712,
+     5619712
+    ],
+    "median_ms": 3.562,
+    "median_rss_bytes": 5619712
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 250,
+   "output": "svg",
+   "source_bytes": 12391,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     3.693,
+     3.623,
+     3.464,
+     3.526,
+     3.502
+    ],
+    "peak_rss_bytes": [
+     5013504,
+     5013504,
+     5029888,
+     5013504,
+     5013504
+    ],
+    "median_ms": 3.526,
+    "median_rss_bytes": 5013504
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     4.466,
+     4.169,
+     4.193,
+     4.18,
+     4.107
+    ],
+    "peak_rss_bytes": [
+     6111232,
+     6111232,
+     6094848,
+     6094848,
+     6094848
+    ],
+    "median_ms": 4.18,
+    "median_rss_bytes": 6094848
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 500,
+   "output": "svg",
+   "source_bytes": 25051,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     7.495,
+     7.456,
+     8.185,
+     7.464,
+     7.3
+    ],
+    "peak_rss_bytes": [
+     7634944,
+     7651328,
+     7700480,
+     7667712,
+     7716864
+    ],
+    "median_ms": 7.464,
+    "median_rss_bytes": 7667712
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     9.699,
+     10.716,
+     9.873,
+     9.766,
+     10.118
+    ],
+    "peak_rss_bytes": [
+     8486912,
+     8486912,
+     8486912,
+     8519680,
+     8486912
+    ],
+    "median_ms": 9.873,
+    "median_rss_bytes": 8486912
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 1000,
+   "output": "svg",
+   "source_bytes": 50273,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     19.787,
+     19.247,
+     19.896,
+     22.234,
+     20.197
+    ],
+    "peak_rss_bytes": [
+     12910592,
+     12910592,
+     12910592,
+     12910592,
+     12894208
+    ],
+    "median_ms": 19.896,
+    "median_rss_bytes": 12910592
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     32.362,
+     31.616,
+     29.883,
+     32.16,
+     30.804
+    ],
+    "peak_rss_bytes": [
+     14778368,
+     14729216,
+     14778368,
+     14778368,
+     14729216
+    ],
+    "median_ms": 31.616,
+    "median_rss_bytes": 14778368
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 1500,
+   "output": "svg",
+   "source_bytes": 77312,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     26.297,
+     25.974,
+     27.548,
+     28.914,
+     25.848
+    ],
+    "peak_rss_bytes": [
+     22183936,
+     22069248,
+     22036480,
+     22069248,
+     22036480
+    ],
+    "median_ms": 26.297,
+    "median_rss_bytes": 22069248
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     40.651,
+     39.622,
+     39.241,
+     38.982,
+     39.273
+    ],
+    "peak_rss_bytes": [
+     22740992,
+     24068096,
+     22642688,
+     24477696,
+     22872064
+    ],
+    "median_ms": 39.273,
+    "median_rss_bytes": 22872064
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 2000,
+   "output": "svg",
+   "source_bytes": 103273,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     19.53,
+     19.644,
+     19.335,
+     19.613,
+     19.667
+    ],
+    "peak_rss_bytes": [
+     22495232,
+     22511616,
+     22511616,
+     22659072,
+     22511616
+    ],
+    "median_ms": 19.613,
+    "median_rss_bytes": 22511616
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     30.039,
+     29.463,
+     29.453,
+     30.842,
+     29.844
+    ],
+    "peak_rss_bytes": [
+     25722880,
+     26066944,
+     25640960,
+     26034176,
+     26624000
+    ],
+    "median_ms": 29.844,
+    "median_rss_bytes": 26034176
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 4000,
+   "output": "svg",
+   "source_bytes": 208222,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     38.931,
+     36.785,
+     36.629,
+     37.447,
+     39.553
+    ],
+    "peak_rss_bytes": [
+     40665088,
+     41533440,
+     40534016,
+     41861120,
+     40796160
+    ],
+    "median_ms": 37.447,
+    "median_rss_bytes": 40796160
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     55.745,
+     56.192,
+     56.171,
+     55.587,
+     56.744
+    ],
+    "peak_rss_bytes": [
+     42303488,
+     42106880,
+     42254336,
+     41926656,
+     46579712
+    ],
+    "median_ms": 56.171,
+    "median_rss_bytes": 42254336
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 8000,
+   "output": "svg",
+   "source_bytes": 423709,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     136.87
+    ],
+    "peak_rss_bytes": [
+     177438720
+    ],
+    "median_ms": 136.87,
+    "median_rss_bytes": 177438720
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     238.448
+    ],
+    "peak_rss_bytes": [
+     176816128
+    ],
+    "median_ms": 238.448,
+    "median_rss_bytes": 176816128
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 16000,
+   "output": "svg",
+   "source_bytes": 861966,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     360.921
+    ],
+    "peak_rss_bytes": [
+     374112256
+    ],
+    "median_ms": 360.921,
+    "median_rss_bytes": 374112256
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     544.714
+    ],
+    "peak_rss_bytes": [
+     452804608
+    ],
+    "median_ms": 544.714,
+    "median_rss_bytes": 452804608
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 32000,
+   "output": "svg",
+   "source_bytes": 1757537,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     1983.21
+    ],
+    "peak_rss_bytes": [
+     1941766144
+    ],
+    "median_ms": 1983.21,
+    "median_rss_bytes": 1941766144
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     3114.568
+    ],
+    "peak_rss_bytes": [
+     1827962880
+    ],
+    "median_ms": 3114.568,
+    "median_rss_bytes": 1827962880
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "state",
+   "nodes": 64000,
+   "output": "svg",
+   "source_bytes": 3549016,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     8247.97
+    ],
+    "peak_rss_bytes": [
+     6859341824
+    ],
+    "median_ms": 8247.97,
+    "median_rss_bytes": 6859341824
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     13062.764
+    ],
+    "peak_rss_bytes": [
+     6201704448
+    ],
+    "median_ms": 13062.764,
+    "median_rss_bytes": 6201704448
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 100,
+   "output": "svg",
+   "source_bytes": 15894,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     76.935,
+     80.284,
+     72.875,
+     79.438,
+     81.351
+    ],
+    "peak_rss_bytes": [
+     5128192,
+     5226496,
+     5160960,
+     5210112,
+     5193728
+    ],
+    "median_ms": 79.438,
+    "median_rss_bytes": 5193728
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     80.389,
+     78.71,
+     79.075,
+     78.902,
+     78.812
+    ],
+    "peak_rss_bytes": [
+     6733824,
+     6586368,
+     6619136,
+     6569984,
+     6635520
+    ],
+    "median_ms": 78.902,
+    "median_rss_bytes": 6619136
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 100,
+   "output": "png",
+   "source_bytes": 15894,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     523.159,
+     519.677,
+     518.675,
+     513.513,
+     506.145
+    ],
+    "peak_rss_bytes": [
+     426000384,
+     424214528,
+     424198144,
+     424165376,
+     424230912
+    ],
+    "median_ms": 518.675,
+    "median_rss_bytes": 424214528
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     1010.716,
+     1034.551,
+     1013.746,
+     1011.747,
+     1009.19
+    ],
+    "peak_rss_bytes": [
+     418643968,
+     418267136,
+     418299904,
+     419233792,
+     418283520
+    ],
+    "median_ms": 1011.747,
+    "median_rss_bytes": 418299904
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 250,
+   "output": "svg",
+   "source_bytes": 41057,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     396.583,
+     422.614,
+     409.207,
+     405.66,
+     405.236
+    ],
+    "peak_rss_bytes": [
+     7208960,
+     7929856,
+     7913472,
+     7192576,
+     7143424
+    ],
+    "median_ms": 405.66,
+    "median_rss_bytes": 7208960
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     386.386,
+     391.043,
+     379.568,
+     380.3,
+     380.097
+    ],
+    "peak_rss_bytes": [
+     9699328,
+     9715712,
+     9715712,
+     9699328,
+     9715712
+    ],
+    "median_ms": 380.3,
+    "median_rss_bytes": 9715712
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 250,
+   "output": "png",
+   "source_bytes": 41057,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     1016.339,
+     1011.208,
+     1014.505,
+     1087.54,
+     1098.28
+    ],
+    "peak_rss_bytes": [
+     446070784,
+     445988864,
+     446070784,
+     447922176,
+     446300160
+    ],
+    "median_ms": 1016.339,
+    "median_rss_bytes": 446070784
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     1419.002,
+     1403.888,
+     1479.724,
+     1471.397,
+     1442.449
+    ],
+    "peak_rss_bytes": [
+     439353344,
+     439730176,
+     439533568,
+     440090624,
+     441778176
+    ],
+    "median_ms": 1442.449,
+    "median_rss_bytes": 439730176
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 500,
+   "output": "svg",
+   "source_bytes": 81756,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     1866.54,
+     1964.876,
+     1963.564,
+     1973.832,
+     1965.753
+    ],
+    "peak_rss_bytes": [
+     13189120,
+     13025280,
+     11173888,
+     13172736,
+     13205504
+    ],
+    "median_ms": 1964.876,
+    "median_rss_bytes": 13172736
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     1786.404,
+     1853.752,
+     1854.99,
+     1889.155,
+     1936.893
+    ],
+    "peak_rss_bytes": [
+     17580032,
+     18169856,
+     16580608,
+     18743296,
+     18776064
+    ],
+    "median_ms": 1854.99,
+    "median_rss_bytes": 18169856
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 500,
+   "output": "png",
+   "source_bytes": 81756,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     2945.013,
+     2940.346,
+     2998.855,
+     2956.59,
+     2993.255
+    ],
+    "peak_rss_bytes": [
+     486572032,
+     486457344,
+     485785600,
+     486817792,
+     486588416
+    ],
+    "median_ms": 2956.59,
+    "median_rss_bytes": 486572032
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     3338.492,
+     3382.387,
+     3247.321,
+     3391.145,
+     3368.421
+    ],
+    "peak_rss_bytes": [
+     490323968,
+     490373120,
+     489734144,
+     490242048,
+     490340352
+    ],
+    "median_ms": 3368.421,
+    "median_rss_bytes": 490323968
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 1000,
+   "output": "svg",
+   "source_bytes": 162660,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     12207.857,
+     11243.677,
+     11026.865,
+     11054.445,
+     11781.082
+    ],
+    "peak_rss_bytes": [
+     31817728,
+     33865728,
+     33259520,
+     33882112,
+     33652736
+    ],
+    "median_ms": 11243.677,
+    "median_rss_bytes": 33652736
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     10965.818,
+     11152.864,
+     10896.025,
+     10822.824,
+     11461.298
+    ],
+    "peak_rss_bytes": [
+     36831232,
+     38928384,
+     38830080,
+     36814848,
+     37289984
+    ],
+    "median_ms": 10965.818,
+    "median_rss_bytes": 37289984
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 1000,
+   "output": "png",
+   "source_bytes": 162660,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     12475.473,
+     12332.258,
+     13187.914,
+     13266.91,
+     13808.862
+    ],
+    "peak_rss_bytes": [
+     548044800,
+     547602432,
+     551436288,
+     550092800,
+     551944192
+    ],
+    "median_ms": 13187.914,
+    "median_rss_bytes": 550092800
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     12931.874,
+     13022.698,
+     13286.168,
+     14084.784,
+     14609.714
+    ],
+    "peak_rss_bytes": [
+     625377280,
+     623788032,
+     625344512,
+     626294784,
+     626147328
+    ],
+    "median_ms": 13286.168,
+    "median_rss_bytes": 625377280
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 1500,
+   "output": "svg",
+   "source_bytes": 245637,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     49179.756,
+     47926.494,
+     43962.461,
+     43477.049,
+     43697.061
+    ],
+    "peak_rss_bytes": [
+     43958272,
+     44957696,
+     45105152,
+     45072384,
+     44941312
+    ],
+    "median_ms": 43962.461,
+    "median_rss_bytes": 44957696
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     45431.476,
+     46398.848,
+     42018.16,
+     41437.56,
+     41473.099
+    ],
+    "peak_rss_bytes": [
+     68452352,
+     66535424,
+     67010560,
+     67190784,
+     68419584
+    ],
+    "median_ms": 42018.16,
+    "median_rss_bytes": 67190784
+   },
+   "outputs_match": true
+  },
+  {
+   "kind": "er",
+   "nodes": 1500,
+   "output": "png",
+   "source_bytes": 245637,
+   "rust": {
+    "exit": 0,
+    "ms": [
+     47411.075,
+     50985.07,
+     48713.756,
+     48092.59,
+     46402.638
+    ],
+    "peak_rss_bytes": [
+     620756992,
+     622428160,
+     622362624,
+     623886336,
+     621510656
+    ],
+    "median_ms": 48092.59,
+    "median_rss_bytes": 622362624
+   },
+   "blood": {
+    "exit": 0,
+    "ms": [
+     46476.288,
+     47076.068,
+     50114.987,
+     48752.522,
+     46288.169
+    ],
+    "peak_rss_bytes": [
+     653017088,
+     653410304,
+     653606912,
+     651608064,
+     652476416
+    ],
+    "median_ms": 47076.068,
+    "median_rss_bytes": 653017088
+   },
+   "outputs_match": false
+  },
+  {
+   "kind": "er",
+   "nodes": 2000,
+   "output": "svg",
+   "source_bytes": 329000,
+   "rust": {
+    "exit": "timeout",
+    "ms": [
+     120010.843
+    ],
+    "peak_rss_bytes": [
+     70713344
+    ],
+    "median_ms": 120010.843,
+    "median_rss_bytes": 70713344
+   },
+   "blood": {
+    "exit": "timeout",
+    "ms": [
+     120008.243
+    ],
+    "peak_rss_bytes": [
+     63782912
+    ],
+    "median_ms": 120008.243,
+    "median_rss_bytes": 63782912
+   }
+  },
+  {
+   "kind": "er",
+   "nodes": 2000,
+   "output": "png",
+   "source_bytes": 329000,
+   "rust": {
+    "exit": "timeout",
+    "ms": [
+     120002.057
+    ],
+    "peak_rss_bytes": [
+     71548928
+    ],
+    "median_ms": 120002.057,
+    "median_rss_bytes": 71548928
+   },
+   "blood": {
+    "exit": "timeout",
+    "ms": [
+     120004.556
+    ],
+    "peak_rss_bytes": [
+     62472192
+    ],
+    "median_ms": 120004.556,
+    "median_rss_bytes": 62472192
+   }
+  }
+ ]
+}

@@ -1,0 +1,320 @@
+namespace eel
+
+const USAGE: str = "usage: eel <in.mmd|in.sql|migrations/|in.dbml|in.dot|in.gv|in.graphql|in.json|-> [--from mermaid|sql|json|dbml|dot|graphql] -o <out.svg|out.png|out.excalidraw|out.excalidraw.svg|out.drawio|out.tldr|out.md> [--layout layout.json|previous.svg] [--json layout.json] [--check] [--fast] [--scale N] [--theme NAME|theme.json]"
+
+struct Job {
+    input: Option<str>
+    output: Option<str>
+    from: Option<str>
+    json_out: Option<str>
+    layout_in: Option<str>
+    theme: Option<str>
+    scale: Option<f64>
+    check: bool
+    fast: bool
+}
+
+fn parse_args(args: [str]) -> Job {
+    let job = Job { input: .None, output: .None, from: .None, json_out: .None, layout_in: .None, theme: .None, scale: .None, check: false, fast: false }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        let next: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
+        i += 1
+        if a == "-o" {
+            job.output = next.clone()
+            i += 1
+        } else if a == "--from" {
+            job.from = .Some(next ?? "")
+            i += 1
+        } else if a == "--json" {
+            job.json_out = next.clone()
+            i += 1
+        } else if a == "--layout" {
+            job.layout_in = next.clone()
+            i += 1
+        } else if a == "--check" {
+            job.check = true
+        } else if a == "--scale" {
+            job.scale = .None
+            if next is .Some(v) { job.scale = cli_scale(v) }
+            i += 1
+        } else if a == "--fast" {
+            job.fast = true
+        } else if a == "--theme" {
+            job.theme = next.clone()
+            i += 1
+        } else {
+            job.input = .Some(a.clone())
+        }
+    }
+    job
+}
+
+fn read_input(input: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    if input != "-" { return read_bytes(input)? }
+    let buffer = std.bytes.Bytes.new()
+    try {
+        while std.sys.Stdio.read_in(mut buffer)? > 0 {}
+    } catch {
+        e => fail failure(io_text(e)),
+    }
+    std.bytes.Bytes.into_vec(move buffer)
+}
+
+fn render_diagram(name: str, src: str, theme: str, fast: bool) -> Rendered needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    if name == "agentflow" { return af_render(src, theme, fast)? }
+    if name == "venn" { return vn_render(src, theme)? }
+    if name == "usecase" { return uc_render(src, theme, fast)? }
+    if name == "wardley" { return wd_render(src, theme)? }
+    if name == "architecture" { return ar_render(src, theme)? }
+    if name == "zenuml" { return zu_render(src, theme)? }
+    if name == "info" { return render_info(src, theme)? }
+    if name == "gantt" { return gt_render(src, theme)? }
+    if name == "c4" { return cg_render(src, theme)? }
+    if name == "c4beta" { return cb_render(src, theme, fast)? }
+    if name == "pie" { return pie_render(src, theme)? }
+    if name == "radar" { return rd_render(src, theme)? }
+    if name == "quadrant" { return qd_render(src, theme)? }
+    if name == "xychart" { return xy_render(src, theme)? }
+    if name == "treeview" { return tv_render(src, theme)? }
+    if name == "packet" { return pk_render(src, theme)? }
+    if name == "timeline" { return tl_render(src, theme)? }
+    if name == "journey" { return jn_render(src, theme)? }
+    if name == "kanban" { return kb_render(src, theme)? }
+    if name == "sankey" { return sn_render(src, theme)? }
+    if name == "gitgraph" { return gg_render(src, theme)? }
+    if name == "json" { return jd_render(src, theme)? }
+    if name == "yaml" { return yd_render(src, theme)? }
+    if name == "treemap" { return tr_render(src, theme)? }
+    if name == "block" { return bl_render(src, theme)? }
+    if name == "mindmap" { return mm_render(src, theme)? }
+    if name == "cynefin" { return cy_render(src, theme)? }
+    if name == "ishikawa" { return ik_render(src, theme)? }
+    if name == "sequence" { return sq_render(src, theme)? }
+    if name == "requirement" { return req_render(src, theme, fast)? }
+    if name == "railroad" { return rr_render(src, theme)? }
+    if name == "eventmodeling" { return em_render(src, theme)? }
+    fail failure("the Blood port does not draw $name yet")
+}
+
+fn cli_scale(value: str) -> Option<f64> {
+    let unsigned: str = value.clone()
+    if value.starts_with("+") || value.starts_with("-") { unsigned = value[1..value.len()].clone() }
+    if cli_is_word(unsigned, "nan") || cli_is_word(unsigned, "inf") || cli_is_word(unsigned, "infinity") {
+        if cli_is_word(unsigned, "nan") || !value.starts_with("-") { return .Some(std.f64.INFINITY) }
+        return .Some(-1.0)
+    }
+    let text: str = value.clone()
+    if unsigned.starts_with(".") {
+        text = if value.starts_with("-") { "-0" } else { "0" }
+        text.push(unsigned)
+    }
+    let n = try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => return .None }
+    .Some(n)
+}
+
+fn cli_is_word(value: str, word: str) -> bool {
+    if value.len() != word.len() { return false }
+    for i in 0..value.len() {
+        if (value.byte(i) | 32) != word.byte(i) { return false }
+    }
+    true
+}
+
+fn write_output(kind: str, rendered: Rendered, scale: Option<f64>, output: str) needs { Libm, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    make_parent(output)?
+    if output.ends_with(".png") {
+        png_save(rendered.svg, scale, output)?
+    } else {
+        if !output.ends_with(".svg") { fail failure("$kind diagrams are written as .svg or .png for now") }
+        write_text(output, rendered.svg)?
+    }
+    for note in rendered.notes { std.sys.Stdio.eprintln("note: $note") }
+    std.sys.Stdio.eprintln("$kind | parse+build ${fixed(rendered.built_ms, 1)} ms, layout ${fixed(rendered.layout_ms, 1)}, svg ${fixed(rendered.draw_ms, 1)} ms")
+}
+
+fn write_scene(kind: str, scene: XpScene, notes: [str], output: str) needs { std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    make_parent(output)?
+    write_text(output, xp_scene_write(scene, output))?
+    for note in notes { std.sys.Stdio.eprintln("note: $note") }
+    std.sys.Stdio.eprintln("$kind | ${scene.items.len()} shapes")
+}
+
+fn print_line(text: str) needs { std.sys.Stdio } fails { Fail } {
+    let out = std.bytes.of_str("$text\n")
+    std.sys.Stdio.write_out(out) catch { e => fail failure("${e}") }
+}
+
+fn write_er(job: Job, drawn: ErDrawn, look: Look, metrics: Metrics, unknown: [str], output: str) needs { Libm, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    if job.json_out is .Some(j) { write_text(j, drawn.doc.to_text(true))? }
+    make_parent(output)?
+    if output.ends_with(".png") {
+        png_save(drawn.svg, job.scale, output)?
+    } else if xp_is_excalidraw_svg(output) {
+        write_text(output, xp_embed_scene(drawn.svg, xp_er_excalidraw(drawn.scene, look, metrics)))?
+    } else if output.ends_with(".excalidraw") {
+        write_text(output, xp_er_excalidraw(drawn.scene, look, metrics))?
+    } else if output.ends_with(".tldr") {
+        write_text(output, xp_er_tldraw(drawn.scene, look))?
+    } else if output.ends_with(".drawio") {
+        write_text(output, xp_er_drawio(drawn.scene, look))?
+    } else {
+        write_text(output, drawn.svg)?
+    }
+    for id in unknown { std.sys.Stdio.eprintln("warning: layout names an entity that is not in the diagram: $id") }
+    for note in drawn.scene.model.notes { std.sys.Stdio.eprintln("note: $note") }
+    if job.check { print_line(chk_er(drawn.scene, metrics))? }
+    std.sys.Stdio.eprintln("${drawn.scene.model.entities.len()} entities, ${drawn.scene.model.rels.len()} relations | layout ${fixed(drawn.layout_ms, 1)} ms")
+}
+
+fn run_model(job: Job, move model: Model, src: Option<str>, output: str) needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    let look = resolve_look(job.theme, src, "paper")?
+    let metrics = Metrics.new()
+    let shape = Pins.empty()
+    let unknown: Vec<str> = []
+    if job.layout_in is .Some(path) {
+        let vias = Pins.empty()
+        let readable = try read_text(path)
+        if readable is .Ok(text) { vias = er_vias_of(text) }
+        let text = read_text(path) catch { e => fail failure("layout error: $path: ${e.message}") }
+        er_read_layout(text, model, mut shape, mut unknown) catch { e => fail failure("layout error: ${e.message}") }
+        for i in 0..vias.via_keys.len() {
+            let pts = pin_pts(vias.vias[i])
+            pins_put_via(mut shape, vias.via_keys[i], move pts)
+        }
+    }
+    let drawn = lay_er(move model, look, metrics, job.fast, shape)
+    write_er(job, drawn, look, metrics, unknown, output)?
+}
+
+const SQL_AS_MARKDOWN: str = "SQL input cannot be written as .md yet; use .svg, .png or a drawing format"
+
+fn extension_of(path: str) -> str {
+    let name_start = match rfind(path, "/") {
+        .Some(at) => at + 1,
+        .None => 0,
+    }
+    let name = tail(path, name_start)
+    match rfind(name, ".") {
+        .Some(at) => if at == 0 { "" } else { lower(tail(name, at + 1)) },
+        .None => "",
+    }
+}
+
+fn input_format(job: Job, input: str) -> Option<str> {
+    if job.from is .Some(f) { return .Some(f.clone()) }
+    let ext = extension_of(input)
+    if ext == "sql" { return .Some("sql") }
+    if ext == "dbml" { return .Some("dbml") }
+    if ext == "dot" || ext == "gv" { return .Some("dot") }
+    if ext == "graphql" || ext == "graphqls" || ext == "gql" { return .Some("graphql") }
+    .None
+}
+
+fn markdown_refusal(from: str) -> Option<str> {
+    if from == "dbml" { return .Some("DBML input cannot be written as .md; use .svg, .png or a drawing format") }
+    if from == "graphql" { return .Some("GraphQL input cannot be written as .md; use .svg, .png or a drawing format") }
+    if from == "sql" { return .Some(SQL_AS_MARKDOWN) }
+    if from == "json" { return .Some("a JSON graph has no Mermaid text, so it cannot be written as .md") }
+    .None
+}
+
+fn parse_model(from: str, src: str) -> Model fails { Fail } {
+    if from == "json" { return parse_graph(src)? }
+    if from == "graphql" { return parse_graphql(src)? }
+    if from == "dbml" { return parse_dbml(src)? }
+    if from == "sql" { return parse_sql(src)? }
+    if from == "mermaid" { return parse_er(src)? }
+    fail failure("the Blood port does not read $from input yet")
+}
+
+fn run(job: Job) -> u8 needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    let input = job.input ?? ""
+    let output = job.output ?? ""
+    if is_dir(input) {
+        if job.from is .Some(f) {
+            if f != "sql" {
+                std.sys.Stdio.eprintln("$input is a folder; only SQL migrations are read from one")
+                return 2
+            }
+        }
+        let model = parse_sql_dir(input)?
+        if output.ends_with(".md") { fail failure(SQL_AS_MARKDOWN) }
+        run_model(job, move model, .None, output)?
+        return 0
+    }
+    let chosen = input_format(job, input)
+    if (chosen.clone() ?? "") == "dot" {
+        if output.ends_with(".md") { fail failure("DOT input cannot be written as .md; use .svg, .png or a drawing format") }
+        let dot = read_input(input) catch { e => fail failure("$input: ${e.message}") }
+        run_dot(job, move dot, output)?
+        return 0
+    }
+    let bytes = read_input(input) catch { e => fail failure("$input: ${e.message}") }
+    let lossy = chosen.clone() ?? ""
+    let src = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => {
+            if lossy != "sql" { fail failure("$input: stream did not contain valid UTF-8") }
+            std.text.from_utf8_lossy(bytes)
+        }
+    }
+    let from = chosen ?? (if input.ends_with(".json") || (input == "-" && trim_start(src).starts_with("{")) { "json" } else { "mermaid" })
+    if output.ends_with(".md") {
+        if markdown_refusal(from) is .Some(message) { fail failure(message) }
+        let _kind = detect(src)?
+        make_parent(output)?
+        write_text(output, xp_fence(src))?
+        return 0
+    }
+    if from == "mermaid" {
+        let kind = detect(src)?
+        match kind {
+            .Er => {}
+            .Other { name } => {
+                if xp_is_excalidraw_svg(output) { fail failure("$name diagrams have no Excalidraw export, so $output cannot be written; use .svg or .png") }
+                let rendered = render_diagram(name, src, job.theme ?? "paper", job.fast)?
+                write_output(name, rendered, job.scale, output)?
+                return 0
+            }
+            .State => {
+                run_state(job, src, output)?
+                return 0
+            }
+            .Class => {
+                run_class(job, src, output)?
+                return 0
+            }
+            .Flowchart => {
+                run_flow(job, src, output)?
+                return 0
+            }
+        }
+    }
+    let model = parse_model(from, src) catch { e => fail failure("parse error: ${e.message}") }
+    let source: Option<str> = if from == "mermaid" { .Some(src.clone()) } else { .None }
+    run_model(job, move model, source, output)?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let job = parse_args(std.os.args())
+    if job.input.is_none() || job.output.is_none() {
+        std.sys.Stdio.eprintln("$USAGE\nthemes: $PRESET_NAMES (or a Mermaid config file with themeVariables)")
+        return 2
+    }
+    if job.from is .Some(f) {
+        if !(f == "mermaid" || f == "sql" || f == "json" || f == "dbml" || f == "dot" || f == "graphql") {
+            std.sys.Stdio.eprintln("unknown input format `$f`; --from takes mermaid, sql, json, dbml, dot, graphql")
+            return 2
+        }
+    }
+    let status: u8 = 0
+    provide { Libm, std.tasks.PoolTasks } { status = run(job) catch {
+        e => {
+            std.sys.Stdio.eprintln(e.message)
+            1
+        }
+    } }
+    status
+}

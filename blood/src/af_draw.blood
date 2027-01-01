@@ -1,0 +1,941 @@
+namespace eel
+
+const AF_FONT: f32 = 16.0
+const AF_LH: f32 = 18.4
+const AF_BASE: f32 = 14.48
+
+const AFS_ROUNDED: u8 = 0
+const AFS_FRAMED: u8 = 1
+const AFS_LEAN: u8 = 2
+const AFS_DIAMOND: u8 = 3
+const AFS_DOC: u8 = 4
+const AFS_HEX: u8 = 5
+const AFS_CARD: u8 = 6
+
+struct AfView {
+    id: str
+    shape: u8
+    lines: Vec<str>
+    w: f32
+    h: f32
+    dy: f32
+    style: FlowStyle
+    cluster: Option<u64>
+}
+
+struct AfWire {
+    edge: u64
+    from: u64
+    to: u64
+    lines: Vec<str>
+    lw: f32
+    style: FlowStyle
+    lay: Option<u64>
+}
+
+struct AfScene {
+    views: Vec<AfView>
+    wires: Vec<AfWire>
+    frames: Vec<u64>
+    titles: Vec<Vec<str>>
+    nodes: Vec<LyNode>
+    edges: Vec<LyEdge>
+    clusters: Vec<LyCluster>
+    parent_cluster: Vec<Option<u64>>
+    skipped: u64
+}
+
+fn af_shape_of(typ: str) -> u8 {
+    match af_alias(typ) {
+        "subroutine" | "subprocess" | "subproc" | "framed-rectangle" => AFS_FRAMED,
+        "lean-right" => AFS_LEAN,
+        "diamond" => AFS_DIAMOND,
+        "lin-doc" | "lined-document" => AFS_DOC,
+        "hexagon" | "hex" => AFS_HEX,
+        _ => AFS_ROUNDED,
+    }
+}
+
+fn af_width(m: Metrics, s: str) -> f32 {
+    let t: f32 = 0.0
+    let i: u64 = 0
+    while i < s.len() {
+        let w = step_at(s, i)
+        t += m.width(slice(s, i, i + w), AF_FONT)
+        i += w
+    }
+    t
+}
+
+fn af_wrap(m: Metrics, text: str, limit: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let space = af_width(m, " ")
+    for para in text.split("\n") {
+        let line = ""
+        let lw: f32 = 0.0
+        for word in para.split(" ") {
+            if word.is_empty() { continue }
+            let ww = af_width(m, word)
+            if !line.is_empty() && lw + space + ww > limit {
+                out.push(line.clone())
+                line = ""
+                lw = 0.0
+            }
+            if !line.is_empty() {
+                line.push(" ")
+                lw += space
+            }
+            line.push(word)
+            lw += ww
+        }
+        out.push(move line)
+    }
+    if out.is_empty() { out.push("") }
+    out
+}
+
+fn af_widest(m: Metrics, lines: [str]) -> f32 {
+    let w: f32 = 0.0
+    for line in lines { w = max32(w, af_width(m, line)) }
+    w
+}
+
+fn af_plain(text: str, ty: u8) -> str {
+    let t = if text.contains("\\n") { text.replace("\\n", "\n") } else { text.clone() }
+    if t.contains("<") || t.contains("&") || t.contains("*") || t.contains("`") || t.contains("_") || ty == FL_MARKDOWN {
+        return flow_plain_label(t, if ty == FL_MARKDOWN { FL_MARKDOWN } else { FL_TEXT })
+    }
+    t
+}
+
+fn af_view_size(shape: u8, lw: f32, th: f32, mut view: AfView) {
+    let wide = max32(lw + 30.0, 150.0)
+    let inner = max32(lw + 15.0, 135.0)
+    if shape == AFS_ROUNDED {
+        view.w = wide
+        view.h = th + 30.0
+    } else if shape == AFS_FRAMED {
+        view.w = inner + 16.0
+        view.h = th + 15.0
+    } else if shape == AFS_LEAN || shape == AFS_HEX {
+        let h = th + 15.0
+        view.w = inner + h / 2.0
+        view.h = h
+    } else if shape == AFS_DIAMOND {
+        let s = wide + th
+        view.w = s
+        view.h = s
+    } else {
+        view.w = wide + 38.0
+        view.h = th + 40.0
+        view.dy = -5.0
+    }
+}
+
+fn af_style_of(doc: AfDoc, classdefs: Map<str, u64>, classes: [str], own: [str], mut scene_skipped: Vec<u64>) -> FlowStyle {
+    let st = flow_style()
+    if classdefs.lookup("default") is .Some(d) { scene_skipped[0] += st.apply(doc.classes[d].styles) }
+    for c in classes {
+        if classdefs.lookup(c) is .Some(d) { scene_skipped[0] += st.apply(doc.classes[d].styles) }
+    }
+    scene_skipped[0] += st.apply(own)
+    st
+}
+
+fn af_inside_frame(views: [AfView], parents: [Option<u64>], k: u64, end: u64) -> bool {
+    let c: Option<u64> = .None
+    if end % 2 == 0 {
+        c = views[end / 2].cluster
+    } else {
+        if end / 2 == k { return false }
+        c = parents[end / 2]
+    }
+    let guard: u64 = 0
+    while c is .Some(x) {
+        if x == k { return true }
+        c = parents[x]
+        guard += 1
+        if guard > parents.len() + 1 { break }
+    }
+    false
+}
+
+fn af_cluster_of(frame_of: Map<str, u64>, parent: Map<str, str>, id: str) -> Option<u64> {
+    match parent.lookup(id) {
+        .Some(p) => frame_of.lookup(p),
+        .None => .None,
+    }
+}
+
+fn af_root_of(links: Map<str, str>, id: str) -> str {
+    let r = id.clone()
+    while links.lookup(r) is .Some(n) { r = n.clone() }
+    r
+}
+
+fn af_hidden_root(hidden: Map<str, str>, redirect: Map<str, str>, id: str) -> Option<str> {
+    match hidden.lookup(id) {
+        .Some(h) => .Some(af_root_of(redirect, h)),
+        .None => .None,
+    }
+}
+
+fn af_collapsed(doc: AfDoc, mut hidden: Map<str, str>, mut redirect: Map<str, str>) {
+    let roots: Set<str> = Set.new()
+    for i in 0..doc.groups.len() {
+        if !doc.groups[i].collapsed || hidden.contains(doc.groups[i].id) { continue }
+        let root = doc.groups[i].id.clone()
+        roots.insert(root.clone())
+        let seen: Set<str> = Set.new()
+        let stack: Vec<str> = []
+        stack.push(root.clone())
+        while !stack.is_empty() {
+            let at = stack.pop() catch { NotFound => "" }
+            if !seen.insert(at.clone()) { continue }
+            if at != root && roots.contains(at) {
+                redirect.insert(move at, root.clone())
+                continue
+            }
+            let .Some(gi) = doc.group_index.lookup(at) else { continue }
+            let j = doc.groups[gi].nodes.len()
+            while j > 0 {
+                j -= 1
+                let child = doc.groups[gi].nodes[j].clone()
+                if child == root || seen.contains(child) { continue }
+                hidden.insert(child.clone(), root.clone())
+                stack.push(move child)
+            }
+        }
+    }
+}
+
+fn af_build(mut doc: AfDoc, m: Metrics) -> AfScene {
+    for i in 0..doc.groups.len() {
+        let kept: Vec<str> = []
+        for n in doc.groups[i].nodes {
+            if !doc.global_set.contains(n) { kept.push(n.clone()) }
+        }
+        doc.groups[i].nodes = move kept
+    }
+    let hidden: Map<str, str> = Map.new()
+    let redirect: Map<str, str> = Map.new()
+    af_collapsed(doc, mut hidden, mut redirect)
+
+    let parent: Map<str, str> = Map.new()
+    let up: Map<str, str> = Map.new()
+    let back = doc.groups.len()
+    while back > 0 {
+        back -= 1
+        if hidden.contains(doc.groups[back].id) { continue }
+        for id in doc.groups[back].nodes {
+            let top = af_root_of(up, doc.groups[back].id)
+            if top == id { continue }
+            parent.insert(id.clone(), doc.groups[back].id.clone())
+            up.insert(id.clone(), move top)
+        }
+    }
+
+    let is_group_vertex: Vec<bool> = []
+    for i in 0..doc.vertices.len() {
+        let gi = doc.group_index.lookup(doc.vertices[i].id)
+        is_group_vertex.push(gi.is_some())
+        if gi is .Some(g) {
+            doc.groups[g].styles = doc.vertices[i].styles.clone()
+            doc.groups[g].classes = doc.vertices[i].classes.clone()
+        }
+    }
+
+    let classdefs: Map<str, u64> = Map.new()
+    for i in 0..doc.classes.len() { classdefs.insert(doc.classes[i].id.clone(), i) }
+    let skipped: Vec<u64> = []
+    skipped.push(0)
+
+    let n_groups = doc.groups.len()
+    let depth_parent: Vec<u64> = []
+    for i in 0..n_groups {
+        let at = FC_NONE
+        if parent.lookup(doc.groups[i].id) is .Some(p) {
+            if doc.group_index.lookup(p) is .Some(g) { at = g }
+        }
+        depth_parent.push(at)
+    }
+    let ranked: Vec<u64> = []
+    for i in 0..n_groups {
+        if hidden.contains(doc.groups[i].id) || doc.groups[i].collapsed { continue }
+        ranked.push(flow_depth(depth_parent, i) * (n_groups + 1) + i)
+    }
+    ranked.sort()
+    let frames: Vec<u64> = []
+    let frame_of: Map<str, u64> = Map.new()
+    for k in 0..ranked.len() {
+        let i = ranked[k] % (n_groups + 1)
+        frames.push(i)
+        frame_of.insert(doc.groups[i].id.clone(), k)
+    }
+
+    let views: Vec<AfView> = []
+    let node_ix: Map<str, u64> = Map.new()
+    for i in 0..n_groups {
+        if !doc.groups[i].collapsed || hidden.contains(doc.groups[i].id) { continue }
+        let title = af_plain(doc.groups[i].title, doc.groups[i].label_type)
+        let lines = af_wrap(m, title, 120.0)
+        let lw = af_widest(m, lines)
+        let th = lines.len().to_f32() * AF_LH
+        node_ix.insert(doc.groups[i].id.clone(), views.len())
+        let st = flow_style()
+        skipped[0] += st.apply(doc.groups[i].styles)
+        views.push(AfView { id: doc.groups[i].id.clone(), shape: AFS_CARD, lines: move lines, w: max32(lw + 32.0, 80.0), h: th + 44.0, dy: 0.0, style: move st, cluster: af_cluster_of(frame_of, parent, doc.groups[i].id) })
+    }
+    for i in 0..doc.vertices.len() {
+        if is_group_vertex[i] || hidden.contains(doc.vertices[i].id) { continue }
+        let text = af_plain(doc.vertices[i].text, doc.vertices[i].label_type)
+        let lines = af_wrap(m, text, 120.0)
+        let lw = af_widest(m, lines)
+        let th = lines.len().to_f32() * AF_LH
+        let shape = if doc.vertices[i].typ.is_empty() { AFS_ROUNDED } else { af_shape_of(doc.vertices[i].typ) }
+        node_ix.insert(doc.vertices[i].id.clone(), views.len())
+        let st = af_style_of(doc, classdefs, doc.vertices[i].classes, doc.vertices[i].styles, mut skipped)
+        let view = AfView { id: doc.vertices[i].id.clone(), shape, lines: move lines, w: 0.0, h: 0.0, dy: 0.0, style: move st, cluster: af_cluster_of(frame_of, parent, doc.vertices[i].id) }
+        af_view_size(shape, lw, th, mut view)
+        views.push(move view)
+    }
+
+    let rep: Vec<Option<u64>> = []
+    let parent_cluster: Vec<Option<u64>> = []
+    for k in 0..frames.len() {
+        rep.push(.None)
+        parent_cluster.push(af_cluster_of(frame_of, parent, doc.groups[frames[k]].id))
+    }
+    for ni in 0..views.len() {
+        let c = views[ni].cluster
+        let guard: u64 = 0
+        while c is .Some(k) {
+            if rep[k].is_none() { rep[k] = .Some(ni) }
+            c = parent_cluster[k]
+            guard += 1
+            if guard > frames.len() + 1 { break }
+        }
+    }
+
+    let wires: Vec<AfWire> = []
+    for i in 0..doc.edges.len() {
+        let start = doc.edges[i].start.clone()
+        let finish = doc.edges[i].end.clone()
+        let s = af_hidden_root(hidden, redirect, start) ?? start.clone()
+        let t = af_hidden_root(hidden, redirect, finish) ?? finish.clone()
+        let from: Option<u64> = match node_ix.lookup(s) {
+            .Some(n) => .Some(n * 2),
+            .None => match frame_of.lookup(s) {
+                .Some(k) => .Some(k * 2 + 1),
+                .None => .None,
+            },
+        }
+        let to: Option<u64> = match node_ix.lookup(t) {
+            .Some(n) => .Some(n * 2),
+            .None => match frame_of.lookup(t) {
+                .Some(k) => .Some(k * 2 + 1),
+                .None => .None,
+            },
+        }
+        let .Some(a) = from else { continue }
+        let .Some(b) = to else { continue }
+        if s == t && start != finish { continue }
+        let text = af_plain(doc.edges[i].text, doc.edges[i].label_type)
+        let lines: Vec<str> = []
+        if !text.is_empty() { lines = af_wrap(m, text, 200.0) }
+        let lw = af_widest(m, lines)
+        let own: Vec<str> = []
+        if doc.default_style is .Some(list) {
+            for x in list { own.push(x.clone()) }
+        }
+        if doc.edges[i].style is .Some(list) {
+            for x in list { own.push(x.clone()) }
+        }
+        let st = af_style_of(doc, classdefs, doc.edges[i].classes, own, mut skipped)
+        wires.push(AfWire { edge: i, from: a, to: b, lines: move lines, lw, style: move st, lay: .None })
+    }
+
+    let nodes: Vec<LyNode> = []
+    for i in 0..views.len() { nodes.push(LyNode { w: views[i].w, h: views[i].h }) }
+    let proxies: Vec<Vec<u64>> = []
+    for _k in 0..frames.len() {
+        let none: Vec<u64> = []
+        proxies.push(move none)
+    }
+    for i in 0..wires.len() {
+        for side in 0..2 {
+            let end = if side == 0 { wires[i].from } else { wires[i].to }
+            if end % 2 == 0 { continue }
+            let k = end / 2
+            if rep[k].is_none() {
+                rep[k] = .Some(nodes.len())
+                proxies[k].push(nodes.len())
+                nodes.push(LyNode { w: 1.0, h: 1.0 })
+            }
+        }
+    }
+    let edges: Vec<LyEdge> = []
+    for i in 0..wires.len() {
+        let from = wires[i].from
+        let to = wires[i].to
+        let contained = false
+        if from % 2 == 1 {
+            contained = af_inside_frame(views, parent_cluster, from / 2, to)
+        } else if to % 2 == 1 {
+            contained = af_inside_frame(views, parent_cluster, to / 2, from)
+        }
+        if contained || (from % 2 == 1 && from == to) { continue }
+        let label: Option<Size> = .None
+        if !wires[i].lines.is_empty() { label = .Some(Size { w: wires[i].lw + 16.0, h: wires[i].lines.len().to_f32() * AF_LH + 8.0 }) }
+        wires[i].lay = .Some(edges.len())
+        let a = if from % 2 == 0 { from / 2 } else { rep[from / 2] ?? 0 }
+        let b = if to % 2 == 0 { to / 2 } else { rep[to / 2] ?? 0 }
+        edges.push(LyEdge { from: a, to: b, label, min_len: std.num.max<u32>(doc.edges[wires[i].edge].length, 1) })
+    }
+
+    let clusters: Vec<LyCluster> = []
+    let titles: Vec<Vec<str>> = []
+    for k in 0..frames.len() {
+        let gi = frames[k]
+        let title = af_plain(doc.groups[gi].title, doc.groups[gi].label_type)
+        let lines = af_wrap(m, title, 1000000000000000000000000000000.0)
+        let tw = af_widest(m, lines)
+        let th: f32 = if title.is_empty() { 0.0 } else { lines.len().to_f32() * AF_LH }
+        let inside: Vec<u64> = []
+        for i in 0..views.len() {
+            if views[i].cluster is .Some(c) {
+                if c == k { inside.push(i) }
+            }
+        }
+        for i in 0..proxies[k].len() { inside.push(proxies[k][i]) }
+        let children: Vec<u64> = []
+        for j in 0..frames.len() {
+            if parent_cluster[j] is .Some(c) {
+                if c == k { children.push(j) }
+            }
+        }
+        let tall: f32 = if th > 0.0 { th - 4.0 } else { 0.0 }
+        clusters.push(LyCluster { nodes: move inside, children: move children, pad: 20.0, title: Size { w: tw, h: tall } })
+        if title.is_empty() {
+            let none: Vec<str> = []
+            titles.push(move none)
+        } else {
+            titles.push(move lines)
+        }
+    }
+    AfScene { views: move views, wires: move wires, frames: move frames, titles: move titles, nodes: move nodes, edges: move edges, clusters: move clusters, parent_cluster: move parent_cluster, skipped: skipped[0] }
+}
+
+fn af_f(v: f32) -> str {
+    if !std.f32.is_finite(v) { return "0" }
+    let t = std.f32.round(v * 100.0) / 100.0
+    if t == 0.0 { return "0" }
+    num32(t)
+}
+
+fn af_pt(p: Pt) -> str { "${af_f(p.x)},${af_f(p.y)}" }
+
+fn af_esc(s: str, mut out: str) {
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let with = if c == '&' {
+            "&amp;"
+        } else if c == '<' {
+            "&lt;"
+        } else if c == '>' {
+            "&gt;"
+        } else if c == '"' {
+            "&quot;"
+        } else if c < 32 && c != '\n' && c != '\t' {
+            ""
+        } else {
+            continue
+        }
+        out.push(s[done..i])
+        out.push(with)
+        done = i + 1
+    }
+    out.push(s[done..s.len()])
+}
+
+fn af_outline(shape: u8, w: f32, h: f32) -> Vec<Pt> {
+    let x = w / 2.0
+    let y = h / 2.0
+    let out: Vec<Pt> = []
+    if shape == AFS_DIAMOND {
+        out = [Pt { x: 0.0, y: -y }, Pt { x, y: 0.0 }, Pt { x: 0.0, y }, Pt { x: -x, y: 0.0 }]
+    } else if shape == AFS_LEAN {
+        let q = h / 4.0
+        out = [Pt { x: -x + q, y: -y }, Pt { x, y: -y }, Pt { x: x - q, y }, Pt { x: -x, y }]
+    } else if shape == AFS_HEX {
+        let q = h / 4.0
+        out = [Pt { x: -x + q, y: -y }, Pt { x: x - q, y: -y }, Pt { x, y: 0.0 }, Pt { x: x - q, y }, Pt { x: -x + q, y }, Pt { x: -x, y: 0.0 }]
+    } else if shape == AFS_DOC {
+        let base = y - 10.0
+        out = [Pt { x: -x, y: -y }, Pt { x, y: -y }]
+        let n: f32 = 12.0
+        for i in 0..13 {
+            let t = i.to_f32() / n
+            out.push(Pt { x: x * (1.0 - t), y: base - 24.0 * t * (1.0 - t) })
+        }
+        for i in 1..13 {
+            let t = i.to_f32() / n
+            out.push(Pt { x: -x * t, y: base + 24.0 * t * (1.0 - t) })
+        }
+    }
+    out
+}
+
+fn af_first_hit(o: Pt, d: Pt, poly: [Pt]) -> Option<Pt> {
+    let best: f32 = std.f32.INFINITY
+    for i in 0..poly.len() {
+        let a = poly[i]
+        let b = poly[(i + 1) % poly.len()]
+        let ex = b.x - a.x
+        let ey = b.y - a.y
+        let den = d.x * ey - d.y * ex
+        if den == 0.0 { continue }
+        let ax = a.x - o.x
+        let ay = a.y - o.y
+        let k = (ax * ey - ay * ex) / den
+        let s = (ax * d.y - ay * d.x) / den
+        if k >= 0.0 && s >= 0.0 && s <= 1.0 && k < best { best = k }
+    }
+    if std.f32.is_finite(best) { .Some(Pt { x: o.x + best * d.x, y: o.y + best * d.y }) } else { .None }
+}
+
+fn af_on_outline(p: Pt, r: LyRect, poly: [Pt]) -> Pt {
+    let cx = r.x + r.w / 2.0
+    let cy = r.y + r.h / 2.0
+    let lx = p.x - cx
+    let ly0 = p.y - cy
+    let hw = r.w / 2.0
+    let hh = r.h / 2.0
+    let tol: f32 = 0.5
+    let at: Option<Pt> = .None
+    if abs32(abs32(ly0) - hh) < tol && abs32(lx) <= hw + tol {
+        let dy: f32 = 0.0
+        if ly0 < 0.0 { dy = 1.0 } else { dy = -1.0 }
+        at = af_first_hit(Pt { x: lx, y: -dy * (hh + tol) }, Pt { x: 0.0, y: dy }, poly)
+    } else if abs32(abs32(lx) - hw) < tol && abs32(ly0) <= hh + tol {
+        let dx: f32 = 0.0
+        if lx < 0.0 { dx = 1.0 } else { dx = -1.0 }
+        at = af_first_hit(Pt { x: -dx * (hw + tol), y: ly0 }, Pt { x: dx, y: 0.0 }, poly)
+    }
+    match at {
+        .Some(a) => Pt { x: a.x + cx, y: a.y + cy },
+        .None => p,
+    }
+}
+
+fn af_smooth(mut o: str, pts: [Pt], r: f32) {
+    o.push("M${af_pt(pts[0])}")
+    for i in 1..pts.len() {
+        if i + 1 == pts.len() {
+            o.push("L${af_pt(pts[i])}")
+            break
+        }
+        let a = pts[i - 1]
+        let b = pts[i]
+        let c = pts[i + 1]
+        let l1 = std.f32.hypot(b.x - a.x, b.y - a.y)
+        let l2 = std.f32.hypot(c.x - b.x, c.y - b.y)
+        let k = min32(min32(r, l1 / 2.0), l2 / 2.0)
+        let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+        if l1 < 0.01 || l2 < 0.01 || k < 0.5 || abs32(cross) < 0.001 * l1 * l2 {
+            o.push("L${af_pt(b)}")
+            continue
+        }
+        let p = Pt { x: b.x - (b.x - a.x) / l1 * k, y: b.y - (b.y - a.y) / l1 * k }
+        let q = Pt { x: b.x + (c.x - b.x) / l2 * k, y: b.y + (c.y - b.y) / l2 * k }
+        o.push("L${af_pt(p)}A${num32(k)},${num32(k)} 0 0,${if cross > 0.0 { "1" } else { "0" }} ${af_pt(q)}")
+    }
+}
+
+fn af_orthogonal(route: [Pt], vertical: bool) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    out.push(route[0])
+    for i in 1..route.len() {
+        let a = route[i - 1]
+        let b = route[i]
+        if abs32(b.x - a.x) > 1.0 && abs32(b.y - a.y) > 1.0 {
+            if vertical {
+                let ym = (a.y + b.y) / 2.0
+                out.push(Pt { x: a.x, y: ym })
+                out.push(Pt { x: b.x, y: ym })
+            } else {
+                let xm = (a.x + b.x) / 2.0
+                out.push(Pt { x: xm, y: a.y })
+                out.push(Pt { x: xm, y: b.y })
+            }
+        }
+        out.push(b)
+    }
+    out
+}
+
+fn af_clamp_face(v: f32, lo: f32, len: f32) -> f32 {
+    std.num.clamp<f32>(v, lo + min32(len, 20.0) / 2.0, lo + len - min32(len, 20.0) / 2.0)
+}
+
+fn af_fix_ends(mut r: Vec<Pt>, a: LyRect, b: LyRect, vertical: bool) {
+    let n = r.len()
+    if n < 2 { return }
+    if vertical {
+        if r[1].y > r[0].y + 0.5 {
+            r[0] = Pt { x: af_clamp_face(r[1].x, a.x, a.w), y: a.y + a.h }
+        } else if r[1].y < r[0].y - 0.5 {
+            r[0] = Pt { x: af_clamp_face(r[1].x, a.x, a.w), y: a.y }
+        }
+        if r[n - 2].y < r[n - 1].y - 0.5 {
+            r[n - 1] = Pt { x: af_clamp_face(r[n - 2].x, b.x, b.w), y: b.y }
+        } else if r[n - 2].y > r[n - 1].y + 0.5 {
+            r[n - 1] = Pt { x: af_clamp_face(r[n - 2].x, b.x, b.w), y: b.y + b.h }
+        }
+    } else {
+        if r[1].x > r[0].x + 0.5 {
+            r[0] = Pt { x: a.x + a.w, y: af_clamp_face(r[1].y, a.y, a.h) }
+        } else if r[1].x < r[0].x - 0.5 {
+            r[0] = Pt { x: a.x, y: af_clamp_face(r[1].y, a.y, a.h) }
+        }
+        if r[n - 2].x < r[n - 1].x - 0.5 {
+            r[n - 1] = Pt { x: b.x, y: af_clamp_face(r[n - 2].y, b.y, b.h) }
+        } else if r[n - 2].x > r[n - 1].x + 0.5 {
+            r[n - 1] = Pt { x: b.x + b.w, y: af_clamp_face(r[n - 2].y, b.y, b.h) }
+        }
+    }
+}
+
+fn af_within(p: Pt, c: LyRect) -> bool { p.x > c.x + 0.01 && p.x < c.x + c.w - 0.01 && p.y > c.y + 0.01 && p.y < c.y + c.h - 0.01 }
+
+fn af_border_point(a: Pt, b: Pt, c: LyRect) -> Pt {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let t: f32 = 1.0
+    if dx > 0.0 {
+        t = min32(t, (c.x + c.w - a.x) / dx)
+    } else if dx < 0.0 {
+        t = min32(t, (c.x - a.x) / dx)
+    }
+    if dy > 0.0 {
+        t = min32(t, (c.y + c.h - a.y) / dy)
+    } else if dy < 0.0 {
+        t = min32(t, (c.y - a.y) / dy)
+    }
+    t = std.num.clamp<f32>(t, 0.0, 1.0)
+    Pt { x: a.x + dx * t, y: a.y + dy * t }
+}
+
+fn af_clip_to(move route: Vec<Pt>, c: LyRect, start: bool) -> Vec<Pt> {
+    let n = route.len()
+    if n < 2 { return route }
+    let out: Vec<Pt> = []
+    if start {
+        let k: u64 = 0
+        while k < n && af_within(route[k], c) { k += 1 }
+        if k == 0 || k == n { return route }
+        out.push(af_border_point(route[k - 1], route[k], c))
+        for i in k..n { out.push(route[i]) }
+    } else {
+        let k = n
+        while k > 0 && af_within(route[k - 1], c) { k -= 1 }
+        if k == 0 || k == n { return route }
+        for i in 0..k { out.push(route[i]) }
+        out.push(af_border_point(route[k], route[k - 1], c))
+    }
+    out
+}
+
+fn af_rect_of(scene: AfScene, lay: LyLayout, i: u64) -> LyRect { LyRect { x: lay.pos[i].x, y: lay.pos[i].y, w: scene.nodes[i].w, h: scene.nodes[i].h } }
+
+fn af_frame_rect(lay: LyLayout, k: u64) -> LyRect { if k < lay.clusters.len() { lay.clusters[k] } else { LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } } }
+
+fn af_route(scene: AfScene, lay: LyLayout, w: u64, vertical: bool) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    let from = scene.wires[w].from
+    let to = scene.wires[w].to
+    if scene.wires[w].lay is .Some(li) {
+        if li >= lay.routes.len() || lay.routes[li].len() < 2 { return out }
+        let fixed_route: Vec<Pt> = []
+        for i in 0..lay.routes[li].len() { fixed_route.push(lay.routes[li][i]) }
+        let a = scene.edges[li].from
+        let b = scene.edges[li].to
+        if a != b { af_fix_ends(mut fixed_route, af_rect_of(scene, lay, a), af_rect_of(scene, lay, b), vertical) }
+        let n = fixed_route.len()
+        if from % 2 == 0 && a != b {
+            let v = from / 2
+            let poly = af_outline(scene.views[v].shape, scene.views[v].w, scene.views[v].h)
+            if !poly.is_empty() { fixed_route[0] = af_on_outline(fixed_route[0], af_rect_of(scene, lay, a), poly) }
+        }
+        if to % 2 == 0 && a != b {
+            let v = to / 2
+            let poly = af_outline(scene.views[v].shape, scene.views[v].w, scene.views[v].h)
+            if !poly.is_empty() { fixed_route[n - 1] = af_on_outline(fixed_route[n - 1], af_rect_of(scene, lay, b), poly) }
+        }
+        let route = af_orthogonal(fixed_route, vertical)
+        if from % 2 == 1 { route = af_clip_to(move route, af_frame_rect(lay, from / 2), true) }
+        if to % 2 == 1 { route = af_clip_to(move route, af_frame_rect(lay, to / 2), false) }
+        return route
+    }
+    let inner: u64 = 0
+    let outer: u64 = 0
+    let inner_is_from = false
+    if from % 2 == 1 && to != from {
+        inner = to
+        outer = from / 2
+    } else if to % 2 == 1 {
+        inner = from
+        outer = to / 2
+        inner_is_from = true
+    } else {
+        return out
+    }
+    let ir = if inner % 2 == 0 { af_rect_of(scene, lay, inner / 2) } else { af_frame_rect(lay, inner / 2) }
+    let fr = af_frame_rect(lay, outer)
+    let gap = ir.y - fr.y
+    let dx: f32 = 0.0
+    let dy: f32 = -1.0
+    let right = fr.x + fr.w - (ir.x + ir.w)
+    if right < gap {
+        gap = right
+        dx = 1.0
+        dy = 0.0
+    }
+    let below = fr.y + fr.h - (ir.y + ir.h)
+    if below < gap {
+        gap = below
+        dx = 0.0
+        dy = 1.0
+    }
+    let left = ir.x - fr.x
+    if left < gap {
+        gap = left
+        dx = -1.0
+        dy = 0.0
+    }
+    let cx = ir.x + ir.w / 2.0
+    let cy = ir.y + ir.h / 2.0
+    let a = Pt { x: cx + dx * ir.w / 2.0, y: cy + dy * ir.h / 2.0 }
+    let edge_x: f32 = 0.0
+    if dx > 0.0 { edge_x = fr.w }
+    let edge_y: f32 = 0.0
+    if dy > 0.0 { edge_y = fr.h }
+    let b = Pt { x: if dx == 0.0 { a.x } else { fr.x + edge_x }, y: if dy == 0.0 { a.y } else { fr.y + edge_y } }
+    if inner_is_from {
+        out.push(a)
+        out.push(b)
+    } else {
+        out.push(b)
+        out.push(a)
+    }
+    out
+}
+
+fn af_svg(doc: AfDoc, scene: AfScene, lay: LyLayout, look: Look) -> str {
+    let x0: f32 = 0.0
+    let y0: f32 = 0.0
+    let x1 = lay.size.x
+    let y1 = lay.size.y
+    for i in 0..lay.routes.len() {
+        for j in 0..lay.routes[i].len() {
+            let p = lay.routes[i][j]
+            x0 = min32(x0, p.x)
+            y0 = min32(y0, p.y)
+            x1 = max32(x1, p.x)
+            y1 = max32(y1, p.y)
+        }
+    }
+    for li in 0..lay.labels.len() {
+        let .Some(spot) = lay.labels[li] else { continue }
+        if li >= scene.edges.len() { continue }
+        let size = scene.edges[li].label ?? Size { w: 0.0, h: 0.0 }
+        x0 = min32(x0, spot.x)
+        y0 = min32(y0, spot.y)
+        x1 = max32(x1, spot.x + size.w)
+        y1 = max32(y1, spot.y + size.h)
+    }
+    let ox = 8.0 - min32(x0, 0.0)
+    let oy = 8.0 - min32(y0, 0.0)
+    let w = max32(x1 - min32(x0, 0.0) + 2.0 * 8.0, 16.0)
+    let h = max32(y1 - min32(y0, 0.0) + 2.0 * 8.0, 16.0)
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"mermaid-agentflow\" viewBox=\"0 0 ${af_f(w)} ${af_f(h)}\" width=\"${af_f(w)}\" height=\"${af_f(h)}\" font-family=\"${look.font.replace("\"", "&quot;")}\" font-size=\"16\">"
+    if !doc.acc_title.is_empty() {
+        o.push("<title>")
+        af_esc(doc.acc_title, mut o)
+        o.push("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push("<desc>")
+        af_esc(doc.acc_descr, mut o)
+        o.push("</desc>")
+    }
+    o.push("<rect width=\"${af_f(w)}\" height=\"${af_f(h)}\" fill=\"${look.bg}\"/>")
+    o.push("<g transform=\"translate(${af_f(ox)},${af_f(oy)})\">")
+
+    for k in 0..scene.frames.len() {
+        if k >= lay.clusters.len() { continue }
+        let r = lay.clusters[k]
+        let gi = scene.frames[k]
+        let st = flow_style()
+        st.apply(doc.groups[gi].styles)
+        let stroke = flow_or(st.stroke, look.node_stroke)
+        let fill = flow_or(st.fill, "none")
+        o.push("<g class=\"cluster\" data-id=\"")
+        af_esc(doc.groups[gi].id, mut o)
+        o.push("\"><rect x=\"${af_f(r.x)}\" y=\"${af_f(r.y)}\" width=\"${af_f(r.w)}\" height=\"${af_f(r.h)}\" rx=\"10\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"0.75\"/>")
+        let ink = flow_or(st.color, look.cluster_text)
+        for j in 0..scene.titles[k].len() {
+            o.push("<text x=\"${af_f(r.x + r.w / 2.0)}\" y=\"${af_f(r.y + 8.0 + AF_BASE + AF_LH * j.to_f32())}\" text-anchor=\"middle\" fill=\"$ink\">")
+            af_esc(scene.titles[k][j], mut o)
+            o.push("</text>")
+        }
+        o.push("</g>")
+    }
+
+    let vertical = doc.direction == "TB" || doc.direction == "BT" || doc.direction == "BR"
+    let boxed: Vec<u64> = []
+    for i in 0..scene.wires.len() {
+        let route = af_route(scene, lay, i, vertical)
+        if route.len() < 2 { continue }
+        let stroke = flow_or(scene.wires[i].style.stroke, look.line)
+        let sw = flow_or(scene.wires[i].style.stroke_width, "1")
+        let ei = scene.wires[i].edge
+        let ty = doc.edges[ei].typ.clone()
+        let n = route.len()
+        let markers = ""
+        let tip = route[n - 1]
+        let dx = route[n - 2].x - tip.x
+        let dy = route[n - 2].y - tip.y
+        let len = std.f32.hypot(dx, dy)
+        if len > 0.001 {
+            let d = Pt { x: dx / len, y: dy / len }
+            let nrm = Pt { x: -d.y, y: d.x }
+            if ty == "arrow_point" {
+                let a = Pt { x: tip.x + d.x * 8.0 + nrm.x * 4.0, y: tip.y + d.y * 8.0 + nrm.y * 4.0 }
+                let b = Pt { x: tip.x + d.x * 8.0 - nrm.x * 4.0, y: tip.y + d.y * 8.0 - nrm.y * 4.0 }
+                markers = "<path class=\"marker\" d=\"M${af_pt(tip)}L${af_pt(a)}L${af_pt(b)}Z\" fill=\"$stroke\" stroke=\"none\"/>"
+                route[n - 1] = Pt { x: tip.x + d.x * 7.0, y: tip.y + d.y * 7.0 }
+            } else if ty == "arrow_cross" {
+                let c = Pt { x: tip.x + d.x * 4.5, y: tip.y + d.y * 4.5 }
+                markers = "<path class=\"marker\" d=\"M${af_f(c.x - 4.5)},${af_f(c.y - 4.5)}L${af_f(c.x + 4.5)},${af_f(c.y + 4.5)}M${af_f(c.x - 4.5)},${af_f(c.y + 4.5)}L${af_f(c.x + 4.5)},${af_f(c.y - 4.5)}\" stroke=\"$stroke\" stroke-width=\"2\"/>"
+                route[n - 1] = c
+            }
+        }
+        let dotted = doc.edges[ei].stroke == "dotted"
+        o.push("<path class=\"edge\" d=\"")
+        af_smooth(mut o, route, 5.0)
+        o.push("\" fill=\"none\" stroke=\"$stroke\" stroke-width=\"$sw\" stroke-linecap=\"${if dotted { "butt" } else { "round" }}\"")
+        if dotted {
+            o.push(" stroke-dasharray=\"2\"")
+        } else if scene.wires[i].style.dash is .Some(dash) {
+            o.push(" stroke-dasharray=\"$dash\"")
+        }
+        o.push("/>")
+        o.push(markers)
+        if scene.wires[i].lay is .Some(li) {
+            if !scene.wires[i].lines.is_empty() && li < lay.labels.len() && lay.labels[li].is_some() { boxed.push(i) }
+        }
+    }
+    for i in boxed {
+        let li = scene.wires[i].lay ?? 0
+        let .Some(spot) = lay.labels[li] else { continue }
+        let size = scene.edges[li].label ?? Size { w: 0.0, h: 0.0 }
+        o.push("<g class=\"edgeLabel\"><rect x=\"${af_f(spot.x)}\" y=\"${af_f(spot.y)}\" width=\"${af_f(size.w)}\" height=\"${af_f(size.h)}\" rx=\"6\" fill=\"${look.label_bg}\" stroke=\"${look.line}\"/>")
+        let ink = flow_or(scene.wires[i].style.color, look.text)
+        for j in 0..scene.wires[i].lines.len() {
+            o.push("<text x=\"${af_f(spot.x + size.w / 2.0)}\" y=\"${af_f(spot.y + 4.0 + AF_BASE + AF_LH * j.to_f32())}\" text-anchor=\"middle\" fill=\"$ink\">")
+            af_esc(scene.wires[i].lines[j], mut o)
+            o.push("</text>")
+        }
+        o.push("</g>")
+    }
+
+    for i in 0..scene.views.len() {
+        let nw = scene.views[i].w
+        let nh = scene.views[i].h
+        let cx = lay.pos[i].x + nw / 2.0
+        let cy = lay.pos[i].y + nh / 2.0
+        let fill = flow_or(scene.views[i].style.fill, look.node_fill)
+        let stroke = flow_or(scene.views[i].style.stroke, look.node_stroke)
+        let sw = flow_or(scene.views[i].style.stroke_width, "1")
+        let ink = flow_or(scene.views[i].style.color, look.node_text)
+        let paint = "fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\""
+        let dash = ""
+        if scene.views[i].style.dash is .Some(d) { dash = " stroke-dasharray=\"$d\"" }
+        let shape = scene.views[i].shape
+        let kind = if shape == AFS_CARD { "collapsed" } else if shape == AFS_ROUNDED { "task" } else if shape == AFS_FRAMED { "tool" } else if shape == AFS_LEAN { "input" } else if shape == AFS_DIAMOND { "decision" } else if shape == AFS_DOC { "refdoc" } else { "action" }
+        o.push("<g class=\"node af-kind-$kind\" data-id=\"")
+        af_esc(scene.views[i].id, mut o)
+        o.push("\" transform=\"translate(${af_f(cx)},${af_f(cy)})\">")
+        let hx = nw / 2.0
+        let hy = nh / 2.0
+        let box = "<rect x=\"${af_f(-hx)}\" y=\"${af_f(-hy)}\" width=\"${af_f(nw)}\" height=\"${af_f(nh)}\""
+        if shape == AFS_CARD {
+            o.push("$box rx=\"10\" $paint$dash/>")
+            let sep = -hy + 8.0 + scene.views[i].lines.len().to_f32() * AF_LH + 8.0
+            o.push("<line x1=\"${af_f(-hx + 8.0)}\" y1=\"${af_f(sep)}\" x2=\"${af_f(hx - 8.0)}\" y2=\"${af_f(sep)}\" stroke=\"$stroke\" stroke-opacity=\"0.5\" stroke-width=\"0.75\" stroke-dasharray=\"3, 3\"/>")
+            for dot in 0..3 {
+                let dx: f32 = if dot == 0 { -10.0 } else if dot == 1 { 0.0 } else { 10.0 }
+                o.push("<circle cx=\"${af_f(dx)}\" cy=\"${af_f(sep + 10.0)}\" r=\"2.5\" opacity=\"0.5\" fill=\"$stroke\"/>")
+            }
+        } else if shape == AFS_ROUNDED {
+            o.push("$box rx=\"5\" $paint$dash/>")
+        } else if shape == AFS_FRAMED {
+            o.push("$box $paint$dash/><path d=\"M${af_f(-hx + 8.0)},${af_f(-hy)}L${af_f(-hx + 8.0)},${af_f(hy)}M${af_f(hx - 8.0)},${af_f(-hy)}L${af_f(hx - 8.0)},${af_f(hy)}\" stroke=\"$stroke\" stroke-width=\"$sw\" fill=\"none\"/>")
+        } else if shape == AFS_DOC {
+            let base = hy - 10.0
+            o.push("<path d=\"M${af_f(-hx)},${af_f(-hy)}L${af_f(hx)},${af_f(-hy)}L${af_f(hx)},${af_f(base)}Q${af_f(hx / 2.0)},${af_f(base - 12.0)} 0,${af_f(base)}Q${af_f(-hx / 2.0)},${af_f(base + 12.0)} ${af_f(-hx)},${af_f(base)}Z\" $paint$dash/>")
+            let bx = -hx + 8.0
+            let t = std.num.clamp<f32>(abs32(bx) / hx, 0.0, 1.0)
+            let by = base + 2.0 * t * (1.0 - t) * 12.0
+            o.push("<path d=\"M${af_f(bx)},${af_f(-hy)}L${af_f(bx)},${af_f(by)}\" stroke=\"$stroke\" stroke-width=\"$sw\" fill=\"none\"/>")
+        } else {
+            let poly = af_outline(shape, nw, nh)
+            o.push("<polygon points=\"")
+            for j in 0..poly.len() {
+                if j > 0 { o.push(" ") }
+                o.push(af_pt(poly[j]))
+            }
+            o.push("\" $paint$dash/>")
+        }
+        let n = scene.views[i].lines.len().to_f32()
+        let top = scene.views[i].dy - n * AF_LH / 2.0
+        if shape == AFS_CARD { top = -hy + 8.0 }
+        o.push("<text text-anchor=\"middle\" fill=\"$ink\">")
+        for j in 0..scene.views[i].lines.len() {
+            o.push("<tspan x=\"0\" y=\"${af_f(top + AF_BASE + AF_LH * j.to_f32())}\">")
+            af_esc(scene.views[i].lines[j], mut o)
+            o.push("</tspan>")
+        }
+        o.push("</text></g>")
+    }
+    o.push("</g></svg>")
+    o
+}
+
+fn af_render(src: str, theme: str, fast: bool) -> Rendered needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let parsed = parse_agentflow(src)?
+    let metrics = Metrics.new()
+    let scene = af_build(mut parsed.doc, metrics)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let params = LyParams.plain()
+    params.direction = flow_direction(parsed.doc.direction)
+    params.fast = fast
+    let lay = ly_layout(scene.nodes, scene.edges, scene.clusters, params)
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let svg = af_svg(parsed.doc, scene, lay, look)
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+    let notes: Vec<str> = []
+    if scene.skipped > 0 { notes.push("${scene.skipped} style properties are not drawn (only fill, stroke, stroke-width, stroke-dasharray and color are)") }
+    let directed = false
+    for i in 0..parsed.doc.groups.len() {
+        if parsed.doc.groups[i].has_dir { directed = true }
+    }
+    if directed { notes.push("a flow's own `direction` is not drawn: the whole diagram lays out one way") }
+    if parsed.doc.has_extras { notes.push("links, callbacks and tooltips are not drawn") }
+    if parsed.title.is_some() { notes.push("the front matter title is not drawn") }
+    Rendered { svg: move svg, notes: move notes, built_ms, layout_ms, draw_ms }
+}

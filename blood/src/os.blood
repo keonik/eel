@@ -1,0 +1,54 @@
+namespace eel
+
+pub fn io_text(e: std.sys.IoError) -> str {
+    match e.kind {
+        .NotFound => "No such file or directory (os error 2)",
+        .Denied => "Permission denied (os error 13)",
+        .Exists => "File exists (os error 17)",
+        .NotDir => "Not a directory (os error 20)",
+        .IsDir => "Is a directory (os error 21)",
+        .NotEmpty => "Directory not empty (os error 66)",
+        _ => std.sys.IoKind.message(e.kind),
+    }
+}
+
+pub fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fail } {
+    std.sys.Fs.read(path) catch { e => fail failure(io_text(e)) }
+}
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Fail } {
+    let bytes = read_bytes(path)?
+    std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail failure("stream did not contain valid UTF-8") }
+}
+
+pub fn write_bytes(path: str, data: [u8]) needs { std.sys.Fs } fails { Fail } {
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 438)?
+        try { std.sys.Fs.write_all(fd, data)? } catch { e => {
+            std.sys.Fs.close_quiet(move fd)
+            fail e
+        } }
+        std.sys.Fs.close(move fd)?
+    } catch { e => fail failure("$path: ${io_text(e)}") }
+}
+
+pub fn write_text(path: str, data: str) needs { std.sys.Fs } fails { Fail } {
+    write_bytes(path, std.bytes.of_str(data))?
+}
+
+pub fn parent_of(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    let at = end
+    while at > 0 && path.byte(at - 1) != '/' { at -= 1 }
+    if at == 0 { return "" }
+    let cut = at - 1
+    while cut > 1 && path.byte(cut - 1) == '/' { cut -= 1 }
+    if cut == 0 { "/" } else { slice(path, 0, cut) }
+}
+
+pub fn make_parent(path: str) needs { std.sys.Fs } fails { Fail } {
+    let dir = parent_of(path)
+    if dir.len() == 0 { return }
+    std.sys.Fs.make_dir_all(dir) catch { e => fail failure("$dir: ${io_text(e)}") }
+}

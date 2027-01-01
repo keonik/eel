@@ -1,0 +1,790 @@
+namespace eel
+
+fn yd_fail(m: str) -> Fail { failure("Invalid YAML: $m.") }
+
+fn yd_word(mut l: JdLex, src: str, i: u64) -> u64 {
+    let end = i
+    while end < src.len() && jd_word_char(src.byte(end)) { end += 1 }
+    let word = slice(src, i, end)
+    let k: JdK = if word == "true" {
+        .True
+    } else if word == "false" {
+        .False
+    } else if word == "null" {
+        .Null
+    } else if word == "direction" {
+        .Direction
+    } else if word == "TB" || word == "TD" || word == "BT" || word == "LR" || word == "RL" {
+        .DirectionValue
+    } else if word == "classDef" {
+        .ClassDef
+    } else if word == "class" {
+        .Class
+    } else if word == "style" {
+        .Style
+    } else if word == "accTitle" {
+        .AccTitle
+    } else if word == "accDescr" {
+        .AccDescr
+    } else {
+        .Error
+    }
+    if k is .Error { return jd_push(mut l, .Error, i, end) }
+    if k is .AccTitle || k is .AccDescr {
+        return match jd_accessibility_end(src, end, k is .AccDescr) {
+            .Some(e) => jd_push(mut l, k, i, e),
+            .None => jd_push(mut l, .Error, i, end),
+        }
+    }
+    let _ = jd_push(mut l, k, i, end)
+    if k is .Direction {
+        l.mode = .Direction
+    } else if k is .ClassDef {
+        l.mode = .ClassDef
+    } else if k is .Class {
+        l.mode = .Class
+    } else if k is .Style {
+        l.mode = .Style
+    } else {
+        l.mode = .Normal
+    }
+    end
+}
+
+fn yd_value_token(mut l: JdLex, src: str, i: u64, c: u8) -> u64 {
+    if c == '"' { return jd_push(mut l, .Text, i, jd_quoted_string_end(src, i)) }
+    if c == '{' { return jd_push(mut l, .LBrace, i, i + 1) }
+    if c == '}' { return jd_push(mut l, .RBrace, i, i + 1) }
+    if c == '[' { return jd_push(mut l, .LBracket, i, i + 1) }
+    if c == ']' { return jd_push(mut l, .RBracket, i, i + 1) }
+    if c == ':' { return jd_push(mut l, .Colon, i, i + 1) }
+    if c == ',' { return jd_push(mut l, .Comma, i, i + 1) }
+    if jd_digit(c) || c == '-' {
+        let j = i
+        while j < src.len() && jd_number_char(src.byte(j)) { j += 1 }
+        return jd_push(mut l, .Number, i, j)
+    }
+    if jd_alpha(c) { return yd_word(mut l, src, i) }
+    jd_push(mut l, .Error, i, i + step_at(src, i))
+}
+
+fn yd_scan(mut l: JdLex, src: str, directives: Map<u64, u64>, i: u64) -> u64 {
+    let c = src.byte(i)
+    if !(l.mode is .Normal) { return jd_statement_token(mut l, src, i, c) }
+    if jd_blank(c) {
+        let j = i
+        while j < src.len() && jd_blank(src.byte(j)) { j += 1 }
+        return j
+    }
+    let nl = jd_newline_at(src, i)
+    if nl > 0 { return jd_push(mut l, .Newline, i, i + nl) }
+    if c == '%' && byte_at(src, i + 1) == '%' { return directives.lookup(i) ?? jd_line_end(src, i) }
+    if jd_fold_path_end(src, i) is .Some(e) {
+        l.mode = .Fold
+        return jd_push(mut l, .FoldPath, i, e)
+    }
+    yd_value_token(mut l, src, i, c)
+}
+
+fn yd_to_line_end(mut l: JdLex, src: str, directives: Map<u64, u64>, from: u64) -> u64 {
+    let i = from
+    while i < src.len() {
+        let before = l.out.len()
+        let e = yd_scan(mut l, src, directives, i)
+        let nl = l.out.len() > before && l.out[l.out.len() - 1].k is .Newline
+        i = std.num.max<u64>(e, i + 1)
+        if nl { break }
+    }
+    i
+}
+
+fn yd_header_len(src: str, i: u64) -> Option<u64> {
+    if src.matches_at(i, "yaml-beta") && !jd_word_char(byte_at(src, i + 9)) { return .Some(9) }
+    if src.matches_at(i, "yaml") && !jd_word_char(byte_at(src, i + 4)) { return .Some(4) }
+    .None
+}
+
+fn yd_statement_start(src: str, i: u64) -> bool {
+    if jd_fold_path_end(src, i).is_some() { return true }
+    let end = i
+    while end < src.len() && jd_word_char(src.byte(end)) { end += 1 }
+    let word = slice(src, i, end)
+    let after = byte_at(src, blanks(src, end))
+    if word == "accTitle" || word == "accDescr" { return after == ':' || (word == "accDescr" && after == '{') }
+    if !(word == "direction" || word == "classDef" || word == "class" || word == "style") { return false }
+    if end == src.len() || jd_newline_at(src, end) > 0 || src.matches_at(end, "%%") { return true }
+    if !jd_blank(src.byte(end)) { return false }
+    after != ':' && after != '#'
+}
+
+struct YdPreamble {
+    toks: Vec<JdTok>
+    body: u64
+}
+
+fn yd_done(l: JdLex, src: str, body: u64) -> YdPreamble {
+    let toks: Vec<JdTok> = []
+    for t in 0..l.out.len() { toks.push(l.out[t]) }
+    toks.push(JdTok { k: .Eof, s: src.len(), e: src.len() })
+    YdPreamble { toks, body }
+}
+
+fn yd_preamble(src: str, from: u64, directives: Map<u64, u64>, header_start: u64, header_end: u64) -> YdPreamble {
+    let out: Vec<JdTok> = []
+    let l = JdLex { out, depth: 0, mode: .Normal }
+    let i = from
+    let found = false
+    let after_header: u64 = 0
+    while i < src.len() {
+        let c = src.byte(i)
+        if jd_blank(c) {
+            i += 1
+            continue
+        }
+        let nl = jd_newline_at(src, i)
+        if nl > 0 {
+            let _ = jd_push(mut l, .Newline, i, i + nl)
+            i += nl
+            continue
+        }
+        if c == '%' && byte_at(src, i + 1) == '%' {
+            i = directives.lookup(i) ?? jd_line_end(src, i)
+            continue
+        }
+        if yd_header_len(src, i) is .Some(n) {
+            let _ = jd_push(mut l, .Header, i, i + n)
+            after_header = i + n
+            found = true
+            break
+        }
+        if i == header_start {
+            let _ = jd_push(mut l, .Header, header_start, header_end)
+            after_header = header_end
+            found = true
+            break
+        }
+        let e = i + step_at(src, i)
+        let _ = jd_push(mut l, .Error, i, e)
+        i = e
+    }
+    if !found { return yd_done(l, src, src.len()) }
+    let line_start = yd_to_line_end(mut l, src, directives, after_header)
+    let body: u64 = 0
+    loop {
+        if line_start >= src.len() {
+            body = src.len()
+            break
+        }
+        let pos = line_start
+        let has_directive = false
+        loop {
+            while pos < src.len() && jd_blank(src.byte(pos)) { pos += 1 }
+            if src.matches_at(pos, "%%") {
+                if directives.lookup(pos) is .Some(d) {
+                    pos = d
+                    has_directive = true
+                    continue
+                }
+            }
+            break
+        }
+        if pos >= src.len() {
+            body = src.len()
+            break
+        }
+        let nl = jd_newline_at(src, pos)
+        if nl > 0 {
+            let _ = jd_push(mut l, .Newline, pos, pos + nl)
+            line_start = pos + nl
+            continue
+        }
+        if !src.matches_at(pos, "%%") && !yd_statement_start(src, pos) {
+            body = if has_directive { pos } else { line_start }
+            break
+        }
+        line_start = yd_to_line_end(mut l, src, directives, pos)
+    }
+    yd_done(l, src, body)
+}
+
+fn yd_wordish_at(t: str, i: u64) -> bool { jd_word_char(byte_at(t, i)) }
+
+fn yd_detects(text: str) -> bool {
+    let at = spaces(text, 0)
+    (text.matches_at(at, "yaml-beta") && !yd_wordish_at(text, at + 9)) || (text.matches_at(at, "yaml") && !yd_wordish_at(text, at + 4))
+}
+
+fn yd_skip_directives(directives: Map<u64, u64>, from: u64) -> u64 {
+    let p = from
+    while directives.lookup(p) is .Some(e) {
+        if e <= p { break }
+        p = e
+    }
+    p
+}
+
+struct YdHeader {
+    start: u64
+    end: u64
+}
+
+fn yd_scan_header(src: str, start: u64, directives: Map<u64, u64>) -> YdHeader fails { Fail } {
+    let pos = start
+    let end = start
+    let word = ""
+    while pos < src.len() {
+        let next = yd_skip_directives(directives, pos)
+        if next != pos {
+            pos = next
+            continue
+        }
+        let c = src.byte(pos)
+        if jd_blank(c) || c == '\n' || c == '\r' || src.matches_at(pos, "%%") { break }
+        let step = step_at(src, pos)
+        word.push(slice(src, pos, pos + step))
+        pos += step
+        end = pos
+    }
+    let rest = pos
+    while rest < src.len() {
+        let next = yd_skip_directives(directives, rest)
+        if next != rest {
+            rest = next
+            continue
+        }
+        if !jd_blank(src.byte(rest)) { break }
+        rest += 1
+    }
+    if word != "yaml" && word != "yaml-beta" { fail yd_fail("expected `yaml` or `yaml-beta`") }
+    if rest < src.len() && src.byte(rest) != '\n' && src.byte(rest) != '\r' && !src.matches_at(rest, "%%") {
+        fail yd_fail("the header stands alone on its line; start the YAML document on the next line")
+    }
+    YdHeader { start, end }
+}
+
+fn yd_expected(what: str) -> Fail { yd_fail("expected $what") }
+
+fn yd_class_names(mut p: JdParser, single: bool) -> Vec<str> fails { Fail } {
+    let k = jd_k(p)
+    let right = if single { k is .ClassName } else { k is .ClassNames }
+    if !right { fail yd_expected("a class name") }
+    let t = jd_text(p)
+    let names: Vec<str> = []
+    if single {
+        names.push(t.clone())
+    } else {
+        for n in t.split(",") { names.push(n.clone()) }
+    }
+    for i in 0..names.len() {
+        if !jd_class_name_ok(names[i]) { fail yd_fail("`${names[i]}` is not a class name") }
+    }
+    p.i += 1
+    names
+}
+
+fn yd_paths(mut p: JdParser, single: bool) -> Vec<str> fails { Fail } {
+    let k = jd_k(p)
+    let right = if single { k is .Path } else { k is .Paths }
+    if !right { fail yd_expected("a path") }
+    let token = jd_text(p)
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while from <= token.len() {
+        let end = if single { token.len() } else { jd_list_end(token, from) }
+        if single && jd_list_end(token, from) < token.len() { fail yd_fail("`style` names one path; use `class` and a `classDef` for several") }
+        let .Some(path) = jd_read_path(slice(token, from, end)) else { fail yd_fail("this is not a path") }
+        out.push(path.clone())
+        from = end + 1
+    }
+    p.i += 1
+    out
+}
+
+fn yd_style_list(mut p: JdParser) -> Vec<str> fails { Fail } {
+    if !(jd_k(p) is .Styles) { fail yd_expected("the styles, such as `fill:#f96,stroke:#333`") }
+    let styles: Vec<str> = []
+    for s in jd_text(p).split(",") { styles.push(js_trim(s)) }
+    p.i += 1
+    styles
+}
+
+fn yd_style_statement(mut p: JdParser) fails { Fail } {
+    let kind = jd_k(p)
+    p.i += 1
+    if kind is .ClassDef {
+        let names = yd_class_names(mut p, false)?
+        let styles = yd_style_list(mut p)?
+        for i in 0..names.len() {
+            let found: Option<u64> = .None
+            for d in 0..p.def_names.len() {
+                if p.def_names[d] == names[i] { found = .Some(d) }
+            }
+            if found is .Some(d) {
+                for s in 0..styles.len() { p.def_styles[d].push(styles[s].clone()) }
+            } else {
+                p.def_names.push(names[i].clone())
+                p.def_styles.push(jd_copy_strings(styles))
+            }
+        }
+        return
+    }
+    let single = kind is .Style
+    let paths = yd_paths(mut p, single)?
+    if !single {
+        let classes = yd_class_names(mut p, true)?
+        for i in 0..paths.len() {
+            let none: Vec<str> = []
+            p.named_paths.push(paths[i].clone())
+            p.named_classes.push(.Some(classes[0].clone()))
+            p.named_styles.push(none)
+        }
+    } else {
+        let styles = yd_style_list(mut p)?
+        for i in 0..paths.len() {
+            p.named_paths.push(paths[i].clone())
+            p.named_classes.push(.None)
+            p.named_styles.push(jd_copy_strings(styles))
+        }
+    }
+}
+
+fn yd_statement(mut p: JdParser) -> bool fails { Fail } {
+    let k = jd_k(p)
+    if k is .Direction {
+        p.i += 1
+        if !(jd_k(p) is .DirectionValue) { fail yd_expected("`TB`, `TD`, `BT`, `LR` or `RL` after `direction`") }
+        let t = jd_text(p)
+        p.direction = if t == "TD" || t == "TB" { "TB" } else if t == "BT" { "BT" } else if t == "RL" { "RL" } else { "LR" }
+        p.i += 1
+    } else if k is .ClassDef || k is .Class || k is .Style {
+        yd_style_statement(mut p)?
+    } else if k is .FoldPath {
+        let .Some(path) = jd_read_path(jd_text(p)) else { fail yd_fail("this is not a path") }
+        p.i += 1
+        let .Some(view) = jd_fold_view(jd_text(p)) else { fail yd_fail("`@{ ... }` in a YAML diagram takes only `view: collapsed` or `view: expanded`, which fold or open a subtree") }
+        p.i += 1
+        p.fold_paths.push(path.clone())
+        p.fold_views.push(view)
+    } else if k is .AccTitle || k is .AccDescr {
+        let title = k is .AccTitle
+        let image = jd_text(p)
+        if !title && !image.ends_with("}") && tail(image, blanks(image, 8)).starts_with("{") { fail yd_fail("the `accDescr {` has no closing `}`") }
+        p.i += 1
+        if title {
+            let at = find(image, "accTitle") ?? 0
+            let from: u64 = 1
+            if find_at(image, ":", at) is .Some(c) { from = c + 1 }
+            p.acc_title = one_line(tail(image, from))
+        } else {
+            p.acc_descr = acc_descr_value(image)
+        }
+    } else {
+        return false
+    }
+    true
+}
+
+fn yd_line_break_next(p: JdParser) fails { Fail } {
+    if !(jd_k(p) is .Newline || jd_k(p) is .Eof) { fail yd_expected("the end of the line after the statement") }
+}
+
+fn yd_header_and_statements(mut p: JdParser, stop_at: u64) fails { Fail } {
+    while jd_k(p) is .Newline { p.i += 1 }
+    if jd_k(p) is .Header { p.i += 1 }
+    yd_line_break_next(p)?
+    if !(jd_k(p) is .Newline) { return }
+    p.i += 1
+    loop {
+        while jd_k(p) is .Newline { p.i += 1 }
+        if jd_k(p) is .Eof || p.toks[p.i].s >= stop_at { return }
+        if !(yd_statement(mut p)?) { fail yd_expected("a statement") }
+        yd_line_break_next(p)?
+        if !(jd_k(p) is .Newline) { return }
+        p.i += 1
+    }
+}
+
+@derive(Copy)
+struct YdSpan {
+    start: u64
+    end: u64
+}
+
+fn yd_lines(src: str, from: u64) -> Vec<YdSpan> {
+    let out: Vec<YdSpan> = []
+    let pos = from
+    while pos < src.len() {
+        let end = jd_line_end(src, pos)
+        out.push(YdSpan { start: pos, end })
+        let nl = jd_newline_at(src, end)
+        if nl == 0 { break }
+        pos = end + nl
+    }
+    out
+}
+
+fn yd_next_content(src: str, lines: Vec<YdSpan>, from: u64) -> Option<u64> {
+    for i in from..lines.len() {
+        let t = js_trim(slice(src, lines[i].start, lines[i].end))
+        if !t.is_empty() && !t.starts_with("#") { return .Some(i) }
+    }
+    .None
+}
+
+fn yd_leading_spaces(s: str) -> str {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) == ' ' { n += 1 }
+    slice(s, 0, n)
+}
+
+fn yd_unindent(text: str, indent: str) -> str {
+    if !indent.is_empty() && text.starts_with(indent) { return tail(text, indent.len()) }
+    text.clone()
+}
+
+fn yd_marker_start(t: str, marker: str) -> bool {
+    if !t.starts_with(marker) { return false }
+    t.len() == 3 || is_space_at(t, 3)
+}
+
+fn yd_standalone(t: str, marker: str) -> bool {
+    if !t.starts_with(marker) { return false }
+    let r = tail(t, 3)
+    if r.is_empty() { return true }
+    let rest = trim_matching(r, true, false, true)
+    if rest.len() == r.len() { return false }
+    if rest.is_empty() { return true }
+    rest.starts_with("#") && !rest.contains("\n") && !rest.contains("\r") && !rest.contains("\u{2028}") && !rest.contains("\u{2029}")
+}
+
+@derive(Copy)
+enum YdMarker {
+    Nothing
+    Empty
+    Stop
+}
+
+fn yd_check_marker(src: str, lines: Vec<YdSpan>, i: u64, content: u64, indent: str) -> YdMarker fails { Fail } {
+    let text = yd_unindent(slice(src, lines[i].start, lines[i].end), indent)
+    if yd_marker_start(text, "---") { fail yd_fail("a YAML diagram holds a single document") }
+    if !yd_marker_start(text, "...") { return .Nothing }
+    if !yd_standalone(text, "...") { fail yd_fail("unexpected content after `...`") }
+    if yd_next_content(src, lines, i + 1).is_some() { fail yd_fail("a YAML diagram holds a single document") }
+    if i == content { return .Empty }
+    .Stop
+}
+
+struct YdBody {
+    start: u64
+    end: u64
+    indent: str
+}
+
+fn yd_slice_body(src: str, from: u64) -> YdBody fails { Fail } {
+    let empty = "expected a YAML value, got the end of the text"
+    let lines = yd_lines(src, from)
+    let .Some(first) = yd_next_content(src, lines, 0) else { fail yd_fail(empty) }
+    let first_line = slice(src, lines[first].start, lines[first].end)
+    let marker_indent = yd_leading_spaces(first_line)
+    let first_text = yd_unindent(first_line, marker_indent)
+    let content = first
+    if yd_standalone(first_text, "---") {
+        let .Some(c) = yd_next_content(src, lines, first + 1) else { fail yd_fail(empty) }
+        content = c
+    } else if yd_marker_start(first_text, "---") {
+        fail yd_fail("start the YAML document on the next line after `---`")
+    } else if yd_standalone(first_text, "...") {
+        if yd_next_content(src, lines, first + 1).is_some() { fail yd_fail("a YAML diagram holds a single document") }
+        fail yd_fail(empty)
+    } else if yd_marker_start(first_text, "...") {
+        fail yd_fail("unexpected content after `...`")
+    }
+    let indent = yd_leading_spaces(slice(src, lines[content].start, lines[content].end))
+    let end = src.len()
+    for i in content..lines.len() {
+        let text = slice(src, lines[i].start, lines[i].end)
+        let t = js_trim(text)
+        if t.is_empty() || t.starts_with("#") { continue }
+        let marker: YdMarker = .Nothing
+        if !indent.is_empty() && !text.starts_with(indent) {
+            if marker_indent.len() < indent.len() && text.starts_with(marker_indent) {
+                marker = yd_check_marker(src, lines, i, content, marker_indent)?
+                if marker is .Nothing { fail yd_fail("bad indentation of a mapping entry") }
+            } else {
+                fail yd_fail("bad indentation of a mapping entry")
+            }
+        } else {
+            marker = yd_check_marker(src, lines, i, content, indent)?
+        }
+        if marker is .Empty { fail yd_fail(empty) }
+        if marker is .Stop {
+            end = lines[i].start
+            break
+        }
+    }
+    YdBody { start: lines[content].start, end, indent }
+}
+
+fn yd_complex_question(tree: YdTree, start: u64, end: u64) -> bool {
+    let stop = std.num.min<u64>(end, tree.src.len())
+    if start >= stop || tree.src[start] != 63 { return false }
+    if stop - start == 1 { return !(end < tree.src.len() && tree.src[end] == 58) }
+    is_js_space(tree.src[start + 1])
+}
+
+fn yd_complex_key(tree: YdTree, n: u64) fails { Fail } {
+    let kind = tree.nodes[n].kind
+    if kind == YD_SCALAR {
+        if tree.nodes[n].style == YD_PLAIN && yd_complex_question(tree, tree.nodes[n].start, tree.nodes[n].end) {
+            fail yd_fail("complex (`?`) mapping keys are not supported")
+        }
+    } else if kind == YD_SEQ {
+        for i in 0..tree.nodes[n].items.len() { yd_complex_key(tree, tree.nodes[n].items[i])? }
+    } else if kind == YD_MAP {
+        for i in 0..tree.nodes[n].items.len() {
+            if yd_complex_question(tree, tree.nodes[n].key_starts[i], tree.nodes[n].key_ends[i]) { fail yd_fail("complex (`?`) mapping keys are not supported") }
+            yd_complex_key(tree, tree.nodes[n].items[i])?
+        }
+    }
+}
+
+struct YdBuild {
+    nodes: Vec<JdNode>
+    built: Map<u64, str>
+}
+
+fn yd_emit(mut b: YdBuild, kind: u8, move text: str, multiline: bool, path: str, ast: str, move keys: Vec<str>, move items: Vec<u64>) -> u64 {
+    b.nodes.push(JdNode { kind, text, multiline, path: path.clone(), ast: ast.clone(), keys, items })
+    b.nodes.len() - 1
+}
+
+fn yd_scalar_value(mut b: YdBuild, tree: YdTree, n: u64, path: str, ast: str) -> u64 {
+    let kind = tree.nodes[n].value.kind
+    let keys: Vec<str> = []
+    let items: Vec<u64> = []
+    if kind == YD_NULL { return yd_emit(mut b, JD_NULL, "null", false, path, ast, move keys, move items) }
+    if kind == YD_BOOL { return yd_emit(mut b, JD_BOOLEAN, if tree.nodes[n].value.flag { "true" } else { "false" }, false, path, ast, move keys, move items) }
+    if kind == YD_NUM {
+        let raw = text_of(copy32(tree.src, tree.nodes[n].start, std.num.min<u64>(tree.nodes[n].end, tree.src.len())))
+        let t = js_trim(raw)
+        let text = if t.is_empty() { yd_js_num(tree.nodes[n].value.number) } else { t }
+        return yd_emit(mut b, JD_NUMBER, move text, false, path, ast, move keys, move items)
+    }
+    yd_emit(mut b, JD_STRING, tree.nodes[n].value.text.clone(), tree.nodes[n].style == YD_LITERAL, path, ast, move keys, move items)
+}
+
+fn yd_build(mut b: YdBuild, tree: YdTree, n: u64, path: str, ast: str) -> u64 {
+    let kind = tree.nodes[n].kind
+    if kind == YD_ALIAS { return yd_build_alias(mut b, tree, n, path, ast) }
+    if b.built.contains(n) { let _ = b.built.remove(n) }
+    b.built.insert(n, ast.clone())
+    if kind == YD_SCALAR { return yd_scalar_value(mut b, tree, n, path, ast) }
+    let keys: Vec<str> = []
+    let items: Vec<u64> = []
+    if kind == YD_SEQ {
+        for i in 0..tree.nodes[n].items.len() {
+            items.push(yd_build(mut b, tree, tree.nodes[n].items[i], jd_index_path(path, i), jd_index_path(ast, i)))
+        }
+        return yd_emit(mut b, JD_ARRAY, "", false, path, ast, move keys, move items)
+    }
+    let seen: Map<str, u64> = Map.new()
+    for i in 0..tree.nodes[n].items.len() {
+        let key = tree.nodes[n].keys[i].clone()
+        let count = (seen.lookup(key) ?? 0) + 1
+        if seen.contains(key) { let _ = seen.remove(key.clone()) }
+        seen.insert(key.clone(), count)
+        let id = jd_key_path(ast, key)
+        let child_ast = if count == 1 { id.clone() } else { "$id@$count" }
+        items.push(yd_build(mut b, tree, tree.nodes[n].items[i], jd_key_path(path, key), child_ast))
+        keys.push(key.clone())
+    }
+    yd_emit(mut b, JD_OBJECT, "", false, path, ast, move keys, move items)
+}
+
+fn yd_build_alias(mut b: YdBuild, tree: YdTree, n: u64, path: str, ast: str) -> u64 {
+    let target = tree.nodes[n].target
+    let name = tree.nodes[n].name.clone()
+    let keys: Vec<str> = []
+    let items: Vec<u64> = []
+    let known = ""
+    let have = false
+    if b.built.lookup(target) is .Some(t) {
+        known = t.clone()
+        have = true
+    }
+    if tree.nodes[target].kind == YD_SCALAR {
+        let target_ast = if have { known.clone() } else { ast.clone() }
+        let scalar = yd_scalar_value(mut b, tree, target, path, target_ast)
+        keys.push(move target_ast)
+        items.push(scalar)
+        return yd_emit(mut b, JD_ALIAS, move name, false, path, ast, move keys, move items)
+    }
+    if !have { return yd_build(mut b, tree, target, path, ast) }
+    keys.push(move known)
+    yd_emit(mut b, JD_ALIAS, move name, false, path, ast, move keys, move items)
+}
+
+fn yd_document(src: str) -> JdDoc fails { Fail } {
+    let front = front_matter(src)?
+    let directives: Map<u64, u64> = Map.new()
+    let starts: Vec<u64> = []
+    let dirs: Vec<SkDirective> = []
+    let at = front.body_start
+    while find_at(src, "%%{", at) is .Some(open) {
+        match directive_end(src, open) {
+            .Some(end) => {
+                directives.insert(open, end)
+                starts.push(open)
+                dirs.push(SkDirective { start: open, end, init: false, args: .None })
+                at = end
+            }
+            .None => at = open + 3,
+        }
+    }
+    let start = jd_skip_trivia(src, directives, front.body_start)
+    for k in 0..starts.len() {
+        let e = directives.lookup(starts[k]) ?? 0
+        if e <= start { continue }
+        if starts[k] > start { break }
+        start = jd_skip_trivia(src, directives, e)
+    }
+    let body_text = tail(src, std.num.min<u64>(start, src.len()))
+    let detected = yd_detects(body_text) || (body_text.contains("%%") && yd_detects(sk_detect_text(src, start, dirs)))
+    if !detected { fail failure("No diagram type detected: a yaml diagram starts with `yaml` or `yaml-beta`.") }
+    let header = yd_scan_header(src, start, directives)?
+    let pre = yd_preamble(src, front.body_start, directives, header.start, header.end)
+    let toks: Vec<JdTok> = []
+    for t in 0..pre.toks.len() { toks.push(pre.toks[t]) }
+    let p = JdParser { src: src.clone(), toks, i: 0, nodes: [], def_names: [], def_styles: [], named_paths: [], named_classes: [], named_styles: [], fold_paths: [], fold_views: [], direction: "LR", acc_title: "", acc_descr: "" }
+    yd_header_and_statements(mut p, pre.body)?
+    let body = yd_slice_body(src, pre.body)?
+    let tree = yd_read(slice(src, body.start, body.end), body.indent)?
+    if tree.root is .Some(r) { yd_complex_key(tree, r)? }
+    let .Some(root) = tree.root else { fail yd_fail("expected a YAML value, got the end of the text") }
+    let b = YdBuild { nodes: [], built: Map.new() }
+    let top = yd_build(mut b, tree, root, "$$", "$$")
+    for i in 0..b.nodes.len() {
+        let items: Vec<u64> = []
+        for k in 0..b.nodes[i].items.len() { items.push(b.nodes[i].items[k]) }
+        let keys = jd_copy_strings(b.nodes[i].keys)
+        p.nodes.push(JdNode { kind: b.nodes[i].kind, text: b.nodes[i].text.clone(), multiline: b.nodes[i].multiline, path: b.nodes[i].path.clone(), ast: b.nodes[i].ast.clone(), keys, items })
+    }
+    let title: Option<str> = .None
+    if front.title is .Some(t) { title = .Some(t.clone()) }
+    jd_model(move p, top, move title)
+}
+
+struct YdCells {
+    by_ast: Map<str, u64>
+    cells: Map<str, u64>
+    list: Vec<JdCell>
+}
+
+fn yd_cell(doc: JdDoc, at: u64) -> JdCell {
+    let targets: Vec<str> = []
+    let swatch: Option<str> = .None
+    let k = doc.nodes[at].kind
+    let n = doc.nodes[at].items.len()
+    let kind = k
+    let text = doc.nodes[at].text.clone()
+    if k == JD_STRING {
+        if doc.nodes[at].multiline {
+            let raw = if text.ends_with("\n") { slice(text, 0, text.len() - 1) } else { text.clone() }
+            let shown = ""
+            let first = true
+            for line in raw.split("\n") {
+                if !first { shown.push("\n") }
+                first = false
+                shown.push(jd_drawn(line))
+            }
+            text = shown
+        } else {
+            text = jd_drawn(text)
+        }
+    } else if k == JD_OBJECT {
+        text = if n == 0 { "{ }" } else { "{${jd_count(n, "key")}}" }
+        kind = if n == 0 { JD_EMPTY } else { JD_SUMMARY }
+    } else if k == JD_ARRAY {
+        text = if n == 0 { "[ ]" } else { "[${jd_count(n, "item")}]" }
+        kind = if n == 0 { JD_EMPTY } else { JD_SUMMARY }
+    } else if k == JD_ALIAS {
+        text = "*${doc.nodes[at].text}"
+    }
+    JdCell { text, kind, targets, swatch }
+}
+
+fn yd_marked(doc: JdDoc, target: u64, name: str) -> JdCell {
+    let shown = yd_cell(doc, target)
+    let marker = "(*$name)"
+    let text = shown.text.clone()
+    let marked = ""
+    if rfind(text, "\n") is .Some(cut) {
+        let last = tail(text, cut + 1)
+        let ending = if last.is_empty() { marker.clone() } else { "$last $marker" }
+        marked = "${slice(text, 0, cut)}\n$ending"
+    } else if text.is_empty() {
+        marked = marker.clone()
+    } else {
+        marked = "$text $marker"
+    }
+    let swatch: Option<str> = .None
+    if doc.nodes[target].kind == JD_STRING && !doc.nodes[target].multiline { swatch = .Some(doc.nodes[target].text.clone()) }
+    let targets: Vec<str> = []
+    JdCell { text: marked, kind: shown.kind, targets, swatch }
+}
+
+fn yd_alias_cell(doc: JdDoc, at: u64, by_ast: Map<str, u64>) -> JdCell {
+    let name = doc.nodes[at].text.clone()
+    if doc.nodes[at].items.len() > 0 { return yd_marked(doc, doc.nodes[at].items[0], name) }
+    let targets: Vec<str> = []
+    let found = by_ast.lookup(doc.nodes[at].keys[0])
+    if found is .Some(t) {
+        if doc.nodes[t].kind != JD_ALIAS {
+            if !jd_nested(doc.nodes[t]) { return yd_marked(doc, t, name) }
+            targets.push(doc.nodes[t].ast.clone())
+            if jd_fans_out(doc, t) {
+                for i in 0..doc.nodes[t].items.len() { targets.push(doc.nodes[doc.nodes[t].items[i]].ast.clone()) }
+            }
+        }
+    }
+    let swatch: Option<str> = .None
+    JdCell { text: "*$name", kind: JD_ALIAS, targets, swatch }
+}
+
+fn yd_index(doc: JdDoc, at: u64, mut by_ast: Map<str, u64>, mut order: Vec<u64>) {
+    if by_ast.contains(doc.nodes[at].ast) { let _ = by_ast.remove(doc.nodes[at].ast.clone()) }
+    by_ast.insert(doc.nodes[at].ast.clone(), at)
+    order.push(at)
+    if doc.nodes[at].kind == JD_OBJECT || doc.nodes[at].kind == JD_ARRAY {
+        for i in 0..doc.nodes[at].items.len() { yd_index(doc, doc.nodes[at].items[i], mut by_ast, mut order) }
+    }
+}
+
+fn yd_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = yd_document(src)?
+    let by_ast: Map<str, u64> = Map.new()
+    let order: Vec<u64> = []
+    if doc.root is .Some(r) { yd_index(doc, r, mut by_ast, mut order) }
+    let cells: Map<str, u64> = Map.new()
+    let list: Vec<JdCell> = []
+    for i in 0..order.len() {
+        let at = order[i]
+        let multiline = doc.nodes[at].kind == JD_STRING && doc.nodes[at].multiline
+        if !multiline && doc.nodes[at].kind != JD_ALIAS { continue }
+        if cells.contains(doc.nodes[at].ast) { let _ = cells.remove(doc.nodes[at].ast.clone()) }
+        cells.insert(doc.nodes[at].ast.clone(), list.len())
+        if multiline {
+            list.push(yd_cell(doc, at))
+        } else {
+            list.push(yd_alias_cell(doc, at, by_ast))
+        }
+    }
+    let done = jd_draw(src, look, doc, cells, list, "yaml", timer)?
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - done.draw_at
+    let notes: Vec<str> = []
+    for i in 0..done.notes.len() { notes.push(done.notes[i].clone()) }
+    notes.push("alias edges are dashed lines that go round the boxes in the gaps between ranks; Mermaid's router also steers clear of the boxes in between")
+    Rendered { svg: done.svg.clone(), notes, built_ms: done.layout_at, layout_ms: done.draw_at - done.layout_at, draw_ms }
+}

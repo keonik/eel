@@ -1,0 +1,1485 @@
+namespace eel
+
+const SD_LH: f32 = 16.1
+const SD_MIN_W: f32 = 136.0
+const SD_WRAP_STATE: f32 = 98.0
+const SD_WRAP_NOTE: f32 = 172.0
+const SD_WRAP_LABEL: f32 = 202.0
+const SD_PAD_X: f32 = 12.0
+const SD_TITLE_H: f32 = 28.1
+const SD_CL_PAD: f32 = 20.0
+const SD_REGION_PAD: f32 = 10.0
+const SD_NONE: u64 = 18446744073709551615
+
+const SH_BOX_S: u8 = 0
+const SH_START_S: u8 = 1
+const SH_END_S: u8 = 2
+const SH_FORK_S: u8 = 3
+const SH_CHOICE_S: u8 = 4
+const SH_NOTE_S: u8 = 5
+const SH_HIDDEN_S: u8 = 6
+
+@derive(Copy)
+struct SdNode {
+    sh: u8
+    state: u64
+    w: f32
+    h: f32
+    t0: u64
+    nt: u64
+    nd: u64
+    style: u64
+}
+
+@derive(Copy)
+struct SdEdge {
+    from: u64
+    to: u64
+    t0: u64
+    nt: u64
+    note: bool
+    from_cluster: u64
+    to_cluster: u64
+    owner: bool
+}
+
+struct SdCluster {
+    t0: u64
+    nt: u64
+    is_region: bool
+    depth: u64
+    style: u64
+    nodes: Vec<u64>
+    children: Vec<u64>
+}
+
+struct SdDrawing {
+    nodes: Vec<SdNode>
+    edges: Vec<SdEdge>
+    clusters: Vec<SdCluster>
+    texts: Vec<str>
+    styles: Vec<FlowStyle>
+    direction: u8
+    skipped: u64
+    order: Vec<u64>
+}
+
+struct SdGeo {
+    pos: Vec<Pt>
+    routes: Vec<Vec<Pt>>
+    labels: Vec<Option<Pt>>
+    cl_rect: Vec<LyRect>
+    size: Pt
+    fixed: Vec<bool>
+}
+
+struct SdFinals {
+    routes: Vec<Vec<Pt>>
+    labels: Vec<Option<Pt>>
+}
+
+struct SdMeas {
+    ascii: Vec<f32>
+    m: Metrics
+}
+
+fn sd_meas() -> SdMeas {
+    let m = Metrics.new()
+    let ascii: Vec<f32> = []
+    for i in 0..128 {
+        let c: u32 = i.to_u32()
+        ascii.push(m.width(text_of([c]), 14.0))
+    }
+    SdMeas { ascii: move ascii, m: move m }
+}
+
+fn sd_w(me: SdMeas, s: str) -> f32 {
+    let t: f32 = 0.0
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if c < 128 {
+            t += me.ascii[c.to_u64()]
+        } else {
+            t += me.m.width(text_of([c]), 14.0)
+        }
+    }
+    t
+}
+
+fn sd_num(mut o: str, v: f32) {
+    let t = round32(v * 10.0).to_i64()
+    if t < 0 { o.push("-") }
+    let a: i64 = if t < 0 { 0 - t } else { t }
+    let whole = a / 10
+    o.push("$whole")
+    let tenth = a % 10
+    if tenth != 0 { o.push(".$tenth") }
+}
+
+fn sd_esc(mut o: str, s: str) {
+    let done: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let with = if c == '&' {
+            "&amp;"
+        } else if c == '<' {
+            "&lt;"
+        } else if c == '>' {
+            "&gt;"
+        } else if c == '"' {
+            "&quot;"
+        } else if c < 32 {
+            ""
+        } else {
+            continue
+        }
+        o.push(slice(s, done, i))
+        o.push(with)
+        done = i + 1
+    }
+    o.push(tail(s, done))
+}
+
+fn sd_lines_of(text: str, markdown: bool) -> Vec<str> {
+    let marked = markdown && (text.contains("`") || text.contains("*") || text.contains("_"))
+    if !text.contains("<") && !text.contains("&") && !text.contains("\\") && !text.contains("\n") && !marked { return [text.clone()] }
+    let t = text.replace("\\n", "\n")
+    let kind: u8 = if markdown { FL_MARKDOWN } else { FL_TEXT }
+    flow_plain_label(t, kind).split("\n")
+}
+
+fn sd_push_wrapped(mut texts: Vec<str>, me: SdMeas, l: str, limit: f32, mut wmax: Vec<f32>) -> u64 {
+    let w = sd_w(me, l)
+    if w <= limit || !l.contains(" ") {
+        wmax[0] = max32(wmax[0], w)
+        texts.push(l.clone())
+        return 1
+    }
+    let space = sd_w(me, " ")
+    let n: u64 = 0
+    let line = ""
+    let lw: f32 = 0.0
+    for word in l.split(" ") {
+        if word.is_empty() { continue }
+        let ww = sd_w(me, word)
+        if !line.is_empty() && lw + space + ww > limit {
+            wmax[0] = max32(wmax[0], lw)
+            texts.push(std.mem.replace(mut line, ""))
+            n += 1
+            lw = 0.0
+        }
+        if !line.is_empty() {
+            line.push(" ")
+            lw += space
+        }
+        line.push(word)
+        lw += ww
+    }
+    wmax[0] = max32(wmax[0], lw)
+    texts.push(line)
+    n + 1
+}
+
+fn sd_style_of(mut d: SdDrawing, doc: StDoc, classes: Map<str, u64>, cls: [str], styles: [str]) -> u64 {
+    if cls.len() == 0 && styles.len() == 0 { return SD_NONE }
+    let st = flow_style()
+    for i in 0..cls.len() {
+        if classes.lookup(cls[i].clone()) is .Some(c) { d.skipped += st.apply(doc.classes[c].styles) }
+    }
+    d.skipped += st.apply(styles)
+    d.styles.push(move st)
+    d.styles.len() - 1
+}
+
+fn sd_copy(v: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..v.len() { out.push(v[i]) }
+    out
+}
+
+fn sd_cluster_of(ids: Map<str, u64>, id: str) -> u64 {
+    let .Some(t) = ids.lookup(id.clone()) else { return SD_NONE }
+    if t % 2 == 1 { t / 2 } else { SD_NONE }
+}
+
+fn sd_build(doc: StDoc, me: SdMeas, mut notes: Vec<str>) -> SdDrawing {
+    let dir = flow_direction(doc.direction)
+    let vertical_bars = dir == LY_LR || dir == LY_RL
+    let classes: Map<str, u64> = Map.new()
+    for i in 0..doc.classes.len() { classes.insert(doc.classes[i].id.clone(), i) }
+    let d = SdDrawing { nodes: [], edges: [], clusters: [], texts: [], styles: [], direction: dir, skipped: 0, order: [] }
+    let ids: Map<str, u64> = Map.new()
+
+    let state_cluster: Vec<u64> = []
+    for _i in 0..doc.states.len() { state_cluster.push(SD_NONE) }
+    for i in 0..doc.states.len() {
+        let md: Vec<u64> = []
+        for k in 0..doc.states[i].markdown.len() { md.push(doc.states[i].markdown[k]) }
+        let style = sd_style_of(mut d, doc, classes, doc.states[i].classes, doc.states[i].styles)
+        let kind = doc.states[i].kind.clone()
+        if kind == "composite" {
+            let c = d.clusters.len()
+            let title = if doc.states[i].descriptions.len() > 0 { doc.states[i].descriptions[0].clone() } else { doc.states[i].id.clone() }
+            let t0 = d.texts.len()
+            let lines = sd_lines_of(title, md.contains(0))
+            let nt = lines.len()
+            for n in 0..nt { d.texts.push(lines[n].clone()) }
+            d.clusters.push(SdCluster { t0, nt, is_region: false, depth: 0, style, nodes: [], children: [] })
+            ids.insert(doc.states[i].id.clone(), c * 2 + 1)
+            state_cluster[i] = c
+            if doc.states[i].dir is .Some(dr) {
+                if dr != doc.direction { notes.push("direction $dr inside composite state `${doc.states[i].id}` is ignored (the diagram is laid out ${doc.direction})") }
+            }
+            continue
+        }
+        let t0 = d.texts.len()
+        let sh: u8 = SH_BOX_S
+        let w: f32 = 14.0
+        let h: f32 = 14.0
+        let nt: u64 = 0
+        let nd: u64 = 0
+        if kind == "start" {
+            sh = SH_START_S
+        } else if kind == "end" {
+            sh = SH_END_S
+        } else if kind == "fork" || kind == "join" {
+            sh = SH_FORK_S
+            w = if vertical_bars { 10.0 } else { 70.0 }
+            h = if vertical_bars { 70.0 } else { 10.0 }
+        } else if kind == "choice" {
+            sh = SH_CHOICE_S
+            w = 28.0
+            h = 28.0
+        } else {
+            let wmax: Vec<f32> = [0.0]
+            let wraps = doc.states[i].descriptions.len() <= 1
+            if doc.states[i].descriptions.len() == 0 {
+                nt = sd_push_wrapped(mut d.texts, me, doc.states[i].id, SD_WRAP_STATE, mut wmax)
+            } else {
+                for k in 0..doc.states[i].descriptions.len() {
+                    let lines = sd_lines_of(doc.states[i].descriptions[k], md.contains(k))
+                    for n in 0..lines.len() {
+                        let added: u64 = 1
+                        if wraps {
+                            added = sd_push_wrapped(mut d.texts, me, lines[n], SD_WRAP_STATE, mut wmax)
+                        } else {
+                            wmax[0] = max32(wmax[0], sd_w(me, lines[n]))
+                            d.texts.push(lines[n].clone())
+                        }
+                        if k == 0 {
+                            nt += added
+                        } else {
+                            nd += added
+                        }
+                    }
+                }
+            }
+            if kind == "embed" {
+                d.texts.push("(embedded diagram)")
+                wmax[0] = max32(wmax[0], sd_w(me, "(embedded diagram)"))
+                nd += 1
+                notes.push("the embedded diagram block `${doc.states[i].id}` is drawn as a box; its diagram is not rendered")
+            }
+            let n = nt + nd
+            h = n.to_f32() * SD_LH + 24.0
+            w = max32(wmax[0] + 2.0 * SD_PAD_X, SD_MIN_W)
+        }
+        let n = d.nodes.len()
+        d.nodes.push(SdNode { sh, state: i, w, h, t0, nt, nd, style })
+        ids.insert(doc.states[i].id.clone(), n * 2)
+    }
+    for i in 0..doc.regions.len() {
+        let c = d.clusters.len()
+        d.clusters.push(SdCluster { t0: 0, nt: 0, is_region: true, depth: 0, style: SD_NONE, nodes: [], children: [] })
+        ids.insert(doc.regions[i].id.clone(), c * 2 + 1)
+    }
+
+    for i in 0..doc.states.len() {
+        let .Some(p) = doc.states[i].parent else { continue }
+        let pc = sd_cluster_of(ids, p)
+        if pc == SD_NONE { continue }
+        let .Some(t) = ids.lookup(doc.states[i].id.clone()) else { continue }
+        if t % 2 == 0 {
+            if state_cluster[i] == SD_NONE { d.clusters[pc].nodes.push(t / 2) }
+        } else {
+            if t / 2 != pc { d.clusters[pc].children.push(t / 2) }
+        }
+    }
+    for i in 0..doc.regions.len() {
+        let c = sd_cluster_of(ids, doc.regions[i].id)
+        let p = sd_cluster_of(ids, doc.regions[i].parent)
+        if c != SD_NONE && p != SD_NONE { d.clusters[p].children.push(c) }
+    }
+    for c in 0..d.clusters.len() {
+        if d.clusters[c].nodes.len() == 0 && d.clusters[c].children.len() == 0 {
+            let n = d.nodes.len()
+            d.nodes.push(SdNode { sh: SH_HIDDEN_S, state: SD_NONE, w: 1.0, h: 1.0, t0: 0, nt: 0, nd: 0, style: SD_NONE })
+            d.clusters[c].nodes.push(n)
+        }
+    }
+
+    let node_parent: Vec<u64> = []
+    for _i in 0..d.nodes.len() { node_parent.push(SD_NONE) }
+    let cl_parent: Vec<u64> = []
+    for _i in 0..d.clusters.len() { cl_parent.push(SD_NONE) }
+    for c in 0..d.clusters.len() {
+        for k in 0..d.clusters[c].nodes.len() { node_parent[d.clusters[c].nodes[k]] = c }
+        for k in 0..d.clusters[c].children.len() { cl_parent[d.clusters[c].children[k]] = c }
+    }
+    let ends: Vec<SdEnd> = []
+    for k in 0..doc.transitions.len() {
+        let .Some(from) = ids.lookup(doc.transitions[k].from.clone()) else { continue }
+        let .Some(to) = ids.lookup(doc.transitions[k].to.clone()) else { continue }
+        ends.push(SdEnd { from, to, k })
+    }
+    let anchors = sd_cluster_anchors(d, ends, node_parent)
+
+    for n in 0..ends.len() {
+        let from = ends[n].from
+        let to = ends[n].to
+        let k = ends[n].k
+        let from_is = from % 2 == 1
+        let to_is = to % 2 == 1
+        let x = from / 2
+        let y = to / 2
+        let a = x
+        let b = y
+        let fc = SD_NONE
+        let tc = SD_NONE
+        if !from_is && to_is {
+            b = anchors.first[y]
+            tc = y
+        } else if from_is && !to_is {
+            a = anchors.last[x]
+            fc = x
+        } else if from_is && to_is {
+            fc = x
+            tc = y
+            if x == y {
+                a = anchors.first[x]
+                b = anchors.first[x]
+            } else {
+                a = anchors.last[x]
+                b = anchors.first[y]
+            }
+        }
+        if a == SD_NONE || b == SD_NONE { continue }
+        let owner = false
+        if from_is && !to_is {
+            owner = sd_inside(node_parent, cl_parent, y, x, true)
+        } else if !from_is && to_is {
+            owner = sd_inside(node_parent, cl_parent, x, y, true)
+        } else if from_is && to_is && x != y {
+            owner = sd_inside(node_parent, cl_parent, x, y, false) || sd_inside(node_parent, cl_parent, y, x, false)
+        }
+        let t0 = d.texts.len()
+        let nt: u64 = 0
+        if !doc.transitions[k].label.is_empty() {
+            let lines = sd_lines_of(doc.transitions[k].label, false)
+            for i in 0..lines.len() {
+                let unused: Vec<f32> = [0.0]
+                nt += sd_push_wrapped(mut d.texts, me, lines[i], SD_WRAP_LABEL, mut unused)
+            }
+        }
+        d.edges.push(SdEdge { from: a, to: b, t0, nt, note: false, from_cluster: fc, to_cluster: tc, owner })
+    }
+
+    for i in 0..doc.notes.len() {
+        let .Some(t) = ids.lookup(doc.notes[i].target.clone()) else { continue }
+        let at = t / 2
+        let a = at
+        let ac = SD_NONE
+        let home = SD_NONE
+        if t % 2 == 0 {
+            home = node_parent[at]
+        } else {
+            if anchors.first[at] == SD_NONE { continue }
+            a = anchors.first[at]
+            ac = at
+            home = cl_parent[at]
+        }
+        let t0 = d.texts.len()
+        let wmax: Vec<f32> = [0.0]
+        let nt: u64 = 0
+        let lines = sd_lines_of(doc.notes[i].text, false)
+        for n in 0..lines.len() { nt += sd_push_wrapped(mut d.texts, me, lines[n], SD_WRAP_NOTE, mut wmax) }
+        let nn = d.nodes.len()
+        d.nodes.push(SdNode { sh: SH_NOTE_S, state: SD_NONE, w: wmax[0] + 30.0, h: nt.to_f32() * SD_LH + 30.0, t0, nt, nd: 0, style: SD_NONE })
+        if home != SD_NONE { d.clusters[home].nodes.push(nn) }
+        if doc.notes[i].left {
+            d.edges.push(SdEdge { from: nn, to: a, t0: 0, nt: 0, note: true, from_cluster: SD_NONE, to_cluster: ac, owner: false })
+        } else {
+            d.edges.push(SdEdge { from: a, to: nn, t0: 0, nt: 0, note: true, from_cluster: ac, to_cluster: SD_NONE, owner: false })
+        }
+    }
+
+    let composite = false
+    for i in 0..doc.states.len() {
+        if doc.states[i].kind == "composite" { composite = true }
+    }
+    if doc.direction != "TB" && (doc.regions.len() > 0 || composite) {
+        notes.push("composite states follow the diagram's direction (${doc.direction}); Mermaid lays them out top to bottom unless they set their own `direction`")
+    }
+    if doc.links.len() > 0 { notes.push("${doc.links.len()} click link(s) are drawn as links on the state, with no tooltip") }
+    if d.skipped > 0 {
+        let word = if d.skipped == 1 { "y was" } else { "ies were" }
+        notes.push("${d.skipped} style propert$word not understood (only fill, stroke, stroke-width, color and stroke-dasharray are drawn)")
+    }
+    d
+}
+
+fn sd_inside(node_parent: [u64], cl_parent: [u64], start: u64, of: u64, node: bool) -> bool {
+    let x = if node { node_parent[start] } else { start }
+    let steps: u64 = 0
+    while x != SD_NONE && steps <= cl_parent.len() {
+        if x == of { return true }
+        x = cl_parent[x]
+        steps += 1
+    }
+    false
+}
+
+@derive(Copy)
+struct SdEnd {
+    from: u64
+    to: u64
+    k: u64
+}
+
+struct SdAnchors {
+    first: Vec<u64>
+    last: Vec<u64>
+}
+
+@derive(Copy)
+struct SdFrame {
+    v: u64
+    at: u64
+}
+
+fn sd_filled(n: u64, value: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for _i in 0..n { out.push(value) }
+    out
+}
+
+fn sd_cluster_anchors(d: SdDrawing, ends: [SdEnd], node_parent: [u64]) -> SdAnchors {
+    let nn = d.nodes.len()
+    let deg = sd_filled(nn + 1, 0)
+    let pairs: Vec<SdEnd> = []
+    for i in 0..ends.len() {
+        if ends[i].from % 2 == 1 || ends[i].to % 2 == 1 { continue }
+        let a = ends[i].from / 2
+        let b = ends[i].to / 2
+        if a != b && node_parent[a] != SD_NONE && node_parent[a] == node_parent[b] {
+            pairs.push(SdEnd { from: a, to: b, k: 0 })
+            deg[a + 1] += 1
+        }
+    }
+    for i in 0..nn { deg[i + 1] += deg[i] }
+    let succ = sd_filled(pairs.len(), 0)
+    let fill = sd_copy(deg)
+    for i in 0..pairs.len() {
+        let a = pairs[i].from
+        succ[fill[a]] = pairs[i].to
+        fill[a] += 1
+    }
+    let indeg = sd_filled(nn, 0)
+    for i in 0..pairs.len() { indeg[pairs[i].to] += 1 }
+    let depth = sd_filled(nn, 0)
+    let mark = sd_filled(nn, 0)
+    let pos = sd_filled(nn, 0)
+    let order: Vec<u64> = []
+    let stack: Vec<SdFrame> = []
+    let nc = d.clusters.len()
+    let first = sd_filled(nc, SD_NONE)
+    let last = sd_filled(nc, SD_NONE)
+    for c in 0..nc {
+        let count = d.clusters[c].nodes.len()
+        if count == 0 { continue }
+        order.clear()
+        for n in 0..count {
+            let m = d.clusters[c].nodes[n]
+            if mark[m] != 0 { continue }
+            stack.push(SdFrame { v: m, at: deg[m] })
+            mark[m] = 1
+            while stack.len() > 0 {
+                let top = stack.len() - 1
+                let v = stack[top].v
+                let at = stack[top].at
+                if at < deg[v + 1] {
+                    let w = succ[at]
+                    stack[top].at = at + 1
+                    if mark[w] == 0 {
+                        mark[w] = 1
+                        stack.push(SdFrame { v: w, at: deg[w] })
+                    }
+                } else {
+                    mark[v] = 2
+                    order.push(v)
+                    let _ = stack.pop() catch { NotFound => SdFrame { v: 0, at: 0 } }
+                }
+            }
+        }
+        for i in 0..order.len() { pos[order[order.len() - 1 - i]] = i }
+        for i in 0..order.len() {
+            let v = order[order.len() - 1 - i]
+            for k in deg[v]..deg[v + 1] {
+                let w = succ[k]
+                if pos[w] > pos[v] { depth[w] = std.num.max(depth[w], depth[v] + 1) }
+            }
+        }
+        let best_first = d.clusters[c].nodes[0]
+        for n in 0..count {
+            let m = d.clusters[c].nodes[n]
+            if indeg[m] == 0 {
+                best_first = m
+                break
+            }
+        }
+        let best_last = d.clusters[c].nodes[0]
+        for n in 0..count {
+            let m = d.clusters[c].nodes[n]
+            let better = depth[m] > depth[best_last] || (depth[m] == depth[best_last] && deg[m + 1] == deg[m] && deg[best_last + 1] != deg[best_last])
+            if better { best_last = m }
+        }
+        first[c] = best_first
+        last[c] = best_last
+    }
+    let done = ly_flags(nc)
+    for c in 0..nc { sd_resolve_anchor(d, c, mut first, mut last, mut done, 0) }
+    SdAnchors { first: move first, last: move last }
+}
+
+fn sd_resolve_anchor(d: SdDrawing, c: u64, mut first: Vec<u64>, mut last: Vec<u64>, mut done: Vec<bool>, depth: u64) {
+    if done[c] || first[c] != SD_NONE { return }
+    done[c] = true
+    if d.clusters[c].children.len() == 0 || depth > 1000 { return }
+    let k = d.clusters[c].children[d.clusters[c].children.len() / 2]
+    sd_resolve_anchor(d, k, mut first, mut last, mut done, depth + 1)
+    first[c] = first[k]
+    last[c] = last[k]
+}
+
+fn sd_flip(p: Pt, vertical: bool) -> Pt {
+    if vertical { Pt { x: p.y, y: p.x } } else { p }
+}
+
+fn sd_border_point(n: SdNode, at: Pt, cross: f32, far: bool, vertical: bool) -> Pt {
+    let cx = at.x + n.w / 2.0
+    let cy = at.y + n.h / 2.0
+    let ca = if vertical { cx } else { cy }
+    let cb = if vertical { cy } else { cx }
+    let ha = if vertical { n.w / 2.0 } else { n.h / 2.0 }
+    let hb = if vertical { n.h / 2.0 } else { n.w / 2.0 }
+    let da = sd_clamp(cross - ca, 0.0 - ha + 0.1, ha - 0.1)
+    let reach = if n.sh == SH_START_S || n.sh == SH_END_S {
+        std.f32.sqrt(max32(ha * ha - da * da, 0.0))
+    } else if n.sh == SH_CHOICE_S {
+        hb * (1.0 - abs32(da) / ha)
+    } else {
+        hb
+    }
+    let b = if far { cb + reach } else { cb - reach }
+    if vertical { Pt { x: cx + da, y: b } } else { Pt { x: b, y: cy + da } }
+}
+
+fn sd_snap_end(n: SdNode, pos: Pt, q: Pt, u: Pt) -> Pt {
+    if n.sh != SH_START_S && n.sh != SH_END_S && n.sh != SH_CHOICE_S { return q }
+    let on_box = abs32(q.x - pos.x) < 0.5 || abs32(q.x - pos.x - n.w) < 0.5 || abs32(q.y - pos.y) < 0.5 || abs32(q.y - pos.y - n.h) < 0.5
+    if !on_box { return q }
+    let cx = pos.x + n.w / 2.0
+    let cy = pos.y + n.h / 2.0
+    let horizontal = abs32(u.x) > abs32(u.y)
+    let ha = if horizontal { n.h / 2.0 } else { n.w / 2.0 }
+    let hb = if horizontal { n.w / 2.0 } else { n.h / 2.0 }
+    let da = sd_clamp(if horizontal { q.y - cy } else { q.x - cx }, 0.0 - ha + 0.1, ha - 0.1)
+    let reach = if n.sh == SH_CHOICE_S { hb * (1.0 - abs32(da) / ha) } else { std.f32.sqrt(max32(ha * ha - da * da, 0.0)) }
+    let lead = if horizontal { u.x } else { u.y }
+    let sign: f32 = if lead < 0.0 { -1.0 } else { 1.0 }
+    if horizontal { Pt { x: cx - sign * reach, y: cy + da } } else { Pt { x: cx + da, y: cy - sign * reach } }
+}
+
+fn sd_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+fn sd_total_key(v: f32) -> u32 {
+    let bits = std.f32.to_bits(v)
+    let sign: u32 = 2147483648
+    if bits >= sign { sign - 1 - (bits - sign) } else { bits + sign }
+}
+
+@derive(Copy)
+struct SdSpan {
+    c: f32
+    lo: f32
+    hi: f32
+}
+
+@derive(Copy)
+struct SdPort {
+    node: u64
+    far: bool
+    across: f32
+    k: u64
+    end: u64
+}
+
+fn sd_port_order(a: SdPort, b: SdPort) -> Ordering {
+    if a.node != b.node { return if a.node < b.node { .Less } else { .Greater } }
+    if a.far != b.far { return if b.far { .Less } else { .Greater } }
+    let x = sd_total_key(a.across)
+    let y = sd_total_key(b.across)
+    if x != y { return if x < y { .Less } else { .Greater } }
+    if a.k < b.k { .Less } else if a.k > b.k { .Greater } else { .Equal }
+}
+
+fn sd_row_edge(merged: [SdSpan], a: f32, dir: f32) -> f32 {
+    let base: u64 = 0
+    let size = merged.len()
+    while size > 1 {
+        let half = size / 2
+        let mid = base + half
+        if merged[mid].hi + 0.5 < a { base = mid }
+        size -= half
+    }
+    let i = base
+    if size > 0 && merged[base].hi + 0.5 < a { i = base + 1 }
+    if i < merged.len() && merged[i].lo - 0.5 <= a {
+        return if dir > 0.0 { merged[i].hi } else { merged[i].lo }
+    }
+    a + dir * 8.0
+}
+
+fn sd_leave(r: LyRect, c: f32, nb: Pt, vertical: bool) -> Vec<Pt> {
+    let a0 = if vertical { r.y } else { r.x }
+    let a1 = if vertical { r.y + r.h } else { r.x + r.w }
+    let b0 = if vertical { r.x } else { r.y }
+    let b1 = if vertical { r.x + r.w } else { r.y + r.h }
+    let q = sd_flip(nb, vertical)
+    let cb = sd_clamp(c, b0 + 8.0, max32(b1 - 8.0, b0 + 8.0))
+    if q.x < a0 { return [Pt { x: a0, y: cb }] }
+    if q.x > a1 { return [Pt { x: a1, y: cb }] }
+    let lo = if vertical { a0 + SD_TITLE_H + 8.0 } else { a0 + 8.0 }
+    let a = sd_clamp(q.x, min32(lo, a1 - 8.0), max32(a1 - 8.0, min32(lo, a1 - 8.0)))
+    let edge = if q.y < (b0 + b1) / 2.0 { b0 } else { b1 }
+    [Pt { x: a, y: edge }, Pt { x: a, y: q.y }]
+}
+
+fn sd_rect_has(r: LyRect, p: Pt) -> bool {
+    p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+}
+
+fn sd_centre(d: SdDrawing, g: SdGeo, n: u64) -> Pt {
+    Pt { x: g.pos[n].x + d.nodes[n].w / 2.0, y: g.pos[n].y + d.nodes[n].h / 2.0 }
+}
+
+fn sd_label_width(d: SdDrawing, me: SdMeas, k: u64) -> f32 {
+    let lw: f32 = 0.0
+    for j in 0..d.edges[k].nt { lw = max32(lw, sd_w(me, d.texts[d.edges[k].t0 + j])) }
+    lw
+}
+
+fn sd_seg_dist(p: Pt, a: Pt, b: Pt) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let l2 = dx * dx + dy * dy
+    let t = if l2 < 0.000000001 { 0.0 } else { sd_clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2, 0.0, 1.0) }
+    std.f32.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+fn sd_place_label(d: SdDrawing, me: SdMeas, k: u64, pts: [Pt], mut labels: Vec<Option<Pt>>) {
+    let nt = d.edges[k].nt
+    if nt == 0 || pts.len() < 2 { return }
+    let lw = sd_label_width(d, me, k) + 8.0
+    let lh = nt.to_f32() * SD_LH + 8.0
+    if labels[k] is .Some(at) {
+        let c = Pt { x: at.x + lw / 2.0, y: at.y + lh / 2.0 }
+        for i in 1..pts.len() {
+            if sd_seg_dist(c, pts[i - 1], pts[i]) <= 6.0 { return }
+        }
+    }
+    let best: u64 = 1
+    let best_key: u32 = 0
+    for i in 1..pts.len() {
+        let key = sd_total_key(std.f32.hypot(pts[i - 1].x - pts[i].x, pts[i - 1].y - pts[i].y))
+        if key >= best_key {
+            best = i
+            best_key = key
+        }
+    }
+    let m = Pt { x: (pts[best - 1].x + pts[best].x) / 2.0, y: (pts[best - 1].y + pts[best].y) / 2.0 }
+    labels[k] = .Some(Pt { x: m.x - lw / 2.0, y: m.y - lh / 2.0 })
+}
+
+fn sd_flow_rect(r: LyRect, vertical: bool) -> LyRect {
+    if vertical { LyRect { x: r.y, y: r.y + r.h, w: r.x, h: r.x + r.w } } else { LyRect { x: r.x, y: r.x + r.w, w: r.y, h: r.y + r.h } }
+}
+
+fn sd_end_rect(d: SdDrawing, g: SdGeo, n: u64, c: u64) -> LyRect {
+    if c != SD_NONE { return g.cl_rect[c] }
+    LyRect { x: g.pos[n].x, y: g.pos[n].y, w: d.nodes[n].w, h: d.nodes[n].h }
+}
+
+fn sd_final_routes(d: SdDrawing, g: SdGeo, me: SdMeas) -> SdFinals {
+    let vertical = d.direction == LY_TB || d.direction == LY_BT
+    let ne = d.edges.len()
+
+    let rows: Vec<SdSpan> = []
+    for i in 0..d.nodes.len() {
+        if d.nodes[i].sh == SH_HIDDEN_S { continue }
+        let p = g.pos[i]
+        if vertical {
+            rows.push(SdSpan { c: p.y + d.nodes[i].h / 2.0, lo: p.y, hi: p.y + d.nodes[i].h })
+        } else {
+            rows.push(SdSpan { c: p.x + d.nodes[i].w / 2.0, lo: p.x, hi: p.x + d.nodes[i].w })
+        }
+    }
+    rows.sort_by { a, b => if sd_total_key(a.c) < sd_total_key(b.c) { .Less } else if sd_total_key(a.c) > sd_total_key(b.c) { .Greater } else { .Equal } }
+    let merged: Vec<SdSpan> = []
+    let last_c = std.f32.NEG_INFINITY
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if row.c - last_c < 1.0 {
+            let m = merged.len() - 1
+            merged[m].lo = min32(merged[m].lo, row.lo)
+            merged[m].hi = max32(merged[m].hi, row.hi)
+        } else {
+            merged.push(row)
+            last_c = row.c
+        }
+    }
+
+    let ports: Vec<SdPort> = []
+    for k in 0..ne {
+        let count = g.routes[k].len()
+        let from = d.edges[k].from
+        let to = d.edges[k].to
+        if count < 2 || from == to || g.fixed[k] { continue }
+        for side in 0..2 {
+            let node = if side == 0 { from } else { to }
+            let other = if side == 0 { to } else { from }
+            let nb = if side == 0 { g.routes[k][1] } else { g.routes[k][count - 2] }
+            let c = sd_flip(sd_centre(d, g, node), vertical)
+            let q = sd_flip(nb, vertical)
+            let across = if count == 2 { sd_flip(sd_centre(d, g, other), vertical).y } else { q.y }
+            ports.push(SdPort { node, far: q.x >= c.x, across, k, end: side })
+        }
+    }
+    ports.sort_by { a, b => sd_port_order(a, b) }
+    let cross: Vec<f32> = []
+    for _i in 0..ne * 2 { cross.push(0.0) }
+    let far = ly_flags(ne * 2)
+    let xs: Vec<f32> = []
+    let i: u64 = 0
+    while i < ports.len() {
+        let j = i
+        while j < ports.len() && ports[j].node == ports[i].node && ports[j].far == ports[i].far { j += 1 }
+        let node = ports[i].node
+        let at = g.pos[node]
+        let c = if vertical { at.x + d.nodes[node].w / 2.0 } else { at.y + d.nodes[node].h / 2.0 }
+        let half = if vertical { d.nodes[node].w / 2.0 } else { d.nodes[node].h / 2.0 }
+        let cnt = j - i
+        let lo = if half > 8.0 { c - half + 8.0 } else { c }
+        let hi = if half > 8.0 { c + half - 8.0 } else { c }
+        let spacing: f32 = if cnt > 1 { min32(16.0, (hi - lo) / (cnt - 1).to_f32()) } else { 0.0 }
+        xs.clear()
+        for m in i..j { xs.push(sd_clamp(ports[m].across, lo, hi)) }
+        for m in 1..cnt { xs[m] = max32(xs[m], xs[m - 1] + spacing) }
+        if xs[cnt - 1] > hi {
+            xs[cnt - 1] = hi
+            let m = cnt - 1
+            while m > 0 {
+                m -= 1
+                xs[m] = min32(xs[m], xs[m + 1] - spacing)
+            }
+        }
+        for m in 0..cnt {
+            let slot = ports[i + m].k * 2 + ports[i + m].end
+            cross[slot] = xs[m]
+            far[slot] = ports[i + m].far
+        }
+        i = j
+    }
+
+    let labels: Vec<Option<Pt>> = []
+    for k in 0..ne { labels.push(g.labels[k]) }
+    let out: Vec<Vec<Pt>> = []
+    for k in 0..ne {
+        let e = d.edges[k]
+        let count = g.routes[k].len()
+        if e.owner {
+            let ra = sd_flow_rect(sd_end_rect(d, g, e.from, e.from_cluster), vertical)
+            let rb = sd_flow_rect(sd_end_rect(d, g, e.to, e.to_cluster), vertical)
+            let from_outer = e.from_cluster != SD_NONE && rb.x >= ra.x && rb.y <= ra.y
+            let outer = if from_outer { ra } else { rb }
+            let inner = if from_outer { rb } else { ra }
+            let shift = min32((inner.h - inner.w) / 4.0, 24.0)
+            let off = if from_outer { 0.0 - shift } else { shift }
+            let c = sd_clamp((inner.w + inner.h) / 2.0 + off, outer.w + 8.0, max32(outer.h - 8.0, outer.w + 8.0))
+            let a0 = if from_outer { outer.x } else { inner.y }
+            let a1 = if from_outer { inner.x } else { outer.y }
+            let pts: Vec<Pt> = [sd_flip(Pt { x: a0, y: c }, vertical), sd_flip(Pt { x: a1, y: c }, vertical)]
+            sd_place_label(d, me, k, pts, mut labels)
+            out.push(move pts)
+            continue
+        }
+        if count < 2 {
+            out.push([])
+            continue
+        }
+        if g.fixed[k] {
+            let pts = pin_pts(g.routes[k])
+            let m = pts.len()
+            let a = e.from
+            let b = e.to
+            pts[0] = sd_snap_end(d.nodes[a], g.pos[a], pts[0], Pt { x: pts[0].x - pts[1].x, y: pts[0].y - pts[1].y })
+            pts[m - 1] = sd_snap_end(d.nodes[b], g.pos[b], pts[m - 1], Pt { x: pts[m - 1].x - pts[m - 2].x, y: pts[m - 1].y - pts[m - 2].y })
+            out.push(move pts)
+            continue
+        }
+        if e.from == e.to {
+            let pts: Vec<Pt> = []
+            for n in 0..count { pts.push(g.routes[k][n]) }
+            if e.from_cluster != SD_NONE && e.from_cluster == e.to_cluster {
+                let rc = g.cl_rect[e.from_cluster]
+                let n = e.from
+                let right = g.pos[n].x + d.nodes[n].w
+                let bottom = g.pos[n].y + d.nodes[n].h
+                let reach = std.f32.NEG_INFINITY
+                for m in 0..pts.len() { reach = max32(reach, pts[m].x) }
+                let beyond_x = reach > right + 0.1
+                let dx = if beyond_x { rc.x + rc.w - right } else { 0.0 }
+                let dy = if beyond_x { 0.0 } else { rc.y + rc.h - bottom }
+                for m in 0..pts.len() { pts[m] = Pt { x: pts[m].x + dx, y: pts[m].y + dy } }
+                if labels[k] is .Some(l) { labels[k] = .Some(Pt { x: l.x + dx, y: l.y + dy }) }
+            }
+            out.push(move pts)
+            continue
+        }
+        let a = e.from
+        let b = e.to
+        let lo: u64 = 1
+        let hi = count - 1
+        if e.from_cluster != SD_NONE {
+            let rc = g.cl_rect[e.from_cluster]
+            let a0 = if vertical { rc.y } else { rc.x }
+            let a1 = if vertical { rc.y + rc.h } else { rc.x + rc.w }
+            let oa = sd_flip(sd_centre(d, g, b), vertical).x
+            while lo < hi {
+                let f = g.routes[k][lo]
+                let fa = sd_flip(f, vertical).x
+                let gone = (oa > a1 && fa <= a1 + 0.5) || (oa < a0 && fa >= a0 - 0.5) || sd_rect_has(rc, f)
+                if !gone { break }
+                lo += 1
+            }
+        }
+        if e.to_cluster != SD_NONE {
+            let rc = g.cl_rect[e.to_cluster]
+            let a0 = if vertical { rc.y } else { rc.x }
+            let a1 = if vertical { rc.y + rc.h } else { rc.x + rc.w }
+            let oa = sd_flip(sd_centre(d, g, a), vertical).x
+            while lo < hi {
+                let l = g.routes[k][hi - 1]
+                let la = sd_flip(l, vertical).x
+                let gone = (oa > a1 && la <= a1 + 0.5) || (oa < a0 && la >= a0 - 0.5) || sd_rect_has(rc, l)
+                if !gone { break }
+                hi -= 1
+            }
+        }
+        let first_nb = if lo < hi { g.routes[k][lo] } else { sd_centre(d, g, b) }
+        let last_nb = if lo < hi { g.routes[k][hi - 1] } else { sd_centre(d, g, a) }
+        let head: Vec<Pt> = []
+        if e.from_cluster != SD_NONE {
+            head = sd_leave(g.cl_rect[e.from_cluster], cross[k * 2], first_nb, vertical)
+        } else {
+            head = [sd_flip(sd_border_point(d.nodes[a], g.pos[a], cross[k * 2], far[k * 2], vertical), vertical)]
+        }
+        let ending: Vec<Pt> = []
+        if e.to_cluster != SD_NONE {
+            ending = sd_leave(g.cl_rect[e.to_cluster], cross[k * 2 + 1], last_nb, vertical)
+        } else {
+            ending = [sd_flip(sd_border_point(d.nodes[b], g.pos[b], cross[k * 2 + 1], far[k * 2 + 1], vertical), vertical)]
+        }
+        let pts: Vec<Pt> = []
+        for n in 0..head.len() { pts.push(head[n]) }
+        let prev = pts[pts.len() - 1]
+        let rest: Vec<Pt> = []
+        for n in lo..hi { rest.push(sd_flip(g.routes[k][n], vertical)) }
+        for n in 0..ending.len() { rest.push(ending[ending.len() - 1 - n]) }
+        for n in 0..rest.len() {
+            let q = rest[n]
+            if abs32(prev.y - q.y) > 0.5 && abs32(prev.x - q.x) > 0.5 {
+                let dir: f32 = if q.x > prev.x { 1.0 } else { -1.0 }
+                let run = sd_row_edge(merged, prev.x, dir) + dir * 12.0
+                if (run - q.x) * dir > -6.0 { run = (prev.x + q.x) / 2.0 }
+                pts.push(Pt { x: run, y: prev.y })
+                pts.push(Pt { x: run, y: q.y })
+            }
+            pts.push(q)
+            prev = q
+        }
+        let turned: Vec<Pt> = []
+        for n in 0..pts.len() { turned.push(sd_flip(pts[n], vertical)) }
+        sd_place_label(d, me, k, turned, mut labels)
+        out.push(move turned)
+    }
+    SdFinals { routes: move out, labels: move labels }
+}
+
+fn sd_pair(mut o: str, p: Pt) {
+    sd_num(mut o, p.x)
+    o.push(",")
+    sd_num(mut o, p.y)
+}
+
+fn sd_smooth(mut o: str, pts: [Pt]) {
+    let r: f32 = 5.0
+    o.push("M")
+    sd_pair(mut o, pts[0])
+    for i in 1..pts.len() {
+        if i + 1 == pts.len() {
+            o.push("L")
+            sd_pair(mut o, pts[i])
+            break
+        }
+        let a = pts[i - 1]
+        let b = pts[i]
+        let c = pts[i + 1]
+        let l1 = std.f32.hypot(b.x - a.x, b.y - a.y)
+        let l2 = std.f32.hypot(c.x - b.x, c.y - b.y)
+        let k = min32(min32(r, l1 / 2.0), l2 / 2.0)
+        if l1 < 0.01 || l2 < 0.01 || k < 0.5 {
+            o.push("L")
+            sd_pair(mut o, b)
+            continue
+        }
+        let p = Pt { x: b.x - (b.x - a.x) / l1 * k, y: b.y - (b.y - a.y) / l1 * k }
+        let q = Pt { x: b.x + (c.x - b.x) / l2 * k, y: b.y + (c.y - b.y) / l2 * k }
+        o.push("L")
+        sd_pair(mut o, p)
+        o.push("Q")
+        sd_pair(mut o, b)
+        o.push(" ")
+        sd_pair(mut o, q)
+    }
+}
+
+fn sd_attr(mut o: str, name: str, v: f32) {
+    o.push(name)
+    o.push("=\"")
+    sd_num(mut o, v)
+    o.push("\"")
+}
+
+fn sd_box_attrs(mut o: str, x: f32, y: f32, w: f32, h: f32) {
+    sd_attr(mut o, " x", x)
+    sd_attr(mut o, " y", y)
+    sd_attr(mut o, " width", w)
+    sd_attr(mut o, " height", h)
+}
+
+fn sd_shape_attrs(mut o: str, d: SdDrawing, style: u64) {
+    if style == SD_NONE {
+        o.push("class=\"s\"")
+        return
+    }
+    o.push("class=\"s\" style=\"")
+    if d.styles[style].fill is .Some(v) { o.push("fill:$v;") }
+    if d.styles[style].stroke is .Some(v) { o.push("stroke:$v;") }
+    if d.styles[style].stroke_width is .Some(v) { o.push("stroke-width:$v;") }
+    if d.styles[style].dash is .Some(v) { o.push("stroke-dasharray:$v;") }
+    o.push("\"")
+}
+
+fn sd_text_line(mut o: str, x: f32, y: f32, color: Option<str>, text: str) {
+    o.push("<text")
+    sd_attr(mut o, " x", x)
+    sd_attr(mut o, " y", y)
+    if color is .Some(c) { o.push(" fill=\"$c\"") }
+    o.push(">")
+    sd_esc(mut o, text)
+    o.push("</text>")
+}
+
+fn sd_draw(doc: StDoc, d: SdDrawing, g: SdGeo, p: Look, me: SdMeas) -> str {
+    let finals = sd_final_routes(d, g, me)
+    let size_x = g.size.x
+    let size_y = g.size.y
+    for k in 0..finals.routes.len() {
+        for n in 0..finals.routes[k].len() {
+            size_x = max32(size_x, finals.routes[k][n].x)
+            size_y = max32(size_y, finals.routes[k][n].y)
+        }
+    }
+    for k in 0..d.edges.len() {
+        if d.edges[k].nt == 0 { continue }
+        if finals.labels[k] is .Some(at) {
+            size_x = max32(size_x, at.x + sd_label_width(d, me, k) + 8.0)
+            size_y = max32(size_y, at.y + d.edges[k].nt.to_f32() * SD_LH + 8.0)
+        }
+    }
+    let title_h: f32 = if doc.title.is_some() { 34.0 } else { 0.0 }
+    let w = size_x + 20.0
+    let h = size_y + 20.0 + title_h
+    let x0: f32 = -10.0
+    let title_w: f32 = 0.0
+    if doc.title is .Some(t) { title_w = sd_w(me, t) * 18.0 / 14.0 + 20.0 }
+    if title_w > w {
+        x0 -= (title_w - w) / 2.0
+        w = title_w
+    }
+
+    let o = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\""
+    sd_num(mut o, x0)
+    o.push(" ")
+    sd_num(mut o, -10.0 - title_h)
+    o.push(" ")
+    sd_num(mut o, w)
+    o.push(" ")
+    sd_num(mut o, h)
+    o.push("\"")
+    sd_attr(mut o, " width", w)
+    sd_attr(mut o, " height", h)
+    o.push(" font-family=\"")
+    o.push(p.font)
+    o.push("\" font-size=\"14\">")
+    if !doc.acc_title.is_empty() {
+        o.push("<title>")
+        sd_esc(mut o, doc.acc_title)
+        o.push("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push("<desc>")
+        sd_esc(mut o, doc.acc_descr)
+        o.push("</desc>")
+    }
+    o.push("<rect")
+    sd_box_attrs(mut o, x0, -10.0 - title_h, w, h)
+    o.push(" fill=\"${p.bg}\"/>")
+    o.push("<style>.s{fill:${p.node_fill};stroke:${p.node_stroke};stroke-width:2}.e{fill:none;stroke:${p.line};stroke-width:2}</style><defs><marker id=\"a\" viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"10.5\" markerHeight=\"12.8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\" preserveAspectRatio=\"none\"><path d=\"M0,0L10,5L0,10Z\" fill=\"${p.line}\"/></marker></defs>")
+    if doc.title is .Some(t) {
+        o.push("<text")
+        sd_attr(mut o, " x", size_x / 2.0)
+        sd_attr(mut o, " y", -10.0)
+        o.push(" text-anchor=\"middle\" font-size=\"18\" fill=\"${p.text}\">")
+        sd_esc(mut o, t)
+        o.push("</text>")
+    }
+
+    for n in 0..d.order.len() {
+        let i = d.order[n]
+        let r = g.cl_rect[i]
+        if r.w <= 0.0 || r.h <= 0.0 || d.clusters[i].is_region { continue }
+        let style = d.clusters[i].style
+        let fill: Option<str> = .None
+        let stroke = p.node_stroke.clone()
+        let sw = "2"
+        let color = p.node_text.clone()
+        if style != SD_NONE {
+            fill = d.styles[style].fill.clone()
+            stroke = flow_or(d.styles[style].stroke, p.node_stroke)
+            sw = flow_or(d.styles[style].stroke_width, "2")
+            color = flow_or(d.styles[style].color, p.node_text)
+        }
+        let inner = flow_or(fill, if d.clusters[i].depth % 2 == 0 { p.bg } else { p.cluster_fill })
+        o.push("<g class=\"cluster\"><rect")
+        sd_box_attrs(mut o, r.x, r.y, r.w, r.h)
+        o.push(" rx=\"12\" fill=\"")
+        o.push(flow_or(fill, p.node_fill))
+        o.push("\" stroke=\"$stroke\" stroke-width=\"$sw\"/><rect")
+        sd_box_attrs(mut o, r.x, r.y + SD_TITLE_H, r.w, max32(r.h - SD_TITLE_H, 0.0))
+        o.push(" fill=\"$inner\" stroke=\"$stroke\" stroke-width=\"$sw\"/>")
+        for j in 0..d.clusters[i].nt {
+            o.push("<text")
+            sd_attr(mut o, " x", r.x + r.w / 2.0)
+            sd_attr(mut o, " y", r.y + 20.7 + j.to_f32() * SD_LH)
+            o.push(" text-anchor=\"middle\" fill=\"$color\">")
+            sd_esc(mut o, d.texts[d.clusters[i].t0 + j])
+            o.push("</text>")
+        }
+        let rs: Vec<LyRect> = []
+        for c in 0..d.clusters[i].children.len() {
+            let k = d.clusters[i].children[c]
+            if d.clusters[k].is_region { rs.push(g.cl_rect[k]) }
+        }
+        if rs.len() > 1 {
+            let horizontal = d.direction == LY_LR || d.direction == LY_RL
+            if horizontal {
+                rs.sort_by { a, b => if sd_total_key(a.y) < sd_total_key(b.y) { .Less } else if sd_total_key(a.y) > sd_total_key(b.y) { .Greater } else { .Equal } }
+            } else {
+                rs.sort_by { a, b => if sd_total_key(a.x) < sd_total_key(b.x) { .Less } else if sd_total_key(a.x) > sd_total_key(b.x) { .Greater } else { .Equal } }
+            }
+            for k in 1..rs.len() {
+                let a = rs[k - 1]
+                let b = rs[k]
+                o.push("<path d=\"")
+                if horizontal {
+                    let m = (a.y + a.h + b.y) / 2.0
+                    o.push("M")
+                    sd_pair(mut o, Pt { x: r.x, y: m })
+                    o.push("H")
+                    sd_num(mut o, r.x + r.w)
+                } else {
+                    let m = (a.x + a.w + b.x) / 2.0
+                    o.push("M")
+                    sd_pair(mut o, Pt { x: m, y: r.y + SD_TITLE_H })
+                    o.push("V")
+                    sd_num(mut o, r.y + r.h)
+                }
+                o.push("\" fill=\"none\" stroke=\"$stroke\" stroke-width=\"$sw\" stroke-dasharray=\"10 10\"/>")
+            }
+        }
+        o.push("</g>")
+    }
+
+    o.push("<g class=\"edges\">")
+    for k in 0..d.edges.len() {
+        if finals.routes[k].len() < 2 { continue }
+        o.push("<path class=\"e\" d=\"")
+        sd_smooth(mut o, finals.routes[k])
+        if d.edges[k].note {
+            o.push("\" stroke-dasharray=\"5\"/>")
+        } else {
+            o.push("\" marker-end=\"url(#a)\"/>")
+        }
+    }
+    o.push("</g>")
+
+    let links: Map<str, u64> = Map.new()
+    for i in 0..doc.links.len() {
+        if !links.contains(doc.links[i].id) { links.insert(doc.links[i].id.clone(), i) }
+    }
+    o.push("<g class=\"nodes\" text-anchor=\"middle\" fill=\"${p.node_text}\">")
+    for i in 0..d.nodes.len() {
+        let n = d.nodes[i]
+        if n.sh == SH_HIDDEN_S { continue }
+        let x = g.pos[i].x
+        let y = g.pos[i].y
+        let cx = x + n.w / 2.0
+        let cy = y + n.h / 2.0
+        let link: Option<u64> = .None
+        if n.state != SD_NONE { link = links.lookup(doc.states[n.state].id.clone()) }
+        if link is .Some(l) {
+            o.push("<a href=\"")
+            sd_esc(mut o, doc.links[l].url)
+            o.push("\">")
+        }
+        o.push("<g class=\"node\"")
+        if n.state != SD_NONE {
+            o.push(" data-id=\"")
+            sd_esc(mut o, doc.states[n.state].id)
+            o.push("\"")
+        }
+        o.push(">")
+        if n.sh == SH_START_S {
+            o.push("<circle")
+            sd_attr(mut o, " cx", cx)
+            sd_attr(mut o, " cy", cy)
+            o.push(" r=\"7\" fill=\"${p.line}\"/>")
+        } else if n.sh == SH_END_S {
+            o.push("<circle")
+            sd_attr(mut o, " cx", cx)
+            sd_attr(mut o, " cy", cy)
+            o.push(" r=\"7\" fill=\"${p.node_fill}\" stroke=\"${p.line}\" stroke-width=\"2\"/><circle")
+            sd_attr(mut o, " cx", cx)
+            sd_attr(mut o, " cy", cy)
+            o.push(" r=\"2.5\" fill=\"${p.node_stroke}\" stroke=\"${p.node_stroke}\" stroke-width=\"2\"/>")
+        } else if n.sh == SH_FORK_S {
+            o.push("<rect")
+            sd_box_attrs(mut o, x, y, n.w, n.h)
+            o.push(" fill=\"${p.line}\"/>")
+        } else if n.sh == SH_CHOICE_S {
+            sd_choice(mut o, d, n.style, cx, cy)
+        } else if n.sh == SH_NOTE_S {
+            o.push("<rect")
+            sd_box_attrs(mut o, x, y, n.w, n.h)
+            o.push(" fill=\"${p.note_fill}\" stroke=\"${p.note_stroke}\" stroke-width=\"2\"/>")
+            for j in 0..n.nt {
+                o.push("<text")
+                sd_attr(mut o, " x", cx)
+                sd_attr(mut o, " y", y + 15.0 + 12.67 + j.to_f32() * SD_LH)
+                o.push(" fill=\"${p.note_text}\">")
+                sd_esc(mut o, d.texts[n.t0 + j])
+                o.push("</text>")
+            }
+        } else {
+            o.push("<rect ")
+            sd_shape_attrs(mut o, d, n.style)
+            sd_box_attrs(mut o, x, y, n.w, n.h)
+            o.push(" rx=\"5\"/>")
+            let color: Option<str> = .None
+            let stroke = p.node_stroke.clone()
+            let sw = "2"
+            if n.style != SD_NONE {
+                color = d.styles[n.style].color.clone()
+                stroke = flow_or(d.styles[n.style].stroke, p.node_stroke)
+                sw = flow_or(d.styles[n.style].stroke_width, "2")
+            }
+            let ty = y + 8.0 + 12.67
+            for j in 0..n.nt {
+                sd_text_line(mut o, cx, ty, color, d.texts[n.t0 + j])
+                ty += SD_LH
+            }
+            if n.nd > 0 {
+                let dy = y + 8.0 + n.nt.to_f32() * SD_LH + 4.0
+                o.push("<path d=\"M")
+                sd_pair(mut o, Pt { x, y: dy })
+                o.push("H")
+                sd_num(mut o, x + n.w)
+                o.push("\" stroke=\"$stroke\" stroke-width=\"$sw\"/>")
+                ty = dy + 4.0 + 12.67
+                for j in 0..n.nd {
+                    sd_text_line(mut o, cx, ty, color, d.texts[n.t0 + n.nt + j])
+                    ty += SD_LH
+                }
+            }
+        }
+        o.push("</g>")
+        if link.is_some() { o.push("</a>") }
+    }
+    o.push("</g>")
+
+    o.push("<g class=\"labels\" text-anchor=\"middle\" fill=\"${p.text}\">")
+    for k in 0..d.edges.len() {
+        let nt = d.edges[k].nt
+        if nt == 0 { continue }
+        if finals.labels[k] is .Some(at) {
+            let lw = sd_label_width(d, me, k) + 8.0
+            let lh = nt.to_f32() * SD_LH + 8.0
+            o.push("<rect")
+            sd_box_attrs(mut o, at.x, at.y, lw, lh)
+            o.push(" rx=\"6\" fill=\"${p.label_bg}\" stroke=\"${p.line}\"/>")
+            for j in 0..nt { sd_text_line(mut o, at.x + lw / 2.0, at.y + 4.0 + 11.4 + j.to_f32() * SD_LH, .None, d.texts[d.edges[k].t0 + j]) }
+        }
+    }
+    o.push("</g></svg>")
+    o
+}
+
+fn sd_choice(mut o: str, d: SdDrawing, style: u64, cx: f32, cy: f32) {
+    let r: f32 = 14.0
+    let k: f32 = 1.41
+    o.push("<path ")
+    sd_shape_attrs(mut o, d, style)
+    o.push(" d=\"M")
+    sd_pair(mut o, Pt { x: cx - k, y: cy - r + k })
+    o.push("Q")
+    sd_pair(mut o, Pt { x: cx, y: cy - r })
+    o.push(" ")
+    sd_pair(mut o, Pt { x: cx + k, y: cy - r + k })
+    o.push("L")
+    sd_pair(mut o, Pt { x: cx + r - k, y: cy - k })
+    o.push("Q")
+    sd_pair(mut o, Pt { x: cx + r, y: cy })
+    o.push(" ")
+    sd_pair(mut o, Pt { x: cx + r - k, y: cy + k })
+    o.push("L")
+    sd_pair(mut o, Pt { x: cx + k, y: cy + r - k })
+    o.push("Q")
+    sd_pair(mut o, Pt { x: cx, y: cy + r })
+    o.push(" ")
+    sd_pair(mut o, Pt { x: cx - k, y: cy + r - k })
+    o.push("L")
+    sd_pair(mut o, Pt { x: cx - r + k, y: cy + k })
+    o.push("Q")
+    sd_pair(mut o, Pt { x: cx - r, y: cy })
+    o.push(" ")
+    sd_pair(mut o, Pt { x: cx - r + k, y: cy - k })
+    o.push("Z\"/>")
+}
+
+fn sd_cluster_order(mut d: SdDrawing) -> Vec<u64> {
+    let n = d.clusters.len()
+    let has_parent = ly_flags(n)
+    for c in 0..n {
+        for k in 0..d.clusters[c].children.len() { has_parent[d.clusters[c].children[k]] = true }
+    }
+    let order: Vec<u64> = []
+    let seen = ly_flags(n)
+    for r in 0..n {
+        if !has_parent[r] {
+            seen[r] = true
+            order.push(r)
+        }
+    }
+    let i: u64 = 0
+    while i < order.len() {
+        let c = order[i]
+        i += 1
+        let depth = d.clusters[c].depth + (if d.clusters[c].is_region { 0 } else { 1 })
+        let kids = sd_copy(d.clusters[c].children)
+        for m in 0..kids.len() {
+            let k = kids[m]
+            if !seen[k] {
+                seen[k] = true
+                d.clusters[k].depth = depth
+                order.push(k)
+            }
+        }
+    }
+    for c in 0..n {
+        if !seen[c] { order.push(c) }
+    }
+    order
+}
+
+fn sd_geo(d: SdDrawing, lay_of: [u64], new_of: [u64], move lay: LyLayout, fixed_lay: [bool]) -> SdGeo {
+    let cl_rect: Vec<LyRect> = []
+    for old in 0..d.clusters.len() {
+        let at = new_of[old]
+        cl_rect.push(if at < lay.clusters.len() { lay.clusters[at] } else { LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } })
+    }
+    let routes: Vec<Vec<Pt>> = []
+    let labels: Vec<Option<Pt>> = []
+    let fixed: Vec<bool> = []
+    for _k in 0..d.edges.len() {
+        routes.push([])
+        labels.push(.None)
+        fixed.push(false)
+    }
+    for i in 0..lay.routes.len() {
+        let k = lay_of[i]
+        routes[k] = pin_pts(lay.routes[i])
+        if i < lay.labels.len() { labels[k] = lay.labels[i] }
+        if i < fixed_lay.len() { fixed[k] = fixed_lay[i] }
+    }
+    SdGeo { pos: pin_pts(lay.pos), routes: move routes, labels: move labels, cl_rect: move cl_rect, size: lay.size, fixed: move fixed }
+}
+
+fn run_state(job: Job, src: str, output: str) needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(flow_or(job.theme, "paper")), .Some(src.clone()), "paper")?
+    let doc = parse_state(src)?
+    let me = sd_meas()
+    let notes: Vec<str> = []
+    let d = sd_build(doc, me, mut notes)
+    d.order = sd_cluster_order(mut d)
+    let parsed_ms = timer.elapsed_ns().to_f64() / 1000000.0
+
+    let nodes: Vec<LyNode> = []
+    for i in 0..d.nodes.len() { nodes.push(LyNode { w: d.nodes[i].w, h: d.nodes[i].h }) }
+    let lay_of: Vec<u64> = []
+    let edges: Vec<LyEdge> = []
+    for k in 0..d.edges.len() {
+        if d.edges[k].owner { continue }
+        lay_of.push(k)
+        let label: Option<Size> = .None
+        if d.edges[k].nt > 0 { label = .Some(Size { w: sd_label_width(d, me, k) + 8.0, h: d.edges[k].nt.to_f32() * SD_LH + 8.0 }) }
+        edges.push(LyEdge { from: d.edges[k].from, to: d.edges[k].to, label, min_len: 1 })
+    }
+    let new_of = sd_filled(d.clusters.len(), 0)
+    for n in 0..d.order.len() { new_of[d.order[n]] = n }
+    let clusters: Vec<LyCluster> = []
+    for n in 0..d.order.len() {
+        let old = d.order[n]
+        let pad = SD_REGION_PAD
+        let title = Size { w: 0.0, h: 0.0 }
+        if !d.clusters[old].is_region {
+            let tw: f32 = 0.0
+            for j in 0..d.clusters[old].nt { tw = max32(tw, sd_w(me, d.texts[d.clusters[old].t0 + j])) }
+            title = Size { w: tw, h: SD_TITLE_H + (std.num.max(d.clusters[old].nt, 1) - 1).to_f32() * SD_LH }
+            pad = SD_CL_PAD
+        }
+        let children: Vec<u64> = []
+        for m in 0..d.clusters[old].children.len() { children.push(new_of[d.clusters[old].children[m]]) }
+        clusters.push(LyCluster { nodes: sd_copy(d.clusters[old].nodes), children: move children, pad, title })
+    }
+    let params = LyParams.plain()
+    params.direction = d.direction
+    params.fast = job.fast
+    let lay = ly_layout(nodes, edges, clusters, params)
+    let pins = pins_load(job)?
+    let via_used = ly_flags(edges.len())
+    let fixed = ly_flags(edges.len())
+    let ids: Vec<Option<str>> = []
+    for i in 0..d.nodes.len() {
+        ids.push(if d.nodes[i].state != SD_NONE && d.nodes[i].sh != SH_HIDDEN_S { .Some(doc.states[d.nodes[i].state].id.clone()) } else { .None })
+    }
+    let from: Vec<str> = []
+    let to: Vec<str> = []
+    for i in 0..lay_of.len() {
+        let head = d.edges[lay_of[i]].from
+        let tip = d.edges[lay_of[i]].to
+        from.push(flow_or(ids[head].clone(), "[*]"))
+        to.push(flow_or(ids[tip].clone(), "[*]"))
+    }
+    let names = pins_edge_keys(from, to)
+    if pins is .Some(p) {
+        let unknown: Vec<str> = []
+        let pinned = pins_resolve(p, ids, mut unknown)
+        if pins_unknown_note(unknown) is .Some(n) { notes.push(n) }
+        let keys: Vec<Option<str>> = []
+        for i in 0..names.len() { keys.push(if d.edges[lay_of[i]].note { .None } else { .Some(names[i].clone()) }) }
+        let vias = pins_resolve_vias(p, keys)
+        let inp = PinIn.plain(move pinned, move vias, d.direction, false)
+        for i in 0..lay_of.len() { inp.own.push(d.edges[lay_of[i]].from_cluster != SD_NONE || d.edges[lay_of[i]].to_cluster != SD_NONE) }
+        if inp.pins.len() > 0 {
+            let natural = sd_geo(d, lay_of, new_of, ly_layout(nodes, edges, clusters, params), ly_flags(edges.len()))
+            let finals = sd_final_routes(d, natural, me)
+            for i in 0..lay_of.len() {
+                inp.drawn_routes.push(pin_pts(finals.routes[lay_of[i]]))
+                inp.drawn_labels.push(finals.labels[lay_of[i]])
+            }
+            inp.has_drawn = true
+        }
+        let marks = pin_layout(nodes, edges, clusters, inp, mut lay)
+        for i in 0..edges.len() {
+            fixed[i] = marks.fixed[i]
+            via_used[i] = marks.via_used[i]
+        }
+    }
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms
+
+    let geo = sd_geo(d, lay_of, new_of, move lay, fixed)
+    let layout: Option<str> = .None
+    if pins.is_some() {
+        let nodes_out: Vec<Json> = []
+        for i in 0..ids.len() {
+            if ids[i] is .Some(id) { nodes_out.push(pins_node(id, geo.pos[i], nodes[i].w, nodes[i].h)) }
+        }
+        let finals = sd_final_routes(d, geo, me)
+        let edges_json: Vec<Json> = []
+        for i in 0..lay_of.len() {
+            if d.edges[lay_of[i]].note { continue }
+            let via = pins_via_of(pins, via_used[i], names[i])
+            edges_json.push(pins_edge(names[i], from[i], to[i], pin_pts(finals.routes[lay_of[i]]), via, true))
+        }
+        let doc_json = pins_document(move nodes_out, move edges_json)
+        layout = .Some(doc_json.to_text(false))
+        if job.json_out is .Some(j) { write_text(j, doc_json.to_text(true))? }
+    }
+    if xp_format(output) {
+        write_scene("state", xp_state_scene(doc, d, geo, look, me), notes, output)?
+        return
+    }
+    let svg = sd_draw(doc, d, geo, look, me)
+    if layout is .Some(text) { svg = pins_embed(svg, text) }
+    if xp_is_excalidraw_svg(output) { svg = xp_embed_scene(svg, xp_scene_excalidraw(xp_state_scene(doc, d, geo, look, me))) }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms - layout_ms
+    let rendered = Rendered { svg, notes: move notes, built_ms: parsed_ms, layout_ms, draw_ms }
+    write_output("state", rendered, job.scale, output)?
+    if job.check { print_line(chk_measure(chk_state(doc, d, geo, me), true))? }
+}
+
+fn chk_state(doc: StDoc, d: SdDrawing, g: SdGeo, me: SdMeas) -> ChkGraph {
+    let finals = sd_final_routes(d, g, me)
+    let names: Vec<str> = []
+    let rects: Vec<PnRect> = []
+    for i in 0..d.nodes.len() {
+        if d.nodes[i].state != SD_NONE { names.push(doc.states[d.nodes[i].state].id.clone()) } else { names.push("#$i") }
+        rects.push(PnRect { x0: g.pos[i].x, y0: g.pos[i].y, x1: g.pos[i].x + d.nodes[i].w, y1: g.pos[i].y + d.nodes[i].h })
+    }
+    let from: Vec<u64> = []
+    let to: Vec<u64> = []
+    let routes: Vec<Vec<Pt>> = []
+    for k in 0..d.edges.len() {
+        from.push(d.edges[k].from)
+        to.push(d.edges[k].to)
+        let route: Vec<Pt> = []
+        for q in 0..finals.routes[k].len() { route.push(finals.routes[k][q]) }
+        routes.push(move route)
+    }
+    ChkGraph { names: move names, rects: move rects, from: move from, to: move to, routes: move routes }
+}

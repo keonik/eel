@@ -1,0 +1,526 @@
+namespace eel
+
+const SQL_ENUM_COMMENT_CHARS: u64 = 40
+
+@derive(Copy)
+struct SqlCursor {
+    i: u64
+    start: u64
+    end: u64
+}
+
+fn SqlCursor.over(start: u64, end: u64) -> SqlCursor { SqlCursor { i: start, start, end } }
+
+fn sc_peek_is(t: [SqlTok], c: SqlCursor, ahead: u64, word: str) -> bool { c.i + ahead < c.end && sql_is(t[c.i + ahead], word) }
+
+fn sc_done(c: SqlCursor) -> bool { c.i >= c.end }
+
+fn sc_eat(t: [SqlTok], mut c: SqlCursor, words: str) -> bool {
+    let n: u64 = 0
+    let from: u64 = 0
+    loop {
+        let to = find_at(words, " ", from) ?? words.len()
+        if !sc_peek_is(t, c, n, slice(words, from, to)) { return false }
+        n += 1
+        if to >= words.len() { break }
+        from = to + 1
+    }
+    c.i += n
+    true
+}
+
+fn sc_ident(t: [SqlTok], mut c: SqlCursor) -> Option<str> {
+    if c.i >= c.end { return .None }
+    let kind = t[c.i].kind
+    if !(kind == SQL_WORD || kind == SQL_QUOTED || kind == SQL_STR) { return .None }
+    let out = sql_unquoted(t[c.i])
+    c.i += 1
+    .Some(out)
+}
+
+struct SqlName {
+    schema: str
+    name: str
+}
+
+fn sql_name_copy(n: SqlName) -> SqlName { SqlName { schema: n.schema.clone(), name: n.name.clone() } }
+
+fn sql_scope(n: SqlName) -> str {
+    let s = std.text.lower(n.schema)
+    if s == "public" || s == "dbo" || s == "main" { "" } else { s }
+}
+
+fn sql_key(n: SqlName) -> str { "${sql_scope(n)}\u{1}${std.text.lower(n.name)}" }
+
+fn sql_qualified(n: SqlName) -> str {
+    if sql_scope(n).is_empty() { n.name.clone() } else { "${n.schema}.${n.name}" }
+}
+
+fn sc_name(t: [SqlTok], mut c: SqlCursor) -> Option<SqlName> {
+    let parts: Vec<str> = []
+    let .Some(first) = sc_ident(t, mut c) else { return .None }
+    parts.push(first.clone())
+    while sc_eat(t, mut c, ".") {
+        let .Some(next) = sc_ident(t, mut c) else { return .None }
+        parts.push(next.clone())
+    }
+    let name = parts[parts.len() - 1].clone()
+    let schema = if parts.len() > 1 { parts[parts.len() - 2].clone() } else { "" }
+    .Some(SqlName { schema, name })
+}
+
+fn sc_group(t: [SqlTok], mut c: SqlCursor) -> Option<SqlCursor> {
+    if !sc_peek_is(t, c, 0, "(") { return .None }
+    let start = c.i + 1
+    let depth: u64 = 0
+    while c.i < c.end {
+        let at = c.i
+        c.i += 1
+        if sql_is(t[at], "(") {
+            depth += 1
+        } else if sql_is(t[at], ")") {
+            depth -= 1
+            if depth == 0 { return .Some(SqlCursor.over(start, c.i - 1)) }
+        }
+    }
+    .None
+}
+
+fn sc_skip_one(t: [SqlTok], mut c: SqlCursor) {
+    if sc_group(t, mut c).is_none() { c.i += 1 }
+}
+
+fn sc_split(t: [SqlTok], from: u64, to: u64) -> Vec<SqlCursor> {
+    let out: Vec<SqlCursor> = []
+    let depth: i64 = 0
+    let start = from
+    for i in from..to {
+        if sql_is(t[i], "(") {
+            depth += 1
+        } else if sql_is(t[i], ")") {
+            depth -= 1
+        }
+        if depth == 0 && sql_is(t[i], ",") {
+            if i > start { out.push(SqlCursor.over(start, i)) }
+            start = i + 1
+        }
+    }
+    if to > start { out.push(SqlCursor.over(start, to)) }
+    out
+}
+
+fn sc_column_list(t: [SqlTok], mut c: SqlCursor) -> Vec<str> {
+    while !sc_done(c) && !sc_peek_is(t, c, 0, "(") { c.i += 1 }
+    let out: Vec<str> = []
+    let .Some(inner) = sc_group(t, mut c) else { return out }
+    for found in sc_split(t, inner.start, inner.end) {
+        let part = found
+        if sc_ident(t, mut part) is .Some(name) { out.push(name.clone()) }
+    }
+    out
+}
+
+fn sql_plain_columns(t: [SqlTok], inner: SqlCursor) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for found in sc_split(t, inner.start, inner.end) {
+        let part = found
+        let expression = part.start + 1 < part.end && sql_is(t[part.start + 1], "(") && (part.start + 2 >= part.end || t[part.start + 2].kind != SQL_NUM)
+        let .Some(name) = sc_ident(t, mut part) else { return .None }
+        if expression { return .None }
+        out.push(name.clone())
+    }
+    .Some(move out)
+}
+
+fn sql_ends_type(t: [SqlTok], c: SqlCursor) -> bool {
+    if c.i >= c.end { return false }
+    let w = std.text.ascii_lower_str(t[c.i].text)
+    let word = t[c.i].kind == SQL_WORD || t[c.i].kind == SQL_PUNCT
+    if word && (w == "not" || w == "null" || w == "default" || w == "primary" || w == "unique" || w == "references" || w == "check" || w == "constraint" || w == "collate" || w == "generated" || w == "as" || w == "auto_increment" || w == "autoincrement" || w == "comment" || w == "key" || w == "on" || w == "charset") { return true }
+    sc_peek_is(t, c, 0, "character") && sc_peek_is(t, c, 1, "set")
+}
+
+fn sql_type_text(t: [SqlTok], from: u64, to: u64) -> str {
+    let out = ""
+    let glue = true
+    for i in from..to {
+        let bare = sql_unquoted(t[i])
+        let default_schema = std.text.eq_ignore_ascii_case(bare, "public") || std.text.eq_ignore_ascii_case(bare, "dbo") || std.text.eq_ignore_ascii_case(bare, "main")
+        if (default_schema && i + 1 < to && sql_is(t[i + 1], ".")) || (sql_is(t[i], ".") && out.is_empty()) { continue }
+        let tight = sql_is(t[i], "(") || sql_is(t[i], ")") || sql_is(t[i], "[") || sql_is(t[i], "]") || sql_is(t[i], ",") || sql_is(t[i], ".")
+        if !glue && !tight { out.push(" ") }
+        if t[i].kind == SQL_QUOTED { out.push(bare) } else { out.push(t[i].text) }
+        glue = sql_is(t[i], "(") || sql_is(t[i], "[") || sql_is(t[i], ".") || sql_is(t[i], ",")
+    }
+    out
+}
+
+fn sql_strings(t: [SqlTok], from: u64, to: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in from..to {
+        if t[i].kind == SQL_STR { out.push(sql_unquoted(t[i])) }
+    }
+    out
+}
+
+fn sql_is_index(t: [SqlTok], c: SqlCursor) -> bool {
+    if sc_peek_is(t, c, 0, "check") || sc_peek_is(t, c, 0, "like") || (sc_peek_is(t, c, 0, "exclude") && (sc_peek_is(t, c, 1, "using") || sc_peek_is(t, c, 1, "("))) { return true }
+    if !(sc_peek_is(t, c, 0, "key") || sc_peek_is(t, c, 0, "index") || sc_peek_is(t, c, 0, "fulltext") || sc_peek_is(t, c, 0, "spatial") || sc_peek_is(t, c, 0, "period")) { return false }
+    let rest = c.i + 1
+    if rest < c.end && (sql_is(t[rest], "key") || sql_is(t[rest], "index")) { rest += 1 }
+    let open: Option<u64> = .None
+    for n in 0..4 {
+        if rest + n < c.end && sql_is(t[rest + n], "(") {
+            open = .Some(n)
+            break
+        }
+    }
+    let .Some(at) = open else { return false }
+    if at > 1 && !sql_is(t[rest + at - 2], "using") { return false }
+    let after = rest + at + 1
+    after < c.end && (t[after].kind == SQL_WORD || t[after].kind == SQL_QUOTED || t[after].kind == SQL_PUNCT)
+}
+
+struct SqlColumn {
+    name: str
+    ty: str
+    not_null: bool
+    comment: str
+    values: Vec<str>
+}
+
+struct SqlForeign {
+    seq: u64
+    name: str
+    columns: Vec<str>
+    target: SqlName
+}
+
+struct SqlUnique {
+    name: str
+    columns: Vec<str>
+}
+
+struct SqlTable {
+    live: bool
+    name: SqlName
+    columns: Vec<SqlColumn>
+    primary: Vec<str>
+    primary_name: Option<str>
+    unique: Vec<SqlUnique>
+    foreign: Vec<SqlForeign>
+}
+
+struct SqlSchema {
+    tables: Vec<SqlTable>
+    index: Map<str, u64>
+    next_key: u64
+    enums: Map<str, Vec<str>>
+    partition_parents: Map<str, SqlName>
+}
+
+fn SqlSchema.new() -> SqlSchema { SqlSchema { tables: [], index: Map.new(), next_key: 0, enums: Map.new(), partition_parents: Map.new() } }
+
+fn sql_column_at(t: SqlTable, name: str) -> Option<u64> {
+    for i in 0..t.columns.len() {
+        if std.text.eq_ignore_ascii_case(t.columns[i].name, name) { return .Some(i) }
+    }
+    .None
+}
+
+fn sql_holds(columns: [str], name: str) -> bool {
+    for i in 0..columns.len() {
+        if std.text.eq_ignore_ascii_case(columns[i], name) { return true }
+    }
+    false
+}
+
+fn sql_copy_strings(v: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..v.len() { out.push(v[i].clone()) }
+    out
+}
+
+fn sql_copy_foreign(f: SqlForeign) -> SqlForeign { SqlForeign { seq: f.seq, name: f.name.clone(), columns: sql_copy_strings(f.columns), target: sql_name_copy(f.target) } }
+
+fn sql_copy_unique(u: SqlUnique) -> SqlUnique { SqlUnique { name: u.name.clone(), columns: sql_copy_strings(u.columns) } }
+
+fn sql_remove_foreign(mut t: SqlTable, at: u64) {
+    let kept: Vec<SqlForeign> = []
+    for i in 0..t.foreign.len() {
+        if i != at { kept.push(sql_copy_foreign(t.foreign[i])) }
+    }
+    t.foreign = move kept
+}
+
+fn sql_remove_unique(mut t: SqlTable, at: u64) {
+    let kept: Vec<SqlUnique> = []
+    for i in 0..t.unique.len() {
+        if i != at { kept.push(sql_copy_unique(t.unique[i])) }
+    }
+    t.unique = move kept
+}
+
+fn sql_drop_column(mut t: SqlTable, name: str) {
+    let columns: Vec<SqlColumn> = []
+    for i in 0..t.columns.len() {
+        if !std.text.eq_ignore_ascii_case(t.columns[i].name, name) { columns.push(SqlColumn { name: t.columns[i].name.clone(), ty: t.columns[i].ty.clone(), not_null: t.columns[i].not_null, comment: t.columns[i].comment.clone(), values: sql_copy_strings(t.columns[i].values) }) }
+    }
+    t.columns = move columns
+    let unique: Vec<SqlUnique> = []
+    for i in 0..t.unique.len() {
+        if !sql_holds(t.unique[i].columns, name) { unique.push(sql_copy_unique(t.unique[i])) }
+    }
+    t.unique = move unique
+    let foreign: Vec<SqlForeign> = []
+    for i in 0..t.foreign.len() {
+        if !sql_holds(t.foreign[i].columns, name) { foreign.push(sql_copy_foreign(t.foreign[i])) }
+    }
+    t.foreign = move foreign
+    if sql_holds(t.primary, name) { t.primary.clear() }
+}
+
+fn sql_ibfk_index(name: str) -> Option<u64> {
+    let .Some(at) = rfind(name, "_ibfk_") else { return .None }
+    let n = std.num.parse_u64(tail(name, at + 6)) catch { _ => 0 }
+    if n == 0 { .None } else { .Some(n - 1) }
+}
+
+fn sql_drop_constraint(mut t: SqlTable, name: str) {
+    let primary_name = t.primary_name.clone() ?? "${t.name.name}_pkey"
+    for i in 0..t.foreign.len() {
+        if std.text.eq_ignore_ascii_case(t.foreign[i].name, name) {
+            sql_remove_foreign(mut t, i)
+            return
+        }
+    }
+    for i in 0..t.unique.len() {
+        if std.text.eq_ignore_ascii_case(t.unique[i].name, name) {
+            sql_remove_unique(mut t, i)
+            return
+        }
+    }
+    if std.text.eq_ignore_ascii_case(primary_name, name) {
+        t.primary.clear()
+        return
+    }
+    if sql_ibfk_index(name) is .Some(i) {
+        if i < t.foreign.len() {
+            sql_remove_foreign(mut t, i)
+            return
+        }
+    }
+    for i in 0..t.unique.len() {
+        if std.text.eq_ignore_ascii_case(t.unique[i].columns[0], name) {
+            sql_remove_unique(mut t, i)
+            return
+        }
+    }
+}
+
+fn sql_rename_constraint(mut t: SqlTable, old: str, new: str) {
+    for i in 0..t.foreign.len() {
+        if std.text.eq_ignore_ascii_case(t.foreign[i].name, old) { t.foreign[i].name = new.clone() }
+    }
+    for i in 0..t.unique.len() {
+        if std.text.eq_ignore_ascii_case(t.unique[i].name, old) { t.unique[i].name = new.clone() }
+    }
+    if t.primary_name.clone() is .Some(p) {
+        if std.text.eq_ignore_ascii_case(p, old) { t.primary_name = .Some(new.clone()) }
+    }
+}
+
+fn sql_listing(values: [str]) -> str {
+    let out = ""
+    for i in 0..values.len() {
+        if !out.is_empty() && db_char_count(out) + db_char_count(values[i]) + 2 > SQL_ENUM_COMMENT_CHARS {
+            out.push(", …")
+            break
+        }
+        if !out.is_empty() { out.push(", ") }
+        out.push(values[i])
+    }
+    out
+}
+
+fn sql_find(s: SqlSchema, name: SqlName, from_scope: str) -> Option<u64> {
+    if !name.schema.is_empty() { return s.index.lookup(sql_key(name)) }
+    let bare = std.text.lower(name.name)
+    if s.index.lookup("$from_scope\u{1}$bare") is .Some(i) { return .Some(i) }
+    if s.index.lookup("\u{1}$bare") is .Some(i) { return .Some(i) }
+    let found: Option<u64> = .None
+    for i in 0..s.tables.len() {
+        if s.tables[i].live && std.text.lower(s.tables[i].name.name) == bare {
+            if found.is_some() { return .None }
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+fn sql_whole_table(s: SqlSchema, at: u64) -> u64 {
+    let current = at
+    for _i in 0..s.partition_parents.len() {
+        if !s.tables[current].live { break }
+        let .Some(parent) = s.partition_parents.lookup(sql_key(s.tables[current].name)) else { break }
+        let .Some(found) = sql_find(s, parent, sql_scope(s.tables[current].name)) else { break }
+        current = found
+    }
+    current
+}
+
+fn sql_requires(t: SqlTable, name: str) -> bool {
+    if sql_holds(t.primary, name) { return true }
+    if sql_column_at(t, name) is .Some(i) { return t.columns[i].not_null }
+    false
+}
+
+fn sql_attr(s: SqlSchema, at: u64, c: u64, foreign: bool) -> Attr {
+    let name = s.tables[at].columns[c].name.clone()
+    let primary = sql_holds(s.tables[at].primary, name)
+    let unique = false
+    if !primary {
+        for i in 0..s.tables[at].unique.len() {
+            if s.tables[at].unique[i].columns.len() == 1 && std.text.eq_ignore_ascii_case(s.tables[at].unique[i].columns[0], name) { unique = true }
+        }
+    }
+    let marks: Vec<str> = []
+    if primary { marks.push("PK") }
+    if foreign { marks.push("FK") }
+    if unique { marks.push("UK") }
+    let ty = s.tables[at].columns[c].ty.clone()
+    let base = ty.len()
+    while base >= 2 && ty.byte(base - 2) == '[' && ty.byte(base - 1) == ']' { base -= 2 }
+    let values = sql_copy_strings(s.tables[at].columns[c].values)
+    let listed = !values.is_empty()
+    if !listed {
+        if s.enums.lookup(std.text.lower(slice(ty, 0, base))) is .Some(found) {
+            values = sql_copy_strings(found)
+            listed = true
+        }
+    }
+    let written = s.tables[at].columns[c].comment.clone()
+    let comment = ""
+    if listed && written.is_empty() {
+        comment = sql_listing(values)
+    } else {
+        let word = ""
+        for c_char in written.chars() {
+            let u: u32 = c_char
+            if is_unicode_space(u) {
+                if !word.is_empty() {
+                    if !comment.is_empty() { comment.push(" ") }
+                    comment.push(word)
+                    word = ""
+                }
+            } else {
+                word.push_scalar(u)
+            }
+        }
+        if !word.is_empty() {
+            if !comment.is_empty() { comment.push(" ") }
+            comment.push(word)
+        }
+    }
+    Attr { ty, name, marks: std.text.join(marks, ", "), comment }
+}
+
+@derive(Copy)
+struct SqlKeyRef {
+    seq: u64
+    at: u64
+    table: u64
+    key: u64
+}
+
+fn sql_model(s: SqlSchema) -> Model {
+    let model = Model.empty()
+    let live: u64 = 0
+    let shown: Vec<u64> = []
+    for i in 0..s.tables.len() {
+        if !s.tables[i].live { continue }
+        live += 1
+        if !s.partition_parents.contains(sql_key(s.tables[i].name)) { shown.push(i) }
+    }
+    let bare: Map<str, u64> = Map.new()
+    for i in shown {
+        let name = std.text.lower(s.tables[i].name.name)
+        let n = bare.lookup(name) ?? 0
+        bare.insert(name, n + 1)
+    }
+    let keys: Vec<SqlKeyRef> = []
+    for i in 0..s.tables.len() {
+        if !s.tables[i].live { continue }
+        for k in 0..s.tables[i].foreign.len() { keys.push(SqlKeyRef { seq: s.tables[i].foreign[k].seq, at: sql_whole_table(s, i), table: i, key: k }) }
+    }
+    keys.sort_by { a, b => if a.seq < b.seq { .Less } else if a.seq > b.seq { .Greater } else { .Equal } }
+    let foreign_columns: Set<str> = Set.new()
+    for r in keys {
+        for i in 0..s.tables[r.table].foreign[r.key].columns.len() { foreign_columns.insert("${r.at}\u{1}${std.text.lower(s.tables[r.table].foreign[r.key].columns[i])}") }
+    }
+    let entity_of: Map<u64, u64> = Map.new()
+    for i in shown {
+        entity_of.insert(i, model.entities.len())
+        let count = bare.lookup(std.text.lower(s.tables[i].name.name)) ?? 0
+        let name = if count > 1 { sql_qualified(s.tables[i].name) } else { s.tables[i].name.name.clone() }
+        let attrs: Vec<Attr> = []
+        for c in 0..s.tables[i].columns.len() { attrs.push(sql_attr(s, i, c, foreign_columns.contains("$i\u{1}${std.text.lower(s.tables[i].columns[c].name)}"))) }
+        model.entities.push(Entity { name, attrs: move attrs, style: Style.plain() })
+    }
+    let missing: Map<str, u64> = Map.new()
+    let seen: Set<str> = Set.new()
+    for r in keys {
+        let .Some(child) = entity_of.lookup(r.at) else { continue }
+        if !s.tables[r.at].live { continue }
+        let target = sql_name_copy(s.tables[r.table].foreign[r.key].target)
+        let columns = sql_copy_strings(s.tables[r.table].foreign[r.key].columns)
+        let parent: u64 = 0
+        if sql_find(s, target, sql_scope(s.tables[r.at].name)) is .Some(p) {
+            let .Some(found) = entity_of.lookup(sql_whole_table(s, p)) else { continue }
+            parent = found
+        } else {
+            let key = sql_key(target)
+            if missing.lookup(key) is .Some(found) {
+                parent = found
+            } else {
+                model.entities.push(Entity { name: sql_qualified(target), attrs: [], style: Style.plain() })
+                parent = model.entities.len() - 1
+                missing.insert(key, parent)
+            }
+        }
+        let lowered: Set<str> = Set.new()
+        for i in 0..columns.len() { lowered.insert(std.text.lower(columns[i])) }
+        if !seen.insert("$child:$parent:${std.text.lower(std.text.join(sql_copy_strings(columns), ","))}") { continue }
+        let required = true
+        for i in 0..columns.len() {
+            if !sql_requires(s.tables[r.at], columns[i]) { required = false }
+        }
+        let at_most_one = !s.tables[r.at].primary.is_empty()
+        for i in 0..s.tables[r.at].primary.len() {
+            if !lowered.contains(std.text.lower(s.tables[r.at].primary[i])) { at_most_one = false }
+        }
+        for u in 0..s.tables[r.at].unique.len() {
+            let covers = !s.tables[r.at].unique[u].columns.is_empty()
+            for i in 0..s.tables[r.at].unique[u].columns.len() {
+                if !lowered.contains(std.text.lower(s.tables[r.at].unique[u].columns[i])) { covers = false }
+            }
+            if covers { at_most_one = true }
+        }
+        model.rels.push(Rel { a: parent, b: child, ca: if required { CARD_ONE } else { CARD_ZERO_ONE }, cb: if at_most_one { CARD_ZERO_ONE } else { CARD_ZERO_MANY }, dashed: false, label: std.text.join(columns, ", ") })
+    }
+    if missing.len() > 0 {
+        let names: Vec<str> = []
+        for i in model.entities.len() - missing.len()..model.entities.len() { names.push(model.entities[i].name.clone()) }
+        model.notes.push("referenced but not defined here, drawn empty: ${std.text.join(names, ", ")}")
+    }
+    let hidden = live - shown.len()
+    if hidden > 0 { model.notes.push("$hidden table partitions are not drawn (their parent table is)") }
+    model
+}
+
+fn sql_finished(s: SqlSchema) -> Model fails { Fail } {
+    for i in 0..s.tables.len() {
+        if s.tables[i].live { return sql_model(s) }
+    }
+    fail failure("no CREATE TABLE statements with columns found")
+}

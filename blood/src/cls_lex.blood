@@ -1,0 +1,577 @@
+namespace eel
+
+const CK_NONE: u8 = 0
+const CK_NEWLINE: u8 = 1
+const CK_DIR_TB: u8 = 2
+const CK_DIR_BT: u8 = 3
+const CK_DIR_RL: u8 = 4
+const CK_DIR_LR: u8 = 5
+const CK_ACC_TITLE: u8 = 6
+const CK_ACC_TITLE_VALUE: u8 = 7
+const CK_ACC_DESCR: u8 = 8
+const CK_ACC_DESCR_VALUE: u8 = 9
+const CK_ACC_DESCR_MULTI: u8 = 10
+const CK_CLASS_DIAGRAM: u8 = 11
+const CK_EDGE_STATE: u8 = 12
+const CK_CALLBACK_NAME: u8 = 13
+const CK_CALLBACK_ARGS: u8 = 14
+const CK_STR: u8 = 15
+const CK_STYLE: u8 = 16
+const CK_CLASS_DEF: u8 = 17
+const CK_NAMESPACE: u8 = 18
+const CK_STRUCT_START: u8 = 19
+const CK_STRUCT_STOP: u8 = 20
+const CK_EOF_IN_STRUCT: u8 = 21
+const CK_CLASS: u8 = 22
+const CK_OPEN_IN_STRUCT: u8 = 23
+const CK_MEMBER: u8 = 24
+const CK_CSS_CLASS: u8 = 25
+const CK_CALLBACK: u8 = 26
+const CK_LINK: u8 = 27
+const CK_CLICK: u8 = 28
+const CK_NOTE_FOR: u8 = 29
+const CK_NOTE: u8 = 30
+const CK_ANNOTATION_START: u8 = 31
+const CK_ANNOTATION_END: u8 = 32
+const CK_HREF: u8 = 33
+const CK_GENERIC: u8 = 34
+const CK_BQUOTE: u8 = 35
+const CK_LINK_TARGET: u8 = 36
+const CK_EXTENSION: u8 = 37
+const CK_DEPENDENCY: u8 = 38
+const CK_COMPOSITION: u8 = 39
+const CK_AGGREGATION: u8 = 40
+const CK_LOLLIPOP: u8 = 41
+const CK_LINE: u8 = 42
+const CK_DOTTED_LINE: u8 = 43
+const CK_LABEL: u8 = 44
+const CK_STYLE_SEPARATOR: u8 = 45
+const CK_MINUS: u8 = 46
+const CK_DOT: u8 = 47
+const CK_PLUS: u8 = 48
+const CK_COLON: u8 = 49
+const CK_COMMA: u8 = 50
+const CK_BRKT: u8 = 51
+const CK_PCT: u8 = 52
+const CK_EQUALS: u8 = 53
+const CK_ALPHA: u8 = 54
+const CK_SQS: u8 = 55
+const CK_SQE: u8 = 56
+const CK_PUNCT: u8 = 57
+const CK_NUM: u8 = 58
+const CK_UNICODE: u8 = 59
+const CK_SPACE: u8 = 60
+const CK_EOF: u8 = 61
+
+@derive(Copy)
+pub struct ClsTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+const CLS_POP: u8 = 2
+const CLS_BEGIN: u8 = 1
+const CLS_POP2: u8 = 3
+const CLS_POP_LESS: u8 = 4
+const CLS_POP_BEGIN: u8 = 5
+
+@derive(Copy)
+struct ClsRule {
+    k: u8
+    action: u8
+    state: u8
+}
+
+fn cls_emit(k: u8) -> ClsRule { ClsRule { k, action: 0, state: 0 } }
+fn cls_act(k: u8, action: u8, state: u8) -> ClsRule { ClsRule { k, action, state } }
+
+fn cls_rule_info(id: u8) -> ClsRule {
+    if id <= 3 { return cls_emit(CK_DIR_TB + id) }
+    if id >= 65 && id <= 68 { return cls_emit(CK_LINK_TARGET) }
+    match id {
+        6 => cls_act(CK_ACC_TITLE, CLS_BEGIN, 6),
+        7 => cls_act(CK_ACC_TITLE_VALUE, CLS_POP, 0),
+        8 => cls_act(CK_ACC_DESCR, CLS_BEGIN, 7),
+        9 => cls_act(CK_ACC_DESCR_VALUE, CLS_POP, 0),
+        10 => cls_act(CK_NONE, CLS_BEGIN, 8),
+        11 => cls_act(CK_NONE, CLS_POP, 0),
+        12 => cls_emit(CK_ACC_DESCR_MULTI),
+        13 => cls_emit(CK_NEWLINE),
+        15 => cls_emit(CK_CLASS_DIAGRAM),
+        16 => cls_emit(CK_CLASS_DIAGRAM),
+        17 => cls_emit(CK_EDGE_STATE),
+        18 => cls_act(CK_NONE, CLS_BEGIN, 4),
+        19 => cls_act(CK_NONE, CLS_POP, 0),
+        20 => cls_act(CK_NONE, CLS_POP_BEGIN, 5),
+        21 => cls_emit(CK_CALLBACK_NAME),
+        22 => cls_act(CK_NONE, CLS_POP, 0),
+        23 => cls_emit(CK_CALLBACK_ARGS),
+        24 => cls_act(CK_NONE, CLS_POP, 0),
+        25 => cls_emit(CK_STR),
+        26 => cls_act(CK_NONE, CLS_BEGIN, 1),
+        27 => cls_emit(CK_STYLE),
+        28 => cls_emit(CK_CLASS_DEF),
+        29 => cls_act(CK_NAMESPACE, CLS_BEGIN, 11),
+        30 => cls_act(CK_NEWLINE, CLS_POP, 0),
+        32 => cls_act(CK_STRUCT_START, CLS_BEGIN, 12),
+        33 => cls_act(CK_NONE, CLS_POP_LESS, 0),
+        34 => cls_act(CK_STRUCT_STOP, CLS_POP, 0),
+        35 => cls_emit(CK_EOF_IN_STRUCT),
+        36 => cls_emit(CK_NEWLINE),
+        38 => cls_emit(CK_EDGE_STATE),
+        39 => cls_act(CK_CLASS, CLS_BEGIN, 9),
+        40 => cls_act(CK_NEWLINE, CLS_POP, 0),
+        42 => cls_act(CK_STRUCT_STOP, CLS_POP2, 0),
+        43 => cls_act(CK_STRUCT_START, CLS_BEGIN, 10),
+        44 => cls_act(CK_STRUCT_STOP, CLS_POP, 0),
+        45 => cls_emit(CK_EOF_IN_STRUCT),
+        46 => cls_emit(CK_EDGE_STATE),
+        47 => cls_emit(CK_OPEN_IN_STRUCT),
+        49 => cls_emit(CK_MEMBER),
+        50 => cls_emit(CK_CSS_CLASS),
+        51 => cls_emit(CK_CALLBACK),
+        52 => cls_emit(CK_LINK),
+        53 => cls_emit(CK_CLICK),
+        54 => cls_emit(CK_NOTE_FOR),
+        55 => cls_emit(CK_NOTE),
+        56 => cls_emit(CK_ANNOTATION_START),
+        57 => cls_emit(CK_ANNOTATION_END),
+        58 => cls_emit(CK_HREF),
+        59 => cls_act(CK_NONE, CLS_POP, 0),
+        60 => cls_emit(CK_GENERIC),
+        61 => cls_act(CK_NONE, CLS_BEGIN, 3),
+        62 => cls_act(CK_NONE, CLS_POP, 0),
+        63 => cls_emit(CK_BQUOTE),
+        64 => cls_act(CK_NONE, CLS_BEGIN, 2),
+        69 => cls_emit(CK_EXTENSION),
+        70 => cls_emit(CK_EXTENSION),
+        71 => cls_emit(CK_DEPENDENCY),
+        72 => cls_emit(CK_DEPENDENCY),
+        73 => cls_emit(CK_COMPOSITION),
+        74 => cls_emit(CK_AGGREGATION),
+        75 => cls_emit(CK_LOLLIPOP),
+        76 => cls_emit(CK_LINE),
+        77 => cls_emit(CK_DOTTED_LINE),
+        78 => cls_emit(CK_LABEL),
+        79 => cls_emit(CK_STYLE_SEPARATOR),
+        80 => cls_emit(CK_MINUS),
+        81 => cls_emit(CK_DOT),
+        82 => cls_emit(CK_PLUS),
+        83 => cls_emit(CK_COLON),
+        84 => cls_emit(CK_COMMA),
+        85 => cls_emit(CK_BRKT),
+        86 => cls_emit(CK_BRKT),
+        87 => cls_emit(CK_PCT),
+        88 => cls_emit(CK_EQUALS),
+        89 => cls_emit(CK_EQUALS),
+        90 => cls_emit(CK_ALPHA),
+        91 => cls_emit(CK_SQS),
+        92 => cls_emit(CK_SQE),
+        93 => cls_emit(CK_PUNCT),
+        94 => cls_emit(CK_NUM),
+        95 => cls_emit(CK_UNICODE),
+        96 => cls_emit(CK_SPACE),
+        97 => cls_emit(CK_SPACE),
+        98 => cls_emit(CK_EOF),
+        _ => cls_emit(CK_NONE),
+    }
+}
+
+fn cls_in_state(state: u8, id: u8) -> bool {
+    if state == 0 {
+        return id <= 6 || id == 8 || id == 10 || (id >= 13 && id <= 18) || (id >= 26 && id <= 29) || id == 39 || (id >= 50 && id <= 58) || id == 61 || (id >= 64 && id <= 98)
+    }
+    let shared = id == 26 || (id >= 50 && id <= 58) || id == 61 || (id >= 64 && id <= 82) || (id >= 87 && id <= 96) || id == 98
+    if shared { return true }
+    if state == 1 { return id == 24 || id == 25 }
+    if state == 2 { return id == 62 || id == 63 }
+    if state == 3 { return id == 59 || id == 60 }
+    if state == 4 { return id >= 19 && id <= 21 }
+    if state == 5 { return id == 22 || id == 23 }
+    if state == 6 { return id == 7 }
+    if state == 7 { return id == 9 }
+    if state == 8 { return id == 11 || id == 12 }
+    if state == 9 { return id >= 40 && id <= 43 }
+    if state == 10 { return id >= 44 && id <= 49 }
+    if state == 11 { return id >= 29 && id <= 33 }
+    id == 29 || (id >= 34 && id <= 39)
+}
+
+fn cls_space_len(t: str, i: u64) -> u64 {
+    let b = byte_at(t, i)
+    if b == 32 || (b >= 9 && b <= 13 && i < t.len()) { return 1 }
+    if b < 0xC2 { return 0 }
+    let b1 = byte_at(t, i + 1)
+    let b2 = byte_at(t, i + 2)
+    if b == 0xC2 { return if b1 == 0xA0 { 2 } else { 0 } }
+    if b == 0xE1 { return if b1 == 0x9A && b2 == 0x80 { 3 } else { 0 } }
+    if b == 0xE2 {
+        if b1 == 0x80 && ((b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 || b2 == 0xA9 || b2 == 0xAF) { return 3 }
+        return if b1 == 0x81 && b2 == 0x9F { 3 } else { 0 }
+    }
+    if b == 0xE3 { return if b1 == 0x80 && b2 == 0x80 { 3 } else { 0 } }
+    if b == 0xEF { return if b1 == 0xBB && b2 == 0xBF { 3 } else { 0 } }
+    0
+}
+
+fn cls_is_punct(b: u8) -> bool {
+    b == '!' || b == '"' || b == '#' || b == '$' || b == '%' || b == '&' || b == '\'' || b == '*' || b == '+' || b == ',' || b == '-' || b == '.' || b == '`' || b == '?' || b == '\\' || b == '/'
+}
+
+struct ClsLexer {
+    s: str
+    n: u64
+    dir_failed: Vec<u64>
+    line_end_at: u64
+}
+
+const CLS_UNSET: u64 = 18446744073709551615
+
+fn cls_blanks_end(l: ClsLexer, from: u64) -> u64 {
+    let i = from
+    while true {
+        let w = cls_space_len(l.s, i)
+        if w == 0 { break }
+        i += w
+    }
+    i
+}
+
+fn cls_find(l: ClsLexer, from: u64, b: u8) -> Option<u64> {
+    let i = from
+    while i < l.n {
+        if l.s.byte(i) == b { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+fn cls_starts(l: ClsLexer, p: u64, word: str) -> bool {
+    if p + word.len() > l.n { return false }
+    for i in 0..word.len() {
+        if l.s.byte(p + i) != word.byte(i) { return false }
+    }
+    true
+}
+
+fn cls_lit(l: ClsLexer, p: u64, word: str) -> Option<u64> {
+    if !cls_starts(l, p, word) { return .None }
+    let e = p + word.len()
+    if is_word_b(word.byte(word.len() - 1)) && is_word_b(byte_at(l.s, e)) { return .None }
+    .Some(e)
+}
+
+fn cls_ch(l: ClsLexer, p: u64, c: u8) -> Option<u64> {
+    if p < l.n && l.s.byte(p) == c { .Some(p + 1) } else { .None }
+}
+
+fn cls_two(l: ClsLexer, p: u64, a: u8, b: u8) -> Option<u64> {
+    if p + 1 < l.n && l.s.byte(p) == a && l.s.byte(p + 1) == b { .Some(p + 2) } else { .None }
+}
+
+fn cls_until(l: ClsLexer, p: u64, stop: u8, min: u64) -> Option<u64> {
+    let e = cls_find(l, p, stop) ?? l.n
+    if e - p >= min { .Some(e) } else { .None }
+}
+
+fn cls_newlines(l: ClsLexer, p: u64) -> Option<u64> {
+    let end: Option<u64> = .None
+    let i = p
+    while true {
+        let w = cls_space_len(l.s, i)
+        if w == 0 { break }
+        if l.s.byte(i) == '\n' { end = .Some(i + 1) }
+        i += w
+    }
+    end
+}
+
+fn cls_blanks(l: ClsLexer, p: u64) -> Option<u64> {
+    let e = cls_blanks_end(l, p)
+    if e > p { .Some(e) } else { .None }
+}
+
+fn cls_lit_blanks(l: ClsLexer, p: u64, word: str, close: u8) -> Option<u64> {
+    if !cls_starts(l, p, word) { return .None }
+    let i = cls_blanks_end(l, p + word.len())
+    if i >= l.n || l.s.byte(i) != close { return .None }
+    .Some(cls_blanks_end(l, i + 1))
+}
+
+fn cls_line_end_from(mut l: ClsLexer, p: u64) -> u64 {
+    if l.line_end_at != CLS_UNSET && l.line_end_at >= p { return l.line_end_at }
+    let i = p
+    while i < l.n {
+        let b = l.s.byte(i)
+        if b == '\n' { break }
+        if b == 0xE2 && byte_at(l.s, i + 1) == 0x80 && (byte_at(l.s, i + 2) == 0xA8 || byte_at(l.s, i + 2) == 0xA9) { break }
+        i += 1
+    }
+    l.line_end_at = i
+    i
+}
+
+fn cls_direction_word(d: u64) -> str {
+    if d == 0 { "TB" } else if d == 1 { "BT" } else if d == 2 { "RL" } else { "LR" }
+}
+
+fn cls_direction_rule(mut l: ClsLexer, d: u64, p: u64) -> Option<u64> {
+    let le = cls_line_end_from(mut l, p)
+    if l.dir_failed[d] == le { return .None }
+    let word = cls_direction_word(d)
+    let size: u64 = 9
+    let hi = le
+    while hi >= p + size {
+        let found: Option<u64> = .None
+        let k = hi - size
+        while true {
+            if l.s.byte(k) == 'd' && cls_starts(l, k, "direction") {
+                found = .Some(k)
+                break
+            }
+            if k == p { break }
+            k -= 1
+        }
+        let .Some(at) = found else { break }
+        hi = at + size - 1
+        let i = at + size
+        if cls_space_len(l.s, i) == 0 { continue }
+        i = cls_blanks_end(l, i)
+        if !cls_starts(l, i, word) { continue }
+        return .Some(cls_find(l, i + 2, '\n') ?? l.n)
+    }
+    l.dir_failed[d] = le
+    .None
+}
+
+fn cls_label_rule(l: ClsLexer, p: u64) -> Option<u64> {
+    if p >= l.n || l.s.byte(p) != ':' { return .None }
+    let i = p + 1
+    while i < l.n {
+        let b = l.s.byte(i)
+        if b == ':' || b == '\n' || b == ';' { break }
+        i += 1
+    }
+    if i > p + 1 { .Some(i) } else { .None }
+}
+
+fn cls_try_rule(mut l: ClsLexer, id: u8, p: u64) -> Option<u64> {
+    if id <= 3 { return cls_direction_rule(mut l, id.to_u64(), p) }
+    if id == 4 || id == 5 {
+        if cls_two(l, p, '%', '%').is_none() { return .None }
+        let .Some(i) = cls_find(l, p, '\n') else { return .Some(l.n) }
+        let at = i
+        while at < l.n && l.s.byte(at) == '\n' { at += 1 }
+        return .Some(at)
+    }
+    if id >= 76 && id <= 89 {
+        if id == 76 { return cls_two(l, p, '-', '-') }
+        if id == 77 { return cls_two(l, p, '.', '.') }
+        if id == 78 { return cls_label_rule(l, p) }
+        if id == 79 { return cls_lit(l, p, ":::") }
+        if id == 80 { return cls_ch(l, p, '-') }
+        if id == 81 { return cls_ch(l, p, '.') }
+        if id == 82 { return cls_ch(l, p, '+') }
+        if id == 83 { return cls_ch(l, p, ':') }
+        if id == 84 { return cls_ch(l, p, ',') }
+        if id == 85 || id == 86 { return cls_ch(l, p, '#') }
+        if id == 87 { return cls_ch(l, p, '%') }
+        return cls_ch(l, p, '=')
+    }
+    if id >= 69 && id <= 75 {
+        let i = cls_blanks_end(l, p)
+        if id == 69 { return cls_two(l, i, '<', '|') }
+        if id == 70 { return cls_two(l, i, '|', '>') }
+        if id == 71 { return cls_ch(l, i, '>') }
+        if id == 72 { return cls_ch(l, i, '<') }
+        if id == 73 { return cls_ch(l, i, '*') }
+        if id == 75 { return cls_two(l, i, '(', ')') }
+        return if i < l.n && l.s.byte(i) == 'o' && !is_word_b(byte_at(l.s, i + 1)) { .Some(i + 1) } else { .None }
+    }
+    match id {
+        6 => cls_lit_blanks(l, p, "accTitle", ':'),
+        7 => cls_until(l, p, '\n', 0),
+        9 => cls_until(l, p, '\n', 0),
+        8 => cls_lit_blanks(l, p, "accDescr", ':'),
+        10 => cls_lit_blanks(l, p, "accDescr", '{'),
+        11 => cls_ch(l, p, '}'),
+        33 => cls_ch(l, p, '}'),
+        34 => cls_ch(l, p, '}'),
+        42 => cls_ch(l, p, '}'),
+        44 => cls_ch(l, p, '}'),
+        12 => cls_until(l, p, '}', 0),
+        13 => cls_newlines(l, p),
+        30 => cls_newlines(l, p),
+        36 => cls_newlines(l, p),
+        40 => cls_newlines(l, p),
+        14 => cls_blanks(l, p),
+        31 => cls_blanks(l, p),
+        37 => cls_blanks(l, p),
+        41 => cls_blanks(l, p),
+        15 => cls_lit(l, p, "classDiagram-v2"),
+        16 => cls_lit(l, p, "classDiagram"),
+        17 => cls_lit(l, p, "[*]"),
+        38 => cls_lit(l, p, "[*]"),
+        46 => cls_lit(l, p, "[*]"),
+        18 => if cls_starts(l, p, "call") { cls_blanks(l, p + 4) } else { .None },
+        19 => {
+            if p >= l.n || l.s.byte(p) != '(' { return .None }
+            cls_ch(l, cls_blanks_end(l, p + 1), ')')
+        }
+        20 => cls_ch(l, p, '('),
+        32 => cls_ch(l, p, '{'),
+        43 => cls_ch(l, p, '{'),
+        47 => cls_ch(l, p, '{'),
+        21 => cls_until(l, p, '(', 0),
+        22 => cls_ch(l, p, ')'),
+        23 => cls_until(l, p, ')', 0),
+        24 => cls_ch(l, p, '"'),
+        26 => cls_ch(l, p, '"'),
+        25 => cls_until(l, p, '"', 0),
+        27 => cls_lit(l, p, "style"),
+        28 => cls_lit(l, p, "classDef"),
+        29 => cls_lit(l, p, "namespace"),
+        35 => if p >= l.n { .Some(p) } else { .None },
+        45 => if p >= l.n { .Some(p) } else { .None },
+        98 => if p >= l.n { .Some(p) } else { .None },
+        39 => cls_lit(l, p, "class"),
+        48 => cls_ch(l, p, '\n'),
+        49 => {
+            let i = p
+            while i < l.n {
+                let b = l.s.byte(i)
+                if b == '{' || b == '}' || b == '\n' { break }
+                i += 1
+            }
+            .Some(i)
+        }
+        50 => cls_lit(l, p, "cssClass"),
+        51 => cls_lit(l, p, "callback"),
+        52 => cls_lit(l, p, "link"),
+        53 => cls_lit(l, p, "click"),
+        54 => cls_lit(l, p, "note for"),
+        55 => cls_lit(l, p, "note"),
+        56 => cls_two(l, p, '<', '<'),
+        57 => cls_two(l, p, '>', '>'),
+        58 => cls_lit(l, p, "href"),
+        59 => cls_ch(l, p, '~'),
+        61 => cls_ch(l, p, '~'),
+        60 => cls_until(l, p, '~', 0),
+        62 => cls_ch(l, p, '`'),
+        64 => cls_ch(l, p, '`'),
+        63 => cls_until(l, p, '`', 1),
+        65 => cls_lit(l, p, "_self"),
+        66 => cls_lit(l, p, "_blank"),
+        67 => cls_lit(l, p, "_parent"),
+        68 => cls_lit(l, p, "_top"),
+        90 => {
+            let i = p
+            while i < l.n && is_word_b(l.s.byte(i)) { i += 1 }
+            if i > p { .Some(i) } else { .None }
+        }
+        91 => cls_ch(l, p, '['),
+        92 => cls_ch(l, p, ']'),
+        93 => if p < l.n && cls_is_punct(l.s.byte(p)) { .Some(p + 1) } else { .None },
+        94 => {
+            let i = p
+            while i < l.n && l.s.byte(i) >= '0' && l.s.byte(i) <= '9' { i += 1 }
+            if i > p { .Some(i) } else { .None }
+        }
+        95 => {
+            if p >= l.n || l.s.byte(p) < 0x80 { return .None }
+            let .Some(c) = char_at(l.s, p) else { return .None }
+            if c >= 0xAA && c <= 0xFFDC && fc_unicode_letter(c) { .Some(p + utf8_width(c)) } else { .None }
+        }
+        96 => {
+            let w = cls_space_len(l.s, p)
+            if w > 0 { .Some(p + w) } else { .None }
+        }
+        97 => {
+            let w = cls_space_len(l.s, p)
+            if w > 0 { .Some(p + w) } else { .None }
+        }
+        _ => .None,
+    }
+}
+
+fn cls_lex(text: str) -> Vec<ClsTok> fails { Fail } {
+    let tables: Vec<Vec<u8>> = []
+    for state in 0..13 {
+        let rules: Vec<u8> = []
+        for id in 0..99 {
+            let rule = id.to_u8()
+            if cls_in_state(state.to_u8(), rule) { rules.push(rule) }
+        }
+        tables.push(rules)
+    }
+    let dir_failed: Vec<u64> = [CLS_UNSET, CLS_UNSET, CLS_UNSET, CLS_UNSET]
+    let lexer = ClsLexer { s: text.clone(), n: text.len(), dir_failed: move dir_failed, line_end_at: CLS_UNSET }
+    let toks: Vec<ClsTok> = []
+    let stack: Vec<u8> = [0]
+    let p: u64 = 0
+    while true {
+        let done = p >= lexer.n
+        let state = stack[stack.len() - 1].to_u64()
+        let matched = false
+        let id: u8 = 0
+        let e: u64 = 0
+        for k in 0..tables[state].len() {
+            let rule = tables[state][k]
+            if cls_try_rule(mut lexer, rule, p) is .Some(end) {
+                matched = true
+                id = rule
+                e = end
+                break
+            }
+        }
+        if matched {
+            let info = cls_rule_info(id)
+            if info.action == CLS_BEGIN {
+                stack.push(info.state)
+            } else if info.action == CLS_POP || info.action == CLS_POP_LESS {
+                if stack.len() > 1 { cls_pop(mut stack) }
+            } else if info.action == CLS_POP2 {
+                if stack.len() > 1 { cls_pop(mut stack) }
+                if stack.len() > 1 { cls_pop(mut stack) }
+            } else if info.action == CLS_POP_BEGIN {
+                if stack.len() > 1 { cls_pop(mut stack) }
+                stack.push(info.state)
+            }
+            if info.action != CLS_POP_LESS {
+                if info.k != CK_NONE { toks.push(ClsTok { k: info.k, s: p, e }) }
+                if e == p && info.action == 0 && !done { fail failure("the lexer is stuck at offset $p") }
+                p = e
+            }
+        } else if !done {
+            fail failure("Unrecognized text ${cls_quoted_char(char_at(text, p) ?? 65533)} at offset $p")
+        }
+        if done { break }
+    }
+    toks
+}
+
+fn cls_quoted_char(c: u32) -> str {
+    if c == 9 { return "'\\t'" }
+    if c == 10 { return "'\\n'" }
+    if c == 13 { return "'\\r'" }
+    if c == 0 { return "'\\0'" }
+    if c == 39 { return "'\\''" }
+    if c == 92 { return "'\\\\'" }
+    if c < 32 || (c >= 127 && c <= 160) || c == 173 || (c >= 8203 && c <= 8207) || (c >= 8232 && c <= 8238) || c == 65279 {
+        return "'\\u{${cls_hex(c)}}'"
+    }
+    "'${text_of([c])}'"
+}
+
+fn cls_hex(c: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = if c >= 16 { cls_hex(c / 16) } else { "" }
+    let at = (c % 16).to_u64()
+    out.push(slice(digits, at, at + 1))
+    out
+}
+
+fn cls_pop(mut stack: Vec<u8>) {
+    let _ = stack.pop() catch { NotFound => 0 }
+}

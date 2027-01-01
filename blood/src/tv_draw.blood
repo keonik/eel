@@ -1,0 +1,447 @@
+namespace eel
+
+struct TvOptions {
+    row_indent: f32
+    padding_x: f32
+    padding_y: f32
+    line: f32
+    show_icons: bool
+    pack: str
+    filename_icons: Map<str, str>
+    extension_icons: Map<str, str>
+}
+
+struct TvRow {
+    node: Option<u64>
+    depth: u64
+    directory: bool
+    lines: Vec<str>
+    lw: f32
+    lh: f32
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    icon: Option<str>
+    parent: u64
+    level: u64
+}
+
+fn tv_js_number(v: Json) -> Option<f64> {
+    match v {
+        .Null => .Some(0.0),
+        .Bool { v: b } => .Some(if b { 1.0 } else { 0.0 }),
+        .Int { v: n } => .Some(n.to_f64()),
+        .Float { v: n } => .Some(n),
+        .Str { v: s } => tv_string_number(js_trim(s)),
+        .Arr { items } => {
+            if items.len() == 0 { return .Some(0.0) }
+            if items.len() > 1 { return .None }
+            tv_string_number(js_trim(js_string(items[0].clone())))
+        }
+        _ => .None,
+    }
+}
+
+fn tv_string_number(t: str) -> Option<f64> {
+    if t.is_empty() { return .Some(0.0) }
+    if t.len() > 2 && t.byte(0) == '0' {
+        let p = t.byte(1)
+        let radix: u64 = 0
+        if p == 'x' || p == 'X' { radix = 16 } else if p == 'o' || p == 'O' { radix = 8 } else if p == 'b' || p == 'B' { radix = 2 }
+        if radix > 0 {
+            let total: f64 = 0.0
+            for i in 2..t.len() {
+                let c = t.byte(i)
+                let d: u64 = 99
+                if c >= '0' && c <= '9' { d = (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { d = (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { d = (c - 'A').to_u64() + 10 }
+                if d >= radix { return .None }
+                total = total * radix.to_f64() + d.to_f64()
+            }
+            return .Some(total)
+        }
+    }
+    let digit = false
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c >= '0' && c <= '9' {
+            digit = true
+        } else if c != '.' && c != 'e' && c != 'E' && c != '+' && c != '-' {
+            return .None
+        }
+    }
+    if !digit { return .None }
+    let n = std.num.parse_f64(t) catch { _ => return .None }
+    .Some(n)
+}
+
+fn tv_length(section: Json, key: str, fallback: f32) -> f32 {
+    let .Some(v) = section.get(key) else { return fallback }
+    let .Some(n) = tv_js_number(v) else { return fallback }
+    if std.f64.is_nan(n) || std.f64.is_infinite(n) || n < 0.0 { return fallback }
+    std.num.min<f64>(n, 10000.0).to_f32()
+}
+
+fn tv_icon_map(value: Json) -> Option<Map<str, str>> {
+    if value is .Obj { keys, values } {
+        let out: Map<str, str> = Map.new()
+        for i in 0..keys.len() {
+            if values[i].as_str() is .Some(s) { out.insert(keys[i].clone(), s.clone()) }
+        }
+        return .Some(out)
+    }
+    .None
+}
+
+fn tv_options(src: str) -> TvOptions {
+    let o = TvOptions { row_indent: 10.0, padding_x: 5.0, padding_y: 5.0, line: 1.0, show_icons: false, pack: "", filename_icons: Map.new(), extension_icons: Map.new() }
+    if !src.contains("treeView") && !src.contains("config") { return o }
+    for c in configs(src) {
+        let .Some(sec) = c.get("treeView") else { continue }
+        if !sec.is_object() { continue }
+        o.row_indent = tv_length(sec, "rowIndent", o.row_indent)
+        o.padding_x = tv_length(sec, "paddingX", o.padding_x)
+        o.padding_y = tv_length(sec, "paddingY", o.padding_y)
+        o.line = tv_length(sec, "lineThickness", o.line)
+        if sec.get("showIcons") is .Some(v) { o.show_icons = js_truthy(v) }
+        if sec.get("defaultIconPack") is .Some(v) {
+            if v.as_str() is .Some(s) { o.pack = s.clone() }
+        }
+        if sec.get("filenameIcons") is .Some(v) {
+            if tv_icon_map(v) is .Some(m) { o.filename_icons = m.clone() }
+        }
+        if sec.get("extensionIcons") is .Some(v) {
+            if tv_icon_map(v) is .Some(m) { o.extension_icons = m.clone() }
+        }
+    }
+    o
+}
+
+fn tv_qualify(o: TvOptions, i: str) -> str {
+    if i.contains(":") { return i.clone() }
+    if i == "file" || i == "folder" || o.pack.is_empty() { return "mermaid-treeview:$i" }
+    "${o.pack}:$i"
+}
+
+fn tv_extension(o: TvOptions, name: str) -> Option<str> {
+    let .Some(dot) = rfind(name, ".") else { return .None }
+    if dot == 0 { return .None }
+    let ext = std.text.ascii_lower_str(tail(name, dot))
+    let found = o.extension_icons.lookup(ext)
+    if found.is_none() { found = o.extension_icons.lookup(tail(ext, 1)) }
+    let .Some(s) = found else { return .None }
+    if s.is_empty() { return .None }
+    .Some(s.clone())
+}
+
+fn tv_icon(o: TvOptions, name: str, directory: bool, icon: Option<str>) -> Option<str> {
+    if icon is .Some(i) {
+        if i == "none" { return .None }
+        return .Some(tv_qualify(o, i))
+    }
+    if !o.show_icons { return .None }
+    if !directory {
+        let found: Option<str> = .None
+        if o.filename_icons.lookup(name.clone()) is .Some(s) {
+            if !s.is_empty() { found = .Some(s.clone()) }
+        }
+        if found.is_none() { found = tv_extension(o, name) }
+        if found is .Some(i) {
+            if i == "none" { return .None }
+            return .Some(tv_qualify(o, i))
+        }
+    }
+    .Some(if directory { "mermaid-treeview:folder" } else { "mermaid-treeview:file" })
+}
+
+fn tv_label_lines(name: str, markdown: bool) -> Vec<str> {
+    let simple = !(name.contains("<") || name.contains("&") || name.contains("\n") || name.contains("\\")) && !(markdown && (name.contains("*") || name.contains("_") || name.contains("`")))
+    let text = if simple {
+        name.clone()
+    } else if markdown {
+        flow_plain_label(slice(name, 1, name.len() - 1), FL_MARKDOWN)
+    } else {
+        flow_plain_label(name, FL_TEXT)
+    }
+    text.split("\n")
+}
+
+fn tv_joined_label(d: str) -> str {
+    let parts = tv_label_lines(d, false)
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push(" ") }
+        out.push(parts[i])
+    }
+    out
+}
+
+fn tv_label_x(row: TvRow, padding_x: f32) -> f32 {
+    let slot: f32 = if row.icon.is_some() { 18.0 } else { 0.0 }
+    row.x + padding_x + slot
+}
+
+fn tv_line(mut o: std.bytes.Bytes, x1: f32, y1: f32, x2: f32, y2: f32) {
+    o.push_str("<line x1=\"")
+    kit_num(mut o, x1)
+    o.push_str("\" y1=\"")
+    kit_num(mut o, y1)
+    o.push_str("\" x2=\"")
+    kit_num(mut o, x2)
+    o.push_str("\" y2=\"")
+    kit_num(mut o, y2)
+    o.push_str("\"/>")
+}
+
+fn tv_is_class_safe(c: str) -> bool {
+    if c.is_empty() { return false }
+    for i in 0..c.len() {
+        if !(is_word_b(c.byte(i)) || c.byte(i) == '-') { return false }
+    }
+    true
+}
+
+fn tv_box(mut o: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32) {
+    o.push_str("<rect x=\"")
+    kit_num(mut o, x)
+    o.push_str("\" y=\"")
+    kit_num(mut o, y)
+    o.push_str("\" width=\"")
+    kit_num(mut o, w)
+    o.push_str("\" height=\"")
+    kit_num(mut o, h)
+}
+
+fn tv_translate(mut o: std.bytes.Bytes, x: f32, y: f32) {
+    o.push_str("translate(")
+    kit_num(mut o, x)
+    o.push_str(" ")
+    kit_num(mut o, y)
+    o.push_str(")")
+}
+
+fn tv_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let doc = tv_parse(src)?
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let opt = tv_options(src)
+    let tm = kit_tm(16.0)
+    let font_size: f32 = 16.0
+    let line_h: f32 = font_size * 1.1172
+    let mid: f32 = font_size * 0.26
+    let rows: Vec<TvRow> = []
+    let open: Vec<u64> = []
+    let top: f32 = 0.0
+    for index in 0..doc.nodes.len() + 1 {
+        let node: Option<u64> = .None
+        let lines: Vec<str> = []
+        let directory = true
+        let depth: u64 = 0
+        let parent: u64 = 0
+        let level: u64 = 0
+        let icon: Option<str> = .None
+        if index == 0 {
+            lines.push("/")
+            icon = tv_icon(opt, "/", true, .None)
+        } else {
+            let k = index - 1
+            node = .Some(k)
+            level = doc.nodes[k].level
+            while !open.is_empty() && level <= rows[open[open.len() - 1]].level {
+                let _ = open.pop() catch { _ => 0 }
+            }
+            if !open.is_empty() { parent = open[open.len() - 1] }
+            lines = tv_label_lines(doc.nodes[k].name, doc.nodes[k].markdown)
+            directory = doc.nodes[k].directory
+            depth = rows[parent].depth + 1
+            icon = tv_icon(opt, doc.nodes[k].name, directory, doc.nodes[k].icon.clone())
+            open.push(index)
+        }
+        let x = depth.to_f32() * (opt.row_indent + opt.padding_x)
+        let slot: f32 = if icon.is_some() { 18.0 } else { 0.0 }
+        let empty = lines.len() == 1 && lines[0].is_empty()
+        let widest: f32 = 0.0
+        for l in lines { widest = max32(widest, kit_width(tm, l)) }
+        let bold: f32 = if directory { 1.045 } else { 1.0 }
+        let lw = widest * bold
+        let lh: f32 = if empty { 0.0 } else { line_h * lines.len().to_f32() }
+        let h = lh + 2.0 * opt.padding_y
+        rows.push(TvRow { node: move node, depth, directory, lines, lw, lh, x, y: top, w: lw + 2.0 * opt.padding_x + slot, h, icon: move icon, parent, level })
+        top += h
+    }
+    let n = rows.len()
+    let width: f32 = 0.0
+    for i in 0..n { width = max32(width, rows[i].x + rows[i].w) }
+    let height = rows[n - 1].y + rows[n - 1].h
+    let has_desc = false
+    for i in 0..doc.nodes.len() {
+        if doc.nodes[i].description.is_some() { has_desc = true }
+    }
+    let desc_x: f32 = 0.0
+    if has_desc {
+        let right: f32 = -340282346638528859811704183484516925440.0
+        for i in 0..n { right = max32(right, tv_label_x(rows[i], opt.padding_x) + rows[i].lw) }
+        desc_x = right + 16.0
+        for i in 0..doc.nodes.len() {
+            if doc.nodes[i].description is .Some(d) { width = max32(width, desc_x + kit_width(tm, tv_joined_label(d)) + opt.padding_x) }
+        }
+    }
+    let marked: Vec<u64> = []
+    let marked_w: Vec<f32> = []
+    for i in 0..n {
+        let .Some(k) = rows[i].node else { continue }
+        let .Some(c) = doc.nodes[k].css_class.clone() else { continue }
+        if c != "highlight" { continue }
+        let w = width - rows[i].x + 8.0
+        marked.push(i)
+        marked_w.push(w)
+        width = max32(width, rows[i].x + w + 2.0)
+    }
+    let last_child: Vec<u64> = []
+    for _i in 0..n { last_child.push(n) }
+    for i in 1..n {
+        let p = rows[i].parent
+        last_child[p] = i
+    }
+    let t = opt.line
+    let x0 = (0.0 - t) / 2.0
+    let y0: f32 = 0.0
+    let x1 = width
+    let y1 = height
+    for i in 0..n {
+        x1 = max32(x1, tv_label_x(rows[i], opt.padding_x) + rows[i].lw)
+        if rows[i].icon.is_some() { x1 = max32(x1, rows[i].x + opt.padding_x + 14.0) }
+    }
+    for i in 0..marked.len() { x1 = max32(x1, rows[marked[i]].x + marked_w[i] + 0.5) }
+    x0 = min32(x0, 0.0 - t / 2.0)
+    y0 = min32(y0, 0.0 - t / 2.0)
+    x1 += t / 2.0
+    y1 = max32(y1, height) + t / 2.0
+    let margin: f32 = 8.0
+    let vx = x0 - margin
+    let vy = y0 - margin
+    let vw = x1 - x0 + 2.0 * margin
+    let vh = y1 - y0 + 2.0 * margin
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let dir_ink = readable(look.series(0), look.bg, 4.5)
+    let line_ink = readable(mix(look.line, look.bg, 0.7), look.bg, 2.2)
+    let icon_ink = readable(mix(look.text, look.bg, 0.65), look.bg, 3.0)
+    let desc_ink = readable("#6a9955", look.bg, 3.2)
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    kit_num(mut o, vx)
+    o.push_str(" ")
+    kit_num(mut o, vy)
+    o.push_str(" ")
+    kit_num(mut o, vw)
+    o.push_str(" ")
+    kit_num(mut o, vh)
+    o.push_str("\" width=\"")
+    kit_num(mut o, vw)
+    o.push_str("\" height=\"")
+    kit_num(mut o, vh)
+    let font = look.font.replace("\"", "'")
+    o.push_str("\" font-family=\"$font\" font-size=\"16\">")
+    if !doc.acc_title.is_empty() {
+        o.push_str("<title>")
+        sk_esc(doc.acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push_str("<desc>")
+        sk_esc(doc.acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    tv_box(mut o, vx, vy, vw, vh)
+    o.push_str("\" fill=\"${look.bg}\"/>")
+    for i in 0..marked.len() {
+        let r = marked[i]
+        tv_box(mut o, rows[r].x, rows[r].y + 1.0, marked_w[i], max32(rows[r].h - 2.0, 0.0))
+        o.push_str("\" rx=\"3\" fill=\"#ffc107\" fill-opacity=\".15\" stroke=\"#ffc107\" stroke-width=\"1\"/>")
+    }
+    o.push_str("<g stroke=\"$line_ink\" stroke-width=\"")
+    kit_num(mut o, t)
+    o.push_str("\">")
+    for i in 0..n {
+        if i > 0 {
+            let y = rows[i].y + rows[i].h / 2.0
+            tv_line(mut o, rows[i].x - opt.row_indent, y, rows[i].x, y)
+        }
+        let lc = last_child[i]
+        if lc != n {
+            let x = rows[i].x + opt.padding_x
+            tv_line(mut o, x, rows[i].y + rows[i].h, x, rows[lc].y + rows[lc].h / 2.0 + t / 2.0)
+        }
+    }
+    o.push_str("</g>")
+    let missing: Vec<str> = []
+    for i in 0..n {
+        let .Some(name) = rows[i].icon.clone() else { continue }
+        let gx = rows[i].x + opt.padding_x
+        let gy = rows[i].y + opt.padding_y
+        if name == "mermaid-treeview:folder" {
+            o.push_str("<path fill=\"$icon_ink\" transform=\"")
+            tv_translate(mut o, gx, gy)
+            o.push_str(" scale(.5833)\" d=\"M10.59 4.59A2 2 0 0 0 9.17 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.17z\"/>")
+        } else if name == "mermaid-treeview:file" {
+            o.push_str("<path fill=\"$icon_ink\" fill-rule=\"evenodd\" transform=\"")
+            tv_translate(mut o, gx, gy)
+            o.push_str(" scale(.5833)\" d=\"M6 2a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8.83a2 2 0 0 0-.59-1.42l-4.82-4.82A2 2 0 0 0 13.17 2H6Zm7.5 1.9l4.6 4.6h-3.6a1 1 0 0 1-1-1V3.9Z\"/>")
+        } else {
+            if !missing.contains(name.clone()) { missing.push(name.clone()) }
+            o.push_str("<g transform=\"")
+            tv_translate(mut o, gx, gy)
+            o.push_str(" scale(0.1750)\"><rect width=\"80\" height=\"80\" fill=\"#087ebf\"/><text x=\"21.16\" y=\"64.67\" fill=\"#fff\" font-family=\"Arial, Arimo, sans-serif\" font-size=\"67.75\">?</text></g>")
+        }
+    }
+    let notes: Vec<str> = []
+    if !missing.is_empty() {
+        let list = ""
+        for i in 0..missing.len() {
+            if i > 0 { list.push(", ") }
+            list.push(missing[i])
+        }
+        notes.push("icons not drawn (no icon packs): $list; each shows as a `?` square, as in Mermaid with no icons extension")
+    }
+    o.push_str("<g fill=\"${look.text}\" xml:space=\"preserve\">")
+    for i in 0..n {
+        let x = tv_label_x(rows[i], opt.padding_x)
+        let cy = rows[i].y + rows[i].h / 2.0
+        let cls: Option<str> = .None
+        let description: Option<str> = .None
+        if rows[i].node is .Some(k) {
+            cls = doc.nodes[k].css_class.clone()
+            description = doc.nodes[k].description.clone()
+        }
+        for k in 0..rows[i].lines.len() {
+            if rows[i].lines[k].is_empty() { continue }
+            let y = cy - rows[i].lh / 2.0 + line_h * (k.to_f32() + 0.5) + mid
+            o.push_str("<text x=\"")
+            kit_num(mut o, x)
+            o.push_str("\" y=\"")
+            kit_num(mut o, y)
+            o.push_str("\"")
+            if rows[i].directory { o.push_str(" fill=\"$dir_ink\" font-weight=\"bold\"") }
+            if cls is .Some(c) {
+                if tv_is_class_safe(c) { o.push_str(" class=\"$c\"") }
+            }
+            o.push_str(">")
+            sk_esc(rows[i].lines[k], mut o)
+            o.push_str("</text>")
+        }
+        if description is .Some(d) {
+            o.push_str("<text x=\"")
+            kit_num(mut o, desc_x)
+            o.push_str("\" y=\"")
+            kit_num(mut o, cy + mid)
+            o.push_str("\" fill=\"$desc_ink\" font-style=\"italic\">")
+            sk_esc(tv_joined_label(d), mut o)
+            o.push_str("</text>")
+        }
+    }
+    o.push_str("</g></svg>")
+    let svg = o.to_str() catch { _ => fail failure("the drawing is not valid text") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms - layout_ms
+    Rendered { svg, notes, built_ms, layout_ms, draw_ms }
+}

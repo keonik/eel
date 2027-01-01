@@ -1,0 +1,1097 @@
+namespace eel
+
+const CB_HEAD_GAP: f64 = 16.0
+const CB_HEAD_CLEAR: f64 = 4.0
+const CB_FRAME_PAD: f64 = 40.0
+const CB_LEGEND_GAP: f64 = 24.0
+const CB_SWATCH: f64 = 12.0
+const CB_SWATCH_GAP: f64 = 6.0
+const CB_ROW_GAP: f64 = 6.0
+const CB_CORNER: f64 = 8.0
+const CB_CSS_NAMES: str = " aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent "
+
+struct CbCfg {
+    padding: f64
+    shape_padding: f64
+    width: f64
+    wrap: bool
+    wrap_all: bool
+    use_max_width: bool
+    show_stereotypes: bool
+    hide_stereotypes: Vec<str>
+    person_wrap: Option<f64>
+    font: Json
+}
+
+fn cb_finite_number(s: str) -> Option<f64> {
+    let n = std.num.parse_f64(s) catch { _ => return .None }
+    if std.f64.is_nan(n) || std.f64.is_infinite(n) { return .None }
+    .Some(n)
+}
+
+fn cb_num(v: Json) -> Option<f64> {
+    match v {
+        .Int { v: n } => .Some(n.to_f64()),
+        .Float { v: n } => if std.f64.is_nan(n) || std.f64.is_infinite(n) { .None } else { .Some(n) },
+        .Str { v: s } => cb_finite_number(trim(s)),
+        _ => .None,
+    }
+}
+
+fn cb_merge(mut into: Json, section: Json) {
+    if section is .Obj { keys, values } {
+        for i in 0..keys.len() { into.set(keys[i], values[i].clone()) }
+    }
+}
+
+fn cb_len(section: Json, key: str) -> Option<f64> {
+    let .Some(v) = section.get(key) else { return .None }
+    let .Some(n) = cb_num(v) else { return .None }
+    if n >= 0.0 { .Some(n) } else { .None }
+}
+
+fn cb_bool_or(section: Json, key: str, fallback: bool) -> bool {
+    if section.get(key) is .Some(v) {
+        if v is .Bool { v: b } { return b }
+    }
+    fallback
+}
+
+fn cb_cfg(src: str) -> CbCfg {
+    let c4 = Json.object()
+    let beta = Json.object()
+    let root_wrap: Option<bool> = .None
+    for cfg in configs(src) {
+        if cfg.get("wrap") is .Some(w) {
+            if w is .Bool { v: b } { root_wrap = .Some(b) }
+        }
+        if cfg.get("c4") is .Some(m) { cb_merge(mut c4, m) }
+        if cfg.get("c4beta") is .Some(m) { cb_merge(mut beta, m) }
+    }
+    let hide: Vec<str> = []
+    if beta.get("hideStereotypes") is .Some(h) {
+        if h is .Arr { items } {
+            for item in items {
+                if item is .Str { v: s } { hide.push(s.clone()) }
+            }
+        }
+    }
+    let person_wrap = cb_len(beta, "personWrappingWidth")
+    let section_wrap = cb_bool_or(c4, "wrap", true)
+    let wrap = section_wrap
+    let wrap_all = false
+    if root_wrap is .Some(b) {
+        wrap = b
+        wrap_all = b
+    }
+    CbCfg {
+        padding: cb_len(beta, "diagramPadding") ?? 10.0,
+        shape_padding: cb_len(c4, "c4ShapePadding") ?? 20.0,
+        width: cb_len(c4, "width") ?? 216.0,
+        wrap,
+        wrap_all,
+        use_max_width: cb_bool_or(beta, "useMaxWidth", true),
+        show_stereotypes: cb_bool_or(beta, "showStereotypes", true),
+        hide_stereotypes: hide,
+        person_wrap,
+        font: c4.clone(),
+    }
+}
+
+fn cb_font_size(cfg: CbCfg, prefix: str, fallback: f64) -> f64 {
+    let .Some(v) = cfg.font.get("${prefix}FontSize") else { return fallback }
+    let found = cb_num(v)
+    if found.is_none() {
+        if v is .Str { v: s } {
+            let t = trim(s)
+            while t.ends_with("px") { t = slice(t, 0, t.len() - 2) }
+            found = cb_finite_number(t)
+        }
+    }
+    let .Some(size) = found else { return fallback }
+    if size > 0.0 && size < 1000.0 { size } else { fallback }
+}
+
+fn cb_all_hex(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+fn cb_hex_value(c: u8) -> u64 {
+    if c >= '0' && c <= '9' { return (c - '0').to_u64() }
+    if c >= 'a' && c <= 'f' { return (c - 'a').to_u64() + 10 }
+    (c - 'A').to_u64() + 10
+}
+
+fn cb_channel(h: str, i: u64, w: u64) -> u64 {
+    if w == 1 { return cb_hex_value(h.byte(i)) * 17 }
+    cb_hex_value(h.byte(i)) * 16 + cb_hex_value(h.byte(i + 1))
+}
+
+fn cb_style_colour(v: str) -> Option<str> {
+    if v.starts_with("#") {
+        let h = tail(v, 1)
+        let n = h.len()
+        if (n == 3 || n == 6) && cb_all_hex(h) { return .Some(std.text.ascii_lower_str(v)) }
+        if (n == 4 || n == 8) && cb_all_hex(h) {
+            let w: u64 = if n == 4 { 1 } else { 2 }
+            let alpha = fixed(cb_channel(h, 3 * w, w).to_f64() / 255.0, 3)
+            return .Some("rgba(${cb_channel(h, 0, w)},${cb_channel(h, w, w)},${cb_channel(h, 2 * w, w)},$alpha)")
+        }
+        return .None
+    }
+    if v.contains("(") {
+        if parse_color(v).is_some() { return .Some(v.clone()) }
+        return .None
+    }
+    let l = std.text.ascii_lower_str(v)
+    if l == "currentcolor" { return .Some("currentColor") }
+    if !l.contains(" ") && !l.is_empty() && CB_CSS_NAMES.contains(" $l ") { return .Some(l) }
+    .None
+}
+
+fn cb_kind_text(kind: str, external: bool, dark: bool) -> str {
+    if external { return if dark { "#bfbfbf" } else { "#6c6c6c" } }
+    if kind == "person" { return if dark { "#449ff4" } else { "#08427b" } }
+    if kind == "softwareSystem" { return if dark { "#51a0ec" } else { "#1168bd" } }
+    if kind == "component" { return if dark { "#6eaeed" } else { "#216ec8" } }
+    if kind == "infrastructureNode" { return if dark { "#9e9e9e" } else { "#6b6b6b" } }
+    if dark { "#60a0dc" } else { "#296eb8" }
+}
+
+fn cb_kind_outline(kind: str, external: bool, dark: bool) -> str {
+    if external { return if dark { "#b0b0b0" } else { "#8a8a8a" } }
+    if kind == "person" { return if dark { "#0a7fe5" } else { "#073b6f" } }
+    if kind == "softwareSystem" { return if dark { "#3d84c7" } else { "#3c7fc0" } }
+    if kind == "component" { return if dark { "#96c7f7" } else { "#5591ce" } }
+    if kind == "infrastructureNode" { return if dark { "#8d8d8d" } else { "#5a5a5a" } }
+    if dark { "#62a3e0" } else { "#3c7fc0" }
+}
+
+struct CbSaid {
+    fill: Option<str>
+    stroke: Option<str>
+    color: Option<str>
+    line: Option<str>
+    shape: Option<str>
+}
+
+fn cb_said(doc: CbDoc, targets: [str], mut bad: Vec<str>) -> CbSaid {
+    let fill: Option<str> = .None
+    let stroke: Option<str> = .None
+    let color: Option<str> = .None
+    let line: Option<str> = .None
+    let shape: Option<str> = .None
+    for t in targets {
+        for st in doc.styles {
+            if st.target != t { continue }
+            for e in st.entries {
+                if e.key == "fill" || e.key == "stroke" || e.key == "color" {
+                    let c = cb_style_colour(e.value)
+                    if c.is_none() {
+                        let m = "`${e.key}:${e.value}` in `style ${st.target}` at line ${st.line} is not a colour"
+                        if !bad.contains(m.clone()) { bad.push(m.clone()) }
+                    }
+                    if e.key == "fill" {
+                        fill = c.clone()
+                    } else if e.key == "stroke" {
+                        stroke = c.clone()
+                    } else {
+                        color = c.clone()
+                    }
+                } else if e.key == "line" {
+                    line = .Some(e.value.clone())
+                } else if e.key == "shape" {
+                    shape = .Some(e.value.clone())
+                }
+            }
+        }
+    }
+    CbSaid { fill, stroke, color, line, shape }
+}
+
+fn cb_targets(kind: str, tags: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(kind.clone())
+    for t in tags { out.push(t.clone()) }
+    out
+}
+
+fn cb_stereotype(kind: str) -> str {
+    if kind == "person" { return "Person" }
+    if kind == "softwareSystem" { return "Software System" }
+    if kind == "component" { return "Component" }
+    if kind == "infrastructureNode" { return "Infrastructure Node" }
+    if kind == "group" { return "Group" }
+    if kind == "deploymentNode" { return "Deployment Node" }
+    "Container"
+}
+
+struct CbField {
+    text: str
+    md: bool
+}
+
+fn cb_field(markdown: [str], name: str, value: str, mut md: Vec<bool>) -> str {
+    let is_md = false
+    for m in markdown {
+        if m == name { is_md = true }
+    }
+    if value.len() < 2 { is_md = false }
+    if is_md {
+        md[0] = true
+        return flow_plain_label(slice(value, 1, value.len() - 1), FL_MARKDOWN)
+    }
+    flow_plain_label(value, FL_TEXT)
+}
+
+struct CbLeaf {
+    sections: Vec<Option<C4Txt>>
+    text_h: f64
+    shape: u8
+    dx: f64
+    dy: f64
+    w: f64
+    h: f64
+    node: u64
+    el: u64
+}
+
+struct CbFrame {
+    header: Vec<Option<C4Txt>>
+    head: f64
+    head_w: f64
+    el: u64
+}
+
+@derive(Copy)
+struct CbShown {
+    frame: bool
+    at: u64
+}
+
+@derive(Copy)
+struct CbPt {
+    x: f64
+    y: f64
+}
+
+@derive(Copy)
+struct CbBox {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+struct CbRel {
+    route: Vec<CbPt>
+    label: Option<C4Txt>
+    techn: Option<C4Txt>
+    lbox: Option<CbBox>
+    rel: u64
+}
+
+struct CbRow {
+    label: C4Txt
+    fill: str
+    stroke: str
+}
+
+fn cb_reversed(pts: [Pt]) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    let i = pts.len()
+    while i > 0 {
+        i -= 1
+        out.push(pts[i])
+    }
+    out
+}
+
+fn cb_clip_into(pts: [Pt], r: LyRect, from_end: bool) -> Vec<Pt> {
+    let work: Vec<Pt> = []
+    if from_end && pts.len() >= 2 {
+        work = cb_reversed(pts)
+    } else {
+        for p in pts { work.push(p) }
+    }
+    if pts.len() < 2 { return work }
+    let out: u64 = 0
+    while out < work.len() {
+        let p = work[out]
+        if !(p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h) { break }
+        out += 1
+    }
+    if out == work.len() || out == 0 {
+        return if from_end { cb_reversed(work) } else { work }
+    }
+    let a = work[out - 1]
+    let b = work[out]
+    let best: f32 = 1.0
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    for side in 0..4 {
+        let vertical = side < 2
+        let edge = if side == 0 { r.x } else if side == 1 { r.x + r.w } else if side == 2 { r.y } else { r.y + r.h }
+        let lo = if vertical { r.y } else { r.x }
+        let hi = if vertical { r.y + r.h } else { r.x + r.w }
+        let d0 = if vertical { dx } else { dy }
+        let d1 = if vertical { dy } else { dx }
+        let o0 = if vertical { a.x } else { a.y }
+        let o1 = if vertical { a.y } else { a.x }
+        if abs32(d0) < 0.000001 { continue }
+        let t = (edge - o0) / d0
+        let at = o1 + d1 * t
+        if t >= 0.0 && t <= 1.0 && at >= lo - 0.01 && at <= hi + 0.01 { best = min32(best, t) }
+    }
+    let cut: Vec<Pt> = []
+    cut.push(Pt { x: a.x + dx * best, y: a.y + dy * best })
+    for i in out..work.len() { cut.push(work[i]) }
+    if from_end { cb_reversed(cut) } else { cut }
+}
+
+fn cb_stepped(pts: [Pt], sideways: bool) -> Vec<CbPt> {
+    let out: Vec<CbPt> = []
+    for i in 0..pts.len() {
+        let p = pts[i]
+        if i > 0 {
+            let a = pts[i - 1]
+            if abs32(p.x - a.x) > 0.5 && abs32(p.y - a.y) > 0.5 {
+                if sideways {
+                    let m = (a.x + p.x) / 2.0
+                    out.push(CbPt { x: m.to_f64(), y: a.y.to_f64() })
+                    out.push(CbPt { x: m.to_f64(), y: p.y.to_f64() })
+                } else {
+                    let m = (a.y + p.y) / 2.0
+                    out.push(CbPt { x: a.x.to_f64(), y: m.to_f64() })
+                    out.push(CbPt { x: p.x.to_f64(), y: m.to_f64() })
+                }
+            }
+        }
+        out.push(CbPt { x: p.x.to_f64(), y: p.y.to_f64() })
+    }
+    out
+}
+
+fn cb_segment_span(a: CbPt, b: CbPt, y0: f64, y1: f64) -> Option<CbPt> {
+    if a.y == b.y {
+        if a.y >= y0 && a.y <= y1 { return .Some(CbPt { x: std.f64.min(a.x, b.x), y: std.f64.max(a.x, b.x) }) }
+        return .None
+    }
+    let ta = (y0 - a.y) / (b.y - a.y)
+    let tb = (y1 - a.y) / (b.y - a.y)
+    let lo = std.f64.max(std.f64.min(ta, tb), 0.0)
+    let hi = std.f64.min(std.f64.max(ta, tb), 1.0)
+    if lo > hi { return .None }
+    let xa = a.x + (b.x - a.x) * lo
+    let xb = a.x + (b.x - a.x) * hi
+    .Some(CbPt { x: std.f64.min(xa, xb), y: std.f64.max(xa, xb) })
+}
+
+fn cb_header_centre(lo: f64, hi: f64, width: f64, mut blocked: Vec<CbPt>, preferred: f64) -> f64 {
+    blocked.sort_by { a, b => if a.x < b.x { .Less } else if a.x > b.x { .Greater } else { .Equal } }
+    let gaps: Vec<CbPt> = []
+    let from = lo
+    for span in blocked {
+        if span.x > from { gaps.push(CbPt { x: from, y: std.f64.min(span.x, hi) }) }
+        from = std.f64.max(from, span.y)
+    }
+    if from < hi { gaps.push(CbPt { x: from, y: hi }) }
+    let best: Option<f64> = .None
+    for g in gaps {
+        if g.y - g.x < width { continue }
+        let c = std.f64.min(std.f64.max(preferred, g.x + width / 2.0), g.y - width / 2.0)
+        let better = true
+        if best is .Some(v) { better = std.f64.abs(c - preferred) < std.f64.abs(v - preferred) }
+        if better { best = .Some(c) }
+    }
+    best ?? preferred
+}
+
+fn cb_element_index(index: Map<str, u64>, id: str) -> u64 { index.lookup(id) ?? 0 }
+
+fn cb_inside_frame(doc: CbDoc, index: Map<str, u64>, frame_el: u64, el: u64) -> bool {
+    let cur = el
+    loop {
+        if cur == frame_el { return true }
+        if doc.elements[cur].parent is .Some(p) {
+            cur = cb_element_index(index, p)
+        } else {
+            break
+        }
+    }
+    false
+}
+
+fn cb_size_of(t: Option<C4Txt>) -> Option<C4Size> {
+    let .Some(x) = t else { return .None }
+    .Some(C4Size { w: x.w, h: x.h, dx: 0.0, dy: 0.0 })
+}
+
+fn cb_node_of(shown: [CbShown], leaves: [CbLeaf], members: Map<u64, Vec<u64>>, anchor: Map<u64, u64>, i: u64, other: u64) -> u64 {
+    if !shown[i].frame { return leaves[shown[i].at].node }
+    if members.lookup(i) is .Some(m) {
+        let pick = m[0]
+        let found = false
+        for x in m {
+            if x != other && !found {
+                pick = x
+                found = true
+            }
+        }
+        return leaves[shown[pick].at].node
+    }
+    anchor.lookup(i) ?? 0
+}
+
+fn cb_rect(mut o: std.bytes.Bytes, paint: str, x: f64, y: f64, w: f64, h: f64) {
+    o.push_str("<rect $paint x=\"${c4_num(x)}\" y=\"${c4_num(y)}\" width=\"${c4_num(w)}\" height=\"${c4_num(h)}\" rx=\"12\"/>")
+}
+
+fn cb_draw_leaf(mut o: std.bytes.Bytes, doc: CbDoc, l: CbLeaf, x: f64, y: f64, fill: str, stroke: str, ink: str, external: bool) {
+    let w = l.w
+    let h = l.h
+    let kind = doc.elements[l.el].kind.clone()
+    let id = doc.elements[l.el].id.clone()
+    o.push_str("<g class=\"node c4-shape c4-$kind")
+    if external { o.push_str(" c4-external") }
+    o.push_str("\" data-id=\"")
+    c4_esc(id, mut o)
+    o.push_str("\">")
+    let f = c4_escaped(fill)
+    let s = c4_escaped(stroke)
+    let paint = "class=\"label-container\" fill=\"$f\" stroke=\"$s\" stroke-width=\"2\""
+    let line = "fill=\"none\" stroke=\"$s\" stroke-width=\"2\""
+    if l.shape == C4_PERSON {
+        let r = c4_person_head(w)
+        let top = 2.0 * r - r * C4_OVERLAP
+        cb_rect(mut o, paint, x, y + top, w, h - top)
+        o.push_str("<circle $paint cx=\"${c4_num(x + w / 2.0)}\" cy=\"${c4_num(y + r)}\" r=\"${c4_num(r)}\"/>")
+    } else if l.shape == C4_CYL {
+        let rx = c4_num(w / 2.0)
+        let ry = std.f64.min(c4_cap_ry(w), h / 2.0)
+        let rys = c4_num(ry)
+        let le = c4_num(x)
+        let r = c4_num(x + w)
+        let t = c4_num(y + ry)
+        let bt = c4_num(y + h - ry)
+        o.push_str("<path $paint d=\"M$le,${t}A$rx,$rys 0 0 1 $r,${t}L$r,${bt}A$rx,$rys 0 0 1 $le,${bt}Z\"/>")
+        o.push_str("<path $line d=\"M$le,${t}A$rx,$rys 0 0 0 $r,$t\"/>")
+    } else {
+        cb_rect(mut o, paint, x, y, w, h)
+    }
+    o.push_str("<g class=\"label\" data-id=\"")
+    c4_esc(id, mut o)
+    o.push_str("\">")
+    let cx = x + w / 2.0 + l.dx
+    let ty = y + h / 2.0 + l.dy - l.text_h / 2.0
+    for k in 0..3 {
+        if l.sections[k] is .Some(t) {
+            let class = if k == 0 { "c4-name" } else if k == 1 { "c4-type" } else { "c4-descr" }
+            c4_text_at(mut o, t, cx, ty, class, ink, .None)
+            ty += t.h + C4_SECTION_GAP
+        }
+    }
+    o.push_str("</g></g>")
+}
+
+fn cb_point(mut o: std.bytes.Bytes, x: f64, y: f64) {
+    c4_n(mut o, x)
+    o.push_str(",")
+    c4_n(mut o, y)
+}
+
+fn cb_sign(v: f64) -> f64 { if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }
+
+fn cb_unit(a: CbPt, b: CbPt) -> CbPt needs { Libm } {
+    let d = Libm.hypotenuse(b.x - a.x, b.y - a.y)
+    if d == 0.0 { return CbPt { x: 0.0, y: 0.0 } }
+    CbPt { x: (b.x - a.x) / d, y: (b.y - a.y) / d }
+}
+
+fn cb_draw_relation(mut o: std.bytes.Bytes, rel: CbRelation, r: CbRel, ox: f64, oy: f64, s: CbSaid, look: Look) needs { Libm } {
+    let stroke = flow_or(s.stroke.clone(), look.text)
+    let pts: Vec<CbPt> = []
+    for p in r.route { pts.push(CbPt { x: p.x + ox, y: p.y + oy }) }
+    if pts.len() < 2 { return }
+    let id = "${rel.from}->${rel.to}"
+    o.push_str("<g class=\"c4-relation\" data-id=\"")
+    c4_esc(id, mut o)
+    o.push_str("\">")
+    let k = pts.len()
+    let sd = cb_unit(pts[1], pts[0])
+    let ed = cb_unit(pts[k - 2], pts[k - 1])
+    let line: Vec<CbPt> = []
+    for p in pts { line.push(p) }
+    if rel.start_arrow { line[0] = CbPt { x: pts[0].x - sd.x * C4_ARROW, y: pts[0].y - sd.y * C4_ARROW } }
+    if rel.end_arrow { line[k - 1] = CbPt { x: pts[k - 1].x - ed.x * C4_ARROW, y: pts[k - 1].y - ed.y * C4_ARROW } }
+    o.push_str("<path class=\"c4-rel\" d=\"M")
+    cb_point(mut o, line[0].x, line[0].y)
+    for i in 1..k - 1 {
+        let prev = line[i - 1]
+        let at = line[i]
+        let next = line[i + 1]
+        let ix = cb_sign(at.x - prev.x)
+        let iy = cb_sign(at.y - prev.y)
+        let jx = cb_sign(next.x - at.x)
+        let jy = cb_sign(next.y - at.y)
+        let rr = std.f64.min(std.f64.min(CB_CORNER, Libm.hypotenuse(at.x - prev.x, at.y - prev.y) / 2.0), Libm.hypotenuse(next.x - at.x, next.y - at.y) / 2.0)
+        let straight = (ix == jx && iy == jy) || rr <= 0.0
+        o.push_str("L")
+        if straight {
+            cb_point(mut o, at.x, at.y)
+            continue
+        }
+        cb_point(mut o, at.x - ix * rr, at.y - iy * rr)
+        o.push_str("Q")
+        cb_point(mut o, at.x, at.y)
+        o.push_str(" ")
+        cb_point(mut o, at.x + jx * rr, at.y + jy * rr)
+    }
+    o.push_str("L")
+    cb_point(mut o, line[k - 1].x, line[k - 1].y)
+    o.push_str("\" fill=\"none\" stroke=\"")
+    c4_esc(stroke, mut o)
+    o.push_str("\" stroke-width=\"1\"")
+    if s.line is .Some(kind) {
+        if kind == "dashed" { o.push_str(" stroke-dasharray=\"6 4\"") }
+        if kind == "dotted" { o.push_str(" stroke-dasharray=\"2 3\"") }
+    }
+    o.push_str("/>")
+    if rel.start_arrow { c4_arrowhead(mut o, pts[0].x, pts[0].y, sd.x, sd.y, stroke) }
+    if rel.end_arrow { c4_arrowhead(mut o, pts[k - 1].x, pts[k - 1].y, ed.x, ed.y, stroke) }
+    if r.lbox is .Some(b) {
+        let bx = b.x + ox
+        let by = b.y + oy
+        o.push_str("<g class=\"edgeLabel\" data-id=\"")
+        c4_esc(id, mut o)
+        o.push_str("\"><rect x=\"")
+        c4_n(mut o, bx)
+        o.push_str("\" y=\"")
+        c4_n(mut o, by)
+        o.push_str("\" width=\"")
+        c4_n(mut o, b.w)
+        o.push_str("\" height=\"")
+        c4_n(mut o, b.h)
+        o.push_str("\" rx=\"6\" fill=\"${look.label_bg}\" stroke=\"")
+        c4_esc(stroke, mut o)
+        o.push_str("\" stroke-width=\"1\"/>")
+        let chosen = look.text.clone()
+        if s.color is .Some(c) {
+            if parse_color(c) is .Some(parsed) { chosen = parsed.clone() }
+        }
+        let ink = readable(chosen, look.label_bg, 4.5)
+        let y = by + C4_LABEL_ROOM_Y / 2.0
+        if r.label is .Some(t) {
+            c4_text_at(mut o, t, bx + b.w / 2.0, y, "c4-label", ink, .None)
+            y += t.h
+        }
+        if r.techn is .Some(t) { c4_text_at(mut o, t, bx + b.w / 2.0, y, "c4-label", ink, .None) }
+        o.push_str("</g>")
+    }
+    o.push_str("</g>")
+}
+
+fn cb_parsed_colour(v: Option<str>) -> Option<str> {
+    let .Some(s) = v else { return .None }
+    parse_color(s)
+}
+
+fn cb_ink(s: CbSaid, look: Look, otherwise: str) -> str {
+    let color = cb_parsed_colour(s.color.clone())
+    let fill = cb_parsed_colour(s.fill.clone())
+    if color is .Some(c) {
+        if fill is .Some(f) { return readable(c, f, 4.5) }
+        return readable(c, look.bg, 4.5)
+    }
+    if fill is .Some(f) { return look.on(f) }
+    otherwise.clone()
+}
+
+fn cb_render(src: str, theme: str, fast: bool) -> Rendered needs { std.tasks.Tasks, Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = cb_parse(src)?
+    let cfg = cb_cfg(src)
+    let tm = c4_tm()
+    let notes: Vec<str> = []
+    let md_seen: Vec<bool> = []
+    md_seen.push(false)
+    let bad_colours: Vec<str> = []
+    let ne = doc.elements.len()
+    let index: Map<str, u64> = Map.new()
+    for i in 0..ne { index.insert(doc.elements[i].id.clone(), i) }
+
+    let wrap_w = if cfg.wrap { std.f64.max(cfg.width - 2.0 * cfg.shape_padding, C4_MIN_WRAP) } else { std.f64.INFINITY }
+    let bsize = cb_font_size(cfg, "boundary", 14.0)
+    let msize = cb_font_size(cfg, "message", 12.0)
+    let leaves: Vec<CbLeaf> = []
+    let frames: Vec<CbFrame> = []
+    let shown: Vec<CbShown> = []
+    let sizes: Vec<LyNode> = []
+    for i in 0..ne {
+        let md = doc.elements[i].markdown.clone()
+        let kind = doc.elements[i].kind.clone()
+        let technology = doc.elements[i].technology.clone()
+        let description = doc.elements[i].description.clone()
+        if doc.elements[i].boundary {
+            let label = c4_measure(tm, cb_field(md, "name", doc.elements[i].name, mut md_seen), bsize + 2.0, std.f64.INFINITY, false, false)
+            let tech: Option<str> = .None
+            if !technology.is_empty() { tech = .Some(cb_field(md, "technology", technology, mut md_seen)) }
+            let inst: Option<str> = .None
+            if doc.elements[i].instances is .Some(x) {
+                if !x.is_empty() { inst = .Some(cb_field(md, "instances", x, mut md_seen)) }
+            }
+            let joined = ""
+            if tech is .Some(t) {
+                joined.push("[$t]")
+                if inst is .Some(x) { joined.push(" x$x") }
+            } else if inst is .Some(x) {
+                joined.push("x$x")
+            }
+            let ty: Option<C4Txt> = .None
+            if tech.is_some() || inst.is_some() { ty = c4_measure(tm, joined, bsize, std.f64.INFINITY, false, false) }
+            let descr: Option<C4Txt> = .None
+            if !description.is_empty() {
+                let d = cb_field(md, "description", description, mut md_seen)
+                descr = c4_measure(tm, d, std.f64.max(bsize - 2.0, 1.0), std.f64.INFINITY, false, false)
+            }
+            let head = C4_BOUNDARY_LABEL_TOP + (if label is .Some(t) { t.h } else { 0.0 })
+            if ty is .Some(t) { head += C4_BOUNDARY_TYPE_GAP + t.h }
+            if descr is .Some(t) { head += C4_BOUNDARY_DESCR_GAP + t.h }
+            head += CB_HEAD_GAP
+            let head_w: f64 = 0.0
+            if label is .Some(t) { head_w = std.f64.max(head_w, t.w) }
+            if ty is .Some(t) { head_w = std.f64.max(head_w, t.w) }
+            if descr is .Some(t) { head_w = std.f64.max(head_w, t.w) }
+            let header: Vec<Option<C4Txt>> = []
+            header.push(label.clone())
+            header.push(ty.clone())
+            header.push(descr.clone())
+            shown.push(CbShown { frame: true, at: frames.len() })
+            frames.push(CbFrame { header, head, head_w, el: i })
+            continue
+        }
+        let prefix = if kind == "person" { "person" } else if kind == "softwareSystem" { "system" } else if kind == "component" || kind == "infrastructureNode" { "component" } else { "container" }
+        let size = cb_font_size(cfg, prefix, 14.0)
+        let name = cb_field(md, "name", doc.elements[i].name, mut md_seen)
+        let hidden = !cfg.show_stereotypes || cfg.hide_stereotypes.contains(kind.clone())
+        let tech: Option<str> = .None
+        if !technology.is_empty() {
+            let t = cb_field(md, "technology", technology, mut md_seen)
+            if !trim(t).is_empty() { tech = .Some(t.clone()) }
+        }
+        let ty = ""
+        if tech is .Some(t) {
+            if hidden { ty.push("[$t]") } else { ty.push("[${cb_stereotype(kind)}: $t]") }
+        } else if !hidden {
+            ty.push("[${cb_stereotype(kind)}]")
+        }
+        let descr: Option<str> = .None
+        if !description.is_empty() { descr = .Some(cb_field(md, "description", description, mut md_seen)) }
+        let ww = if kind == "person" { cfg.person_wrap ?? wrap_w } else { wrap_w }
+        let sections: Vec<Option<C4Txt>> = []
+        sections.push(c4_measure(tm, name, size, ww, false, false))
+        sections.push(c4_measure(tm, ty, size * C4_TYPE_SCALE, ww, false, false))
+        let third: Option<C4Txt> = .None
+        if descr is .Some(d) { third = c4_measure(tm, d, size * C4_DESCR_SCALE, ww, false, false) }
+        sections.push(third.clone())
+        let tw: f64 = 0.0
+        let text_h: f64 = 0.0
+        let count: u64 = 0
+        for k in 0..3 {
+            if sections[k] is .Some(s) {
+                tw = std.f64.max(tw, s.w)
+                text_h += s.h
+                count += 1
+            }
+        }
+        text_h += std.f64.max(count.to_f64() - 1.0, 0.0) * C4_SECTION_GAP
+        let styled = cb_said(doc, cb_targets(kind, doc.elements[i].tags), mut bad_colours)
+        let shape = C4_ROUNDED
+        if flow_or(styled.shape.clone(), "") == "cylinder" {
+            shape = C4_CYL
+        } else if kind == "person" {
+            shape = C4_PERSON
+        }
+        let box = c4_shape_size(shape, tw, text_h, cfg.shape_padding, cfg.width, 24.0, 24.0)
+        shown.push(CbShown { frame: false, at: leaves.len() })
+        sizes.push(LyNode { w: box.w.to_f32(), h: box.h.to_f32() })
+        leaves.push(CbLeaf { sections, text_h, shape, dx: box.dx, dy: box.dy, w: box.w, h: box.h, node: sizes.len() - 1, el: i })
+    }
+
+    let members: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..ne {
+        if doc.elements[i].boundary { continue }
+        let cur = i
+        while doc.elements[cur].parent is .Some(p) {
+            let c = cb_element_index(index, p)
+            let m: Vec<u64> = []
+            if members.lookup(c) is .Some(have) { m = have.clone() }
+            if m.len() < 2 { m.push(i) }
+            members.insert(c, m.clone())
+            cur = c
+        }
+    }
+    let anchor: Map<u64, u64> = Map.new()
+    let anchored: Vec<u64> = []
+    for r in doc.relations {
+        for side in 0..2 {
+            let i = cb_element_index(index, if side == 0 { r.from } else { r.to })
+            if doc.elements[i].boundary && !members.contains(i) && !anchor.contains(i) {
+                sizes.push(LyNode { w: 2.0, h: 2.0 })
+                anchor.insert(i, sizes.len() - 1)
+                anchored.push(i)
+            }
+        }
+    }
+    let dynamic = doc.kind == "dynamic"
+    let rel_labels: Vec<Option<C4Txt>> = []
+    let rel_techns: Vec<Option<C4Txt>> = []
+    let rel_wrap = if cfg.wrap_all { C4_NARROW } else { std.f64.INFINITY }
+    for r in doc.relations {
+        let label = cb_field(r.markdown, "description", r.description, mut md_seen)
+        if r.step is .Some(s) {
+            if dynamic { label = "${num(s)}. $label" }
+        }
+        let techn: Option<C4Txt> = .None
+        if !r.technology.is_empty() {
+            let t = cb_field(r.markdown, "technology", r.technology, mut md_seen)
+            techn = c4_measure(tm, "[$t]", msize, rel_wrap, false, true)
+        }
+        rel_labels.push(c4_measure(tm, label, msize, rel_wrap, false, false))
+        rel_techns.push(techn.clone())
+    }
+    let edges: Vec<LyEdge> = []
+    let edge_labels: Vec<Option<Size>> = []
+    for ri in 0..doc.relations.len() {
+        let label: Option<Size> = .None
+        let l = cb_size_of(rel_labels[ri])
+        let t = cb_size_of(rel_techns[ri])
+        if l.is_some() || t.is_some() {
+            let w: f64 = 0.0
+            let h: f64 = 0.0
+            if l is .Some(x) {
+                w = std.f64.max(w, x.w)
+                h += x.h
+            }
+            if t is .Some(x) {
+                w = std.f64.max(w, x.w)
+                h += x.h
+            }
+            label = .Some(Size { w: (w + C4_LABEL_ROOM_X).to_f32(), h: (h + C4_LABEL_ROOM_Y).to_f32() })
+        }
+        edge_labels.push(label)
+        let a = cb_element_index(index, doc.relations[ri].from)
+        let b = cb_element_index(index, doc.relations[ri].to)
+        edges.push(LyEdge { from: cb_node_of(shown, leaves, members, anchor, a, b), to: cb_node_of(shown, leaves, members, anchor, b, a), label, min_len: 1 })
+    }
+
+    let cluster_nodes: Vec<Vec<u64>> = []
+    let cluster_children: Vec<Vec<u64>> = []
+    for _f in 0..frames.len() {
+        let none: Vec<u64> = []
+        let empty: Vec<u64> = []
+        cluster_nodes.push(move none)
+        cluster_children.push(move empty)
+    }
+    for i in 0..ne {
+        let .Some(p) = doc.elements[i].parent else { continue }
+        let parent = shown[cb_element_index(index, p)]
+        if !parent.frame { continue }
+        if shown[i].frame {
+            cluster_children[parent.at].push(shown[i].at)
+        } else {
+            cluster_nodes[parent.at].push(leaves[shown[i].at].node)
+        }
+    }
+    for i in anchored { cluster_nodes[shown[i].at].push(anchor.lookup(i) ?? 0) }
+    let clusters: Vec<LyCluster> = []
+    for f in 0..frames.len() {
+        let title = Size { w: frames[f].head_w.to_f32(), h: std.f64.max(frames[f].head - CB_FRAME_PAD, 0.0).to_f32() }
+        clusters.push(LyCluster { nodes: cluster_nodes[f].clone(), children: cluster_children[f].clone(), pad: CB_FRAME_PAD.to_f32(), title })
+    }
+    let params = LyParams.plain()
+    params.direction = flow_direction(doc.direction)
+    params.node_gap = 80.0
+    params.rank_gap = 60.0
+    params.edge_gap = 20.0
+    params.fast = fast
+    let parsed_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let lay = ly_layout(sizes, edges, clusters, params)
+    let sideways = doc.direction == "LR" || doc.direction == "RL"
+
+    let rels: Vec<CbRel> = []
+    for k in 0..doc.relations.len() {
+        let a = cb_element_index(index, doc.relations[k].from)
+        let b = cb_element_index(index, doc.relations[k].to)
+        let pts = lay.routes[k].clone()
+        if doc.elements[a].boundary && !cb_inside_frame(doc, index, a, b) { pts = cb_clip_into(pts, lay.clusters[shown[a].at], false) }
+        if doc.elements[b].boundary && !cb_inside_frame(doc, index, b, a) { pts = cb_clip_into(pts, lay.clusters[shown[b].at], true) }
+        let lbox: Option<CbBox> = .None
+        if lay.labels[k] is .Some(at) {
+            if edge_labels[k] is .Some(size) {
+                lbox = .Some(CbBox { x: at.x.to_f64(), y: at.y.to_f64(), w: size.w.to_f64(), h: size.h.to_f64() })
+            }
+        }
+        rels.push(CbRel { route: cb_stepped(pts, sideways), label: rel_labels[k].clone(), techn: rel_techns[k].clone(), lbox, rel: k })
+    }
+
+    let rows: Vec<CbRow> = []
+    if doc.legend {
+        let seen: Vec<str> = []
+        for e in doc.elements {
+            if e.boundary { continue }
+            let external = e.tags.contains("external")
+            let name = if external { "External ${cb_stereotype(e.kind)}" } else { cb_stereotype(e.kind) }
+            if seen.contains(name.clone()) { continue }
+            seen.push(name.clone())
+            let targets: Vec<str> = []
+            targets.push(e.kind.clone())
+            let s = cb_said(doc, targets, mut bad_colours)
+            let outline = cb_kind_outline(e.kind, external, look.dark)
+            if c4_measure(tm, name, msize, std.f64.INFINITY, false, false) is .Some(label) {
+                rows.push(CbRow { label: label.clone(), fill: flow_or(s.fill.clone(), look.bg), stroke: flow_or(s.stroke.clone(), flow_or(s.fill.clone(), outline)) })
+            }
+        }
+        let used: Vec<str> = []
+        for e in doc.elements {
+            for t in e.tags { used.push(t.clone()) }
+        }
+        for r in doc.relations {
+            for t in r.tags { used.push(t.clone()) }
+        }
+        let tags: Vec<str> = []
+        for st in doc.styles {
+            if used.contains(st.target.clone()) && !tags.contains(st.target.clone()) { tags.push(st.target.clone()) }
+        }
+        for t in tags {
+            let targets: Vec<str> = []
+            targets.push(t.clone())
+            let s = cb_said(doc, targets, mut bad_colours)
+            if s.fill.is_none() && s.stroke.is_none() { continue }
+            if c4_measure(tm, t, msize, std.f64.INFINITY, false, false) is .Some(label) {
+                rows.push(CbRow { label: label.clone(), fill: flow_or(s.fill.clone(), "none"), stroke: flow_or(s.stroke.clone(), flow_or(s.fill.clone(), look.text)) })
+            }
+        }
+    }
+    let legend_title: Option<C4Txt> = .None
+    if rows.len() > 0 { legend_title = c4_measure(tm, "Legend", bsize, std.f64.INFINITY, false, false) }
+    let legend_w: f64 = 0.0
+    let legend_h: f64 = 0.0
+    if legend_title is .Some(t) {
+        let widest: f64 = 0.0
+        let total: f64 = 0.0
+        for r in rows {
+            widest = std.f64.max(widest, r.label.w)
+            total += CB_ROW_GAP + std.f64.max(r.label.h, CB_SWATCH)
+        }
+        legend_w = std.f64.max(t.w, CB_SWATCH + CB_SWATCH_GAP + widest)
+        legend_h = t.h + total
+    }
+    if md_seen[0] { notes.push("markdown labels are drawn as plain text") }
+    if bad_colours.len() > 0 {
+        notes.push("not a colour, so the theme colour is drawn instead: ${std.text.join(bad_colours, ", ")}")
+    }
+
+    let head_centre: Vec<f64> = []
+    for fi in 0..frames.len() {
+        let r = lay.clusters[fi]
+        let x = r.x.to_f64()
+        let y = r.y.to_f64()
+        let w = r.w.to_f64()
+        let band0 = y + C4_BOUNDARY_LABEL_TOP
+        let band1 = y + frames[fi].head - CB_HEAD_GAP
+        let blocked: Vec<CbPt> = []
+        for rel in rels {
+            for s in 1..rel.route.len() {
+                if cb_segment_span(rel.route[s - 1], rel.route[s], band0, band1) is .Some(sp) { blocked.push(sp) }
+            }
+        }
+        for rel in rels {
+            if rel.lbox is .Some(b) {
+                if b.y < band1 && b.y + b.h > band0 { blocked.push(CbPt { x: b.x, y: b.x + b.w }) }
+            }
+        }
+        let widened: Vec<CbPt> = []
+        for b in blocked { widened.push(CbPt { x: b.x - CB_HEAD_CLEAR, y: b.y + CB_HEAD_CLEAR }) }
+        head_centre.push(cb_header_centre(x + C4_BOUNDARY_HEAD_PAD_X, x + w - C4_BOUNDARY_HEAD_PAD_X, frames[fi].head_w, mut widened, x + w / 2.0))
+    }
+
+    let title: Option<C4Txt> = .None
+    if doc.title is .Some(t) { title = c4_measure(tm, flow_plain_label(t, FL_TEXT), 16.0, std.f64.INFINITY, false, false) }
+    let boxes: Vec<CbBox> = []
+    for r in lay.clusters { boxes.push(CbBox { x: r.x.to_f64(), y: r.y.to_f64(), w: r.w.to_f64(), h: r.h.to_f64() }) }
+    for l in leaves {
+        let p = lay.pos[l.node]
+        boxes.push(CbBox { x: p.x.to_f64(), y: p.y.to_f64(), w: l.w, h: l.h })
+    }
+    for r in rels {
+        for p in r.route { boxes.push(CbBox { x: p.x, y: p.y, w: 0.0, h: 0.0 }) }
+        if r.lbox is .Some(b) { boxes.push(b) }
+    }
+    let x0 = std.f64.INFINITY
+    let y0 = std.f64.INFINITY
+    let x1 = 0.0 - std.f64.INFINITY
+    let y1 = 0.0 - std.f64.INFINITY
+    for b in boxes {
+        x0 = std.f64.min(x0, b.x)
+        y0 = std.f64.min(y0, b.y)
+        x1 = std.f64.max(x1, b.x + b.w)
+        y1 = std.f64.max(y1, b.y + b.h)
+    }
+    if x0 == std.f64.INFINITY {
+        x0 = 0.0
+        y0 = 0.0
+        x1 = 0.0
+        y1 = 0.0
+    }
+    let title_w: f64 = if title is .Some(t) { t.w } else { 0.0 }
+    let content_w = std.f64.max(std.f64.max(x1 - x0, title_w), legend_w)
+    let title_row = if title.is_some() { C4_TITLE_ROW } else { 0.0 }
+    let legend_row = if legend_title.is_some() { CB_LEGEND_GAP + legend_h } else { 0.0 }
+    let ox = cfg.padding - x0 + (content_w - (x1 - x0)) / 2.0
+    let oy = cfg.padding + title_row - y0
+    let width = content_w + 2.0 * cfg.padding
+    let height = title_row + (y1 - y0) + legend_row + 2.0 * cfg.padding
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms
+
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"mermaid mermaid-c4beta\" role=\"img\" aria-roledescription=\"c4beta\" viewBox=\"0 0 ")
+    c4_n(mut o, width)
+    o.push_str(" ")
+    c4_n(mut o, height)
+    if cfg.use_max_width {
+        o.push_str("\" width=\"100%\" style=\"max-width:")
+        c4_n(mut o, width)
+        o.push_str("px\" font-family=\"")
+    } else {
+        o.push_str("\" width=\"")
+        c4_n(mut o, width)
+        o.push_str("\" height=\"")
+        c4_n(mut o, height)
+        o.push_str("\" font-family=\"")
+    }
+    c4_esc(look.font, mut o)
+    o.push_str("\">")
+    let acc_title = trim(doc.acc_title)
+    if !acc_title.is_empty() {
+        o.push_str("<title>")
+        c4_esc(acc_title, mut o)
+        o.push_str("</title>")
+    }
+    let acc_descr = trim(doc.acc_descr)
+    if !acc_descr.is_empty() {
+        o.push_str("<desc>")
+        c4_esc(acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect x=\"0\" y=\"0\" width=\"")
+    c4_n(mut o, width)
+    o.push_str("\" height=\"")
+    c4_n(mut o, height)
+    o.push_str("\" fill=\"${look.bg}\"/>")
+    if title is .Some(t) { c4_text_at(mut o, t, cfg.padding + content_w / 2.0, cfg.padding + (C4_TITLE_ROW - t.h) / 2.0, "c4-title", look.text, .None) }
+    if frames.len() > 0 {
+        let frame_ink = readable(mix(look.text, look.bg, 0.7), look.bg, 3.0)
+        o.push_str("<g class=\"c4-boundaries\">")
+        for fi in 0..frames.len() {
+            let el = frames[fi].el
+            let kind = doc.elements[el].kind.clone()
+            let id = doc.elements[el].id.clone()
+            let r = lay.clusters[fi]
+            let s = cb_said(doc, cb_targets(kind, doc.elements[el].tags), mut bad_colours)
+            let stroke = flow_or(s.stroke.clone(), flow_or(s.fill.clone(), frame_ink))
+            let text_c = cb_ink(s, look, frame_ink)
+            o.push_str("<g class=\"c4-boundary c4-$kind\" data-id=\"")
+            c4_esc(id, mut o)
+            o.push_str("\"><rect x=\"")
+            c4_n(mut o, r.x.to_f64() + ox)
+            o.push_str("\" y=\"")
+            c4_n(mut o, r.y.to_f64() + oy)
+            o.push_str("\" width=\"")
+            c4_n(mut o, r.w.to_f64())
+            o.push_str("\" height=\"")
+            c4_n(mut o, r.h.to_f64())
+            o.push_str("\" rx=\"2.5\" fill=\"")
+            o.push_str(flow_or(s.fill.clone(), "none"))
+            o.push_str("\" stroke=\"")
+            c4_esc(stroke, mut o)
+            o.push_str("\" stroke-width=\"1\" stroke-dasharray=\"7 7\"/>")
+            let cx = head_centre[fi] + ox
+            let ty = r.y.to_f64() + oy + C4_BOUNDARY_LABEL_TOP
+            for k in 0..3 {
+                if frames[fi].header[k] is .Some(t) {
+                    ty += if k == 0 { 0.0 } else if k == 1 { C4_BOUNDARY_TYPE_GAP } else { C4_BOUNDARY_DESCR_GAP }
+                    let class = if k == 0 { "c4-boundary-label" } else if k == 1 { "c4-boundary-type" } else { "c4-boundary-descr" }
+                    c4_text_at(mut o, t, cx, ty, class, text_c, .Some(id.clone()))
+                    ty += t.h
+                }
+            }
+            o.push_str("</g>")
+        }
+        o.push_str("</g>")
+    }
+    if leaves.len() > 0 {
+        o.push_str("<g class=\"c4-elements\">")
+        for li in 0..leaves.len() {
+            let el = leaves[li].el
+            let kind = doc.elements[el].kind.clone()
+            let external = doc.elements[el].tags.contains("external")
+            let s = cb_said(doc, cb_targets(kind, doc.elements[el].tags), mut bad_colours)
+            let fill = flow_or(s.fill.clone(), look.bg)
+            let stroke = ""
+            if s.stroke.is_some() || s.fill.is_some() {
+                stroke = flow_or(s.stroke.clone(), flow_or(s.fill.clone(), ""))
+            } else {
+                stroke = readable(cb_kind_outline(kind, external, look.dark), look.bg, 3.0)
+            }
+            let ink = cb_ink(s, look, readable(cb_kind_text(kind, external, look.dark), look.bg, 4.5))
+            let p = lay.pos[leaves[li].node]
+            cb_draw_leaf(mut o, doc, leaves[li], p.x.to_f64() + ox, p.y.to_f64() + oy, fill, stroke, ink, external)
+        }
+        o.push_str("</g>")
+    }
+    if rels.len() > 0 {
+        o.push_str("<g class=\"c4-relations\">")
+        for ri in 0..rels.len() {
+            let at = rels[ri].rel
+            let s = cb_said(doc, doc.relations[at].tags, mut bad_colours)
+            cb_draw_relation(mut o, doc.relations[at], rels[ri], ox, oy, s, look)
+        }
+        o.push_str("</g>")
+    }
+    if legend_title is .Some(t) {
+        let lx = cfg.padding
+        let ly = cfg.padding + title_row + (y1 - y0) + CB_LEGEND_GAP
+        o.push_str("<g class=\"c4-legend\">")
+        c4_text_at(mut o, t, lx + t.w / 2.0, ly, "c4-legend-title", look.text, .None)
+        let y = ly + t.h
+        for r in rows {
+            y += CB_ROW_GAP
+            let h = std.f64.max(r.label.h, CB_SWATCH)
+            o.push_str("<rect x=\"")
+            c4_n(mut o, lx)
+            o.push_str("\" y=\"")
+            c4_n(mut o, y + (h - CB_SWATCH) / 2.0)
+            o.push_str("\" width=\"12\" height=\"12\" rx=\"2\" fill=\"")
+            c4_esc(r.fill, mut o)
+            o.push_str("\" stroke=\"")
+            c4_esc(r.stroke, mut o)
+            o.push_str("\" stroke-width=\"2\"/>")
+            c4_text_at(mut o, r.label, lx + CB_SWATCH + CB_SWATCH_GAP + r.label.w / 2.0, y + (h - r.label.h) / 2.0, "c4-legend-row", look.text, .None)
+            y += h
+        }
+        o.push_str("</g>")
+    }
+    o.push_str("</svg>")
+    if bad_colours.len() > 0 && notes.len() < 2 {
+        notes.push("not a colour, so the theme colour is drawn instead: ${std.text.join(bad_colours, ", ")}")
+    }
+    let svg = o.to_str() catch { _ => fail failure("the drawing is not UTF-8") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - parsed_ms - layout_ms
+    Rendered { svg, notes, built_ms: parsed_ms, layout_ms, draw_ms }
+}

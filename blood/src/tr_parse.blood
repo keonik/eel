@@ -1,0 +1,425 @@
+namespace eel
+
+const TR_ACC_DESCR: u8 = 0
+const TR_ACC_TITLE: u8 = 1
+const TR_TITLE: u8 = 2
+const TR_KEYWORD: u8 = 3
+const TR_CLASS_DEF: u8 = 4
+const TR_STYLE: u8 = 5
+const TR_SEP: u8 = 6
+const TR_COMMA: u8 = 7
+const TR_INDENT: u8 = 8
+const TR_ID: u8 = 9
+const TR_NUMBER: u8 = 10
+const TR_STR: u8 = 11
+const TR_NONE: u8 = 255
+
+@derive(Copy)
+struct TrTok {
+    k: u8
+    a: u64
+    b: u64
+}
+
+struct TrNode {
+    leaf: bool
+    name: str
+    markdown: bool
+    value: Option<f64>
+    class: Option<str>
+    kids: Vec<u64>
+}
+
+struct TrDoc {
+    nodes: Vec<TrNode>
+    roots: Vec<u64>
+    class_names: Vec<str>
+    class_styles: Vec<Vec<str>>
+    acc_title: str
+    acc_descr: str
+    title: str
+}
+
+struct TrHit {
+    k: u8
+    e: u64
+}
+
+fn tr_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+fn tr_id_start(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+fn tr_blanks(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() && tr_blank(s.byte(q)) { q += 1 }
+    q
+}
+
+fn tr_line_tail(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() {
+        let c = s.byte(q)
+        if c == '\n' || c == '\r' || (c == '%' && byte_at(s, q + 1) == '%') { break }
+        q += 1
+    }
+    q
+}
+
+fn tr_line_end(s: str, from: u64) -> u64 {
+    let q = from
+    while q < s.len() && s.byte(q) != '\n' && s.byte(q) != '\r' { q += 1 }
+    q
+}
+
+fn tr_acc_descr(s: str, r: u64) -> Option<u64> {
+    let colon = tr_blanks(s, r)
+    if byte_at(s, colon) == ':' { return .Some(tr_line_tail(s, colon + 1)) }
+    let b = spaces(s, r)
+    if byte_at(s, b) != '{' { return .None }
+    if find_at(s, "}", b + 1) is .Some(c) { return .Some(c + 1) }
+    .None
+}
+
+fn tr_accessibility(s: str, q: u64) -> Option<TrHit> {
+    if q >= s.len() { return .None }
+    if s.matches_at(q, "accDescr") {
+        if tr_acc_descr(s, q + 8) is .Some(e) { return .Some(TrHit { k: TR_ACC_DESCR, e }) }
+    }
+    if s.matches_at(q, "accTitle") {
+        let r = tr_blanks(s, q + 8)
+        if byte_at(s, r) == ':' { return .Some(TrHit { k: TR_ACC_TITLE, e: tr_line_tail(s, r + 1) }) }
+    }
+    if s.matches_at(q, "title") {
+        let r = q + 5
+        return .Some(TrHit { k: TR_TITLE, e: if tr_blank(byte_at(s, r)) { tr_line_tail(s, r + 1) } else { r } })
+    }
+    .None
+}
+
+fn tr_class_def(s: str, r: u64) -> Option<u64> {
+    let name = spaces(s, r)
+    if name == r || !tr_id_start(byte_at(s, name)) || !is_word_b(byte_at(s, name + 1)) { return .None }
+    let e = name + 2
+    while e < s.len() && is_word_b(s.byte(e)) { e += 1 }
+    let styles = spaces(s, e)
+    if styles > e {
+        e = styles
+        while e < s.len() && s.byte(e) != ';' && s.byte(e) != '\n' && s.byte(e) != '\r' { e += 1 }
+    }
+    if byte_at(s, e) == ';' { e += 1 }
+    .Some(e)
+}
+
+fn tr_lex(s: str) -> Vec<TrTok> fails { Fail } {
+    let toks: Vec<TrTok> = []
+    let n = s.len()
+    let p: u64 = 0
+    while p < n {
+        let c = s.byte(p)
+        if c == '"' || c == '\'' {
+            let at = p + 1
+            while at < n && s.byte(at) != c { at += 1 }
+            if at >= n { fail failure("Unclosed name at offset $p.") }
+            toks.push(TrTok { k: TR_STR, a: p, b: at + 1 })
+            p = at + 1
+        } else if tr_blank(c) {
+            let q = tr_blanks(s, p)
+            let qc = byte_at(s, q)
+            if qc == 'a' || qc == 't' {
+                if tr_accessibility(s, q) is .Some(hit) {
+                    toks.push(TrTok { k: hit.k, a: p, b: hit.e })
+                    p = hit.e
+                    continue
+                }
+            }
+            toks.push(TrTok { k: TR_INDENT, a: p, b: q })
+            p = q
+        } else if c == ':' {
+            if byte_at(s, p + 1) == ':' && byte_at(s, p + 2) == ':' {
+                toks.push(TrTok { k: TR_STYLE, a: p, b: p + 3 })
+                p += 3
+            } else {
+                toks.push(TrTok { k: TR_SEP, a: p, b: p + 1 })
+                p += 1
+            }
+        } else if c == ',' {
+            toks.push(TrTok { k: TR_COMMA, a: p, b: p + 1 })
+            p += 1
+        } else if c == '\n' || c == '\r' {
+            p += 1
+        } else if (c >= '0' && c <= '9') || c == '.' {
+            let j = p + 1
+            while j < n {
+                let x = s.byte(j)
+                if !((x >= '0' && x <= '9') || x == '_' || x == '.' || x == ',') { break }
+                j += 1
+            }
+            toks.push(TrTok { k: TR_NUMBER, a: p, b: j })
+            p = j
+        } else if c == '%' {
+            if byte_at(s, p + 1) != '%' { fail failure("Unexpected character `%` at offset $p.") }
+            p = tr_line_end(s, p + 2)
+        } else if tr_id_start(c) {
+            if c == 'a' || c == 't' {
+                if tr_accessibility(s, p) is .Some(hit) {
+                    toks.push(TrTok { k: hit.k, a: p, b: hit.e })
+                    p = hit.e
+                    continue
+                }
+                if c == 't' && s.matches_at(p, "treemap") {
+                    let size: u64 = if s.matches_at(p, "treemap-beta") { 12 } else { 7 }
+                    toks.push(TrTok { k: TR_KEYWORD, a: p, b: p + size })
+                    p += size
+                    continue
+                }
+            } else if c == 'c' && s.matches_at(p, "classDef") {
+                if tr_class_def(s, p + 8) is .Some(e) {
+                    toks.push(TrTok { k: TR_CLASS_DEF, a: p, b: e })
+                    p = e
+                    continue
+                }
+            }
+            let j = p + 1
+            while j < n && is_word_b(s.byte(j)) { j += 1 }
+            toks.push(TrTok { k: TR_ID, a: p, b: j })
+            p = j
+        } else {
+            let ch = slice(s, p, p + step_at(s, p))
+            fail failure("Unexpected character `$ch` at offset $p.")
+        }
+    }
+    toks
+}
+
+fn tr_cook(s: str) -> str {
+    if !s.contains("#") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    let any = false
+    while i < s.len() {
+        if s.byte(i) == '#' {
+            let j = i + 1
+            while j < s.len() && is_word_b(s.byte(j)) { j += 1 }
+            if j > i + 1 && byte_at(s, j) == ';' {
+                out.push(slice(s, done, i))
+                let name = slice(s, i + 1, j)
+                let digits = true
+                for k in 0..name.len() {
+                    if !(name.byte(k) >= '0' && name.byte(k) <= '9') { digits = false }
+                }
+                out.push(if digits { "ﬂ°°" } else { PH_OPEN })
+                out.push(name)
+                out.push(PH_CLOSE)
+                done = j + 1
+                i = j + 1
+                any = true
+                continue
+            }
+        }
+        i += 1
+    }
+    if !any { return s.clone() }
+    out.push(tail(s, done))
+    decode_placeholders(out)
+}
+
+fn tr_number_value(image: str) -> f64 {
+    let t = if image.contains(",") { image.replace(",", "") } else { image.clone() }
+    let i: u64 = 0
+    while i < t.len() && t.byte(i) >= '0' && t.byte(i) <= '9' { i += 1 }
+    let int_digits = i
+    let end = i
+    if byte_at(t, i) == '.' {
+        let j = i + 1
+        while j < t.len() && t.byte(j) >= '0' && t.byte(j) <= '9' { j += 1 }
+        if j - (i + 1) > 0 || int_digits > 0 { end = j }
+        if int_digits == 0 && j == i + 1 { return std.f64.NAN }
+    }
+    if end == 0 { return std.f64.NAN }
+    let text = slice(t, 0, end).clone()
+    if text.ends_with(".") { text = slice(text, 0, text.len() - 1).clone() }
+    if text.starts_with(".") {
+        let lead = "0"
+        lead.push(text)
+        text = lead
+    }
+    std.num.parse_f64(text) catch { _ => std.f64.NAN }
+}
+
+fn tr_split_styles(text: str) -> Vec<str> {
+    let styles: Vec<str> = []
+    let cur = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '#' {
+            let j = i + 1
+            while j < text.len() && is_word_b(text.byte(j)) { j += 1 }
+            if j > i + 1 && byte_at(text, j) == ';' {
+                cur.push(slice(text, done, i))
+                let name = slice(text, i + 1, j)
+                let digits = true
+                for k in 0..name.len() {
+                    if !(name.byte(k) >= '0' && name.byte(k) <= '9') { digits = false }
+                }
+                cur.push(if digits { "&#" } else { "&" })
+                cur.push(name)
+                cur.push(";")
+                i = j + 1
+                done = i
+                continue
+            }
+        }
+        if c == '\\' && byte_at(text, i + 1) == ',' {
+            cur.push(slice(text, done, i))
+            cur.push(",")
+            i += 2
+            done = i
+        } else if c == ',' || c == ';' {
+            cur.push(slice(text, done, i))
+            styles.push(cur.clone())
+            cur.clear()
+            i += 1
+            done = i
+        } else {
+            i += 1
+        }
+    }
+    cur.push(tail(text, done))
+    styles.push(cur)
+    styles
+}
+
+fn tr_add_class(mut doc: TrDoc, image: str) {
+    let i = spaces(image, 8)
+    let name_at = i
+    while i < image.len() && is_word_b(image.byte(i)) { i += 1 }
+    let name = slice(image, name_at, i).clone()
+    let gap = i
+    i = spaces(image, i)
+    let styles = ""
+    if i != gap {
+        let from = i
+        while i < image.len() && image.byte(i) != ';' && image.byte(i) != '\n' && image.byte(i) != '\r' { i += 1 }
+        styles = slice(image, from, i).clone()
+    }
+    let parts = tr_split_styles(styles)
+    for d in 0..doc.class_names.len() {
+        if doc.class_names[d] == name {
+            for k in 0..parts.len() { doc.class_styles[d].push(parts[k].clone()) }
+            return
+        }
+    }
+    doc.class_names.push(name)
+    doc.class_styles.push(move parts)
+}
+
+fn tr_restore(text: str) -> str {
+    if !text.contains("ﬂ") && !text.contains("¶ß") { return text.clone() }
+    text.replace("ﬂ°°", "#").replace("ﬂ°", "#").replace("¶ß", ";")
+}
+
+fn tr_kind(toks: [TrTok], i: u64) -> u8 { if i < toks.len() { toks[i].k } else { TR_NONE } }
+
+fn tr_after(image: str, word: str) -> u64 { (find_at(image, word, 0) ?? 0) + word.len() }
+
+fn tr_parse(prepared: str, orig: Option<str>, fm_title: Option<str>) -> TrDoc fails { Fail } {
+    let text = tr_restore(prepared)
+    let original = text.clone()
+    let have_original = false
+    if orig is .Some(o) {
+        let restored = tr_restore(o)
+        if restored.len() == text.len() {
+            original = restored
+            have_original = true
+        }
+    }
+    let toks = tr_lex(text)?
+    let i: u64 = 0
+    if tr_kind(toks, 0) != TR_KEYWORD { fail failure("A treemap starts with `treemap` or `treemap-beta`.") }
+    i += 1
+    let doc = TrDoc { nodes: [], roots: [], class_names: [], class_styles: [], acc_title: "", acc_descr: "", title: "" }
+    let indents: Vec<u64> = []
+    while i < toks.len() {
+        let t = toks[i]
+        if t.k == TR_TITLE {
+            let img = tr_cook(slice(text, t.a, t.b))
+            doc.title = one_line(tail(img, tr_after(img, "title")))
+            i += 1
+        } else if t.k == TR_ACC_TITLE {
+            let img = tr_cook(slice(text, t.a, t.b))
+            let from = find_at(img, "accTitle", 0) ?? 0
+            let colon = find_at(img, ":", from) ?? from
+            doc.acc_title = one_line(tail(img, colon + 1))
+            i += 1
+        } else if t.k == TR_ACC_DESCR {
+            doc.acc_descr = acc_descr_value(tr_cook(slice(text, t.a, t.b)))
+            i += 1
+        } else {
+            let indent: u64 = 0
+            if t.k == TR_INDENT {
+                indent = t.b - t.a
+                i += 1
+            }
+            if i >= toks.len() { fail failure("Expected a row after the blank at the end of the text.") }
+            let row = toks[i]
+            if row.k == TR_CLASS_DEF {
+                let image = slice(text, row.a, row.b).clone()
+                if have_original {
+                    let mark = ""
+                    mark.push_byte(1)
+                    image = slice(original, row.a, row.b).replace(mark, "\"")
+                }
+                tr_add_class(mut doc, image)
+                i += 1
+            } else if row.k == TR_STR {
+                i += 1
+                let image = tr_cook(slice(text, row.a, row.b))
+                let name = slice(image, 1, image.len() - 1).clone()
+                let j = i
+                if tr_kind(toks, j) == TR_INDENT { j += 1 }
+                let leaf = tr_kind(toks, j) == TR_SEP || tr_kind(toks, j) == TR_COMMA
+                let value: Option<f64> = .None
+                if leaf {
+                    i = j + 1
+                    if tr_kind(toks, i) == TR_INDENT { i += 1 }
+                    if tr_kind(toks, i) != TR_NUMBER { fail failure("A leaf has a value after its `:` or `,`, such as `\"Apples\": 10`.") }
+                    value = .Some(tr_number_value(slice(text, toks[i].a, toks[i].b)))
+                    i += 1
+                }
+                let class: Option<str> = .None
+                if tr_kind(toks, i) == TR_STYLE {
+                    i += 1
+                    if tr_kind(toks, i) != TR_ID { fail failure("Expected a class name after `:::`.") }
+                    class = .Some(slice(text, toks[i].a, toks[i].b).clone())
+                    i += 1
+                }
+                let n = image.len()
+                let markdown = n >= 4 && image.byte(0) == '"' && image.byte(1) == '`' && image.byte(n - 1) == '"' && image.byte(n - 2) == '`' && !slice(image, 2, n - 2).contains("`")
+                doc.nodes.push(TrNode { leaf, name, markdown, value, class, kids: [] })
+                indents.push(indent)
+            } else {
+                fail failure("Expected a name in quotes (`\"Root\"`) or `classDef` at offset ${row.a}.")
+            }
+        }
+    }
+    let open: Vec<u64> = []
+    for r in 0..doc.nodes.len() {
+        while !open.is_empty() && indents[open[open.len() - 1]] >= indents[r] {
+            open.pop() catch { NotFound => 0 }
+        }
+        if open.is_empty() {
+            doc.roots.push(r)
+        } else {
+            let up = open[open.len() - 1]
+            doc.nodes[up].kids.push(r)
+        }
+        if !doc.nodes[r].leaf { open.push(r) }
+    }
+    if doc.title.is_empty() {
+        if fm_title is .Some(f) { doc.title = f.clone() }
+    }
+    doc
+}

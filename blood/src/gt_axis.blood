@@ -1,0 +1,401 @@
+namespace eel
+
+const GT_SECOND: i64 = 1000
+const GT_MINUTE: i64 = 60000
+const GT_HOUR: i64 = 3600000
+const GT_WEEK: i64 = 604800000
+const GT_MONTH: i64 = 2592000000
+const GT_YEAR: i64 = 31536000000
+
+fn gt_u_ms() -> u8 { 0 }
+fn gt_u_second() -> u8 { 1 }
+fn gt_u_minute() -> u8 { 2 }
+fn gt_u_hour() -> u8 { 3 }
+fn gt_u_day() -> u8 { 4 }
+fn gt_u_week() -> u8 { 5 }
+fn gt_u_month() -> u8 { 6 }
+fn gt_u_year() -> u8 { 7 }
+
+fn gt_tick_unit(s: str) -> Option<u8> {
+    if s == "millisecond" { return .Some(0) }
+    if s == "second" { return .Some(1) }
+    if s == "minute" { return .Some(2) }
+    if s == "hour" { return .Some(3) }
+    if s == "day" { return .Some(4) }
+    if s == "week" { return .Some(5) }
+    if s == "month" { return .Some(6) }
+    .None
+}
+
+@derive(Copy)
+struct GtCal {
+    unit: u8
+    week_start: i64
+    step: i64
+}
+
+fn gt_plain(c: GtCal) -> GtCal { GtCal { unit: c.unit, week_start: c.week_start, step: 1 } }
+
+fn gt_span(start: i64, end: i64, unit: i64) -> i64 { gt_fdiv(end - start, unit) }
+
+fn gt_base_floor(cal: GtCal, t: i64) -> Option<i64> {
+    let c = gt_civil(t)
+    let u = cal.unit
+    if u == gt_u_ms() { return .Some(t) }
+    if u == gt_u_second() { return .Some(t - gt_fmod(t, GT_SECOND)) }
+    if u == gt_u_minute() { return .Some(t - gt_fmod(t, GT_MINUTE)) }
+    if u == gt_u_hour() { return .Some(t - gt_fmod(t, GT_HOUR)) }
+    if u == gt_u_day() { return .Some(gt_start_of_day(t)) }
+    if u == gt_u_week() { return .Some(gt_start_of_day(t) - gt_fmod(c.weekday + 7 - cal.week_start, 7) * GT_DAY) }
+    if u == gt_u_month() { return gt_make_i(c.year, c.month, 1, 0, 0, 0, 0) }
+    gt_make_i(c.year, 0, 1, 0, 0, 0, 0)
+}
+
+fn gt_base_offset(cal: GtCal, t: i64, n: i64) -> Option<i64> {
+    let c = gt_civil(t)
+    let u = cal.unit
+    if u == gt_u_ms() { return gt_from_f64(t.to_f64() + n.to_f64()) }
+    if u == gt_u_second() { return gt_from_f64(t.to_f64() + n.to_f64() * 1000.0) }
+    if u == gt_u_minute() { return gt_from_f64(t.to_f64() + n.to_f64() * 60000.0) }
+    if u == gt_u_hour() { return gt_from_f64(t.to_f64() + n.to_f64() * 3600000.0) }
+    if n > 1000000000000 || n < -1000000000000 { return .None }
+    if u == gt_u_day() { return gt_add_days(t, n) }
+    if u == gt_u_week() { return gt_add_days(t, n * 7) }
+    if u == gt_u_month() { return gt_make_i(c.year, c.month + n, c.day, c.hours, c.minutes, c.seconds, c.millis) }
+    gt_make_i(c.year + n, c.month, c.day, c.hours, c.minutes, c.seconds, c.millis)
+}
+
+fn gt_cal_test(cal: GtCal, t: i64) -> bool {
+    let c = gt_civil(t)
+    let u = cal.unit
+    let field: i64 = 0
+    if u == gt_u_second() {
+        field = c.seconds
+    } else if u == gt_u_minute() {
+        field = c.minutes
+    } else if u == gt_u_hour() {
+        field = c.hours
+    } else if u == gt_u_day() {
+        field = c.day - 1
+    } else if u == gt_u_month() {
+        field = c.month
+    } else {
+        return false
+    }
+    field % cal.step == 0
+}
+
+fn gt_cycle(u: u8) -> f64 {
+    if u == gt_u_second() || u == gt_u_minute() { return 60.0 }
+    if u == gt_u_hour() { return 24.0 }
+    if u == gt_u_day() { return 31.0 }
+    if u == gt_u_month() { return 12.0 }
+    std.f64.INFINITY
+}
+
+fn gt_cal_ms(u: u8) -> f64 {
+    if u == gt_u_ms() { return 1.0 }
+    if u == gt_u_second() { return 1000.0 }
+    if u == gt_u_minute() { return 60000.0 }
+    if u == gt_u_hour() { return 3600000.0 }
+    if u == gt_u_day() { return 86400000.0 }
+    if u == gt_u_week() { return 604800000.0 }
+    if u == gt_u_month() { return 365.0 / 12.0 * 86400000.0 }
+    31536000000.0
+}
+
+fn gt_unit_ms(u: u8) -> f64 {
+    if u == gt_u_month() { return 2628000000.0 }
+    gt_cal_ms(u)
+}
+
+fn gt_floor(cal: GtCal, t: i64) -> Option<i64> {
+    if cal.step <= 1 { return gt_base_floor(cal, t) }
+    if cal.unit == gt_u_ms() { return .Some(gt_fdiv(t, cal.step) * cal.step) }
+    if cal.unit == gt_u_year() { return gt_make_i(gt_fdiv(gt_civil(t).year, cal.step) * cal.step, 0, 1, 0, 0, 0, 0) }
+    let base = gt_plain(cal)
+    let d: i64 = 0
+    match gt_base_floor(base, t) {
+        .Some(v) => d = v,
+        .None => return .None,
+    }
+    if cal.unit == gt_u_week() {
+        let epoch: i64 = 0
+        match gt_base_floor(base, 0) {
+            .Some(v) => epoch = v,
+            .None => return .None,
+        }
+        return gt_base_offset(base, d, 0 - gt_fmod(gt_span(epoch, d, GT_WEEK), cal.step))
+    }
+    while !gt_cal_test(cal, d) {
+        match gt_base_floor(base, d - 1) {
+            .Some(v) => d = v,
+            .None => return .None,
+        }
+    }
+    .Some(d)
+}
+
+fn gt_offset(cal: GtCal, t: i64, n: i64) -> Option<i64> {
+    if cal.step <= 1 { return gt_base_offset(cal, t, n) }
+    let base = gt_plain(cal)
+    if cal.unit == gt_u_ms() || cal.unit == gt_u_year() || cal.unit == gt_u_week() {
+        let approx = n.to_f64() * cal.step.to_f64()
+        if std.f64.abs(approx) > 1.0e18 { return .None }
+        return gt_base_offset(base, t, n * cal.step)
+    }
+    let d = t
+    let done: i64 = 0
+    while done < n {
+        loop {
+            match gt_base_offset(base, d, 1) {
+                .Some(v) => d = v,
+                .None => return .None,
+            }
+            if gt_cal_test(cal, d) { break }
+        }
+        done += 1
+    }
+    .Some(d)
+}
+
+fn gt_next_tick(cal: GtCal, d: i64) -> Option<i64> {
+    match gt_offset(cal, d, 1) {
+        .Some(n) => gt_floor(cal, n),
+        .None => .None,
+    }
+}
+
+fn gt_first_tick(cal: GtCal, start: i64) -> Option<i64> {
+    match gt_floor(cal, start - 1) {
+        .Some(d) => gt_next_tick(cal, d),
+        .None => .None,
+    }
+}
+
+fn gt_range(cal: GtCal, start: i64, stop: i64, limit: u64) -> Option<Vec<i64>> {
+    let out: Vec<i64> = []
+    let d: i64 = 0
+    match gt_first_tick(cal, start) {
+        .Some(v) => d = v,
+        .None => return .Some(out),
+    }
+    let previous = std.i64.MIN
+    while d <= stop && d > previous {
+        if out.len() >= limit { return .None }
+        previous = d
+        out.push(d)
+        match gt_next_tick(cal, d) {
+            .Some(n) => d = n,
+            .None => break,
+        }
+    }
+    .Some(out)
+}
+
+fn gt_tick_step(start: f64, stop: f64, count: f64) -> f64 needs { Libm } {
+    let step = (stop - start) / std.f64.max(count, 0.0)
+    let power = std.f64.floor(Libm.log_ten(step))
+    let error = step / Libm.power(10.0, power)
+    let factor: f64 = 1.0
+    if error >= std.f64.sqrt(50.0) {
+        factor = 10.0
+    } else if error >= std.f64.sqrt(10.0) {
+        factor = 5.0
+    } else if error >= std.f64.sqrt(2.0) {
+        factor = 2.0
+    }
+    Libm.power(10.0, power) * factor
+}
+
+fn gt_auto_cal(i: u64) -> GtCal {
+    if i < 4 {
+        let step: i64 = if i == 0 { 1 } else if i == 1 { 5 } else if i == 2 { 15 } else { 30 }
+        return GtCal { unit: gt_u_second(), week_start: 0, step }
+    }
+    if i < 8 {
+        let step: i64 = if i == 4 { 1 } else if i == 5 { 5 } else if i == 6 { 15 } else { 30 }
+        return GtCal { unit: gt_u_minute(), week_start: 0, step }
+    }
+    if i < 12 {
+        let step: i64 = if i == 8 { 1 } else if i == 9 { 3 } else if i == 10 { 6 } else { 12 }
+        return GtCal { unit: gt_u_hour(), week_start: 0, step }
+    }
+    if i < 14 {
+        let step: i64 = if i == 12 { 1 } else { 2 }
+        return GtCal { unit: gt_u_day(), week_start: 0, step }
+    }
+    if i == 14 { return GtCal { unit: gt_u_week(), week_start: 0, step: 1 } }
+    if i < 17 {
+        let step: i64 = if i == 15 { 1 } else { 3 }
+        return GtCal { unit: gt_u_month(), week_start: 0, step }
+    }
+    GtCal { unit: gt_u_year(), week_start: 0, step: 1 }
+}
+
+fn gt_auto_ms(i: u64) -> f64 {
+    let cal = gt_auto_cal(i)
+    let unit_size: i64 = 0
+    if cal.unit == gt_u_second() {
+        unit_size = GT_SECOND
+    } else if cal.unit == gt_u_minute() {
+        unit_size = GT_MINUTE
+    } else if cal.unit == gt_u_hour() {
+        unit_size = GT_HOUR
+    } else if cal.unit == gt_u_day() {
+        unit_size = GT_DAY
+    } else if cal.unit == gt_u_week() {
+        unit_size = GT_WEEK
+    } else if cal.unit == gt_u_month() {
+        unit_size = GT_MONTH
+    } else {
+        unit_size = GT_YEAR
+    }
+    (cal.step * unit_size).to_f64()
+}
+
+fn gt_auto_ticks(start: i64, stop: i64, count: u64) -> Vec<i64> needs { Libm } {
+    let target = (stop - start).to_f64() / count.to_f64()
+    let i: u64 = 0
+    while i < 18 && gt_auto_ms(i) <= target { i += 1 }
+    let cal = GtCal { unit: 0, week_start: 0, step: 1 }
+    if i == 18 {
+        let step = std.f64.max(gt_tick_step(start.to_f64() / 31536000000.0, stop.to_f64() / 31536000000.0, count.to_f64()), 1.0)
+        cal = GtCal { unit: gt_u_year(), week_start: 0, step: std.f64.to_i64(std.f64.min(step, 1.0e15)) }
+    } else if i == 0 {
+        let step = std.f64.max(gt_tick_step(start.to_f64(), stop.to_f64(), count.to_f64()), 1.0)
+        let whole: i64 = if std.f64.is_nan(step) { 1 } else { std.f64.to_i64(std.f64.min(step, 1.0e15)) }
+        cal = GtCal { unit: gt_u_ms(), week_start: 0, step: whole }
+    } else {
+        let pick = if target / gt_auto_ms(i - 1) < gt_auto_ms(i) / target { i - 1 } else { i }
+        cal = gt_auto_cal(pick)
+    }
+    gt_range(cal, start, stop, 4 * count + 8) ?? []
+}
+
+fn gt_interval_ticks(step: i64, unit: u8, weekday: str, start: i64, stop: i64, limit: u64) -> Option<Vec<i64>> {
+    let ws = gt_weekday_index(weekday) ?? 0
+    let cal = GtCal { unit, week_start: ws.to_i64(), step }
+    if (stop - start).to_f64() / (std.f64.min(step.to_f64(), gt_cycle(unit)) * gt_cal_ms(unit)) > limit.to_f64() { return .None }
+    gt_range(cal, start, stop, limit)
+}
+
+fn gt_axis_pad(value: i64, fill: str, width: u64) -> str {
+    let neg = value < 0
+    let digits = "$value"
+    if neg { digits = tail(digits, 1) }
+    let body = ""
+    if digits.len() < width {
+        for _ in digits.len()..width { body.push(fill) }
+    }
+    body.push(digits)
+    if neg { "-$body" } else { body }
+}
+
+fn gt_floored(t: i64, unit: u8, week_start: i64) -> i64 {
+    gt_base_floor(GtCal { unit, week_start, step: 1 }, t) ?? t
+}
+
+fn gt_week_of_year(t: i64, week_start: i64) -> i64 {
+    let year_start = gt_floored(t, gt_u_year(), 0)
+    gt_span(gt_floored(year_start - 1, gt_u_week(), week_start), gt_floored(t, gt_u_week(), week_start), GT_WEEK)
+}
+
+fn gt_iso_thursday(t: i64) -> i64 {
+    let day = gt_civil(t).weekday
+    let after = day >= 4 || day == 0
+    let base = if after { t } else { t - 1 }
+    let d = gt_floored(base, gt_u_week(), 4)
+    if !after {
+        let cal = GtCal { unit: gt_u_week(), week_start: 4, step: 1 }
+        d = gt_base_offset(cal, d, 1) ?? d
+        d = gt_base_floor(cal, d) ?? d
+    }
+    d
+}
+
+fn gt_iso_week_number(t: i64) -> i64 {
+    let thursday = gt_iso_thursday(t)
+    let year_start = gt_floored(thursday, gt_u_year(), 0)
+    let first = gt_floored(year_start, gt_u_week(), 4)
+    let extra: i64 = if gt_civil(year_start).weekday == 4 { 1 } else { 0 }
+    gt_span(first, thursday, GT_WEEK) + extra
+}
+
+fn gt_directive(c: u32, t: i64, p: str) -> Option<str> {
+    let cv = gt_civil(t)
+    if c == 'a' { return .Some(slice(gt_day_name(cv.weekday), 0, 3)) }
+    if c == 'A' { return .Some(gt_day_name(cv.weekday)) }
+    if c == 'b' { return .Some(slice(gt_month_name(cv.month), 0, 3)) }
+    if c == 'B' { return .Some(gt_month_name(cv.month)) }
+    if c == 'c' { return .Some(gt_time_format("%x, %X", t)) }
+    if c == 'd' || c == 'e' { return .Some(gt_axis_pad(cv.day, p, 2)) }
+    if c == 'f' { return .Some("${gt_axis_pad(cv.millis, p, 3)}000") }
+    if c == 'g' { return .Some(gt_axis_pad(gt_civil(gt_iso_thursday(t)).year % 100, p, 2)) }
+    if c == 'G' { return .Some(gt_axis_pad(gt_civil(gt_iso_thursday(t)).year % 10000, p, 4)) }
+    if c == 'H' { return .Some(gt_axis_pad(cv.hours, p, 2)) }
+    if c == 'I' { return .Some(gt_axis_pad(gt_hours12(cv.hours), p, 2)) }
+    if c == 'j' { return .Some(gt_axis_pad(1 + gt_span(gt_floored(t, gt_u_year(), 0), gt_floored(t, gt_u_day(), 0), GT_DAY), p, 3)) }
+    if c == 'L' { return .Some(gt_axis_pad(cv.millis, p, 3)) }
+    if c == 'm' { return .Some(gt_axis_pad(cv.month + 1, p, 2)) }
+    if c == 'M' { return .Some(gt_axis_pad(cv.minutes, p, 2)) }
+    if c == 'p' { return .Some(if cv.hours >= 12 { "PM" } else { "AM" }) }
+    if c == 'q' { return .Some("${1 + cv.month / 3}") }
+    if c == 'Q' { return .Some("$t") }
+    if c == 's' { return .Some("${gt_fdiv(t, 1000)}") }
+    if c == 'S' { return .Some(gt_axis_pad(cv.seconds, p, 2)) }
+    if c == 'u' {
+        let day = if cv.weekday == 0 { 7 } else { cv.weekday }
+        return .Some("$day")
+    }
+    if c == 'U' { return .Some(gt_axis_pad(gt_week_of_year(t, 0), p, 2)) }
+    if c == 'V' { return .Some(gt_axis_pad(gt_iso_week_number(t), p, 2)) }
+    if c == 'w' { return .Some("${cv.weekday}") }
+    if c == 'W' { return .Some(gt_axis_pad(gt_week_of_year(t, 1), p, 2)) }
+    if c == 'x' { return .Some(gt_time_format("%-m/%-d/%Y", t)) }
+    if c == 'X' { return .Some(gt_time_format("%-I:%M:%S %p", t)) }
+    if c == 'y' { return .Some(gt_axis_pad(cv.year % 100, p, 2)) }
+    if c == 'Y' { return .Some(gt_axis_pad(cv.year % 10000, p, 4)) }
+    if c == 'Z' { return .Some("+0000") }
+    if c == '%' { return .Some("%") }
+    .None
+}
+
+fn gt_time_format(spec: str, t: i64) -> str {
+    let out = ""
+    let kept: u64 = 0
+    let i: u64 = 0
+    while i < spec.len() {
+        if spec.byte(i) != '%' {
+            i += 1
+            continue
+        }
+        out.push(spec[kept..i])
+        i += 1
+        let next = byte_at(spec, i)
+        let fill = ""
+        if next == '-' {
+            i += 1
+        } else if next == '_' {
+            fill = " "
+            i += 1
+        } else if next == '0' {
+            fill = "0"
+            i += 1
+        } else {
+            fill = if next == 'e' { " " } else { "0" }
+        }
+        if i < spec.len() {
+            let c = char_at(spec, i) ?? 0
+            let w = utf8_width(c)
+            match gt_directive(c, t, fill) {
+                .Some(v) => out.push(v),
+                .None => out.push(spec[i..i + w]),
+            }
+            i += w
+        }
+        kept = i
+    }
+    if kept < spec.len() { out.push(spec[kept..spec.len()]) }
+    out
+}

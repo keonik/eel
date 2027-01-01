@@ -1,0 +1,505 @@
+namespace eel
+
+const STY_DEFAULT: u8 = 0
+const STY_FORK: u8 = 1
+const STY_JOIN: u8 = 2
+const STY_CHOICE: u8 = 3
+const STY_DIVIDER: u8 = 4
+const STY_UNDEFINED: u8 = 5
+
+const STM_STATE: u8 = 0
+const STM_RELATION: u8 = 1
+const STM_CLASS_DEF: u8 = 2
+const STM_STYLE: u8 = 3
+const STM_APPLY: u8 = 4
+const STM_DIR: u8 = 5
+const STM_CLICK: u8 = 6
+const STM_NOOP: u8 = 7
+
+const SHAPE_NONE: u8 = 0
+const SHAPE_RECT: u8 = 1
+const SHAPE_START: u8 = 2
+const SHAPE_END: u8 = 3
+const SHAPE_FORK: u8 = 4
+const SHAPE_JOIN: u8 = 5
+const SHAPE_CHOICE: u8 = 6
+const SHAPE_DIVIDER: u8 = 7
+const SHAPE_WITH_DESC: u8 = 8
+const SHAPE_GROUP: u8 = 9
+
+pub struct StItem {
+    id: str
+    ty: u8
+    has_desc: bool
+    desc_list: bool
+    desc: Vec<str>
+    markdown: bool
+    has_doc: bool
+    doc: Vec<StStmt>
+    note_position: Option<str>
+    note_text: str
+    classes: Vec<str>
+    start: u8
+    region_no: u64
+    tail_region: u64
+    embed: Option<u64>
+}
+
+pub struct StStmt {
+    kind: u8
+    a: u64
+    b: u64
+    desc: Option<str>
+    id: str
+    value: str
+    extra: str
+}
+
+fn st_item(id: str, ty: u8) -> StItem {
+    StItem { id: id.clone(), ty, has_desc: false, desc_list: false, desc: [], markdown: false, has_doc: false, doc: [], note_position: .None, note_text: "", classes: [], start: 0, region_no: 0, tail_region: 0, embed: .None }
+}
+
+fn st_stmt(kind: u8) -> StStmt {
+    StStmt { kind, a: 0, b: 0, desc: .None, id: "", value: "", extra: "" }
+}
+
+pub struct StBlock {
+    title: Option<str>
+    folded: bool
+}
+
+struct StEntry {
+    classes: Vec<str>
+    styles: Vec<str>
+}
+
+pub struct StNode {
+    id: str
+    shape: u8
+    desc: Vec<str>
+    desc_list: bool
+    markdown: Vec<u64>
+    is_group: bool
+    is_region: bool
+    dir: Option<str>
+    parent: Option<str>
+    classes: Vec<str>
+    styles: Vec<str>
+    embed: Option<u64>
+    content: bool
+    drawn: bool
+}
+
+pub struct StState {
+    id: str
+    kind: str
+    descriptions: Vec<str>
+    markdown: Vec<u64>
+    parent: Option<str>
+    classes: Vec<str>
+    styles: Vec<str>
+    dir: Option<str>
+}
+
+pub struct StRegion {
+    id: str
+    parent: str
+}
+
+pub struct StTransition {
+    from: str
+    to: str
+    label: str
+}
+
+pub struct StNote {
+    target: str
+    left: bool
+    text: str
+}
+
+pub struct StClass {
+    id: str
+    styles: Vec<str>
+}
+
+pub struct StLink {
+    id: str
+    url: str
+}
+
+pub struct StDoc {
+    direction: str
+    states: Vec<StState>
+    regions: Vec<StRegion>
+    transitions: Vec<StTransition>
+    notes: Vec<StNote>
+    classes: Vec<StClass>
+    links: Vec<StLink>
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+struct StBuilder {
+    items: Vec<StItem>
+    table: Vec<StEntry>
+    table_index: Map<str, u64>
+    class_index: Map<str, u64>
+    nodes: Vec<StNode>
+    records: Map<str, u64>
+    blocks: Vec<StBlock>
+    doc: StDoc
+}
+
+fn st_doc() -> StDoc {
+    StDoc { direction: "TB", states: [], regions: [], transitions: [], notes: [], classes: [], links: [], title: .None, acc_title: "", acc_descr: "" }
+}
+
+fn st_builder() -> StBuilder {
+    StBuilder { items: [], table: [], table_index: Map.new(), class_index: Map.new(), nodes: [], records: Map.new(), blocks: [], doc: st_doc() }
+}
+
+fn st_dir_of(doc: [StStmt]) -> Option<str> {
+    let d: Option<str> = .None
+    for i in 0..doc.len() {
+        if doc[i].kind == STM_DIR { d = .Some(doc[i].value.clone()) }
+    }
+    d
+}
+
+fn StBuilder.take_doc(mut b: StBuilder, item: u64) -> Vec<StStmt> {
+    b.items[item].has_doc = false
+    std.mem.replace(mut b.items[item].doc, [])
+}
+
+fn StBuilder.give_doc(mut b: StBuilder, item: u64, move doc: Vec<StStmt>) {
+    b.items[item].has_doc = true
+    b.items[item].doc = move doc
+}
+
+fn st_split_regions(mut b: StBuilder, item: u64, move doc: Vec<StStmt>) -> Vec<StStmt> {
+    let regions: Vec<u64> = []
+    let current: Vec<StStmt> = []
+    for i in 0..doc.len() {
+        let stmt = doc[i].clone()
+        if stmt.kind == STM_STATE && b.items[stmt.a].ty == STY_DIVIDER {
+            let body = std.mem.replace(mut current, [])
+            b.give_doc(stmt.a, move body)
+            regions.push(stmt.a)
+        } else {
+            current.push(move stmt)
+        }
+    }
+    let out: Vec<StStmt> = []
+    if current.len() > 0 {
+        let last = regions[regions.len() - 1]
+        let tail = st_item(b.items[last].id, STY_DIVIDER)
+        tail.has_doc = true
+        tail.doc = move current
+        let ordinal = b.items[item].tail_region
+        tail.region_no = if ordinal != 0 { ordinal } else { regions.len() + 1 }
+        regions.push(b.items.len())
+        b.items.push(move tail)
+        for k in 0..regions.len() {
+            let r = regions[k]
+            let number = if b.items[r].region_no != 0 { b.items[r].region_no } else { k + 1 }
+            let id = "${b.items[item].id}:region$number"
+            b.items[r].id = id
+            let stmt = st_stmt(STM_STATE)
+            stmt.a = r
+            out.push(move stmt)
+        }
+    } else {
+        for k in 0..regions.len() {
+            let body = b.take_doc(regions[k])
+            for i in 0..body.len() { out.push(body[i].clone()) }
+        }
+    }
+    out
+}
+
+fn StBuilder.translate(mut b: StBuilder, scope: str, item: u64, first: bool) {
+    if b.items[item].id == "[*]" {
+        b.items[item].id = "$scope${if first { "_start" } else { "_end" }}"
+        b.items[item].start = if first { 1 } else { 2 }
+    } else {
+        let t = js_trim(b.items[item].id)
+        b.items[item].id = t
+    }
+    if !b.items[item].has_doc { return }
+    let doc = b.take_doc(item)
+    let has_divider = false
+    for i in 0..doc.len() {
+        if doc[i].kind == STM_STATE && b.items[doc[i].a].ty == STY_DIVIDER { has_divider = true }
+    }
+    let split: Vec<StStmt> = if has_divider { st_split_regions(mut b, item, move doc) } else { move doc }
+    let id = b.items[item].id.clone()
+    for i in 0..split.len() {
+        if split[i].kind == STM_RELATION {
+            b.translate(id, split[i].a, true)
+            b.translate(id, split[i].b, false)
+        } else if split[i].kind == STM_STATE {
+            b.translate(id, split[i].a, true)
+        }
+    }
+    b.give_doc(item, move split)
+}
+
+fn StBuilder.add_state(mut b: StBuilder, id: str, classes: [str]) {
+    let key = js_trim(id)
+    if !b.table_index.contains(key) {
+        b.table_index.insert(key.clone(), b.table.len())
+        b.table.push(StEntry { classes: [], styles: [] })
+    }
+    for i in 0..classes.len() { b.set_css_class(key, js_trim(classes[i])) }
+}
+
+fn StBuilder.set_css_class(mut b: StBuilder, ids: str, cls: str) {
+    for id in ids.split(",") {
+        if !b.table_index.contains(id.clone()) {
+            b.add_state(id, [])
+            if b.table_index.lookup(js_trim(id)) is .Some(at) { b.table[at].classes.push(cls.clone()) }
+        } else {
+            if b.table_index.lookup(id.clone()) is .Some(at) { b.table[at].classes.push(cls.clone()) }
+        }
+    }
+}
+
+fn StBuilder.add_style_class(mut b: StBuilder, id: str, attributes: str) {
+    if !b.class_index.contains(id.clone()) {
+        b.class_index.insert(id.clone(), b.doc.classes.len())
+        b.doc.classes.push(StClass { id: id.clone(), styles: [] })
+    }
+    if attributes.is_empty() { return }
+    let at = b.class_index.lookup(id.clone()) ?? 0
+    for attrib in attributes.split(",") {
+        let fixed = attrib.clone()
+        if find(attrib, ";") is .Some(p) { fixed = "${slice(attrib, 0, p)}${tail(attrib, p + 1)}" }
+        b.doc.classes[at].styles.push(js_trim(fixed))
+    }
+}
+
+fn StBuilder.set_styles(mut b: StBuilder, id: str, styles: [str]) {
+    if b.table_index.lookup(id.clone()) is .Some(at) {
+        let copy: Vec<str> = []
+        for i in 0..styles.len() { copy.push(styles[i].clone()) }
+        b.table[at].styles = move copy
+    }
+}
+
+fn StBuilder.extract(mut b: StBuilder, root: [StStmt]) {
+    for i in 0..root.len() {
+        let kind = root[i].kind
+        if kind == STM_STATE {
+            let id = b.items[root[i].a].id.clone()
+            b.add_state(id, [])
+        } else if kind == STM_RELATION {
+            for side in 0..2 {
+                let at = if side == 0 { root[i].a } else { root[i].b }
+                let id = b.items[at].id.clone()
+                let classes: Vec<str> = []
+                for c in 0..b.items[at].classes.len() { classes.push(b.items[at].classes[c].clone()) }
+                b.add_state(id, classes)
+            }
+        } else if kind == STM_CLASS_DEF {
+            b.add_style_class(js_trim(root[i].id), root[i].value)
+        } else if kind == STM_STYLE {
+            let styles: Vec<str> = []
+            for part in root[i].value.split(",") { styles.push(js_trim(part.replace(";", ""))) }
+            for id in js_trim(root[i].id).split(",") {
+                if !b.table_index.contains(id.clone()) {
+                    b.add_state(id, [])
+                    b.set_styles(js_trim(id), styles)
+                } else {
+                    b.set_styles(id, styles)
+                }
+            }
+        } else if kind == STM_APPLY {
+            b.set_css_class(js_trim(root[i].id), root[i].value)
+        } else if kind == STM_CLICK {
+            b.doc.links.push(StLink { id: root[i].id.clone(), url: st_unquote(root[i].value) })
+        }
+    }
+}
+
+fn st_unquote(s: str) -> str {
+    let a: u64 = 0
+    let z = s.len()
+    while a < z && s.byte(a) == '"' { a += 1 }
+    while z > a && s.byte(z - 1) == '"' { z -= 1 }
+    slice(s, a, z)
+}
+
+fn StBuilder.fetch(mut b: StBuilder, item: u64, parent: str) fails { Fail } {
+    if b.items[item].id != "root" { b.node(item, parent)? }
+    if !b.items[item].has_doc { return }
+    let id = b.items[item].id.clone()
+    let count = b.items[item].doc.len()
+    for i in 0..count {
+        let kind = b.items[item].doc[i].kind
+        let first = b.items[item].doc[i].a
+        let second = b.items[item].doc[i].b
+        if kind == STM_STATE {
+            b.fetch(first, id)?
+        } else if kind == STM_RELATION {
+            let label = flow_or(b.items[item].doc[i].desc, "")
+            b.fetch(first, id)?
+            b.fetch(second, id)?
+            b.doc.transitions.push(StTransition { from: b.items[first].id.clone(), to: b.items[second].id.clone(), label })
+        }
+    }
+}
+
+fn StBuilder.node(mut b: StBuilder, item: u64, parent: str) fails { Fail } {
+    let id = b.items[item].id.clone()
+    if !b.records.contains(id) {
+        let shape: u8 = SHAPE_RECT
+        if b.items[item].start == 1 {
+            shape = SHAPE_START
+        } else if b.items[item].start == 2 {
+            shape = SHAPE_END
+        }
+        let ty = b.items[item].ty
+        if ty == STY_FORK {
+            shape = SHAPE_FORK
+        } else if ty == STY_JOIN {
+            shape = SHAPE_JOIN
+        } else if ty == STY_CHOICE {
+            shape = SHAPE_CHOICE
+        } else if ty == STY_DIVIDER {
+            shape = SHAPE_DIVIDER
+        } else if ty == STY_UNDEFINED {
+            shape = SHAPE_NONE
+        }
+        let classes: Vec<str> = []
+        let styles: Vec<str> = []
+        if b.table_index.lookup(id.clone()) is .Some(at) {
+            for i in 0..b.table[at].classes.len() { classes.push(b.table[at].classes[i].clone()) }
+            for i in 0..b.table[at].styles.len() { styles.push(b.table[at].styles[i].clone()) }
+        }
+        let drawn = !id.is_empty() && id != "</join></fork>" && id != "</choice>"
+        b.records.insert(id.clone(), b.nodes.len())
+        b.nodes.push(StNode { id: id.clone(), shape, desc: [id.clone()], desc_list: false, markdown: [], is_group: false, is_region: false, dir: .None, parent: .None, classes: move classes, styles: move styles, embed: .None, content: false, drawn })
+    }
+    let ri = b.records.lookup(id.clone()) ?? 0
+    if b.items[item].embed.is_some() || b.nodes[ri].embed.is_some() { b.block_mention(ri, item)? }
+    b.describe(ri, item)
+    if !b.nodes[ri].is_group && b.items[item].has_doc { b.group(ri, item, parent) }
+    if b.items[item].has_doc || b.items[item].has_desc { b.nodes[ri].content = true }
+    if parent != "root" && !b.holds(id, parent) { b.nodes[ri].parent = .Some(parent.clone()) }
+    if b.items[item].note_position is .Some(position) {
+        let left = position == "left of"
+        b.doc.notes.push(StNote { target: id.clone(), left, text: b.items[item].note_text.clone() })
+    }
+}
+
+fn StBuilder.holds(b: StBuilder, id: str, scope: str) -> bool {
+    let at = scope.clone()
+    for _step in 0..b.nodes.len() + 2 {
+        if at == id { return true }
+        let .Some(i) = b.records.lookup(at) else { return false }
+        let .Some(up) = b.nodes[i].parent else { return false }
+        at = up.clone()
+    }
+    false
+}
+
+fn StBuilder.block_mention(mut b: StBuilder, ri: u64, item: u64) fails { Fail } {
+    let id = b.nodes[ri].id.clone()
+    let mentions = b.items[item].embed.is_some()
+    if mentions && b.nodes[ri].embed.is_none() {
+        if b.nodes[ri].content { fail failure("Duplicate id `$id`: it names the `mermaid $id` block, so it cannot also be a composite state or a state with a description.") }
+        b.nodes[ri].embed = b.items[item].embed
+        return
+    }
+    if mentions { fail failure("Duplicate block id `$id`: another `mermaid $id` block has it.") }
+    if b.items[item].has_doc || b.items[item].has_desc { fail failure("Duplicate id `$id`: it names the `mermaid $id` block, so it cannot also be a composite state or a state with a description.") }
+}
+
+fn StBuilder.describe(mut b: StBuilder, ri: u64, item: u64) {
+    if b.items[item].has_desc {
+        if b.items[item].markdown {
+            let at: u64 = if b.nodes[ri].desc_list {
+                b.nodes[ri].desc.len()
+            } else if !b.nodes[ri].desc[0].is_empty() && b.nodes[ri].desc[0] != b.nodes[ri].id {
+                1
+            } else {
+                0
+            }
+            b.nodes[ri].markdown.push(at)
+        }
+        let added: Vec<str> = []
+        for i in 0..b.items[item].desc.len() { added.push(b.items[item].desc[i].clone()) }
+        if b.nodes[ri].desc_list {
+            b.nodes[ri].shape = SHAPE_WITH_DESC
+            for i in 0..added.len() { b.nodes[ri].desc.push(added[i].clone()) }
+        } else if !b.nodes[ri].desc[0].is_empty() {
+            b.nodes[ri].shape = SHAPE_WITH_DESC
+            let lines: Vec<str> = []
+            if b.nodes[ri].desc[0] != b.nodes[ri].id { lines.push(b.nodes[ri].desc[0].clone()) }
+            for i in 0..added.len() { lines.push(added[i].clone()) }
+            b.nodes[ri].desc = move lines
+            b.nodes[ri].desc_list = true
+        } else {
+            b.nodes[ri].shape = SHAPE_RECT
+            b.nodes[ri].desc = move added
+            b.nodes[ri].desc_list = b.items[item].desc_list
+        }
+    }
+    if b.nodes[ri].desc_list && b.nodes[ri].desc.len() == 1 && b.nodes[ri].shape == SHAPE_WITH_DESC {
+        b.nodes[ri].shape = if b.nodes[ri].is_group { SHAPE_GROUP } else { SHAPE_RECT }
+    }
+}
+
+fn StBuilder.group(mut b: StBuilder, ri: u64, item: u64, parent: str) {
+    let dir = st_dir_of(b.items[item].doc)
+    b.nodes[ri].is_group = true
+    if dir.is_some() { b.nodes[ri].dir = dir.clone() }
+    if b.items[item].ty == STY_DIVIDER {
+        b.nodes[ri].shape = SHAPE_DIVIDER
+        b.nodes[ri].is_region = true
+        b.doc.regions.push(StRegion { id: b.items[item].id.clone(), parent: parent.clone() })
+    } else {
+        b.nodes[ri].shape = SHAPE_GROUP
+    }
+}
+
+fn st_shape_kind(shape: u8) -> str {
+    if shape == SHAPE_START { "start" } else if shape == SHAPE_END { "end" } else if shape == SHAPE_FORK { "fork" } else if shape == SHAPE_JOIN { "join" } else if shape == SHAPE_CHOICE { "choice" } else { "plain" }
+}
+
+fn StBuilder.build(mut b: StBuilder, move root: Vec<StStmt>) fails { Fail } {
+    let top = b.items.len()
+    let item = st_item("root", STY_DEFAULT)
+    item.has_doc = true
+    item.doc = move root
+    b.items.push(move item)
+    b.translate("root", top, true)
+    let doc = b.take_doc(top)
+    b.extract(doc)
+    let direction = st_dir_of(doc) ?? "TB"
+    b.give_doc(top, move doc)
+    b.fetch(top, "root")?
+    for i in 0..b.nodes.len() {
+        if b.nodes[i].is_region || !b.nodes[i].drawn { continue }
+        let lines = b.nodes[i].desc.len()
+        if b.nodes[i].is_group && lines > 1 { fail failure("A composite state takes one description, and `${b.nodes[i].id}` has $lines: remove the extra ones.") }
+        let kind: str = if b.nodes[i].is_group { "composite" } else { st_shape_kind(b.nodes[i].shape) }
+        if b.nodes[i].embed.is_some() { kind = "embed" }
+        let descriptions: Vec<str> = []
+        if !(lines == 1 && b.nodes[i].desc[0] == b.nodes[i].id) {
+            for k in 0..lines { descriptions.push(b.nodes[i].desc[k].clone()) }
+        }
+        let markdown: Vec<u64> = []
+        for k in 0..b.nodes[i].markdown.len() { markdown.push(b.nodes[i].markdown[k]) }
+        let classes: Vec<str> = []
+        for k in 0..b.nodes[i].classes.len() { classes.push(b.nodes[i].classes[k].clone()) }
+        let styles: Vec<str> = []
+        for k in 0..b.nodes[i].styles.len() { styles.push(b.nodes[i].styles[k].clone()) }
+        let dir: Option<str> = .None
+        if b.nodes[i].is_group { dir = b.nodes[i].dir.clone() }
+        b.doc.states.push(StState { id: b.nodes[i].id.clone(), kind, descriptions: move descriptions, markdown: move markdown, parent: b.nodes[i].parent.clone(), classes: move classes, styles: move styles, dir })
+    }
+    b.doc.direction = direction
+}

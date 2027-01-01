@@ -1,0 +1,276 @@
+namespace eel
+
+const JN_NEWLINE: u8 = 0
+const JN_JOURNEY: u8 = 1
+const JN_TITLE: u8 = 2
+const JN_ACC_TITLE: u8 = 3
+const JN_ACC_TITLE_VALUE: u8 = 4
+const JN_ACC_DESCR: u8 = 5
+const JN_ACC_DESCR_VALUE: u8 = 6
+const JN_ACC_ML_VALUE: u8 = 7
+const JN_SECTION: u8 = 8
+const JN_TASK_NAME: u8 = 9
+const JN_TASK_DATA: u8 = 10
+const JN_COLON: u8 = 11
+const JN_INVALID: u8 = 12
+const JN_EOF: u8 = 13
+
+struct JnTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+fn jn_line_run(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != '#' && s.byte(i) != '\n' && s.byte(i) != ';' { i += 1 }
+    i
+}
+
+fn jn_name_run(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != '#' && s.byte(i) != '\n' && s.byte(i) != ';' && s.byte(i) != ':' { i += 1 }
+    i
+}
+
+fn jn_lex(t: str) -> Vec<JnTok> fails { Fail } {
+    let n = t.len()
+    let out: Vec<JnTok> = []
+    let p: u64 = 0
+    let state: u8 = 0
+    while p < n {
+        if state == 1 || state == 2 {
+            let e = bk_line_end(t, p)
+            out.push(JnTok { k: if state == 1 { JN_ACC_TITLE_VALUE } else { JN_ACC_DESCR_VALUE }, s: p, e })
+            p = e
+            state = 0
+            continue
+        }
+        if state == 3 {
+            if t.byte(p) == '}' {
+                p += 1
+                state = 0
+            } else {
+                let e = find_at(t, "}", p) ?? n
+                out.push(JnTok { k: JN_ACC_ML_VALUE, s: p, e })
+                p = e
+            }
+            continue
+        }
+        let c = t.byte(p)
+        if c == '%' && byte_at(t, p + 1) != '{' {
+            p = bk_line_end(t, p)
+            continue
+        }
+        if c != '}' {
+            if tl_percent_after(t, p) is .Some(q) {
+                p = bk_line_end(t, q)
+                continue
+            }
+        }
+        if c == '\n' {
+            let e = p + 1
+            while byte_at(t, e) == '\n' { e += 1 }
+            out.push(JnTok { k: JN_NEWLINE, s: p, e })
+            p = e
+            continue
+        }
+        if bk_space_len(t, p) > 0 {
+            p = spaces(t, p)
+            continue
+        }
+        if c == '#' {
+            p = bk_line_end(t, p)
+            continue
+        }
+        let l = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if l == 'j' && bk_lit_ci(t, p, "journey") && !is_word_b(byte_at(t, p + 7)) {
+            out.push(JnTok { k: JN_JOURNEY, s: p, e: p + 7 })
+            p += 7
+            continue
+        }
+        if l == 't' && bk_lit_ci(t, p, "title") {
+            let w = bk_space_len(t, p + 5)
+            if w > 0 {
+                let e = jn_line_run(t, p + 5 + w)
+                if e > p + 5 + w {
+                    out.push(JnTok { k: JN_TITLE, s: p, e })
+                    p = e
+                    continue
+                }
+            }
+        }
+        if l == 'a' {
+            let title = bk_lit_ci(t, p, "acctitle")
+            if title || bk_lit_ci(t, p, "accdescr") {
+                let j = spaces(t, p + 8)
+                if byte_at(t, j) == ':' {
+                    let e = spaces(t, j + 1)
+                    out.push(JnTok { k: if title { JN_ACC_TITLE } else { JN_ACC_DESCR }, s: p, e })
+                    p = e
+                    state = if title { 1 } else { 2 }
+                    continue
+                }
+                if !title && byte_at(t, j) == '{' {
+                    p = spaces(t, j + 1)
+                    state = 3
+                    continue
+                }
+            }
+        }
+        if l == 's' && bk_lit_ci(t, p, "section") {
+            let w = bk_space_len(t, p + 7)
+            if w > 0 {
+                let e = jn_name_run(t, p + 7 + w)
+                if e > p + 7 + w {
+                    out.push(JnTok { k: JN_SECTION, s: p, e })
+                    p = e
+                    continue
+                }
+            }
+        }
+        if c != '#' && c != '\n' && c != ';' && c != ':' {
+            let e = jn_name_run(t, p)
+            out.push(JnTok { k: JN_TASK_NAME, s: p, e })
+            p = e
+            continue
+        }
+        if c == ':' {
+            let e = jn_line_run(t, p + 1)
+            if e > p + 1 {
+                out.push(JnTok { k: JN_TASK_DATA, s: p, e })
+                p = e
+            } else {
+                out.push(JnTok { k: JN_COLON, s: p, e: p + 1 })
+                p += 1
+            }
+            continue
+        }
+        let w = step_at(t, p)
+        out.push(JnTok { k: JN_INVALID, s: p, e: p + w })
+        p += w
+    }
+    if state == 1 { fail failure("Expected the accessible title after `accTitle:`, got the end of the text.") }
+    if state == 2 { fail failure("Expected the accessible description after `accDescr:`, got the end of the text.") }
+    if state == 3 { fail failure("Unclosed description: `accDescr {` has no closing `}`.") }
+    out.push(JnTok { k: JN_EOF, s: n, e: n })
+    out
+}
+
+struct JnTask {
+    name: str
+    score: Option<f64>
+    people: Vec<str>
+    section: str
+}
+
+struct JnDoc {
+    tasks: Vec<JnTask>
+    actors: Vec<str>
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+fn jn_say(t: str, k: u8, s: u64, e: u64) -> str {
+    if k == JN_EOF { return "the end of the text" }
+    if k == JN_NEWLINE { return "a line break" }
+    bk_describe(slice(t, s, e))
+}
+
+fn jn_utf16(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if c < 65536 {
+            out.push(c)
+        } else {
+            let v = c - 65536
+            out.push(55296 + v / 1024)
+            out.push(56320 + v % 1024)
+        }
+    }
+    out
+}
+
+fn jn_cmp(a: str, b: str) -> Ordering {
+    let x = jn_utf16(a)
+    let y = jn_utf16(b)
+    let n = std.num.min<u64>(x.len(), y.len())
+    for i in 0..n {
+        if x[i] < y[i] { return Ordering.Less }
+        if x[i] > y[i] { return Ordering.Greater }
+    }
+    if x.len() < y.len() { return Ordering.Less }
+    if x.len() > y.len() { return Ordering.Greater }
+    Ordering.Equal
+}
+
+fn jn_parse(src: str) -> JnDoc fails { Fail } {
+    if !bk_detects(src, "journey")? { fail failure("No diagram type detected: a journey starts with `journey`.") }
+    let prepared = prepare(src)?
+    let t = prepared.text.clone()
+    let toks = jn_lex(t)?
+    if toks[0].k != JN_JOURNEY { fail failure("Expected `journey`, got ${jn_say(t, toks[0].k, toks[0].s, toks[0].e)}: a user journey starts with `journey`.") }
+    let i: u64 = 1
+    let title: Option<str> = .None
+    let acc_title = ""
+    let acc_descr = ""
+    let sections: Vec<str> = []
+    let tasks: Vec<JnTask> = []
+    let actors: Vec<str> = []
+    loop {
+        let k = toks[i].k
+        let s = toks[i].s
+        let e = toks[i].e
+        if k == JN_EOF { break }
+        if k == JN_NEWLINE {
+            i += 1
+        } else if k == JN_TITLE {
+            title = .Some(bk_skip_keyword(tl_cook(t, s, e), 5))
+            i += 1
+        } else if k == JN_ACC_TITLE || k == JN_ACC_DESCR {
+            let value = js_trim(tl_cook(t, toks[i + 1].s, toks[i + 1].e))
+            if k == JN_ACC_TITLE {
+                acc_title = value
+            } else {
+                acc_descr = bk_collapse_indents(value)
+            }
+            i += 2
+        } else if k == JN_ACC_ML_VALUE {
+            acc_descr = bk_collapse_indents(js_trim(tl_cook(t, s, e)))
+            i += 1
+        } else if k == JN_SECTION {
+            sections.push(bk_skip_keyword(tl_cook(t, s, e), 7))
+            i += 1
+        } else if k == JN_TASK_NAME {
+            let d = i + 1
+            if toks[d].k != JN_TASK_DATA { fail failure("Expected `:` and a score, e.g. `Make tea: 5`, got ${jn_say(t, toks[d].k, toks[d].s, toks[d].e)}.") }
+            let name = tl_cook(t, s, e)
+            let data = tl_cook(t, toks[d].s, toks[d].e)
+            let pieces = tail(data, 1).split(":")
+            let score: Option<f64> = .None
+            if tv_string_number(js_trim(pieces[0])) is .Some(f) {
+                if !std.f64.is_nan(f) && !std.f64.is_infinite(f) { score = .Some(f) }
+            }
+            let people: Vec<str> = []
+            if pieces.len() > 1 {
+                for part in pieces[1].split(",") { people.push(js_trim(part)) }
+            }
+            for p in people { actors.push(p.clone()) }
+            let section = if sections.is_empty() { "" } else { sections[sections.len() - 1].clone() }
+            tasks.push(JnTask { name, score: move score, people, section })
+            i += 2
+        } else {
+            let why = if k == JN_JOURNEY { "`journey` starts the diagram and comes only once" } else if k == JN_INVALID { "`;` does not end a statement in a user journey: put each statement on its own line" } else if k == JN_TASK_DATA || k == JN_COLON { "a task needs a name before its `:`, e.g. `Make tea: 5`" } else { "" }
+            fail failure("Expected a statement, got ${jn_say(t, k, s, e)}: $why.")
+        }
+    }
+    actors.sort_by(jn_cmp)
+    let unique: Vec<str> = []
+    for a in actors {
+        if unique.is_empty() || unique[unique.len() - 1] != a { unique.push(a.clone()) }
+    }
+    if title.is_none() { title = prepared.title.clone() }
+    JnDoc { tasks, actors: unique, title: move title, acc_title, acc_descr }
+}

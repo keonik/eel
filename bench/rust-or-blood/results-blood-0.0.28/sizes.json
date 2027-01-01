@@ -1,0 +1,46 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "blood": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)",
+  "rust_ref": "v0.8.0 35a80e811f74ababceae31bc5ff1c41d03838a5a",
+  "blood_ref": "f1ab76f025b2546c642c66136bcfbae0bb27f091",
+  "binary_sha256": {
+   "rust": "2fc362c7d6093469875d0261cf194bc26305eb5cdbf3fb362ee5a9011ab908ba",
+   "blood": "0d584aced6210d29f18e4da4b8058fbfb8889b433b2bc8b70e333b62f0983519",
+   "rust-nopng": "d1a41ddabafce6b426b8544ce8b54e6a22a4d251d91608afd407ecd573b4fc93",
+   "blood-nopng": "b29350d4d30d0ccf52ed076cca5b28dd2823aa5891ac6bda57912c2d16581d5c"
+  },
+  "BLOOD_THREADS": "unset"
+ },
+ "bytes": {
+  "rust": {
+   "as_built": 8357264,
+   "stripped": 8357312,
+   "xz9": 2951188,
+   "stripped_runs": true
+  },
+  "blood": {
+   "as_built": 7439200,
+   "stripped": 7439232,
+   "xz9": 2660200,
+   "stripped_runs": true
+  },
+  "rust-nopng": {
+   "as_built": 6387328,
+   "stripped": 6387376,
+   "xz9": 2264436,
+   "stripped_runs": true
+  },
+  "blood-nopng": {
+   "as_built": 7306544,
+   "stripped": 7306584,
+   "xz9": 2611608,
+   "stripped_runs": true
+  }
+ }
+}

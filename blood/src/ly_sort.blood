@@ -1,0 +1,154 @@
+namespace eel
+
+fn ly_seg_swap(mut v: Vec<LySeg>, i: u64, j: u64) {
+    let held = v[i]
+    v[i] = v[j]
+    v[j] = held
+}
+
+fn ly_seg_insertion(mut v: Vec<LySeg>, a: u64, b: u64) {
+    for tail in a + 1..b {
+        let held = v[tail]
+        let at = tail
+        while at > a && held.level < v[at - 1].level {
+            v[at] = v[at - 1]
+            at -= 1
+        }
+        v[at] = held
+    }
+}
+
+fn ly_sort_like_rust_unstable(mut v: Vec<LySeg>) {
+    let len = v.len()
+    if len < 2 { return }
+    if len <= 20 {
+        ly_seg_insertion(mut v, 0, len)
+        return
+    }
+    let descending = v[1].level < v[0].level
+    let run: u64 = 2
+    while run < len && (v[run].level < v[run - 1].level) == descending { run += 1 }
+    if run == len {
+        if descending {
+            for i in 0..len / 2 { ly_seg_swap(mut v, i, len - 1 - i) }
+        }
+        return
+    }
+    let limit: u32 = 0
+    let rest = len
+    while rest > 1 {
+        limit += 2
+        rest = rest / 2
+    }
+    ly_seg_quicksort(mut v, 0, len, .None, limit)
+}
+
+fn ly_seg_quicksort(mut v: Vec<LySeg>, from: u64, to: u64, ancestor: Option<u32>, depth: u32) {
+    let a = from
+    let limit = depth
+    let floor: Option<u32> = ancestor
+    loop {
+        if to - a <= 32 {
+            ly_seg_insertion(mut v, a, to)
+            return
+        }
+        if limit == 0 {
+            ly_seg_heapsort(mut v, a, to)
+            return
+        }
+        limit -= 1
+        let pivot = ly_seg_pivot(v, a, to)
+        if floor is .Some(p) {
+            if !(p < v[pivot].level) {
+                let equal = ly_seg_partition(mut v, a, to, pivot, true)
+                a += equal + 1
+                floor = .None
+                continue
+            }
+        }
+        let below = ly_seg_partition(mut v, a, to, pivot, false)
+        let middle = v[a + below].level
+        ly_seg_quicksort(mut v, a, a + below, floor, limit)
+        a += below + 1
+        floor = .Some(middle)
+    }
+}
+
+fn ly_seg_partition(mut v: Vec<LySeg>, a: u64, b: u64, pivot: u64, or_equal: bool) -> u64 {
+    ly_seg_swap(mut v, a, pivot)
+    let key = v[a].level
+    let base = a + 1
+    let count = b - base
+    let below: u64 = 0
+    if count > 0 {
+        let held = v[base]
+        let gap = base
+        for right in base + 1..b {
+            let less = if or_equal { v[right].level <= key } else { v[right].level < key }
+            v[gap] = v[base + below]
+            v[base + below] = v[right]
+            gap = right
+            if less { below += 1 }
+        }
+        let less = if or_equal { held.level <= key } else { held.level < key }
+        v[gap] = v[base + below]
+        v[base + below] = held
+        if less { below += 1 }
+    }
+    ly_seg_swap(mut v, a, a + below)
+    below
+}
+
+fn ly_seg_median(v: [LySeg], a: u64, b: u64, c: u64) -> u64 {
+    let x = v[a].level < v[b].level
+    let y = v[a].level < v[c].level
+    if x == y {
+        let z = v[b].level < v[c].level
+        return if z != x { c } else { b }
+    }
+    a
+}
+
+fn ly_seg_median_deep(v: [LySeg], a: u64, b: u64, c: u64, n: u64) -> u64 {
+    let x = a
+    let y = b
+    let z = c
+    if n * 8 >= 64 {
+        let n8 = n / 8
+        x = ly_seg_median_deep(v, a, a + n8 * 4, a + n8 * 7, n8)
+        y = ly_seg_median_deep(v, b, b + n8 * 4, b + n8 * 7, n8)
+        z = ly_seg_median_deep(v, c, c + n8 * 4, c + n8 * 7, n8)
+    }
+    ly_seg_median(v, x, y, z)
+}
+
+fn ly_seg_pivot(v: [LySeg], from: u64, to: u64) -> u64 {
+    let len = to - from
+    let eighth = len / 8
+    let b = from + eighth * 4
+    let c = from + eighth * 7
+    if len < 64 { ly_seg_median(v, from, b, c) } else { ly_seg_median_deep(v, from, b, c, eighth) }
+}
+
+fn ly_seg_heapsort(mut v: Vec<LySeg>, a: u64, b: u64) {
+    let len = b - a
+    let i = len + len / 2
+    while i > 0 {
+        i -= 1
+        let node: u64 = 0
+        if i >= len {
+            node = i - len
+        } else {
+            ly_seg_swap(mut v, a, a + i)
+        }
+        let size = std.num.min<u64>(i, len)
+        loop {
+            let child = 2 * node + 1
+            if child >= size { break }
+            if child + 1 < size && v[a + child].level < v[a + child + 1].level { child += 1 }
+            if !(v[a + node].level < v[a + child].level) { break }
+            ly_seg_swap(mut v, a + node, a + child)
+            node = child
+        }
+    }
+}

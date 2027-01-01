@@ -1,0 +1,588 @@
+namespace eel
+
+const RD_BETA_COLON: u8 = 16
+const RD_BETA: u8 = 17
+const RD_SHOW_LEGEND: u8 = 18
+const RD_GRATICULE: u8 = 19
+const RD_CURVE: u8 = 20
+const RD_TICKS: u8 = 21
+const RD_AXIS: u8 = 22
+const RD_MAX: u8 = 23
+const RD_MIN: u8 = 24
+const RD_COLON: u8 = 25
+const RD_COMMA: u8 = 26
+const RD_LBRACKET: u8 = 27
+const RD_RBRACKET: u8 = 28
+const RD_LBRACE: u8 = 29
+const RD_RBRACE: u8 = 30
+const RD_GRATICULE_VALUE: u8 = 31
+const RD_BOOLEAN: u8 = 32
+const RD_NUMBER: u8 = 33
+const RD_ID: u8 = 34
+
+const RD_HALF_PI: f32 = 1.5707964
+const RD_TAU: f32 = 6.2831855
+const RD_FONT: f32 = 12.0
+const RD_TITLE_FONT: f32 = 16.0
+const RD_SWATCH: f32 = 12.0
+const RD_LH: f32 = 1.149
+
+fn rd_id_end(lx: KitLx, p: u64) -> u64 {
+    let j = p + 1
+    let end = j
+    while j < lx.n {
+        let c = lx.t.byte(j)
+        if kit_is_word(c) {
+            j += 1
+            end = j
+        } else if c == '-' {
+            j += 1
+        } else {
+            break
+        }
+    }
+    end
+}
+
+fn rd_number(lx: KitLx, p: u64) -> Option<u64> {
+    let d = kit_digits(lx, p)
+    let after = kit_at(lx, d + 1)
+    if kit_at(lx, d) == '.' && after >= '0' && after <= '9' {
+        let f = kit_digits(lx, d + 1)
+        if kit_at(lx, f) != '.' { return .Some(f) }
+        if f - (d + 1) >= 2 { return .Some(f - 1) }
+    }
+    if kit_at(lx, p) == '0' { return .Some(p + 1) }
+    if kit_at(lx, d) != '.' { return .Some(d) }
+    if d - p >= 2 { .Some(d - 1) } else { .None }
+}
+
+fn rd_word(lx: KitLx, p: u64, w: str, kind: u8) -> Option<KitHit> {
+    if !lx.t.matches_at(p, w) { return .None }
+    let q = p + w.len()
+    let end = rd_id_end(lx, p)
+    if end > q { kit_hit(RD_ID, end) } else { kit_hit(kind, q) }
+}
+
+fn rd_punct(c: u8) -> u8 {
+    if c == ':' { return RD_COLON }
+    if c == ',' { return RD_COMMA }
+    if c == '[' { return RD_LBRACKET }
+    if c == ']' { return RD_RBRACKET }
+    if c == '{' { return RD_LBRACE }
+    if c == '}' { return RD_RBRACE }
+    KIT_SKIP
+}
+
+fn rd_scan(mut lx: KitLx, p: u64) -> Option<KitHit> {
+    let c = kit_at(lx, p)
+    if lx.t.matches_at(p, "radar-beta") {
+        let q = p + 10
+        if kit_at(lx, q) == ':' { return kit_hit(RD_BETA_COLON, q + 1) }
+        if kit_boundary(lx, q) { return kit_hit(RD_BETA, q) }
+    } else {
+        if rd_word(lx, p, "showLegend", RD_SHOW_LEGEND) is .Some(h) { return .Some(h) }
+        if rd_word(lx, p, "graticule", RD_GRATICULE) is .Some(h) { return .Some(h) }
+        if rd_word(lx, p, "curve", RD_CURVE) is .Some(h) { return .Some(h) }
+        if rd_word(lx, p, "ticks", RD_TICKS) is .Some(h) { return .Some(h) }
+        if rd_word(lx, p, "axis", RD_AXIS) is .Some(h) { return .Some(h) }
+        if rd_word(lx, p, "max", RD_MAX) is .Some(h) { return .Some(h) }
+        if rd_word(lx, p, "min", RD_MIN) is .Some(h) { return .Some(h) }
+    }
+    let punct = rd_punct(c)
+    if punct != KIT_SKIP { return kit_hit(punct, p + 1) }
+    if lx.t.matches_at(p, "circle") { return kit_hit(RD_GRATICULE_VALUE, p + 6) }
+    if lx.t.matches_at(p, "polygon") { return kit_hit(RD_GRATICULE_VALUE, p + 7) }
+    if lx.t.matches_at(p, "true") { return kit_hit(RD_BOOLEAN, p + 4) }
+    if lx.t.matches_at(p, "false") { return kit_hit(RD_BOOLEAN, p + 5) }
+    if kit_accessibility(lx, p) is .Some(hit) { return .Some(hit) }
+    if c >= '0' && c <= '9' {
+        if rd_number(lx, p) is .Some(e) { return kit_hit(RD_NUMBER, e) }
+    }
+    if c == '"' || c == '\'' {
+        if kit_string(mut lx, p, c) is .Some(e) { return kit_hit(KIT_STRING, e) }
+    }
+    if kit_is_word(c) { return kit_hit(RD_ID, rd_id_end(lx, p)) }
+    kit_common(mut lx, p)
+}
+
+fn rd_lex(text: str) -> Vec<KitTok> {
+    let r = kit_start(text)
+    while r.p < r.lx.n {
+        let hit = rd_scan(mut r.lx, r.p)
+        kit_step(mut r, hit)
+    }
+    kit_finish(mut r)
+}
+
+struct RdAxis {
+    name: str
+    label: str
+    markdown: bool
+}
+
+struct RdCurve {
+    name: str
+    label: str
+    markdown: bool
+    entries: Vec<f64>
+}
+
+struct RdCurveNode {
+    name: str
+    label: str
+    markdown: bool
+    named: bool
+    axes: Vec<str>
+    values: Vec<f64>
+}
+
+struct RdDoc {
+    axes: Vec<RdAxis>
+    curves: Vec<RdCurve>
+    show_legend: bool
+    ticks: f64
+    max: Option<f64>
+    min: f64
+    polygon: bool
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+struct RdLabel {
+    text: Option<str>
+    markdown: bool
+}
+
+fn rd_label(mut p: KitP) -> RdLabel fails { Fail } {
+    if kit_kind(p) != RD_LBRACKET { return RdLabel { text: .None, markdown: false } }
+    p.i += 1
+    let s = kit_expect(mut p, KIT_STRING, "a label in quotes")?
+    let raw = kit_raw(p, s)
+    let _ = kit_expect(mut p, RD_RBRACKET, "`]`")?
+    RdLabel { text: .Some(kit_string_value(raw)), markdown: kit_is_markdown_string(raw) }
+}
+
+fn rd_value(mut p: KitP) -> f64 fails { Fail } {
+    let v = kit_expect(mut p, RD_NUMBER, "a value such as `42` or `3.5`")?
+    std.num.parse_f64(kit_raw(p, v)) catch { _ => std.f64.NAN }
+}
+
+fn rd_skip_newlines(mut p: KitP) {
+    while kit_kind(p) == KIT_NEWLINE { p.i += 1 }
+}
+
+fn rd_parse(src: str, max_nodes: u64) -> RdDoc fails { Fail } {
+    kit_check_source(src)?
+    let prepared = prepare_with(src, false)?
+    if !kit_detect_start(prepared.text).starts_with("radar-beta") { fail failure("not a radar chart") }
+    let p = KitP { text: prepared.text.clone(), toks: rd_lex(prepared.text), i: 0 }
+    rd_skip_newlines(mut p)
+    let header = kit_kind(p)
+    if header != RD_BETA && header != RD_BETA_COLON { fail kit_unexpected(p, "`radar-beta`") }
+    p.i += 1
+    if header == RD_BETA && kit_kind(p) == RD_COLON { p.i += 1 }
+
+    let axes: Vec<RdAxis> = []
+    let curves: Vec<RdCurveNode> = []
+    let show_legend: Option<bool> = .None
+    let ticks: Option<f64> = .None
+    let max: Option<f64> = .None
+    let min: Option<f64> = .None
+    let polygon = false
+    let title = ""
+    let acc_title = ""
+    let acc_descr = ""
+    loop {
+        let k = kit_kind(p)
+        if k == KIT_EOF { break }
+        if k == KIT_NEWLINE {
+            p.i += 1
+        } else if k == KIT_TITLE || k == KIT_ACC_TITLE || k == KIT_ACC_DESCR {
+            let image = kit_raw(p, p.i)
+            p.i += 1
+            if k == KIT_TITLE {
+                title = kit_title_value(image)
+            } else if k == KIT_ACC_TITLE {
+                acc_title = kit_acc_title_value(image)
+            } else {
+                acc_descr = kit_acc_descr_value(image)
+            }
+            kit_eol(mut p, "a line break (`title`, `accTitle` and `accDescr` end their line)")?
+        } else if k == RD_AXIS || k == RD_CURVE {
+            p.i += 1
+            loop {
+                let n = kit_expect(mut p, RD_ID, "a name such as `A`")?
+                let name = kit_raw(p, n)
+                let label = rd_label(mut p)?
+                let shown = flow_or(label.text.clone(), name)
+                if k == RD_AXIS {
+                    axes.push(RdAxis { name: name.clone(), label: shown.clone(), markdown: label.markdown })
+                } else {
+                    let _ = kit_expect(mut p, RD_LBRACE, "`{` and the values")?
+                    rd_skip_newlines(mut p)
+                    let first = kit_kind(p)
+                    if first != RD_NUMBER && first != RD_ID { fail kit_unexpected(p, "a value such as `42` or `3.5`, or an axis name") }
+                    let named = first == RD_ID
+                    let names: Vec<str> = []
+                    let values: Vec<f64> = []
+                    loop {
+                        if named {
+                            let a = kit_expect(mut p, RD_ID, "a name such as `A`")?
+                            names.push(kit_raw(p, a))
+                            if kit_kind(p) == RD_COLON { p.i += 1 }
+                        }
+                        values.push(rd_value(mut p)?)
+                        if kit_kind(p) != RD_COMMA { break }
+                        p.i += 1
+                        rd_skip_newlines(mut p)
+                    }
+                    rd_skip_newlines(mut p)
+                    let _ = kit_expect(mut p, RD_RBRACE, "`}`")?
+                    curves.push(RdCurveNode { name: name.clone(), label: shown.clone(), markdown: label.markdown, named, axes: names, values })
+                }
+                if axes.len() + curves.len() > max_nodes { fail failure("The chart has more than $max_nodes axes and curves.") }
+                if kit_kind(p) != RD_COMMA { break }
+                p.i += 1
+            }
+        } else if k == RD_SHOW_LEGEND || k == RD_TICKS || k == RD_MAX || k == RD_MIN || k == RD_GRATICULE {
+            loop {
+                let option = kit_kind(p)
+                let wanted = if option == RD_SHOW_LEGEND { RD_BOOLEAN } else if option == RD_GRATICULE { RD_GRATICULE_VALUE } else if option == RD_TICKS || option == RD_MAX || option == RD_MIN { RD_NUMBER } else { fail kit_unexpected(p, "an option such as `ticks 5` or `showLegend false`") }
+                p.i += 1
+                let v = kit_expect(mut p, wanted, "the option's value")?
+                let image = kit_raw(p, v)
+                if option == RD_SHOW_LEGEND {
+                    show_legend = .Some(image == "true")
+                } else if option == RD_GRATICULE {
+                    polygon = image == "polygon"
+                } else {
+                    let number = std.num.parse_f64(image) catch { _ => std.f64.NAN }
+                    if option == RD_TICKS { ticks = .Some(number) } else if option == RD_MAX { max = .Some(number) } else { min = .Some(number) }
+                }
+                if kit_kind(p) != RD_COMMA { break }
+                p.i += 1
+            }
+        } else {
+            fail kit_unexpected(p, "`axis`, `curve`, an option, `title`, `accTitle:` or `accDescr`")
+        }
+    }
+
+    let out_curves: Vec<RdCurve> = []
+    for c in curves {
+        let entries: Vec<f64> = []
+        if !c.named {
+            for v in c.values { entries.push(v) }
+        } else {
+            if axes.len() == 0 { fail failure("Axes must be populated before curves for reference entries") }
+            let first: Map<str, u64> = Map.new()
+            for i in 0..c.axes.len() {
+                if !first.contains(c.axes[i]) { first.insert(c.axes[i].clone(), i) }
+            }
+            for a in axes {
+                let .Some(at) = first.lookup(a.name) else { fail failure("Missing entry for axis ${a.label}") }
+                entries.push(c.values[at])
+            }
+        }
+        out_curves.push(RdCurve { name: c.name.clone(), label: c.label.clone(), markdown: c.markdown, entries })
+    }
+    let chosen: Option<str> = .None
+    if title.is_empty() {
+        chosen = prepared.title.clone()
+    } else {
+        chosen = .Some(title.clone())
+    }
+    let steps: f64 = 5.0
+    if ticks is .Some(t) { steps = std.f64.min(t, 32.0) }
+    RdDoc {
+        axes,
+        curves: out_curves,
+        show_legend: show_legend ?? true,
+        ticks: steps,
+        max,
+        min: min ?? 0.0,
+        polygon,
+        title: chosen,
+        acc_title: acc_title.clone(),
+        acc_descr: acc_descr.clone(),
+    }
+}
+
+@derive(Copy)
+struct RdRect {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+fn rd_meets(a: RdRect, b: RdRect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+struct RdGrow {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+}
+
+fn rd_grow(mut g: RdGrow, x: f32, y: f32) {
+    g.x0 = min32(g.x0, x)
+    g.y0 = min32(g.y0, y)
+    g.x1 = max32(g.x1, x)
+    g.y1 = max32(g.y1, y)
+}
+
+fn rd_relative_radius(v: f64, min: f64, max: f64, radius: f32) -> f32 {
+    if !(max > min || max < min) { return 0.0 }
+    let lo = std.f64.min(min, max)
+    let hi = std.f64.max(min, max)
+    let clipped = std.f64.min(std.f64.max(v, lo), hi)
+    if clipped == max { return radius }
+    if clipped == min { return 0.0 }
+    let share = (clipped - min) / (max - min)
+    if std.f64.is_nan(share) || std.f64.is_infinite(share) { 0.0 } else { radius * share.to_f32() }
+}
+
+fn rd_size(cfg: Json, key: str, fallback: f32) -> f32 {
+    let .Some(v) = kit_cfg_num(cfg, "radar", key) else { return fallback }
+    if v >= 0.0 && v <= 100000.0 { v.to_f32() } else { fallback }
+}
+
+fn rd_toward(cx: f32, cy: f32, a: f32, r: f32) -> Pt needs { Libm } {
+    Pt { x: cx + r * Libm.cosine(a), y: cy + r * Libm.sine(a) }
+}
+
+fn rd_angle(i: u64, n: u64) -> f32 { RD_TAU * i.to_f32() / n.to_f32() - RD_HALF_PI }
+
+fn rd_pair(mut o: std.bytes.Bytes, p: Pt) {
+    kit_num(mut o, p.x)
+    o.push_str(",")
+    kit_num(mut o, p.y)
+}
+
+fn rd_shown_label(label: str, markdown: bool) -> str {
+    kit_one_line_label(if markdown && label.len() >= 2 { slice(label, 1, label.len() - 1) } else { label.clone() })
+}
+
+fn rd_draw(doc: RdDoc, look: Look, cfg: Json, mut notes: Vec<str>) -> str needs { Libm } fails { Fail } {
+    let w = rd_size(cfg, "width", 600.0)
+    let h = rd_size(cfg, "height", 600.0)
+    let mt = rd_size(cfg, "marginTop", 50.0)
+    let mr = rd_size(cfg, "marginRight", 50.0)
+    let mb = rd_size(cfg, "marginBottom", 50.0)
+    let ml = rd_size(cfg, "marginLeft", 50.0)
+    let axis_scale = rd_size(cfg, "axisScaleFactor", 1.0)
+    let label_factor = rd_size(cfg, "axisLabelFactor", 1.05)
+    let tension = (kit_cfg_num(cfg, "radar", "curveTension") ?? 0.17).to_f32()
+    let axis_tm = kit_tm(RD_FONT)
+    let title_tm = kit_tm(RD_TITLE_FONT)
+
+    let n = doc.axes.len()
+    let cx = ml + w / 2.0
+    let cy = mt + h / 2.0
+    let radius = min32(w, h) / 2.0
+    let polygon = doc.polygon
+    let ticks: f32 = if !std.f64.is_nan(doc.ticks) && !std.f64.is_infinite(doc.ticks) && doc.ticks > 0.0 { doc.ticks.to_f32() } else { 0.0 }
+
+    let g = RdGrow { x0: 0.0, y0: 0.0, x1: w + ml + mr, y1: h + mt + mb }
+    let body = std.bytes.Bytes.new()
+    let ring_col = mix(look.line, look.bg, 0.45)
+    if !(polygon && n == 0) {
+        let rings = std.f32.ceil(ticks).to_u64()
+        for k in 1..=rings {
+            let r = radius * k.to_f32() / ticks
+            if !polygon {
+                body.push_str("<circle")
+                kit_attr(mut body, "cx", cx)
+                kit_attr(mut body, "cy", cy)
+                kit_attr(mut body, "r", r)
+                rd_grow(mut g, cx - r - 0.5, cy - r - 0.5)
+                rd_grow(mut g, cx + r + 0.5, cy + r + 0.5)
+            } else {
+                body.push_str("<polygon points=\"")
+                for i in 0..n {
+                    let at = rd_toward(cx, cy, rd_angle(i, n), r)
+                    if i > 0 { body.push_str(" ") }
+                    rd_pair(mut body, at)
+                    rd_grow(mut g, at.x, at.y)
+                }
+                body.push_str("\"")
+            }
+            body.push_str(" fill=\"${look.line}\" fill-opacity=\"0.06\" stroke=\"$ring_col\" stroke-width=\"1\"/>")
+        }
+    }
+    let axis_len = radius * axis_scale
+    let label_r = radius * label_factor + 4.0
+    let label_rects: Vec<RdRect> = []
+    let labels = std.bytes.Bytes.new()
+    for i in 0..n {
+        let ang = rd_angle(i, n)
+        let end = rd_toward(cx, cy, ang, axis_len)
+        body.push_str("<line")
+        kit_attr(mut body, "x1", cx)
+        kit_attr(mut body, "y1", cy)
+        kit_attr(mut body, "x2", end.x)
+        kit_attr(mut body, "y2", end.y)
+        body.push_str(" stroke=\"${look.line}\" stroke-width=\"2\"/>")
+        let at = rd_toward(cx, cy, ang, label_r)
+        let text = rd_shown_label(doc.axes[i].label, doc.axes[i].markdown)
+        let tw = kit_width(axis_tm, text)
+        let th = RD_FONT * RD_LH
+        let c = Libm.cosine(ang)
+        let s = Libm.sine(ang)
+        let anchor = if c > 0.01 { "start" } else if c < -0.01 { "end" } else { "middle" }
+        let top = at.y - th / 2.0
+        let base = at.y + RD_FONT * 0.35
+        if s > 0.01 {
+            top = at.y
+            base = at.y + RD_FONT * 0.8
+        } else if s < -0.01 {
+            top = at.y - RD_FONT * 0.8 - (th - RD_FONT * RD_LH)
+            base = at.y
+        }
+        let share: f32 = if anchor == "start" { 0.0 } else if anchor == "middle" { 0.5 } else { 1.0 }
+        let left = at.x - tw * share
+        if s < -0.01 { top = base - RD_FONT * 0.8 }
+        label_rects.push(RdRect { x: left, y: top, w: tw, h: th })
+        rd_grow(mut g, left, top - RD_FONT * 0.12)
+        rd_grow(mut g, left + tw, top + th)
+        kit_text(mut labels, at.x, base, look.text, anchor, "font-size=\"12\"", text)
+        rd_grow(mut g, end.x, end.y)
+    }
+    body.push_bytes(labels.view_of())
+
+    let min = doc.min
+    let top_value = 0.0 - std.f64.INFINITY
+    for c in doc.curves {
+        for v in c.entries { top_value = std.f64.max(top_value, v) }
+    }
+    if top_value == 0.0 - std.f64.INFINITY { top_value = 0.0 }
+    let max = doc.max ?? top_value
+    let skipped: u64 = 0
+    for ci in 0..doc.curves.len() {
+        if n == 0 || doc.curves[ci].entries.len() != n {
+            skipped += 1
+            continue
+        }
+        let col = look.series(ci)
+        let pts: Vec<Pt> = []
+        for i in 0..n { pts.push(rd_toward(cx, cy, rd_angle(i, n), rd_relative_radius(doc.curves[ci].entries[i], min, max, radius))) }
+        for p in pts { rd_grow(mut g, p.x, p.y) }
+        if polygon {
+            body.push_str("<polygon points=\"")
+            for i in 0..n {
+                if i > 0 { body.push_str(" ") }
+                rd_pair(mut body, pts[i])
+            }
+            body.push_str("\"")
+        } else {
+            body.push_str("<path d=\"M")
+            rd_pair(mut body, pts[0])
+            for i in 0..n {
+                let p0 = pts[(i + n - 1) % n]
+                let p1 = pts[i]
+                let p2 = pts[(i + 1) % n]
+                let p3 = pts[(i + 2) % n]
+                let c1 = Pt { x: p1.x + (p2.x - p0.x) * tension, y: p1.y + (p2.y - p0.y) * tension }
+                let c2 = Pt { x: p2.x - (p3.x - p1.x) * tension, y: p2.y - (p3.y - p1.y) * tension }
+                body.push_str("C")
+                rd_pair(mut body, c1)
+                body.push_str(" ")
+                rd_pair(mut body, c2)
+                body.push_str(" ")
+                rd_pair(mut body, p2)
+                rd_grow(mut g, c1.x, c1.y)
+                rd_grow(mut g, c2.x, c2.y)
+                rd_grow(mut g, p2.x, p2.y)
+            }
+            body.push_str("Z\"")
+        }
+        body.push_str(" fill=\"$col\" fill-opacity=\"0.5\" stroke=\"$col\" stroke-width=\"2\" stroke-linejoin=\"round\"/>")
+    }
+    if skipped > 0 { notes.push("$skipped curve(s) not drawn: a curve needs one value per axis") }
+
+    if doc.show_legend && doc.curves.len() > 0 {
+        let x = cx + 0.75 * (w / 2.0 + mr)
+        let y_top = cy - 0.75 * (h / 2.0 + mt)
+        let texts: Vec<str> = []
+        for c in doc.curves { texts.push(rd_shown_label(c.label, c.markdown)) }
+        for _pass in 0..=n {
+            let right: Option<f32> = .None
+            for i in 0..texts.len() {
+                let y = y_top + i.to_f32() * 20.0
+                let sw = RdRect { x, y, w: RD_SWATCH, h: RD_SWATCH }
+                let lb = RdRect { x: x + RD_SWATCH + 4.0, y, w: kit_width(axis_tm, texts[i]), h: RD_FONT * RD_LH }
+                for l in label_rects {
+                    if rd_meets(sw, l) || rd_meets(lb, l) {
+                        let edge = l.x + l.w
+                        if right is .Some(have) { right = .Some(max32(have, edge)) } else { right = .Some(edge) }
+                    }
+                }
+            }
+            let .Some(edge) = right else { break }
+            x = edge + 4.0
+        }
+        for i in 0..texts.len() {
+            let y = y_top + i.to_f32() * 20.0
+            let col = look.series(i)
+            body.push_str("<rect")
+            kit_attr(mut body, "x", x)
+            kit_attr(mut body, "y", y)
+            body.push_str(" width=\"12\" height=\"12\" fill=\"$col\" fill-opacity=\"0.5\" stroke=\"$col\"/>")
+            let tx = x + RD_SWATCH + 4.0
+            kit_text(mut body, tx, y + RD_FONT * 0.8, look.text, "start", "font-size=\"12\"", texts[i])
+            rd_grow(mut g, x, y)
+            rd_grow(mut g, tx + kit_width(axis_tm, texts[i]), y + RD_FONT * RD_LH)
+        }
+    }
+
+    if doc.title is .Some(t) {
+        if !t.is_empty() {
+            let text = kit_one_line_label(t)
+            let tw = kit_width(title_tm, text)
+            let th = RD_TITLE_FONT * RD_LH
+            let top: f32 = 0.0
+            let r = RdRect { x: cx - tw / 2.0, y: top, w: tw, h: th }
+            for _pass in 0..=n {
+                let found = false
+                for l in label_rects {
+                    if rd_meets(r, l) {
+                        top = l.y - 4.0 - th
+                        r.y = top
+                        found = true
+                        break
+                    }
+                }
+                if !found { break }
+            }
+            kit_text(mut body, cx, top + RD_TITLE_FONT * 0.8, look.text, "middle", "font-size=\"16\"", text)
+            rd_grow(mut g, r.x, top - 1.0)
+            rd_grow(mut g, r.x + tw, top + th)
+        }
+    }
+
+    let vx = std.f32.floor(g.x0)
+    let vy = std.f32.floor(g.y0)
+    let vw = max32(std.f32.ceil(g.x1) - vx, 1.0)
+    let vh = max32(std.f32.ceil(g.y1) - vy, 1.0)
+    let o = std.bytes.Bytes.new()
+    kit_open(mut o, vx, vy, vw, vh, look.font, RD_FONT, look.bg, doc.acc_title, doc.acc_descr, "radar")
+    o.push_bytes(body.view_of())
+    o.push_str("</svg>")
+    o.to_str() catch { _ => fail failure("the drawing is not UTF-8") }
+}
+
+fn rd_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = rd_parse(src, std.u64.MAX)?
+    let cfg = kit_merged_config(src)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let notes: Vec<str> = []
+    let svg = rd_draw(doc, look, cfg, mut notes)?
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}

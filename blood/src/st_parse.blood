@@ -1,0 +1,465 @@
+namespace eel
+
+struct StParser {
+    text: str
+    toks: Vec<StTok>
+    i: u64
+    has_hash: bool
+    b: StBuilder
+    region_count: Map<str, u64>
+    dividers: u64
+    embed_ids: Vec<str>
+    block_map: Map<str, u64>
+    folds: Vec<str>
+}
+
+const ST_MAX_DEPTH: u64 = 1000
+
+fn st_k(p: StParser) -> u8 {
+    if p.i < p.toks.len() { p.toks[p.i].k } else { 0 }
+}
+
+fn st_cook(s: str) -> str {
+    if !s.contains("#") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(s, "#", i) is .Some(at) {
+        let j = at + 1
+        while j < s.len() && is_word_b(s.byte(j)) { j += 1 }
+        if j > at + 1 && j < s.len() && s.byte(j) == ';' {
+            let name = slice(s, at + 1, j)
+            out.push(slice(s, done, at))
+            let digits = true
+            for k in 0..name.len() {
+                if !fc_is_digit(name.byte(k)) { digits = false }
+            }
+            if digits {
+                out.push("&#$name;")
+            } else if known_entity(name) {
+                out.push("&$name;")
+            } else {
+                out.push("#$name;")
+            }
+            done = j + 1
+            i = j + 1
+        } else {
+            i = at + 1
+        }
+    }
+    out.push(tail(s, done))
+    out
+}
+
+fn st_raw(p: StParser, j: u64) -> str { slice(p.text, p.toks[j].a, p.toks[j].b) }
+
+fn st_text(p: StParser, j: u64) -> str {
+    if p.has_hash { st_cook(st_raw(p, j)) } else { st_raw(p, j) }
+}
+
+fn st_trimmed(p: StParser, j: u64) -> str { js_trim(st_text(p, j)) }
+
+fn st_fail(p: StParser, want: str) -> Fail {
+    if p.i >= p.toks.len() { return failure("Expected $want, got the end of the text.") }
+    let raw = st_raw(p, p.i)
+    let shown = ""
+    let count: u64 = 0
+    for c_char in raw.chars() {
+        let c: u32 = c_char
+        if count == 20 { break }
+        shown.push_scalar(c)
+        count += 1
+    }
+    failure("Expected $want, got `${trim(shown)}` (${st_kind_name(p.toks[p.i].k)}).")
+}
+
+fn st_expect(mut p: StParser, want: u8, what: str) -> u64 fails { Fail } {
+    if st_k(p) != want { fail st_fail(p, what) }
+    p.i += 1
+    p.i - 1
+}
+
+fn st_trim_colon(s: str) -> str {
+    js_trim(if s.starts_with(":") { tail(s, 1) } else { s.clone() })
+}
+
+fn st_markdown_string(descr: str) -> bool {
+    cls_is_markdown(js_trim(descr))
+}
+
+fn st_collapse(s: str) -> str {
+    let out = ""
+    let skipping = false
+    for c_char in s.chars() {
+        let c: u32 = c_char
+        if skipping && is_js_space(c) { continue }
+        skipping = c == 10
+        out.push_scalar(c)
+    }
+    out
+}
+
+fn st_header(mut p: StParser) fails { Fail } {
+    while st_k(p) == STK_NEWLINE || st_k(p) == STK_END { p.i += 1 }
+    if st_k(p) != STK_SD { fail st_fail(p, "`stateDiagram` or `stateDiagram-v2`") }
+    if !st_raw(p, p.i).starts_with("stateDiagram") { fail failure("No diagram type detected: the text starts with the wrong case.") }
+    p.i += 1
+}
+
+fn st_document(mut p: StParser, depth: u64, mut items: Vec<StStmt>) fails { Fail } {
+    while true {
+        let k = st_k(p)
+        if k == STK_NEWLINE || k == STK_END {
+            p.i += 1
+            continue
+        }
+        if k == 0 { break }
+        if k == STK_STRUCT_STOP && depth > 0 { break }
+        st_statement(mut p, depth, mut items)?
+    }
+}
+
+fn st_push_state(mut p: StParser, mut items: Vec<StStmt>, move item: StItem) {
+    let stmt = st_stmt(STM_STATE)
+    stmt.a = p.b.items.len()
+    p.b.items.push(move item)
+    items.push(move stmt)
+}
+
+fn st_push_noop(mut items: Vec<StStmt>) {
+    items.push(st_stmt(STM_NOOP))
+}
+
+fn st_statement(mut p: StParser, depth: u64, mut items: Vec<StStmt>) fails { Fail } {
+    let from = p.i
+    let k = st_k(p)
+    if k == 0 { return }
+    if k == STK_ID || k == STK_EDGE_STATE {
+        st_state_or_transition(mut p, mut items)?
+    } else if k == STK_CLASS_DEF {
+        p.i += 1
+        let stmt = st_stmt(STM_CLASS_DEF)
+        let j = st_expect(mut p, STK_CLASS_DEF_ID, "a class name")?
+        stmt.id = st_trimmed(p, j)
+        let v = st_expect(mut p, STK_CLASS_DEF_STYLES, "styles")?
+        stmt.value = st_trimmed(p, v)
+        items.push(move stmt)
+    } else if k == STK_STYLE {
+        p.i += 1
+        let stmt = st_stmt(STM_STYLE)
+        let j = st_expect(mut p, STK_STYLE_IDS, "state ids")?
+        stmt.id = st_trimmed(p, j)
+        let v = st_expect(mut p, STK_STYLE_STYLES, "styles")?
+        stmt.value = st_trimmed(p, v)
+        items.push(move stmt)
+    } else if k == STK_CLASS {
+        p.i += 1
+        let stmt = st_stmt(STM_APPLY)
+        let j = st_expect(mut p, STK_CLASS_ENTITY_IDS, "state ids")?
+        stmt.id = st_trimmed(p, j)
+        let v = st_expect(mut p, STK_STYLE_CLASS, "a class name")?
+        stmt.value = st_trimmed(p, v)
+        items.push(move stmt)
+    } else if k == STK_COMPOSITE {
+        p.i += 1
+        let name = st_trimmed(p, from)
+        if st_k(p) == STK_STRUCT_START {
+            st_composite(mut p, depth, mut items, name, .None)?
+            return
+        }
+        st_push_noop(mut items)
+    } else if k == STK_STATE_DESCR {
+        st_described_state(mut p, depth, mut items)?
+    } else if k == STK_MULTI_WORD {
+        fail failure("A state name must be a single word.")
+    } else if k == STK_CLICK {
+        st_click(mut p, mut items)?
+    } else if k == STK_EMBED {
+        st_embed_statement(mut p, mut items)?
+    } else if !st_simple_statement(mut p, k, mut items)? {
+        fail st_fail(p, "a statement")
+    }
+}
+
+fn st_simple_statement(mut p: StParser, k: u8, mut items: Vec<StStmt>) -> bool fails { Fail } {
+    let from = p.i
+    if k == STK_FORK || k == STK_JOIN || k == STK_CHOICE {
+        p.i += 1
+        let ty = if k == STK_FORK { STY_FORK } else if k == STK_JOIN { STY_JOIN } else { STY_CHOICE }
+        let item = st_item(st_text(p, from), ty)
+        st_push_state(mut p, mut items, move item)
+    } else if k == STK_CONCURRENT {
+        p.i += 1
+        p.dividers += 1
+        let item = st_item("divider-id-${p.dividers}", STY_DIVIDER)
+        st_push_state(mut p, mut items, move item)
+    } else if k == STK_NOTE {
+        st_note(mut p, mut items)?
+    } else if k >= STK_DIR_TB && k <= STK_DIR_LR {
+        p.i += 1
+        let stmt = st_stmt(STM_DIR)
+        stmt.value = if k == STK_DIR_TB { "TB" } else if k == STK_DIR_BT { "BT" } else if k == STK_DIR_RL { "RL" } else { "LR" }
+        items.push(move stmt)
+    } else if k == STK_ACC_TITLE {
+        p.i += 1
+        let j = st_expect(mut p, STK_ACC_TITLE_VALUE, "a title")?
+        p.b.doc.acc_title = trim_matching(st_trimmed(p, j), true, false, true)
+        st_push_noop(mut items)
+    } else if k == STK_ACC_DESCR {
+        p.i += 1
+        let j = st_expect(mut p, STK_ACC_DESCR_VALUE, "a description")?
+        p.b.doc.acc_descr = st_collapse(st_trimmed(p, j))
+        st_push_noop(mut items)
+    } else if k == STK_ACC_DESCR_MULTI {
+        p.i += 1
+        p.b.doc.acc_descr = st_collapse(st_trimmed(p, from))
+        st_push_noop(mut items)
+    } else if k == STK_HIDE_EMPTY {
+        p.i += 1
+        st_push_noop(mut items)
+    } else if k == STK_SCALE {
+        p.i += 1
+        let _ = st_expect(mut p, STK_WIDTH, "a width such as `200`")?
+        st_push_noop(mut items)
+    } else {
+        return false
+    }
+    true
+}
+
+fn st_id_statement(mut p: StParser) -> StItem fails { Fail } {
+    if st_k(p) != STK_ID && st_k(p) != STK_EDGE_STATE { fail st_fail(p, "a state such as `A` or `[*]`") }
+    let j = p.i
+    p.i += 1
+    let item = st_item(st_trimmed(p, j), STY_DEFAULT)
+    if st_k(p) == STK_STYLE_SEPARATOR {
+        p.i += 1
+        let c = st_expect(mut p, STK_ID, "a class name")?
+        item.classes = [st_trimmed(p, c)]
+    }
+    item
+}
+
+fn st_state_or_transition(mut p: StParser, mut items: Vec<StStmt>) fails { Fail } {
+    let item = st_id_statement(mut p)?
+    let k = st_k(p)
+    if k == STK_EMBED_FOLD {
+        st_fold(mut p, item.id)?
+        return
+    }
+    if k == STK_DESCR {
+        let d = p.i
+        p.i += 1
+        let desc = st_trim_colon(st_text(p, d))
+        if !desc.is_empty() {
+            item.has_desc = true
+            item.desc = [desc.clone()]
+        }
+        st_push_state(mut p, mut items, move item)
+        return
+    }
+    if k != STK_ARROW {
+        st_push_state(mut p, mut items, move item)
+        return
+    }
+    p.i += 1
+    let item2 = st_id_statement(mut p)?
+    let stmt = st_stmt(STM_RELATION)
+    if st_k(p) == STK_DESCR {
+        let d = p.i
+        p.i += 1
+        stmt.desc = .Some(st_trim_colon(st_text(p, d)))
+    }
+    stmt.a = p.b.items.len()
+    p.b.items.push(move item)
+    stmt.b = p.b.items.len()
+    p.b.items.push(move item2)
+    items.push(move stmt)
+}
+
+fn st_described_state(mut p: StParser, depth: u64, mut items: Vec<StStmt>) fails { Fail } {
+    let from = p.i
+    p.i += 1
+    let descr = st_text(p, from)
+    let _ = st_expect(mut p, STK_AS, "`as` and a state id")?
+    let j = st_expect(mut p, STK_ID, "a state id")?
+    let raw = st_text(p, j)
+    if st_k(p) == STK_STRUCT_START {
+        st_composite(mut p, depth, mut items, js_trim(raw), .Some(descr.clone()))?
+        return
+    }
+    let id = raw.clone()
+    let lines: Vec<str> = [js_trim(descr)]
+    let list = false
+    if raw.contains(":") {
+        let parts = raw.split(":")
+        id = parts[0].clone()
+        lines.push(if parts.len() > 1 { parts[1].clone() } else { "" })
+        list = true
+    }
+    let item = st_item(id, STY_DEFAULT)
+    item.markdown = st_markdown_string(descr)
+    if list || !lines[0].is_empty() {
+        item.has_desc = true
+        item.desc_list = list
+        item.desc = move lines
+    }
+    st_push_state(mut p, mut items, move item)
+}
+
+fn st_composite(mut p: StParser, depth: u64, mut items: Vec<StStmt>, name: str, descr: Option<str>) fails { Fail } {
+    p.i += 1
+    let inner = depth + 1
+    if inner > ST_MAX_DEPTH { fail failure("Composite states are nested $inner deep here, over the limit of $ST_MAX_DEPTH.") }
+    let body: Vec<StStmt> = []
+    st_document(mut p, inner, mut body)?
+    if st_k(p) != STK_STRUCT_STOP { fail failure("Unclosed composite state: the `{` of `$name` has no closing `}`.") }
+    p.i += 1
+    let last: Option<u64> = .None
+    for i in 0..body.len() {
+        if body[i].kind == STM_STATE && p.b.items[body[i].a].ty == STY_DIVIDER { last = .Some(i) }
+    }
+    let tail_region: u64 = 0
+    if last is .Some(at) {
+        if at != body.len() - 1 {
+            let k = p.region_count.lookup(name.clone()) ?? 0
+            for i in 0..body.len() {
+                if body[i].kind == STM_STATE && p.b.items[body[i].a].ty == STY_DIVIDER {
+                    k += 1
+                    p.b.items[body[i].a].region_no = k
+                }
+            }
+            k += 1
+            tail_region = k
+            let _ = p.region_count.remove(name.clone())
+            p.region_count.insert(name.clone(), k)
+        }
+    }
+    let item = st_item(name, STY_DEFAULT)
+    if descr is .Some(d) {
+        item.markdown = st_markdown_string(d)
+        if !d.is_empty() {
+            item.has_desc = true
+            item.desc = [d.clone()]
+        }
+    }
+    item.has_doc = true
+    item.doc = move body
+    item.tail_region = tail_region
+    st_push_state(mut p, mut items, move item)
+}
+
+fn st_note(mut p: StParser, mut items: Vec<StStmt>) fails { Fail } {
+    p.i += 1
+    let k = st_k(p)
+    if k == STK_NOTE_TEXT {
+        p.i += 1
+        let _ = st_expect(mut p, STK_AS, "`as` and a state id")?
+        let _ = st_expect(mut p, STK_ID, "a state id")?
+        st_push_noop(mut items)
+        return
+    }
+    if k != STK_LEFT_OF && k != STK_RIGHT_OF { fail st_fail(p, "`left of` or `right of`") }
+    let position = st_trimmed(p, p.i)
+    p.i += 1
+    let j = st_expect(mut p, STK_ID, "a state id")?
+    let target = st_trimmed(p, j)
+    let t = st_expect(mut p, STK_NOTE_TEXT, "note text")?
+    let item = st_item(target, STY_UNDEFINED)
+    item.note_position = .Some(position.clone())
+    item.note_text = st_trimmed(p, t)
+    st_push_state(mut p, mut items, move item)
+}
+
+fn st_embed_statement(mut p: StParser, mut items: Vec<StStmt>) fails { Fail } {
+    p.i += 1
+    let j = st_expect(mut p, STK_EMBED_ID, "a block id")?
+    let name = st_trimmed(p, j)
+    let title: Option<str> = .None
+    if st_k(p) == STK_EMBED_TITLE {
+        let t = st_text(p, p.i)
+        p.i += 1
+        let inner = js_trim(slice(t, 1, t.len() - 1))
+        if inner.len() >= 2 && inner.starts_with("\"") && inner.ends_with("\"") { inner = slice(inner, 1, inner.len() - 1) }
+        title = .Some(inner.clone())
+    }
+    let _ = st_expect(mut p, STK_EMBED_OPEN, "`{` at the end of the line")?
+    let _ = st_expect(mut p, STK_EMBED_BODY, "a block body")?
+    if st_k(p) != STK_EMBED_END { fail failure("Unclosed block: the `mermaid $name` block has no closing `}`.") }
+    p.i += 1
+    let bi = p.b.blocks.len()
+    p.b.blocks.push(StBlock { title: title.clone(), folded: false })
+    if !p.block_map.contains(name) { p.block_map.insert(name.clone(), bi) }
+    p.embed_ids.push(name.clone())
+    let item = st_item(name, STY_DEFAULT)
+    item.embed = .Some(bi)
+    st_push_state(mut p, mut items, move item)
+}
+
+fn st_collapsed_view(data: str) -> bool {
+    if !data.starts_with("@{") || !data.ends_with("}") { return false }
+    let value = yaml_parse(tail(data, 1), "") catch { _ => return false }
+    if value is .Obj { keys } {
+        if keys.len() != 1 { return false }
+    } else {
+        return false
+    }
+    let .Some(view) = value.get("view") else { return false }
+    let .Some(text) = view.as_str() else { return false }
+    text == "collapsed"
+}
+
+fn st_fold(mut p: StParser, id: str) fails { Fail } {
+    let k = p.i
+    p.i += 1
+    let data = st_text(p, k)
+    if !data.ends_with("}") { fail failure("Unclosed `@{`: add `}` at the end of the line to close it.") }
+    if !st_collapsed_view(data) { fail failure("`@{ … }` in a state diagram takes only `view: collapsed`, which folds a `mermaid` block.") }
+    p.folds.push(id.clone())
+}
+
+fn st_apply_folds(mut p: StParser) fails { Fail } {
+    for i in 0..p.folds.len() {
+        let id = p.folds[i].clone()
+        if !p.embed_ids.contains(id) { fail failure("`@{ view: collapsed }` folds a `mermaid` block, and `$id` is not one.") }
+        if p.block_map.lookup(id) is .Some(bi) { p.b.blocks[bi].folded = true }
+    }
+}
+
+fn st_click(mut p: StParser, mut items: Vec<StStmt>) fails { Fail } {
+    p.i += 1
+    if st_k(p) != STK_ID && st_k(p) != STK_EDGE_STATE { fail st_fail(p, "a state such as `A` or `[*]`") }
+    let j = p.i
+    p.i += 1
+    let stmt = st_stmt(STM_CLICK)
+    stmt.id = st_trimmed(p, j)
+    if st_k(p) == STK_HREF {
+        p.i += 1
+        let u = st_expect(mut p, STK_STR, "a quoted string")?
+        stmt.value = st_text(p, u)
+    } else if st_k(p) == STK_STR {
+        let u = st_expect(mut p, STK_STR, "a quoted string")?
+        stmt.value = st_text(p, u)
+        let t = st_expect(mut p, STK_STR, "a quoted string")?
+        stmt.extra = st_text(p, t)
+    } else {
+        fail st_fail(p, "a quoted string or `href`")
+    }
+    if st_k(p) != STK_NEWLINE && st_k(p) != STK_END { fail st_fail(p, "a line break") }
+    p.i += 1
+    items.push(move stmt)
+}
+
+fn parse_state(src: str) -> StDoc fails { Fail } {
+    let prepared = prepare_with(src, false)?
+    let toks = st_lex(prepared.text)?
+    let p = StParser { text: prepared.text.clone(), toks: move toks, i: 0, has_hash: prepared.text.contains("#"), b: st_builder(), region_count: Map.new(), dividers: 0, embed_ids: [], block_map: Map.new(), folds: [] }
+    st_header(mut p)?
+    let items: Vec<StStmt> = []
+    st_document(mut p, 0, mut items)?
+    st_apply_folds(mut p)?
+    p.b.build(move items)?
+    let doc = std.mem.replace(mut p.b.doc, st_doc())
+    doc.title = prepared.title.clone()
+    doc
+}

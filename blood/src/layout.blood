@@ -1,0 +1,506 @@
+namespace eel
+
+shareable extern service Libm {
+    fn cosine(x: f32) -> f32 = "cosf";
+    fn sine(x: f32) -> f32 = "sinf";
+    fn power(x: f64, y: f64) -> f64 = "pow";
+    fn log_ten(x: f64) -> f64 = "log10";
+    fn sine_wide(x: f64) -> f64 = "sin";
+    fn cosine_wide(x: f64) -> f64 = "cos";
+    fn arc_cosine(x: f64) -> f64 = "acos";
+    fn arc_tangent(y: f64, x: f64) -> f64 = "atan2";
+    fn hypotenuse(x: f64, y: f64) -> f64 = "hypot";
+    fn hypotenuse_narrow(x: f32, y: f32) -> f32 = "hypotf";
+}
+
+@derive(Copy)
+pub struct Pt {
+    x: f32
+    y: f32
+}
+
+@derive(Copy)
+pub struct Size {
+    w: f32
+    h: f32
+}
+
+@derive(Copy)
+pub struct EdgeEnds {
+    a: u64
+    b: u64
+}
+
+pub struct LayoutParams {
+    gap: f32
+    margin: f32
+    stress_iters: u64
+    fast: bool
+    pair_extra: Map<u64, Size>
+}
+
+pub fn pair_key(a: u64, b: u64) -> u64 { std.num.min<u64>(a, b) * 4294967296 + std.num.max<u64>(a, b) }
+
+fn extra_for(p: LayoutParams, a: u64, b: u64) -> Size {
+    p.pair_extra.lookup(pair_key(a, b)) ?? Size { w: 0.0, h: 0.0 }
+}
+
+fn unique_pairs(edges: [EdgeEnds]) -> Vec<EdgeEnds> {
+    let keys: Vec<u64> = []
+    for e in edges {
+        if e.a != e.b { keys.push(pair_key(e.a, e.b)) }
+    }
+    keys.sort()
+    let out: Vec<EdgeEnds> = []
+    for i in 0..keys.len() {
+        if i > 0 && keys[i] == keys[i - 1] { continue }
+        out.push(EdgeEnds { a: keys[i] / 4294967296, b: keys[i] % 4294967296 })
+    }
+    out
+}
+
+fn seg_length(a: Pt, b: Pt) -> f32 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    std.f32.sqrt(dx * dx + dy * dy)
+}
+
+fn cross_segments(p: Pt, q: Pt, r: Pt, s: Pt) -> bool {
+    let d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x)
+    if abs32(d) < 1e-9 { return false }
+    let t = ((r.x - p.x) * (s.y - r.y) - (r.y - p.y) * (s.x - r.x)) / d
+    let u = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d
+    t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999
+}
+
+pub fn through_box(p: Pt, q: Pt, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    let t0: f32 = 0.0
+    let t1: f32 = 1.0
+    let dx = q.x - p.x
+    let dy = q.y - p.y
+    for side in 0..4 {
+        let pp: f32 = if side == 0 { -dx } else if side == 1 { dx } else if side == 2 { -dy } else { dy }
+        let qq: f32 = if side == 0 { p.x - x0 } else if side == 1 { x1 - p.x } else if side == 2 { p.y - y0 } else { y1 - p.y }
+        if abs32(pp) < 1e-9 {
+            if qq <= 0.0 { return false }
+        } else {
+            let t = qq / pp
+            if pp < 0.0 { t0 = max32(t0, t) } else { t1 = min32(t1, t) }
+            if t0 >= t1 { return false }
+        }
+    }
+    true
+}
+
+fn mean_width(sizes: [Size]) -> f32 {
+    let total: f32 = 0.0
+    for s in sizes { total += s.w }
+    let n = std.num.max<u64>(sizes.len(), 1)
+    total / n.to_f32()
+}
+
+fn centre_of(sizes: [Size], pos: [Pt], i: u64) -> Pt {
+    Pt { x: pos[i].x + sizes[i].w / 2.0, y: pos[i].y + sizes[i].h / 2.0 }
+}
+
+fn straight_cost(sizes: [Size], edges: [EdgeEnds], pos: [Pt], mean_w: f32) -> f32 {
+    let x: f32 = 0.0
+    let t: f32 = 0.0
+    let len: f32 = 0.0
+    for k in 0..edges.len() {
+        let a = edges[k].a
+        let b = edges[k].b
+        let pa = centre_of(sizes, pos, a)
+        let pb = centre_of(sizes, pos, b)
+        len += seg_length(pa, pb)
+        for m in k + 1..edges.len() {
+            let c = edges[m].a
+            let d = edges[m].b
+            if c != a && c != b && d != a && d != b && cross_segments(pa, pb, centre_of(sizes, pos, c), centre_of(sizes, pos, d)) { x += 1.0 }
+        }
+        for v in 0..sizes.len() {
+            if v != a && v != b && through_box(pa, pb, pos[v].x, pos[v].y, pos[v].x + sizes[v].w, pos[v].y + sizes[v].h) { t += 1.0 }
+        }
+    }
+    x + 3.0 * t + 0.5 * len / mean_w
+}
+
+pub fn layout_tables(sizes: [Size], edges: [EdgeEnds], params: LayoutParams) -> Vec<Pt> needs { std.tasks.Tasks, Libm } {
+    let starts: u64 = if params.fast { 1 } else if edges.len() <= 80 { 12 } else if edges.len() <= 300 { 3 } else { 1 }
+    let unique = unique_pairs(edges)
+    let mean_w = mean_width(sizes)
+    let seeds: Vec<u64> = []
+    for seed in 0..starts { seeds.push(seed) }
+    let tries: Vec<LayoutTry> = []
+    tries = std.tasks.par_map_dynamic(seeds, 1) { seed =>
+        let pos = layout_once(sizes, edges, params, seed)
+        let cost = straight_cost(sizes, unique, pos, mean_w)
+        LayoutTry { cost, pos: move pos }
+    }
+    let best: u64 = 0
+    for i in 1..tries.len() {
+        if tries[i].cost < tries[best].cost { best = i }
+    }
+    std.mem.take(mut tries[best].pos)
+}
+
+struct LayoutTry {
+    cost: f32
+    pos: Vec<Pt>
+}
+
+struct Component {
+    members: Vec<u64>
+    pos: Vec<Pt>
+    w: f32
+    h: f32
+}
+
+fn layout_once(sizes: [Size], edges: [EdgeEnds], p: LayoutParams, seed: u64) -> Vec<Pt> needs { Libm } {
+    let n = sizes.len()
+    let adj: Vec<Vec<u64>> = []
+    for _i in 0..n { adj.push([]) }
+    let seen: Set<u64> = Set.new()
+    let kept: Vec<EdgeEnds> = []
+    for e in edges {
+        if e.a == e.b || !seen.insert(pair_key(e.a, e.b)) { continue }
+        adj[e.a].push(e.b)
+        adj[e.b].push(e.a)
+        kept.push(e)
+    }
+    let marked: Vec<bool> = []
+    for _i in 0..n { marked.push(false) }
+    let comps: Vec<Component> = []
+    for s in 0..n {
+        if marked[s] { continue }
+        let queue: Vec<u64> = [s]
+        marked[s] = true
+        let head: u64 = 0
+        while head < queue.len() {
+            let u = queue[head]
+            head += 1
+            for v in adj[u] {
+                let next: u64 = v
+                if !marked[next] {
+                    marked[next] = true
+                    queue.push(next)
+                }
+            }
+        }
+        comps.push(layout_component(sizes, queue, adj, p, seed))
+    }
+    let pos = pack(n, comps, p)
+    let unique = unique_pairs(kept)
+    polish(sizes, unique, mut pos, p)
+    pos
+}
+
+struct Polish {
+    inc: Vec<Vec<u64>>
+    mean_w: f32
+}
+
+fn local_cost(sizes: [Size], edges: [EdgeEnds], state: Polish, pos: [Pt], i: u64) -> f32 {
+    let n = sizes.len()
+    let crossings: f32 = 0.0
+    let thru: f32 = 0.0
+    let len: f32 = 0.0
+    for k in state.inc[i] {
+        let a = edges[k].a
+        let b = edges[k].b
+        let pa = centre_of(sizes, pos, a)
+        let pb = centre_of(sizes, pos, b)
+        len += seg_length(pa, pb)
+        for m in 0..edges.len() {
+            let c = edges[m].a
+            let d = edges[m].b
+            if m == k || c == a || c == b || d == a || d == b { continue }
+            if cross_segments(pa, pb, centre_of(sizes, pos, c), centre_of(sizes, pos, d)) { crossings += 1.0 }
+        }
+        for v in 0..n {
+            if v != a && v != b && through_box(pa, pb, pos[v].x, pos[v].y, pos[v].x + sizes[v].w, pos[v].y + sizes[v].h) { thru += 1.0 }
+        }
+    }
+    for m in 0..edges.len() {
+        let c = edges[m].a
+        let d = edges[m].b
+        if c != i && d != i && through_box(centre_of(sizes, pos, c), centre_of(sizes, pos, d), pos[i].x, pos[i].y, pos[i].x + sizes[i].w, pos[i].y + sizes[i].h) { thru += 1.0 }
+    }
+    crossings + 3.0 * thru + 0.5 * len / state.mean_w
+}
+
+fn overlaps_other(sizes: [Size], p: LayoutParams, pos: [Pt], i: u64, at: Pt) -> bool {
+    for j in 0..sizes.len() {
+        if j == i { continue }
+        let extra = extra_for(p, i, j)
+        let mx = p.margin + extra.w
+        let my = p.margin + extra.h
+        if at.x + sizes[i].w + mx > pos[j].x && pos[j].x + sizes[j].w + mx > at.x && at.y + sizes[i].h + my > pos[j].y && pos[j].y + sizes[j].h + my > at.y {
+            return true
+        }
+    }
+    false
+}
+
+fn polish(sizes: [Size], edges: [EdgeEnds], mut pos: Vec<Pt>, p: LayoutParams) {
+    let n = sizes.len()
+    if n < 3 || edges.len() < 3 { return }
+    let inc: Vec<Vec<u64>> = []
+    for _i in 0..n { inc.push([]) }
+    for k in 0..edges.len() {
+        inc[edges[k].a].push(k)
+        inc[edges[k].b].push(k)
+    }
+    let total: f32 = 0.0
+    for s in sizes { total += s.w }
+    let state = Polish { inc: move inc, mean_w: total / n.to_f32() }
+    let step = state.mean_w * 0.6
+    let dirs: [Pt; 8] = [Pt { x: 1.0, y: 0.0 }, Pt { x: -1.0, y: 0.0 }, Pt { x: 0.0, y: 1.0 }, Pt { x: 0.0, y: -1.0 }, Pt { x: 0.7, y: 0.7 }, Pt { x: -0.7, y: 0.7 }, Pt { x: 0.7, y: -0.7 }, Pt { x: -0.7, y: -0.7 }]
+    let mults: [f32; 3] = [0.5, 1.0, 2.0]
+    let seed: u64 = 625341585
+    let order: Vec<u64> = []
+    for i in 0..n { order.push(i) }
+    let passes: u64 = if p.fast { 4 } else { 14 }
+    for pass in 0..passes {
+        let k = n - 1
+        while k >= 1 {
+            seed = (seed * 1664525 + 1013904223) % 4294967296
+            let other = (seed >> 8) % (k + 1)
+            let held = order[k]
+            order[k] = order[other]
+            order[other] = held
+            k -= 1
+        }
+        let scale: f32 = if pass < passes / 2 { 1.0 } else { 0.35 }
+        let improved = false
+        for at_index in 0..n {
+            let i = order[at_index]
+            let before = local_cost(sizes, edges, state, pos, i)
+            let home = pos[i]
+            let best_cost = before
+            let best_at = home
+            for m in 0..3 {
+                for d in 0..8 {
+                    let mult = mults[m]
+                    let dir = dirs[d]
+                    let at = Pt { x: home.x + dir.x * step * mult * scale, y: home.y + dir.y * step * mult * scale }
+                    if overlaps_other(sizes, p, pos, i, at) { continue }
+                    pos[i] = at
+                    let c = local_cost(sizes, edges, state, pos, i)
+                    if c < best_cost - 1e-3 {
+                        best_cost = c
+                        best_at = at
+                    }
+                }
+            }
+            pos[i] = best_at
+            if best_at.x != home.x || best_at.y != home.y { improved = true }
+        }
+        if !improved && pass >= passes / 2 { break }
+    }
+}
+
+fn stress(mut x: Vec<f32>, mut y: Vec<f32>, dflat: [f32], wflat: [f32], iters: u64) {
+    let n = x.len()
+    for _it in 0..iters {
+        for i in 0..n {
+            let nx: f32 = 0.0
+            let ny: f32 = 0.0
+            let den: f32 = 0.0
+            let xi = x[i]
+            let yi = y[i]
+            let row = i * n
+            for j in 0..n {
+                let w = wflat[row + j]
+                let dx = xi - x[j]
+                let dy = yi - y[j]
+                let k = w * dflat[row + j] / max32(std.f32.sqrt(dx * dx + dy * dy), 1e-3)
+                nx += w * x[j] + k * dx
+                ny += w * y[j] + k * dy
+                den += w
+            }
+            x[i] = nx / den
+            y[i] = ny / den
+        }
+    }
+}
+
+fn push_apart(mut x: Vec<f32>, mut y: Vec<f32>, sz: [Size], members: [u64], p: LayoutParams, iters: u64) -> bool {
+    let n = x.len()
+    for _it in 0..iters {
+        let moved = false
+        for i in 0..n {
+            for j in i + 1..n {
+                let extra = extra_for(p, members[i], members[j])
+                let ox = (sz[i].w + sz[j].w) / 2.0 + p.margin + extra.w - abs32(x[i] - x[j])
+                let oy = (sz[i].h + sz[j].h) / 2.0 + p.margin + extra.h - abs32(y[i] - y[j])
+                if ox > 0.0 && oy > 0.0 {
+                    moved = true
+                    if ox < oy {
+                        let s: f32 = if x[i] >= x[j] { 1.0 } else { -1.0 }
+                        x[i] += s * ox / 2.0 + 0.01
+                        x[j] -= s * ox / 2.0 + 0.01
+                    } else {
+                        let s: f32 = if y[i] >= y[j] { 1.0 } else { -1.0 }
+                        y[i] += s * oy / 2.0 + 0.01
+                        y[j] -= s * oy / 2.0 + 0.01
+                    }
+                }
+            }
+        }
+        if !moved { return true }
+    }
+    false
+}
+
+fn layout_component(sizes: [Size], members: [u64], adj: [Vec<u64>], p: LayoutParams, seed: u64) -> Component needs { Libm } {
+    let n = members.len()
+    let ids: Vec<u64> = []
+    for m in members { ids.push(m) }
+    let local: Map<u64, u64> = Map.new()
+    let sz: Vec<Size> = []
+    for i in 0..n {
+        local.insert(members[i], i)
+        sz.push(sizes[members[i]])
+    }
+    if n == 1 {
+        return Component { members: move ids, pos: [Pt { x: 0.0, y: 0.0 }], w: sz[0].w, h: sz[0].h }
+    }
+    let radius: Vec<f32> = []
+    for s in sz { radius.push(0.5 * std.f32.sqrt(s.w * s.h)) }
+    let inf: f32 = std.f32.INFINITY
+    let d: Vec<f32> = []
+    for _i in 0..n * n { d.push(inf) }
+    for i in 0..n {
+        d[i * n + i] = 0.0
+        for gj in adj[members[i]] {
+            let j = local.lookup(gj) ?? 0
+            d[i * n + j] = radius[i] + radius[j] + p.gap
+        }
+    }
+    for k in 0..n {
+        for i in 0..n {
+            let dik = d[i * n + k]
+            if dik == inf { continue }
+            for j in 0..n {
+                let v = dik + d[k * n + j]
+                if v < d[i * n + j] { d[i * n + j] = v }
+            }
+        }
+    }
+    let deg: Vec<u64> = []
+    for i in 0..n { deg.push(adj[members[i]].len()) }
+    let root: u64 = 0
+    for i in 1..n {
+        if deg[i] > deg[root] { root = i }
+    }
+    let order: Vec<u64> = [root]
+    let marked: Vec<bool> = []
+    for _i in 0..n { marked.push(false) }
+    marked[root] = true
+    let head: u64 = 0
+    while head < order.len() {
+        let u = order[head]
+        head += 1
+        let keys: Vec<u64> = []
+        for g in adj[members[u]] {
+            let v = local.lookup(g) ?? 0
+            keys.push((4294967295 - deg[v]) * 4294967296 + v)
+        }
+        keys.sort()
+        for key in keys {
+            let v: u64 = key % 4294967296
+            if !marked[v] {
+                marked[v] = true
+                order.push(v)
+            }
+        }
+    }
+    let radius_total: f32 = 0.0
+    for r in radius { radius_total += r }
+    let unit = radius_total / n.to_f32() * 2.0 + p.gap
+    let x: Vec<f32> = []
+    let y: Vec<f32> = []
+    for _i in 0..n {
+        x.push(0.0)
+        y.push(0.0)
+    }
+    for k in 0..order.len() {
+        let i = order[k]
+        let r = std.f32.sqrt(k.to_f32() + 0.5) * unit * 0.8
+        let a = k.to_f32() * 2.399963 + seed.to_f32() * 0.9
+        x[i] = r * Libm.cosine(a)
+        y[i] = r * Libm.sine(a)
+    }
+    let wflat: Vec<f32> = []
+    for v in d { wflat.push(if v > 0.0 && !std.f32.is_infinite(v) { 1.0 / (v * v) } else { 0.0 }) }
+    stress(mut x, mut y, d, wflat, p.stress_iters)
+    for _round in 0..4 {
+        let _ = push_apart(mut x, mut y, sz, members, p, 400)
+        stress(mut x, mut y, d, wflat, 25)
+    }
+    let guard: u64 = 0
+    while !push_apart(mut x, mut y, sz, members, p, 3000) && guard < 40 {
+        for i in 0..n {
+            x[i] *= 1.04
+            y[i] *= 1.04
+        }
+        guard += 1
+    }
+    let minx = inf
+    let miny = inf
+    let maxx = -inf
+    let maxy = -inf
+    for i in 0..n {
+        minx = min32(minx, x[i] - sz[i].w / 2.0)
+        miny = min32(miny, y[i] - sz[i].h / 2.0)
+        maxx = max32(maxx, x[i] + sz[i].w / 2.0)
+        maxy = max32(maxy, y[i] + sz[i].h / 2.0)
+    }
+    let pos: Vec<Pt> = []
+    for i in 0..n { pos.push(Pt { x: x[i] - sz[i].w / 2.0 - minx, y: y[i] - sz[i].h / 2.0 - miny }) }
+    Component { members: move ids, pos: move pos, w: maxx - minx, h: maxy - miny }
+}
+
+fn taller_first(comps: [Component], a: u64, b: u64) -> bool {
+    if comps[a].h != comps[b].h { return comps[a].h > comps[b].h }
+    if comps[a].w != comps[b].w { return comps[a].w > comps[b].w }
+    a < b
+}
+
+fn pack(total: u64, comps: [Component], p: LayoutParams) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    for _i in 0..total { out.push(Pt { x: 0.0, y: 0.0 }) }
+    let order: Vec<u64> = []
+    for i in 0..comps.len() {
+        order.push(i)
+        let at = i
+        while at > 0 && taller_first(comps, i, order[at - 1]) {
+            order[at] = order[at - 1]
+            at -= 1
+        }
+        order[at] = i
+    }
+    let area: f32 = 0.0
+    let widest: f32 = 0.0
+    for k in order { area += (comps[k].w + p.gap) * (comps[k].h + p.gap) }
+    for k in order { widest = max32(widest, comps[k].w) }
+    let target = max32(std.f32.sqrt(area * 1.6), widest)
+    let cx: f32 = 0.0
+    let cy: f32 = 0.0
+    let row_h: f32 = 0.0
+    for k in order {
+        let w = comps[k].w
+        if cx > 0.0 && cx + w > target {
+            cx = 0.0
+            cy += row_h + p.gap
+            row_h = 0.0
+        }
+        for m in 0..comps[k].members.len() {
+            out[comps[k].members[m]] = Pt { x: cx + comps[k].pos[m].x, y: cy + comps[k].pos[m].y }
+        }
+        cx += w + p.gap
+        row_h = max32(row_h, comps[k].h)
+    }
+    out
+}

@@ -1,0 +1,745 @@
+namespace eel
+
+@derive(Copy)
+enum GgK {
+    CherryPick
+    GitGraphColon
+    Highlight
+    GitGraph
+    Checkout
+    Reverse
+    Parent
+    Commit
+    Normal
+    Branch
+    Order
+    Switch
+    Type
+    Merge
+    Msg
+    Tag
+    Id
+    Lr
+    Tb
+    Bt
+    Colon
+    AccDescr
+    AccTitle
+    Title
+    Int
+    Str
+    Newline
+    Reference
+    Eof
+}
+
+@derive(Copy)
+struct GgTok {
+    k: GgK
+    s: u64
+    e: u64
+}
+
+struct GgScan {
+    kind: Option<GgK>
+    e: u64
+}
+
+struct GgLex {
+    string_fails_double: u64
+    string_fails_single: u64
+    yaml_fails: u64
+    directive_fails: u64
+}
+
+struct GgWord {
+    word: str
+    kind: GgK
+    longer: bool
+}
+
+fn gg_word(word: str, kind: GgK, longer: bool) -> GgWord { GgWord { word: word.clone(), kind, longer } }
+
+fn gg_keywords() -> Vec<GgWord> {
+    let out: Vec<GgWord> = []
+    out.push(gg_word("cherry-pick", .CherryPick, true))
+    out.push(gg_word("gitGraph:", .GitGraphColon, false))
+    out.push(gg_word("HIGHLIGHT", .Highlight, true))
+    out.push(gg_word("gitGraph", .GitGraph, true))
+    out.push(gg_word("checkout", .Checkout, true))
+    out.push(gg_word("REVERSE", .Reverse, true))
+    out.push(gg_word("parent:", .Parent, false))
+    out.push(gg_word("commit", .Commit, true))
+    out.push(gg_word("NORMAL", .Normal, true))
+    out.push(gg_word("branch", .Branch, true))
+    out.push(gg_word("order:", .Order, false))
+    out.push(gg_word("switch", .Switch, true))
+    out.push(gg_word("type:", .Type, false))
+    out.push(gg_word("merge", .Merge, true))
+    out.push(gg_word("msg:", .Msg, false))
+    out.push(gg_word("tag:", .Tag, false))
+    out.push(gg_word("id:", .Id, false))
+    out.push(gg_word("LR", .Lr, true))
+    out.push(gg_word("TB", .Tb, true))
+    out.push(gg_word("BT", .Bt, true))
+    out
+}
+
+fn gg_reference(t: str, p: u64) -> u64 {
+    let last = p + 1
+    let j = p + 1
+    while j < t.len() {
+        let c = t.byte(j)
+        if is_word_b(c) || c == '-' {
+            last = j + 1
+        } else if c != '.' && c != '/' {
+            break
+        }
+        j += 1
+    }
+    last
+}
+
+fn gg_int(t: str, p: u64) -> Option<u64> {
+    if t.byte(p) == '0' { return .Some(p + 1) }
+    let d = digits_from(t, p)
+    if byte_at(t, d) != '.' { return .Some(d) }
+    if d - p >= 2 { .Some(d - 1) } else { .None }
+}
+
+fn gg_line_end_at(t: str, i: u64) -> bool {
+    let b = byte_at(t, i)
+    if b == '\n' || b == '\r' { return true }
+    b == 226 && byte_at(t, i + 1) == 128 && (byte_at(t, i + 2) == 168 || byte_at(t, i + 2) == 169)
+}
+
+fn gg_string(mut lx: GgLex, t: str, p: u64, quote: u8) -> Option<u64> {
+    let double = quote == '"'
+    let failed = if double { lx.string_fails_double } else { lx.string_fails_single }
+    if p < failed { return .None }
+    let j = p + 1
+    while j < t.len() {
+        let c = t.byte(j)
+        if c == quote { return .Some(j + 1) }
+        if c == '\\' {
+            if j + 1 >= t.len() || gg_line_end_at(t, j + 1) { break }
+            j += 1 + step_at(t, j + 1)
+        } else {
+            j += 1
+        }
+    }
+    if double { lx.string_fails_double = j } else { lx.string_fails_single = j }
+    .None
+}
+
+fn gg_scan(mut lx: GgLex, t: str, words: [GgWord], p: u64) -> Option<GgScan> {
+    let c = t.byte(p)
+    for i in 0..words.len() {
+        if words[i].word.byte(0) != c || !t.matches_at(p, words[i].word) { continue }
+        let q = p + words[i].word.len()
+        if words[i].kind is .GitGraph {
+            if !info_boundary(t, q) { continue }
+        }
+        if words[i].longer {
+            let r = gg_reference(t, p)
+            if r > q { return .Some(GgScan { kind: .Some(.Reference), e: r }) }
+        }
+        return .Some(GgScan { kind: .Some(words[i].kind), e: q })
+    }
+    if c == ':' { return .Some(GgScan { kind: .Some(.Colon), e: p + 1 }) }
+    if accessibility(t, p) is .Some(found) {
+        let kind: GgK = if found.k is .AccDescr { .AccDescr } else if found.k is .AccTitle { .AccTitle } else { .Title }
+        return .Some(GgScan { kind: .Some(kind), e: found.e })
+    }
+    if c >= '0' && c <= '9' {
+        if gg_int(t, p) is .Some(e) { return .Some(GgScan { kind: .Some(.Int), e }) }
+    }
+    if c == '"' || c == '\'' {
+        if gg_string(mut lx, t, p, c) is .Some(e) { return .Some(GgScan { kind: .Some(.Str), e }) }
+    }
+    if c == '\n' || c == '\r' {
+        let width: u64 = if c == '\r' && byte_at(t, p + 1) == '\n' { 2 } else { 1 }
+        return .Some(GgScan { kind: .Some(.Newline), e: p + width })
+    }
+    if c == ' ' || c == '\t' { return .Some(GgScan { kind: .None, e: blanks(t, p) }) }
+    if c == '-' && t.matches_at(p, "---") {
+        let b = blanks(t, p + 3)
+        let nl = newline_len(t, b)
+        if nl > 0 && b + nl < lx.yaml_fails {
+            if yaml_block(t, p) is .Some(e) { return .Some(GgScan { kind: .None, e }) }
+            lx.yaml_fails = b + nl
+        }
+    }
+    if c == '%' && byte_at(t, p + 1) == '%' {
+        if byte_at(t, p + 2) == '{' && p + 3 < lx.directive_fails {
+            if info_directive(t, p) is .Some(e) { return .Some(GgScan { kind: .None, e }) }
+            lx.directive_fails = p + 3
+        }
+        let e = p + 2
+        while e < t.len() && t.byte(e) != '\n' && t.byte(e) != '\r' { e += 1 }
+        return .Some(GgScan { kind: .None, e })
+    }
+    if is_word_b(c) { return .Some(GgScan { kind: .Some(.Reference), e: gg_reference(t, p) }) }
+    .None
+}
+
+fn gg_lex(t: str) -> Vec<GgTok> fails { Fail } {
+    let words = gg_keywords()
+    let lx = GgLex { string_fails_double: 0, string_fails_single: 0, yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX }
+    let out: Vec<GgTok> = []
+    let p: u64 = 0
+    while p < t.len() {
+        let .Some(found) = gg_scan(mut lx, t, words, p) else {
+            fail failure("Unexpected character `${slice(t, p, p + step_at(t, p))}`.")
+        }
+        if found.kind is .Some(k) { out.push(GgTok { k, s: p, e: found.e }) }
+        p = found.e
+    }
+    out.push(GgTok { k: .Eof, s: t.len(), e: t.len() })
+    out
+}
+
+fn gg_cook(s: str) -> str {
+    if !s.contains("#") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    while find_at(s, "#", i) is .Some(at) {
+        let j = at + 1
+        while j < s.len() && is_word_b(s.byte(j)) { j += 1 }
+        if j > at + 1 && j < s.len() && s.byte(j) == ';' {
+            let name = slice(s, at + 1, j)
+            out.push(slice(s, done, at))
+            if digits_from(name, 0) == name.len() {
+                out.push("&#")
+            } else if known_entity(name) {
+                out.push("&")
+            } else {
+                out.push("#")
+            }
+            out.push(name)
+            out.push(";")
+            done = j + 1
+            i = j + 1
+        } else {
+            i = at + 1
+        }
+    }
+    out.push(tail(s, done))
+    out
+}
+
+fn gg_string_value(image: str) -> str {
+    let body = slice(image, 1, image.len() - 1)
+    if !body.contains("\\") { return body }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < body.len() {
+        let c = body.byte(i)
+        if c != '\\' {
+            out.push_byte(c)
+            i += 1
+            continue
+        }
+        i += 1
+        if i >= body.len() { break }
+        let e = body.byte(i)
+        if e == 'b' {
+            out.push_byte(8)
+        } else if e == 'f' {
+            out.push_byte(12)
+        } else if e == 'n' {
+            out.push_byte(10)
+        } else if e == 'r' {
+            out.push_byte(13)
+        } else if e == 't' {
+            out.push_byte(9)
+        } else if e == 'v' {
+            out.push_byte(11)
+        } else if e == '0' {
+            out.push_byte(0)
+        } else {
+            out.push_byte(e)
+        }
+        i += 1
+    }
+    out.to_str() catch { _ => body.clone() }
+}
+
+struct GgCommit {
+    id: str
+    custom_id: bool
+    message: str
+    seq: u64
+    kind: str
+    custom_type: Option<str>
+    tags: Vec<str>
+    parents: Vec<str>
+    branch: str
+}
+
+struct GgBranch {
+    name: str
+    order: f64
+    head: Option<str>
+}
+
+struct GgDoc {
+    direction: str
+    commits: Vec<GgCommit>
+    branches: Vec<GgBranch>
+    title: Option<str>
+    acc_title: str
+    acc_descr: str
+}
+
+struct GgBuild {
+    commits: Vec<GgCommit>
+    by_id: Map<str, u64>
+    branches: Vec<GgBranch>
+    branch_ix: Map<str, u64>
+    head: Option<str>
+    current: str
+    seq: u64
+    written: Map<str, bool>
+}
+
+struct GgPick {
+    id: Option<str>
+    parent: Option<str>
+    tags: Option<Vec<str>>
+}
+
+fn gg_build(main_branch: str, main_order: f64, move written: Map<str, bool>) -> GgBuild {
+    let branches: Vec<GgBranch> = []
+    branches.push(GgBranch { name: main_branch.clone(), order: main_order, head: .None })
+    let branch_ix: Map<str, u64> = Map.new()
+    branch_ix.insert(main_branch.clone(), 0)
+    GgBuild { commits: [], by_id: Map.new(), branches, branch_ix, head: .None, current: main_branch.clone(), seq: 0, written }
+}
+
+fn gg_hex7(v: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for k in 0..7 {
+        let at = (v >> ((6 - k) * 4)) & 15
+        out.push(digits[at..at + 1])
+    }
+    out
+}
+
+fn gg_next_id(b: GgBuild) -> str {
+    let salt = b.seq + 1
+    loop {
+        let h = ((salt & 4294967295) * 2654435761) & 4294967295
+        let id = "${b.seq}-${gg_hex7(h >> 4)}"
+        if !b.by_id.contains(id) && !b.written.contains(id) { return id }
+        salt += 2654435761
+    }
+}
+
+fn gg_add(mut b: GgBuild, move c: GgCommit) {
+    b.head = .Some(c.id.clone())
+    let id = c.id.clone()
+    if b.by_id.lookup(id) is .Some(ix) {
+        b.commits[ix] = c
+    } else {
+        b.by_id.insert(id.clone(), b.commits.len())
+        b.commits.push(move c)
+    }
+    let cur = b.branch_ix.lookup(b.current) ?? 0
+    b.branches[cur].head = .Some(id.clone())
+}
+
+fn gg_head_of(b: GgBuild, branch: str) -> Option<u64> {
+    let .Some(ix) = b.branch_ix.lookup(branch) else { return .None }
+    match b.branches[ix].head {
+        .Some(id) => b.by_id.lookup(id),
+        .None => .None,
+    }
+}
+
+fn gg_head_parents(b: GgBuild) -> Vec<str> {
+    let out: Vec<str> = []
+    if b.head is .Some(h) { out.push(h.clone()) }
+    out
+}
+
+fn gg_commit(mut b: GgBuild, given: str, message: str, kind: str, move tags: Vec<str>) {
+    let custom = !given.is_empty()
+    let id = if custom { given.clone() } else { gg_next_id(b) }
+    let parents = gg_head_parents(b)
+    let c = GgCommit { id, custom_id: custom, message: message.clone(), seq: b.seq, kind: kind.clone(), custom_type: .None, tags, parents, branch: b.current.clone() }
+    b.seq += 1
+    gg_add(mut b, move c)
+}
+
+fn gg_switch_to(mut b: GgBuild, name: str) {
+    let next: Option<str> = .None
+    if gg_head_of(b, name) is .Some(i) { next = .Some(b.commits[i].id.clone()) }
+    b.head = next
+    b.current = name.clone()
+}
+
+fn gg_branch(mut b: GgBuild, name: str, order: f64) fails { Fail } {
+    if b.branch_ix.contains(name) { fail failure("The branch `$name` already exists.") }
+    b.branch_ix.insert(name.clone(), b.branches.len())
+    let head: Option<str> = .None
+    if b.head is .Some(h) { head = .Some(h.clone()) }
+    b.branches.push(GgBranch { name: name.clone(), order, head })
+    gg_switch_to(mut b, name)
+}
+
+fn gg_checkout(mut b: GgBuild, name: str) fails { Fail } {
+    if !b.branch_ix.contains(name) { fail failure("There is no branch `$name` to check out yet.") }
+    gg_switch_to(mut b, name)
+}
+
+fn gg_merge(mut b: GgBuild, other: str, id: Option<str>, kind: Option<str>, move tags: Vec<str>) fails { Fail } {
+    let current = b.current.clone()
+    let custom = ""
+    if id is .Some(given) { custom = given.clone() }
+    let here = gg_head_of(b, current)
+    let other_head: Option<str> = .None
+    if b.branch_ix.lookup(other) is .Some(i) {
+        if b.branches[i].head is .Some(h) { other_head = .Some(h.clone()) }
+    }
+    let there: Option<u64> = .None
+    if other_head is .Some(h) { there = b.by_id.lookup(h) }
+    if here is .Some(c) {
+        if there.is_some() && b.commits[c].branch == other {
+            fail failure("Cannot merge `$other` here: the head of the current branch `$current` is a commit of `$other`.")
+        }
+    }
+    if current == other { fail failure("Cannot merge `$other` into itself: it is the current branch.") }
+    let .Some(current_at) = here else { fail failure("Cannot merge into `$current`: the current branch has no commits yet.") }
+    if !b.branch_ix.contains(other) { fail failure("There is no branch `$other` to merge.") }
+    let .Some(other_at) = there else { fail failure("Cannot merge `$other`: it has no commits yet.") }
+    if b.commits[current_at].id == b.commits[other_at].id { fail failure("Cannot merge `$other` into `$current`: both branches end at the same commit.") }
+    if !custom.is_empty() && b.by_id.contains(custom) { fail failure("The commit id `$custom` is already used, and a merge needs an id of its own.") }
+    let parents: Vec<str> = []
+    if b.head is .Some(h) {
+        parents.push(h.clone())
+        let second = ""
+        if other_head is .Some(o) { second = o.clone() }
+        parents.push(second)
+    }
+    let has_custom = !custom.is_empty()
+    let cid = if has_custom { custom.clone() } else { gg_next_id(b) }
+    let custom_type: Option<str> = .None
+    if kind is .Some(k) { custom_type = .Some(k.clone()) }
+    let c = GgCommit { id: cid, custom_id: has_custom, message: "merged branch $other into $current", seq: b.seq, kind: "MERGE", custom_type, tags, parents, branch: current.clone() }
+    b.seq += 1
+    gg_add(mut b, move c)
+}
+
+fn gg_cherry_pick(mut b: GgBuild, p: GgPick) fails { Fail } {
+    let current = b.current.clone()
+    let source_id = ""
+    if p.id is .Some(given) { source_id = given.clone() }
+    let found: Option<u64> = .None
+    if !source_id.is_empty() { found = b.by_id.lookup(source_id) }
+    let .Some(at) = found else {
+        if source_id.is_empty() { fail failure("A cherry-pick needs the id of the commit to copy.") }
+        fail failure("There is no commit `$source_id` to cherry-pick.")
+    }
+    let source = b.commits[at].id.clone()
+    let parent = ""
+    if p.parent is .Some(given) { parent = given.clone() }
+    let listed = false
+    for i in 0..b.commits[at].parents.len() {
+        if b.commits[at].parents[i] == parent { listed = true }
+    }
+    if !parent.is_empty() && !listed { fail failure("`$parent` is not a parent of `$source`.") }
+    let merged = b.commits[at].kind == "MERGE"
+    if merged && parent.is_empty() { fail failure("`$source` is a merge commit: say which of its parents to follow with `parent:`.") }
+    if b.commits[at].branch == current { fail failure("`$source` is already on the current branch `$current`.") }
+    if gg_head_of(b, current).is_none() { fail failure("Cannot cherry-pick onto `$current`: the current branch has no commits yet.") }
+    let tags: Vec<str> = []
+    if p.tags is .Some(given) {
+        for i in 0..given.len() {
+            if !given[i].is_empty() { tags.push(given[i].clone()) }
+        }
+    } else {
+        let tag = "cherry-pick:$source"
+        if merged { tag.push("|parent:$parent") }
+        tags.push(tag)
+    }
+    let parents: Vec<str> = []
+    if b.head is .Some(h) {
+        parents.push(h.clone())
+        parents.push(source.clone())
+    }
+    let message = "cherry-picked ${b.commits[at].message} into $current"
+    let id = gg_next_id(b)
+    let c = GgCommit { id, custom_id: false, message, seq: b.seq, kind: "CHERRY_PICK", custom_type: .None, tags, parents, branch: current.clone() }
+    b.seq += 1
+    gg_add(mut b, move c)
+}
+
+struct GgParser {
+    text: str
+    toks: Vec<GgTok>
+    i: u64
+}
+
+fn gg_k(p: GgParser) -> GgK { p.toks[p.i].k }
+
+fn gg_raw(p: GgParser, j: u64) -> str { gg_cook(slice(p.text, p.toks[j].s, p.toks[j].e)) }
+
+fn gg_expected(p: GgParser, want: str) -> Fail {
+    let t = p.toks[p.i]
+    let found = if t.k is .Eof { "the end of the text" } else if t.k is .Newline { "a line break" } else { "`${slice(p.text, t.s, t.e)}`" }
+    failure("Expected $want, found $found.")
+}
+
+fn gg_expect_string(mut p: GgParser, after: str) -> str fails { Fail } {
+    if !(gg_k(p) is .Str) { fail gg_expected(p, "a quoted text after `$after`") }
+    let v = gg_string_value(gg_raw(p, p.i))
+    p.i += 1
+    v
+}
+
+fn gg_name(mut p: GgParser) -> str fails { Fail } {
+    let k = gg_k(p)
+    if k is .Reference {
+        let v = gg_raw(p, p.i)
+        p.i += 1
+        return v
+    }
+    if k is .Str {
+        let v = gg_string_value(gg_raw(p, p.i))
+        p.i += 1
+        return v
+    }
+    fail gg_expected(p, "a branch name")
+}
+
+fn gg_commit_type(mut p: GgParser) -> str fails { Fail } {
+    let k = gg_k(p)
+    let t = if k is .Normal {
+        "NORMAL"
+    } else if k is .Reverse {
+        "REVERSE"
+    } else if k is .Highlight {
+        "HIGHLIGHT"
+    } else {
+        ""
+    }
+    if t.is_empty() { fail gg_expected(p, "a commit type `NORMAL`, `REVERSE` or `HIGHLIGHT`") }
+    p.i += 1
+    t
+}
+
+fn gg_eol(mut p: GgParser) fails { Fail } {
+    let k = gg_k(p)
+    if k is .Eof { return }
+    if k is .Newline {
+        p.i += 1
+        return
+    }
+    fail gg_expected(p, "a line break")
+}
+
+fn gg_written_ids(p: GgParser) -> Map<str, bool> {
+    let ids: Map<str, bool> = Map.new()
+    let creating = false
+    if p.toks.len() == 0 { return ids }
+    for j in 0..p.toks.len() - 1 {
+        let k = p.toks[j].k
+        if k is .Commit || k is .Merge {
+            creating = true
+        } else if k is .Newline || k is .Branch || k is .Checkout || k is .Switch || k is .CherryPick {
+            creating = false
+        } else if k is .Id && creating && p.toks[j + 1].k is .Str {
+            let id = gg_string_value(gg_raw(p, j + 1))
+            if !ids.contains(id) { ids.insert(id.clone(), true) }
+        }
+    }
+    ids
+}
+
+fn gg_sorted_commits(b: GgBuild) -> Vec<GgCommit> {
+    let at: Vec<u64> = []
+    for _ in 0..b.seq { at.push(std.u64.MAX) }
+    for i in 0..b.commits.len() { at[b.commits[i].seq] = i }
+    let out: Vec<GgCommit> = []
+    for s in 0..at.len() {
+        if at[s] == std.u64.MAX { continue }
+        let i = at[s]
+        let tags: Vec<str> = []
+        for t in 0..b.commits[i].tags.len() { tags.push(b.commits[i].tags[t].clone()) }
+        let parents: Vec<str> = []
+        for t in 0..b.commits[i].parents.len() { parents.push(b.commits[i].parents[t].clone()) }
+        let custom_type: Option<str> = .None
+        if b.commits[i].custom_type is .Some(k) { custom_type = .Some(k.clone()) }
+        out.push(GgCommit { id: b.commits[i].id.clone(), custom_id: b.commits[i].custom_id, message: b.commits[i].message.clone(), seq: b.commits[i].seq, kind: b.commits[i].kind.clone(), custom_type, tags, parents, branch: b.commits[i].branch.clone() })
+    }
+    out
+}
+
+@derive(Copy)
+struct GgOrder {
+    order: f64
+    index: u64
+}
+
+fn gg_sorted_branches(b: GgBuild) -> Vec<GgBranch> {
+    let keys: Vec<GgOrder> = []
+    for i in 0..b.branches.len() { keys.push(GgOrder { order: b.branches[i].order, index: i }) }
+    keys.sort_by { x, y => if x.order < y.order { .Less } else if x.order > y.order { .Greater } else if x.index < y.index { .Less } else if x.index > y.index { .Greater } else { .Equal } }
+    let out: Vec<GgBranch> = []
+    for k in 0..keys.len() {
+        let i = keys[k].index
+        out.push(GgBranch { name: b.branches[i].name.clone(), order: keys[k].order, head: .None })
+    }
+    out
+}
+
+fn gg_parse(text: str, move toks: Vec<GgTok>, main_branch: str, main_order: f64, fm_title: Option<str>) -> GgDoc fails { Fail } {
+    let p = GgParser { text: text.clone(), toks, i: 0 }
+    let written = gg_written_ids(p)
+    let b = gg_build(main_branch, main_order, move written)
+    while gg_k(p) is .Newline { p.i += 1 }
+    let head = gg_k(p)
+    if !(head is .GitGraph || head is .GitGraphColon) { fail gg_expected(p, "`gitGraph`") }
+    p.i += 1
+    let direction = "LR"
+    if head is .GitGraph {
+        let k = gg_k(p)
+        if k is .Colon {
+            p.i += 1
+        } else if k is .Lr || k is .Tb || k is .Bt {
+            direction = if k is .Lr { "LR" } else if k is .Tb { "TB" } else { "BT" }
+            p.i += 1
+            if !(gg_k(p) is .Colon) { fail gg_expected(p, "`:` after the direction") }
+            p.i += 1
+        }
+    }
+    let title = ""
+    let acc_title = ""
+    let acc_descr = ""
+    loop {
+        let k = gg_k(p)
+        if k is .Eof {
+            break
+        } else if k is .Newline {
+            p.i += 1
+        } else if k is .Commit {
+            p.i += 1
+            let id = ""
+            let msg = ""
+            let kind = "NORMAL"
+            let tags: Vec<str> = []
+            loop {
+                let option = gg_k(p)
+                if option is .Id {
+                    p.i += 1
+                    id = gg_expect_string(mut p, "id:")?
+                } else if option is .Msg {
+                    p.i += 1
+                    msg = gg_expect_string(mut p, "msg:")?
+                } else if option is .Str {
+                    msg = gg_expect_string(mut p, "msg:")?
+                } else if option is .Tag {
+                    p.i += 1
+                    tags.push(gg_expect_string(mut p, "tag:")?)
+                } else if option is .Type {
+                    p.i += 1
+                    kind = gg_commit_type(mut p)?
+                } else {
+                    break
+                }
+            }
+            gg_eol(mut p)?
+            gg_commit(mut b, id, msg, kind, move tags)
+        } else if k is .Branch {
+            p.i += 1
+            let name = gg_name(mut p)?
+            let order: f64 = 0.0
+            if gg_k(p) is .Order {
+                p.i += 1
+                if !(gg_k(p) is .Int) { fail gg_expected(p, "a whole number after `order:`") }
+                order = std.num.parse_f64(gg_raw(p, p.i)) catch { _ => std.f64.INFINITY }
+                p.i += 1
+            }
+            gg_eol(mut p)?
+            gg_branch(mut b, name, order)?
+        } else if k is .Merge {
+            p.i += 1
+            let name = gg_name(mut p)?
+            let id: Option<str> = .None
+            let kind: Option<str> = .None
+            let tags: Vec<str> = []
+            loop {
+                let option = gg_k(p)
+                if option is .Id {
+                    p.i += 1
+                    id = .Some(gg_expect_string(mut p, "id:")?)
+                } else if option is .Tag {
+                    p.i += 1
+                    tags.push(gg_expect_string(mut p, "tag:")?)
+                } else if option is .Type {
+                    p.i += 1
+                    kind = .Some(gg_commit_type(mut p)?)
+                } else {
+                    break
+                }
+            }
+            gg_eol(mut p)?
+            gg_merge(mut b, name, id, kind, move tags)?
+        } else if k is .Checkout || k is .Switch {
+            p.i += 1
+            let name = gg_name(mut p)?
+            gg_eol(mut p)?
+            gg_checkout(mut b, name)?
+        } else if k is .CherryPick {
+            p.i += 1
+            let pick = GgPick { id: .None, parent: .None, tags: .None }
+            let tags: Vec<str> = []
+            let tagged = false
+            loop {
+                let option = gg_k(p)
+                if option is .Id {
+                    p.i += 1
+                    pick.id = .Some(gg_expect_string(mut p, "id:")?)
+                } else if option is .Parent {
+                    p.i += 1
+                    pick.parent = .Some(gg_expect_string(mut p, "parent:")?)
+                } else if option is .Tag {
+                    p.i += 1
+                    tags.push(gg_expect_string(mut p, "tag:")?)
+                    tagged = true
+                } else {
+                    break
+                }
+            }
+            if tagged { pick.tags = .Some(move tags) }
+            gg_eol(mut p)?
+            gg_cherry_pick(mut b, pick)?
+        } else if k is .Title || k is .AccTitle || k is .AccDescr {
+            let image = gg_raw(p, p.i)
+            p.i += 1
+            gg_eol(mut p)?
+            if k is .Title {
+                title = one_line(tail(image, (find(image, "title") ?? 0) + 5))
+            } else if k is .AccTitle {
+                let from = find(image, "accTitle") ?? 0
+                acc_title = one_line(tail(image, (find_at(image, ":", from) ?? 0) + 1))
+            } else {
+                acc_descr = acc_descr_value(image)
+            }
+        } else {
+            fail gg_expected(p, "a statement such as `commit`, `branch`, `checkout`, `merge` or `cherry-pick`")
+        }
+    }
+    let chosen: Option<str> = .None
+    if !title.is_empty() {
+        chosen = .Some(title.clone())
+    } else if fm_title is .Some(t) {
+        if !t.is_empty() { chosen = .Some(t.clone()) }
+    }
+    let branches = gg_sorted_branches(b)
+    let commits = gg_sorted_commits(b)
+    GgDoc { direction: direction.clone(), commits, branches, title: chosen, acc_title, acc_descr }
+}

@@ -1,0 +1,39 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "blood": "blood 0.0.25 (store vintage #e480e909)",
+  "rust_ref": "v0.8.0 35a80e811f74ababceae31bc5ff1c41d03838a5a",
+  "blood_ref": "59379d78375e31ccb1f006144071e554db8a0cb9"
+ },
+ "bytes": {
+  "rust": {
+   "as_built": 8357264,
+   "stripped": 8357312,
+   "xz9": 2951188,
+   "stripped_runs": true
+  },
+  "blood": {
+   "as_built": 7421552,
+   "stripped": 7421584,
+   "xz9": 2549572,
+   "stripped_runs": true
+  },
+  "rust-nopng": {
+   "as_built": 6387328,
+   "stripped": 6387376,
+   "xz9": 2264436,
+   "stripped_runs": true
+  },
+  "blood-nopng": {
+   "as_built": 7288896,
+   "stripped": 7288936,
+   "xz9": 2502696,
+   "stripped_runs": true
+  }
+ }
+}

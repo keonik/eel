@@ -1,0 +1,953 @@
+namespace eel
+
+const MM_LH: f64 = 16.1
+const MM_BASE: f64 = 12.67
+const MM_NONE_AT: u64 = 18446744073709551615
+
+struct MmPart {
+    text: str
+    bold: bool
+    italic: bool
+}
+
+struct MmWord {
+    parts: Vec<MmPart>
+    w: f64
+}
+
+struct MmLine {
+    words: Vec<MmWord>
+}
+
+struct MmState {
+    lines: Vec<MmLine>
+    parts: Vec<MmPart>
+    cur: str
+    bold: bool
+    italic: bool
+}
+
+fn mm_width(tm: KitTm, s: str, bold: bool) -> f64 {
+    kit_width(tm, s).to_f64() * if bold { 1.08 } else { 1.0 }
+}
+
+fn mm_entity(name: str) -> Option<u32> {
+    if name == "amp" { return .Some(38) }
+    if name == "lt" { return .Some(60) }
+    if name == "gt" { return .Some(62) }
+    if name == "quot" { return .Some(34) }
+    if name == "apos" { return .Some(39) }
+    if name == "nbsp" { return .Some(160) }
+    if name == "colon" { return .Some(58) }
+    if name == "semi" { return .Some(59) }
+    if name == "num" { return .Some(35) }
+    if name == "percnt" { return .Some(37) }
+    if name == "lpar" { return .Some(40) }
+    if name == "rpar" { return .Some(41) }
+    if name == "copy" { return .Some(169) }
+    if name == "reg" { return .Some(174) }
+    if name == "deg" { return .Some(176) }
+    if name == "hellip" { return .Some(8230) }
+    if name == "ndash" { return .Some(8211) }
+    if name == "mdash" { return .Some(8212) }
+    if name == "larr" { return .Some(8592) }
+    if name == "rarr" { return .Some(8594) }
+    if name.is_empty() || name.byte(0) != '#' { return .None }
+    let at: u64 = 1
+    let radix: u32 = 10
+    if name.len() > 1 && (name.byte(1) == 'x' || name.byte(1) == 'X') {
+        radix = 16
+        at = 2
+    }
+    if at < name.len() && name.byte(at) == '+' { at += 1 }
+    if at >= name.len() { return .None }
+    let value: u64 = 0
+    while at < name.len() {
+        let b = name.byte(at)
+        let digit: u32 = 99
+        if b >= '0' && b <= '9' { digit = b.to_u32() - 48 }
+        if b >= 'a' && b <= 'f' { digit = b.to_u32() - 87 }
+        if b >= 'A' && b <= 'F' { digit = b.to_u32() - 55 }
+        if digit >= radix { return .None }
+        value = value * radix.to_u64() + digit.to_u64()
+        if value > 1114111 { return .None }
+        at += 1
+    }
+    if value >= 55296 && value <= 57343 { return .None }
+    .Some(value.to_u32())
+}
+
+fn mm_decode(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let out = ""
+    let done: u64 = 0
+    let n = s.len()
+    while find_at(s, "&", done) is .Some(i) {
+        out.push(s[done..i])
+        if find_at(s, ";", i) is .Some(end) && end - i <= 10 {
+            if mm_entity(slice(s, i + 1, end)) is .Some(c) {
+                out.push(text_of([c]))
+                done = end + 1
+                continue
+            }
+        }
+        out.push("&")
+        done = i + 1
+    }
+    out.push(s[done..n])
+    out
+}
+
+fn mm_part(mut st: MmState) {
+    if st.cur.is_empty() { return }
+    let text = mm_decode(st.cur)
+    st.parts.push(MmPart { text, bold: st.bold, italic: st.italic })
+    st.cur = ""
+}
+
+fn mm_word(mut st: MmState, tm: KitTm) {
+    mm_part(mut st)
+    if st.parts.is_empty() { return }
+    let parts: Vec<MmPart> = st.parts.clone()
+    st.parts.clear()
+    let w: f64 = 0.0
+    for i in 0..parts.len() { w += mm_width(tm, parts[i].text, parts[i].bold) }
+    let last = st.lines.len() - 1
+    st.lines[last].words.push(MmWord { parts: move parts, w })
+}
+
+fn mm_break(mut st: MmState, tm: KitTm) {
+    mm_word(mut st, tm)
+    st.lines.push(MmLine { words: [] })
+}
+
+fn mm_alnum(b: u8) -> bool { ik_word(b) && b != '_' }
+
+fn mm_label_lines(raw: str, markdown: bool, tm: KitTm) -> Vec<MmLine> {
+    let st = MmState { lines: [], parts: [], cur: "", bold: false, italic: false }
+    st.lines.push(MmLine { words: [] })
+    let tag_bold: i64 = 0
+    let tag_italic: i64 = 0
+    let md_bold = false
+    let md_italic = false
+    let n = raw.len()
+    let i: u64 = 0
+    let at_line_start = true
+    while i < n {
+        let c = raw.byte(i)
+        if c == '<' {
+            if find_at(raw, ">", i) is .Some(end) {
+                let inner: str = trim(slice(raw, i + 1, end)).clone()
+                let closing = inner.starts_with("/")
+                let from: u64 = 0
+                while from < inner.len() && inner.byte(from) == '/' { from += 1 }
+                let e = from
+                while e < inner.len() && mm_alnum(inner.byte(e)) { e += 1 }
+                let name: str = std.text.ascii_lower_str(slice(inner, from, e))
+                if from < inner.len() && mm_alnum(inner.byte(from)) && !(inner.byte(from) >= '0' && inner.byte(from) <= '9') {
+                    if name == "br" {
+                        mm_break(mut st, tm)
+                        at_line_start = true
+                    } else if name == "b" || name == "strong" || name == "i" || name == "em" {
+                        if name == "b" || name == "strong" { tag_bold += if closing { -1 } else { 1 } } else { tag_italic += if closing { -1 } else { 1 } }
+                        mm_part(mut st)
+                        st.bold = md_bold || tag_bold > 0
+                        st.italic = md_italic || tag_italic > 0
+                    }
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        if (c == '\\' && i + 1 < n && raw.byte(i + 1) == 'n') || c == '\n' {
+            mm_break(mut st, tm)
+            at_line_start = true
+            i += if c == '\n' { 1 } else { 2 }
+            continue
+        }
+        if markdown {
+            if (c == '*' || c == '_') && i + 1 < n && raw.byte(i + 1) == c {
+                md_bold = !md_bold
+                mm_part(mut st)
+                st.bold = md_bold || tag_bold > 0
+                st.italic = md_italic || tag_italic > 0
+                i += 2
+                continue
+            }
+            if c == '*' || (c == '_' && (i == 0 || !mm_alnum(raw.byte(i - 1)) || md_italic)) {
+                md_italic = !md_italic
+                mm_part(mut st)
+                st.bold = md_bold || tag_bold > 0
+                st.italic = md_italic || tag_italic > 0
+                i += 1
+                continue
+            }
+            if c == '`' {
+                i += 1
+                continue
+            }
+            if at_line_start && (c == '-' || c == '*' || c == '+') && i + 1 < n && raw.byte(i + 1) == ' ' {
+                st.cur.push("\u{2022}")
+                i += 1
+                at_line_start = false
+                continue
+            }
+        }
+        if c == ' ' || c == '\t' {
+            mm_word(mut st, tm)
+            i += 1
+            continue
+        }
+        at_line_start = false
+        let step = step_at(raw, i)
+        st.cur.push(raw[i..i + step])
+        i += step
+    }
+    mm_word(mut st, tm)
+    st.lines.clone()
+}
+
+struct MmLabel {
+    lines: Vec<MmLine>
+    w: f64
+    h: f64
+}
+
+fn mm_wrap(hard: Vec<MmLine>, max: f64, tm: KitTm, root_bold: bool) -> MmLabel {
+    let space = mm_width(tm, " ", false)
+    let lines: Vec<MmLine> = []
+    let width: f64 = 0.0
+    for h in 0..hard.len() {
+        let cur: Vec<MmWord> = []
+        let cw: f64 = 0.0
+        for k in 0..hard[h].words.len() {
+            let parts: Vec<MmPart> = hard[h].words[k].parts.clone()
+            let ww = hard[h].words[k].w
+            if root_bold {
+                ww = 0.0
+                for j in 0..parts.len() {
+                    parts[j].bold = true
+                    ww += mm_width(tm, parts[j].text, true)
+                }
+            }
+            let add: f64 = if cur.is_empty() { ww } else { space + ww }
+            if !cur.is_empty() && cw + add > max {
+                width = std.f64.max(width, cw)
+                lines.push(MmLine { words: cur.clone() })
+                cur.clear()
+                cw = ww
+            } else {
+                cw += add
+            }
+            cur.push(MmWord { parts: move parts, w: ww })
+        }
+        width = std.f64.max(width, cw)
+        lines.push(MmLine { words: move cur })
+    }
+    let h = std.num.max<u64>(lines.len(), 1).to_f64() * MM_LH
+    MmLabel { lines: move lines, w: width, h }
+}
+
+@derive(Copy)
+struct MmArc {
+    rx: f64
+    ry: f64
+    rot: f64
+    sweep: bool
+    x: f64
+    y: f64
+}
+
+struct MmOutline {
+    sx: f64
+    sy: f64
+    arcs: Vec<MmArc>
+}
+
+struct MmView {
+    shape: u8
+    label: MmLabel
+    w: f64
+    h: f64
+    fw: f64
+    fh: f64
+    dx: f64
+    dy: f64
+    lx: f64
+    ly: f64
+    point: f64
+    outline: MmOutline
+    icon: Option<str>
+    icon_size: f64
+    ix: f64
+    iy: f64
+}
+
+fn mm_arc(mut o: MmOutline, mut at: MmAt, rx: f64, ry: f64, rot: f64, dx: f64, dy: f64, sweep: bool) {
+    at.x += dx
+    at.y += dy
+    o.arcs.push(MmArc { rx, ry, rot, sweep, x: at.x, y: at.y })
+}
+
+struct MmAt {
+    x: f64
+    y: f64
+}
+
+fn mm_cloud(w: f64, h: f64) -> MmOutline {
+    let r1 = 0.15 * w
+    let r2 = 0.25 * w
+    let r3 = 0.35 * w
+    let r4 = 0.2 * w
+    let o = MmOutline { sx: (0.0 - w) / 2.0, sy: (0.0 - h) / 2.0, arcs: [] }
+    let at = MmAt { x: o.sx, y: o.sy }
+    mm_arc(mut o, mut at, r1, r1, 0.0, w * 0.25, (0.0 - w) * 0.1, true)
+    mm_arc(mut o, mut at, r3, r3, 1.0, w * 0.4, (0.0 - w) * 0.1, true)
+    mm_arc(mut o, mut at, r2, r2, 1.0, w * 0.35, w * 0.2, true)
+    mm_arc(mut o, mut at, r1, r1, 1.0, w * 0.15, h * 0.35, true)
+    mm_arc(mut o, mut at, r4, r4, 1.0, (0.0 - w) * 0.15, h * 0.65, true)
+    mm_arc(mut o, mut at, r2, r1, 1.0, (0.0 - w) * 0.25, w * 0.15, true)
+    mm_arc(mut o, mut at, r3, r3, 1.0, (0.0 - w) * 0.5, 0.0, true)
+    mm_arc(mut o, mut at, r1, r1, 1.0, (0.0 - w) * 0.25, (0.0 - w) * 0.15, true)
+    mm_arc(mut o, mut at, r1, r1, 1.0, (0.0 - w) * 0.1, (0.0 - h) * 0.35, true)
+    mm_arc(mut o, mut at, r4, r4, 1.0, w * 0.1, (0.0 - h) * 0.65, true)
+    o
+}
+
+fn mm_bang(w: f64, h: f64, arc_w: f64) -> MmOutline {
+    let r = 0.15 * arc_w
+    let s = r * 0.8
+    let o = MmOutline { sx: (0.0 - w) / 2.0, sy: (0.0 - h) / 2.0, arcs: [] }
+    let at = MmAt { x: o.sx, y: o.sy }
+    mm_arc(mut o, mut at, r, r, 1.0, w * 0.25, (0.0 - h) * 0.1, false)
+    mm_arc(mut o, mut at, r, r, 1.0, w * 0.25, 0.0, false)
+    mm_arc(mut o, mut at, r, r, 1.0, w * 0.25, 0.0, false)
+    mm_arc(mut o, mut at, r, r, 1.0, w * 0.25, h * 0.1, false)
+    mm_arc(mut o, mut at, r, r, 1.0, w * 0.15, h * 0.33, false)
+    mm_arc(mut o, mut at, s, s, 1.0, 0.0, h * 0.34, false)
+    mm_arc(mut o, mut at, r, r, 1.0, (0.0 - w) * 0.15, h * 0.33, false)
+    mm_arc(mut o, mut at, r, r, 1.0, (0.0 - w) * 0.25, h * 0.15, false)
+    mm_arc(mut o, mut at, r, r, 1.0, (0.0 - w) * 0.25, 0.0, false)
+    mm_arc(mut o, mut at, r, r, 1.0, (0.0 - w) * 0.25, 0.0, false)
+    mm_arc(mut o, mut at, r, r, 1.0, (0.0 - w) * 0.25, (0.0 - h) * 0.15, false)
+    mm_arc(mut o, mut at, r, r, 1.0, (0.0 - w) * 0.1, (0.0 - h) * 0.33, false)
+    mm_arc(mut o, mut at, s, s, 1.0, 0.0, (0.0 - h) * 0.34, false)
+    mm_arc(mut o, mut at, r, r, 1.0, w * 0.1, (0.0 - h) * 0.33, false)
+    o
+}
+
+fn mm_angle(ux: f64, uy: f64, vx: f64, vy: f64) -> f64 needs { Libm } {
+    Libm.arc_tangent(ux * vy - uy * vx, ux * vx + uy * vy)
+}
+
+fn mm_arc_box(fx: f64, fy: f64, a: MmArc, mut bx: IkBounds) needs { Libm } {
+    ik_point(mut bx, a.x, a.y)
+    let rx = std.f64.abs(a.rx)
+    let ry = std.f64.abs(a.ry)
+    if rx == 0.0 || ry == 0.0 || (fx == a.x && fy == a.y) { return }
+    let pi: f64 = 3.141592653589793
+    let tau: f64 = 6.283185307179586
+    let phi = a.rot * pi / 180.0
+    let cs = Libm.cosine_wide(phi)
+    let sn = Libm.sine_wide(phi)
+    let hx = (fx - a.x) / 2.0
+    let hy = (fy - a.y) / 2.0
+    let x1 = cs * hx + sn * hy
+    let y1 = (0.0 - sn) * hx + cs * hy
+    let lambda = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry)
+    if lambda > 1.0 {
+        rx *= std.f64.sqrt(lambda)
+        ry *= std.f64.sqrt(lambda)
+    }
+    let top = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+    let den = rx * rx * y1 * y1 + ry * ry * x1 * x1
+    let ratio = top / den
+    let under: f64 = if ratio > 0.0 { ratio } else { 0.0 }
+    let large_is_sweep = !a.sweep
+    let k = (if large_is_sweep { -1.0 } else { 1.0 }) * std.f64.sqrt(under)
+    let cx1 = k * rx * y1 / ry
+    let cy1 = (0.0 - k) * ry * x1 / rx
+    let cx = cs * cx1 - sn * cy1 + (fx + a.x) / 2.0
+    let cy = sn * cx1 + cs * cy1 + (fy + a.y) / 2.0
+    let t1 = mm_angle(1.0, 0.0, (x1 - cx1) / rx, (y1 - cy1) / ry)
+    let dt = mm_angle((x1 - cx1) / rx, (y1 - cy1) / ry, (0.0 - x1 - cx1) / rx, (0.0 - y1 - cy1) / ry)
+    if !a.sweep && dt > 0.0 { dt -= tau }
+    if a.sweep && dt < 0.0 { dt += tau }
+    let tx = Libm.arc_tangent((0.0 - ry) * sn, rx * cs)
+    let ty = Libm.arc_tangent(ry * cs, rx * sn)
+    let ts: Vec<f64> = [tx, tx + pi, ty, ty + pi]
+    let signum: f64 = if dt < 0.0 { -1.0 } else { 1.0 }
+    for t in ts {
+        let along = (((t - t1) * signum) % tau + tau) % tau
+        if !(along <= std.f64.abs(dt)) { continue }
+        let px = cx + rx * cs * Libm.cosine_wide(t) - ry * sn * Libm.sine_wide(t)
+        let py = cy + rx * sn * Libm.cosine_wide(t) + ry * cs * Libm.sine_wide(t)
+        ik_point(mut bx, px, py)
+    }
+}
+
+struct MmCfg {
+    padding: f64
+    max_width: f64
+}
+
+fn mm_cfg_number(v: Json, positive: bool) -> Option<f64> {
+    let n: f64 = match v {
+        .Int { v } => v.to_f64(),
+        .Float { v } => v,
+        .Str { v } => {
+            if v.is_empty() { return .None }
+            for i in 0..v.len() {
+                let b = v.byte(i)
+                if !((b >= '0' && b <= '9') || b == '.' || b == '-') { return .None }
+            }
+            let parsed: f64 = std.num.parse_f64(v) catch { Malformed => return .None }
+            parsed
+        }
+        _ => return .None,
+    }
+    if std.f64.is_nan(n) || std.f64.is_infinite(n) { return .None }
+    if positive && !(n > 0.0) { return .None }
+    if !positive && !(n >= 0.0) { return .None }
+    .Some(n)
+}
+
+fn mm_config(src: str) -> MmCfg {
+    let c = MmCfg { padding: 10.0, max_width: 200.0 }
+    if !src.contains("padding") && !src.contains("maxNodeWidth") { return c }
+    for conf in configs(src) {
+        if conf.get("mindmap") is .Some(m) {
+            if m.get("padding") is .Some(v) && mm_cfg_number(v, false) is .Some(p) { c.padding = p }
+            if m.get("maxNodeWidth") is .Some(v) && mm_cfg_number(v, true) is .Some(w) { c.max_width = std.f64.min(std.f64.max(w, 120.0), 1200.0) }
+        }
+    }
+    c
+}
+
+fn mm_measure(node: MmNode, tm: KitTm, cfg: MmCfg) -> MmView needs { Libm } {
+    let t: str = trim(node.label).clone()
+    let whole = node.id == node.label && node.shape == MM_SHAPE_DEFAULT && t.len() >= 4 && t.starts_with("\"`") && t.ends_with("`\"")
+    let hard = if whole { mm_label_lines(slice(t, 2, t.len() - 2), true, tm) } else { mm_label_lines(node.label, node.markdown, tm) }
+    let root = node.section.is_none()
+    let label = mm_wrap(hard, cfg.max_width, tm, root)
+    let shape = if node.shape == MM_SHAPE_DEFAULT { MM_SHAPE_ROUNDED } else { node.shape }
+    let pad = cfg.padding
+    let icon: Option<str> = .None
+    let icon_size: f64 = 0.0
+    if node.icon is .Some(i) {
+        let text: str = trim(i).clone()
+        let full: f64 = 0.0
+        let count: u64 = 0
+        for l in text.split("\n") {
+            full = std.f64.max(full, mm_width(tm, l, false))
+            count += 1
+        }
+        let h = count.to_f64() * MM_LH
+        let fit = std.f64.min(std.f64.min(40.0 / std.f64.max(full, 1.0), 40.0 / std.f64.max(h, 1.0)), 1.0)
+        icon_size = 14.0 * fit
+        icon = .Some(text)
+    }
+    let w: f64 = 0.0
+    let h: f64 = 0.0
+    let arc_w: f64 = 0.0
+    let lx: f64 = 0.0
+    let ly: f64 = 0.0
+    let ix: f64 = 0.0
+    let iy: f64 = 0.0
+    if shape == MM_SHAPE_CIRCLE {
+        let d = Libm.hypotenuse(label.w, label.h) + 2.0 * 16.0
+        w = d
+        h = d
+        arc_w = d
+        if icon.is_some() {
+            w = d + 50.0
+            arc_w = w
+            h = d + 50.0
+            ly = 50.0 / 2.0
+            iy = (0.0 - label.h) / 2.0
+        }
+    } else {
+        let gx: f64 = 1.0
+        let gy: f64 = 1.0
+        let px = 2.0 * pad
+        let py = 2.0 * pad
+        if shape == MM_SHAPE_ROUNDED {
+            gx = 2.0
+            gy = 2.0
+            px = 15.0
+            py = 15.0
+        } else if shape == MM_SHAPE_RECT {
+            gx = 2.0
+            gy = 2.0
+            px = 16.0
+            py = 12.0
+        } else if shape == MM_SHAPE_CLOUD {
+            px = pad
+            py = pad
+        } else if shape == MM_SHAPE_BANG {
+            gx = 5.0
+            gy = 4.0
+            px = pad
+            py = pad
+        }
+        if shape == MM_SHAPE_HEXAGON {
+            h = label.h + 32.0
+            w = label.w + 70.0 + 2.0 * h / 3.5
+            arc_w = w
+        } else {
+            w = label.w + gx * px
+            h = label.h + gy * py
+            arc_w = w
+            if shape == MM_SHAPE_BANG {
+                w = std.f64.max(w, label.w + 20.0)
+                h = std.f64.max(h, label.h + 20.0)
+            }
+        }
+        if icon.is_some() {
+            w += 50.0
+            arc_w += 50.0
+            h = std.f64.max(h, 60.0)
+            lx = 50.0 / 2.0
+            ix = (0.0 - label.w) / 2.0
+        }
+    }
+    let point: f64 = if shape == MM_SHAPE_HEXAGON { h / 3.5 } else { 0.0 }
+    let outline = MmOutline { sx: 0.0, sy: 0.0, arcs: [] }
+    let bw = w
+    let bh = h
+    let dx: f64 = 0.0
+    let dy: f64 = 0.0
+    if shape == MM_SHAPE_CLOUD || shape == MM_SHAPE_BANG {
+        outline = if shape == MM_SHAPE_CLOUD { mm_cloud(w, h) } else { mm_bang(w, h, arc_w) }
+        let bx = IkBounds { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, any: false }
+        ik_point(mut bx, outline.sx, outline.sy)
+        let fx = outline.sx
+        let fy = outline.sy
+        for i in 0..outline.arcs.len() {
+            let a = outline.arcs[i]
+            mm_arc_box(fx, fy, a, mut bx)
+            fx = a.x
+            fy = a.y
+        }
+        bw = bx.x1 - bx.x0
+        bh = bx.y1 - bx.y0
+        dx = (0.0 - (bx.x0 + bx.x1)) / 2.0
+        dy = (0.0 - (bx.y0 + bx.y1)) / 2.0
+    }
+    MmView { shape, label: move label, w: bw, h: bh, fw: w, fh: h, dx, dy, lx, ly, point, outline: move outline, icon, icon_size, ix, iy }
+}
+
+struct MmPlaced {
+    x: Vec<f64>
+    y: Vec<f64>
+    side: Vec<f64>
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+struct MmTree {
+    next: Vec<u64>
+    h: Vec<f64>
+    extent: Vec<f64>
+    rel: Vec<f64>
+    own: Vec<f64>
+    kids: Vec<f64>
+}
+
+struct MmStacked {
+    middle: f64
+    total: f64
+}
+
+fn mm_stack(mut t: MmTree, from: u64, to: u64) -> MmStacked {
+    let y: f64 = 0.0
+    let end = from
+    let c = from
+    while c != to {
+        t.rel[c] = y
+        y += t.extent[c] + 20.0
+        end = c
+        c = t.next[c]
+    }
+    let first_mid = t.rel[from] + t.own[from] + t.h[from] / 2.0
+    let last_mid = t.rel[end] + t.own[end] + t.h[end] / 2.0
+    MmStacked { middle: (first_mid + last_mid) / 2.0, total: y - 20.0 }
+}
+
+fn mm_layout(nodes: [MmNode], views: [MmView]) -> MmPlaced {
+    let n = nodes.len()
+    let w: Vec<f64> = []
+    let h: Vec<f64> = []
+    let first: Vec<u64> = []
+    let last: Vec<u64> = []
+    let t = MmTree { next: [], h: [], extent: [], rel: [], own: [], kids: [] }
+    let x: Vec<f64> = []
+    let y: Vec<f64> = []
+    let side: Vec<f64> = []
+    let band: Vec<f64> = []
+    for i in 0..n {
+        w.push(views[i].w)
+        h.push(views[i].h)
+        t.h.push(views[i].h)
+        first.push(MM_NONE_AT)
+        last.push(MM_NONE_AT)
+        t.next.push(MM_NONE_AT)
+        t.extent.push(0.0)
+        t.rel.push(0.0)
+        t.own.push(0.0)
+        t.kids.push(0.0)
+        x.push(0.0)
+        y.push(0.0)
+        side.push(0.0)
+        band.push(0.0)
+    }
+    for i in 0..n {
+        let .Some(p) = nodes[i].parent else { continue }
+        if first[p] == MM_NONE_AT { first[p] = i } else { t.next[last[p]] = i }
+        last[p] = i
+    }
+    if n == 0 { return MmPlaced { x: move x, y: move y, side: move side, x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 } }
+    let v = n - 1
+    while v >= 1 {
+        if first[v] == MM_NONE_AT {
+            t.extent[v] = h[v]
+        } else {
+            let got = mm_stack(mut t, first[v], MM_NONE_AT)
+            let top = got.middle - h[v] / 2.0
+            let low = std.f64.min(top, 0.0)
+            let high = std.f64.max(got.total, top + h[v])
+            t.extent[v] = high - low
+            t.own[v] = top - low
+            t.kids[v] = 0.0 - low
+        }
+        v -= 1
+    }
+    let count: u64 = 0
+    let total: f64 = 0.0
+    let c = first[0]
+    while c != MM_NONE_AT {
+        count += 1
+        total += t.extent[c]
+        c = t.next[c]
+    }
+    let cut = MM_NONE_AT
+    let best = std.f64.INFINITY
+    let right: f64 = 0.0
+    let k: u64 = 0
+    c = first[0]
+    while c != MM_NONE_AT && t.next[c] != MM_NONE_AT {
+        right += t.extent[c]
+        k += 1
+        let diff = std.f64.abs(2.0 * right - total + (2.0 * k.to_f64() - count.to_f64()) * 20.0)
+        if diff < best {
+            best = diff
+            cut = t.next[c]
+        }
+        c = t.next[c]
+    }
+    for half in 0..2 {
+        let from = if half == 0 { first[0] } else { cut }
+        let to = if half == 0 { cut } else { MM_NONE_AT }
+        let dir: f64 = if half == 0 { 1.0 } else { -1.0 }
+        if from == MM_NONE_AT || from == to { continue }
+        let got = mm_stack(mut t, from, to)
+        let at = from
+        while at != to {
+            band[at] = t.rel[at] - got.middle
+            side[at] = dir
+            at = t.next[at]
+        }
+    }
+    let x0 = (0.0 - w[0]) / 2.0
+    let y0 = (0.0 - h[0]) / 2.0
+    let x1 = w[0] / 2.0
+    let y1 = h[0] / 2.0
+    for i in 0..n {
+        if i != 0 { y[i] = band[i] + t.own[i] + h[i] / 2.0 }
+        let child = first[i]
+        while child != MM_NONE_AT {
+            if i != 0 {
+                side[child] = side[i]
+                band[child] = band[i] + t.kids[i] + t.rel[child]
+            }
+            x[child] = x[i] + side[child] * (w[i] / 2.0 + 40.0 + w[child] / 2.0)
+            child = t.next[child]
+        }
+    }
+    for i in 1..n {
+        x0 = std.f64.min(x0, x[i] - w[i] / 2.0)
+        y0 = std.f64.min(y0, y[i] - h[i] / 2.0)
+        x1 = std.f64.max(x1, x[i] + w[i] / 2.0)
+        y1 = std.f64.max(y1, y[i] + h[i] / 2.0)
+    }
+    MmPlaced { x: move x, y: move y, side: move side, x0, y0, x1, y1 }
+}
+
+fn mm_esc(s: str, mut out: std.bytes.Bytes) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '&' {
+            out.push_str("&amp;")
+        } else if b == '<' {
+            out.push_str("&lt;")
+        } else if b == '>' {
+            out.push_str("&gt;")
+        } else if b == '"' {
+            out.push_str("&quot;")
+        } else if b >= 32 || b == '\n' || b == '\t' {
+            out.push_byte(b)
+        }
+    }
+}
+
+struct MmPiece {
+    bold: bool
+    italic: bool
+    text: str
+}
+
+fn mm_write_label(mut o: std.bytes.Bytes, l: MmLabel, cx: f64, cy: f64, fill: str, root: bool) {
+    let top = cy - l.h / 2.0
+    let extra = if root { " font-weight=\"600\"" } else { "" }
+    o.push_str("<text class=\"mindmap-node-label\" fill=\"$fill\" text-anchor=\"middle\"$extra>")
+    for i in 0..l.lines.len() {
+        o.push_str("<tspan x=\"")
+        ik_num(mut o, cx)
+        o.push_str("\" y=\"")
+        ik_num(mut o, top + i.to_f64() * MM_LH + MM_BASE)
+        o.push_str("\">")
+        let pieces: Vec<MmPiece> = []
+        for k in 0..l.lines[i].words.len() {
+            for j in 0..l.lines[i].words[k].parts.len() {
+                let bold = l.lines[i].words[k].parts[j].bold && !root
+                let italic = l.lines[i].words[k].parts[j].italic
+                if k > 0 && j == 0 && pieces.len() > 0 { pieces[pieces.len() - 1].text.push(" ") }
+                let text: str = l.lines[i].words[k].parts[j].text.clone()
+                if pieces.len() > 0 && pieces[pieces.len() - 1].bold == bold && pieces[pieces.len() - 1].italic == italic {
+                    pieces[pieces.len() - 1].text.push(text)
+                } else {
+                    pieces.push(MmPiece { bold, italic, text })
+                }
+            }
+        }
+        for p in 0..pieces.len() {
+            if pieces[p].bold || pieces[p].italic {
+                o.push_str("<tspan")
+                if pieces[p].bold { o.push_str(" font-weight=\"700\"") }
+                if pieces[p].italic { o.push_str(" font-style=\"italic\"") }
+                o.push_str(">")
+                mm_esc(pieces[p].text, mut o)
+                o.push_str("</tspan>")
+            } else {
+                mm_esc(pieces[p].text, mut o)
+            }
+        }
+        o.push_str("</tspan>")
+    }
+    o.push_str("</text>")
+}
+
+fn mm_pair(mut o: std.bytes.Bytes, x: f64, y: f64) {
+    ik_num(mut o, x)
+    o.push_str(",")
+    ik_num(mut o, y)
+}
+
+fn mm_box(mut o: std.bytes.Bytes, x0: f64, y0: f64, w: f64, h: f64) {
+    o.push_str("<rect x=\"")
+    ik_num(mut o, x0)
+    o.push_str("\" y=\"")
+    ik_num(mut o, y0)
+    o.push_str("\" width=\"")
+    ik_num(mut o, w)
+    o.push_str("\" height=\"")
+    ik_num(mut o, h)
+}
+
+fn mm_write_node(mut o: std.bytes.Bytes, nd: MmNode, v: MmView, cx: f64, cy: f64, fill: str, stroke: str, ink: str, sw: str) {
+    let x = cx + v.dx
+    let y = cy + v.dy
+    let w = v.fw
+    let h = v.fh
+    let x0 = x - w / 2.0
+    let y0 = y - h / 2.0
+    let sec = "root"
+    if nd.section is .Some(s) { sec = "$s" }
+    o.push_str("<g class=\"mindmap-node section-$sec")
+    for c in nd.classes {
+        o.push_str(" ")
+        mm_esc(c, mut o)
+    }
+    o.push_str("\">")
+    let class = "rounded"
+    if v.shape == MM_SHAPE_CIRCLE {
+        class = "circle"
+        o.push_str("<circle cx=\"")
+        ik_num(mut o, x)
+        o.push_str("\" cy=\"")
+        ik_num(mut o, y)
+        o.push_str("\" r=\"")
+        ik_num(mut o, w / 2.0)
+        o.push_str("\"")
+    } else if v.shape == MM_SHAPE_RECT {
+        class = "rect"
+        mm_box(mut o, x0, y0, w, h)
+        o.push_str("\"")
+    } else if v.shape == MM_SHAPE_HEXAGON {
+        class = "hexagon"
+        let x1 = x0 + w
+        let y1 = y0 + h
+        let m = v.point
+        o.push_str("<polygon points=\"")
+        mm_pair(mut o, x0 + m, y0)
+        o.push_str(" ")
+        mm_pair(mut o, x1 - m, y0)
+        o.push_str(" ")
+        mm_pair(mut o, x1, y)
+        o.push_str(" ")
+        mm_pair(mut o, x1 - m, y1)
+        o.push_str(" ")
+        mm_pair(mut o, x0 + m, y1)
+        o.push_str(" ")
+        mm_pair(mut o, x0, y)
+        o.push_str("\"")
+    } else if v.shape == MM_SHAPE_CLOUD || v.shape == MM_SHAPE_BANG {
+        class = if v.shape == MM_SHAPE_CLOUD { "cloud" } else { "bang" }
+        o.push_str("<path d=\"M")
+        mm_pair(mut o, x + v.outline.sx, y + v.outline.sy)
+        for i in 0..v.outline.arcs.len() {
+            let a = v.outline.arcs[i]
+            o.push_str("A")
+            mm_pair(mut o, a.rx, a.ry)
+            let rot: u64 = if a.rot == 1.0 { 1 } else { 0 }
+            let sweep: u64 = if a.sweep { 1 } else { 0 }
+            o.push_str(" $rot 0,$sweep ")
+            mm_pair(mut o, x + a.x, y + a.y)
+        }
+        o.push_str("Z\"")
+    } else {
+        mm_box(mut o, x0, y0, w, h)
+        o.push_str("\" rx=\"12\"")
+    }
+    o.push_str(" class=\"node-bkg node-$class\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"$sw\"/>")
+    if v.icon is .Some(text) {
+        let lines = text.split("\n")
+        o.push_str("<text class=\"mindmap-icon\" fill=\"$ink\" font-size=\"")
+        ik_num(mut o, v.icon_size)
+        o.push_str("\" text-anchor=\"middle\">")
+        let lh = v.icon_size * MM_LH / 14.0
+        let top = y + v.iy - lines.len().to_f64() * lh / 2.0
+        for i in 0..lines.len() {
+            o.push_str("<tspan x=\"")
+            ik_num(mut o, x + v.ix)
+            o.push_str("\" y=\"")
+            ik_num(mut o, top + i.to_f64() * lh + MM_BASE * v.icon_size / 14.0)
+            o.push_str("\">")
+            mm_esc(lines[i], mut o)
+            o.push_str("</tspan>")
+        }
+        o.push_str("</text>")
+    }
+    mm_write_label(mut o, v.label, x + v.lx, y + v.ly, ink, nd.section.is_none())
+    o.push_str("</g>")
+}
+
+fn mm_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let prepared = mm_prepare(src)?
+    if !prepared.found { fail failure("No diagram type detected: a mindmap starts with `mindmap`.") }
+    let nodes = mm_parse(prepared.text, prepared.holes)?
+    let depth_mode = false
+    if src.contains("colorBy") {
+        let found: Option<Json> = .None
+        for c in configs(src) {
+            if c.get("mindmap") is .Some(m) && m.get("colorBy") is .Some(x) { found = .Some(x.clone()) }
+        }
+        if found is .Some(x) && x.as_str() is .Some(s) && s == "depth" { depth_mode = true }
+    }
+    mm_sections(mut nodes, depth_mode)
+    let cfg = mm_config(src)
+    let tm = kit_tm(14.0)
+    let views: Vec<MmView> = []
+    for i in 0..nodes.len() { views.push(mm_measure(nodes[i], tm, cfg)) }
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let placed = mm_layout(nodes, views)
+    let layout_at = timer.elapsed_ns().to_f64() / 1000000.0
+
+    let notes: Vec<str> = []
+    for i in 0..nodes.len() {
+        if nodes[i].icon.is_some() {
+            notes.push("::icon(...) is shown as written: eel draws no icon packs")
+            break
+        }
+    }
+    let pad = std.f64.max(cfg.padding, 2.0)
+    let ox = pad - placed.x0
+    let oy = pad - placed.y0
+    let width = std.f64.ceil(placed.x1 - placed.x0 + 2.0 * pad)
+    let height = std.f64.ceil(placed.y1 - placed.y0 + 2.0 * pad)
+    let fills: Vec<str> = []
+    let strokes: Vec<str> = []
+    let inks: Vec<str> = []
+    let t: f32 = if look.dark { 0.2 } else { 0.1 }
+    for s in 0..11 {
+        let stroke = look.series(s + 1)
+        let fill = mix(stroke, look.bg, t)
+        let ink: str = if contrast(look.text, fill) >= 4.5 { look.text.clone() } else { look.on(fill) }
+        fills.push(fill)
+        strokes.push(stroke)
+        inks.push(ink)
+    }
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"mindmap\" role=\"img\" aria-roledescription=\"mindmap\" viewBox=\"0 0 ")
+    ik_num(mut o, width)
+    o.push_str(" ")
+    ik_num(mut o, height)
+    o.push_str("\" width=\"")
+    ik_num(mut o, width)
+    o.push_str("\" height=\"")
+    ik_num(mut o, height)
+    o.push_str("\" font-family=\"${look.font}\" font-size=\"14\">")
+    o.push_str("<rect width=\"100%\" height=\"100%\" fill=\"${look.bg}\"/>")
+    if nodes.len() > 1 {
+        o.push_str("<g class=\"mindmap-edges\">")
+        for i in 1..nodes.len() {
+            let .Some(p) = nodes[i].parent else { continue }
+            let dir = placed.side[i]
+            let ax = placed.x[p] + dir * views[p].w / 2.0 + ox
+            let ay = placed.y[p] + oy
+            let bx = placed.x[i] - dir * views[i].w / 2.0 + ox
+            let by = placed.y[i] + oy
+            let mx = (ax + bx) / 2.0
+            let sec = nodes[i].section ?? 0
+            let depth = nodes[p].level + 1
+            o.push_str("<path class=\"edge section-edge-$sec edge-depth-$depth\" fill=\"none\" stroke=\"${look.line}\" stroke-width=\"")
+            let ew: f64 = if depth > 10 { 3.0 } else { std.f64.max(10.0 - 2.0 * depth.to_f64(), 2.0) }
+            ik_num(mut o, ew)
+            o.push_str("\" d=\"M")
+            mm_pair(mut o, ax, ay)
+            o.push_str("C")
+            mm_pair(mut o, mx, ay)
+            o.push_str(" ")
+            mm_pair(mut o, mx, by)
+            o.push_str(" ")
+            mm_pair(mut o, bx, by)
+            o.push_str("\"/>")
+        }
+        o.push_str("</g>")
+    }
+    o.push_str("<g class=\"mindmap-nodes\">")
+    for i in 0..nodes.len() {
+        match nodes[i].section {
+            .None => mm_write_node(mut o, nodes[i], views[i], placed.x[i] + ox, placed.y[i] + oy, look.node_fill, look.line, look.node_text, "3"),
+            .Some(s) => mm_write_node(mut o, nodes[i], views[i], placed.x[i] + ox, placed.y[i] + oy, fills[s % 11], strokes[s % 11], inks[s % 11], "2"),
+        }
+    }
+    o.push_str("</g></svg>")
+    let svg = o.to_str() catch { Malformed => "" }
+    let draw_at = timer.elapsed_ns().to_f64() / 1000000.0
+    Rendered { svg, notes, built_ms, layout_ms: layout_at - built_ms, draw_ms: draw_at - layout_at }
+}

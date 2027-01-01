@@ -1,0 +1,1590 @@
+namespace eel
+
+const UCK_NEWLINE: u8 = 0
+const UCK_COMMENT: u8 = 1
+const UCK_EOF: u8 = 2
+const UCK_MARKDOWN: u8 = 3
+const UCK_UNCLOSED_MARKDOWN: u8 = 4
+const UCK_ACC_DESCR_BLOCK: u8 = 5
+const UCK_ACC_TITLE_LINE: u8 = 6
+const UCK_ACC_DESCR_LINE: u8 = 7
+const UCK_JSON_DECL: u8 = 8
+const UCK_JSON_OBJECT: u8 = 9
+const UCK_UNCLOSED_JSON: u8 = 10
+const UCK_USECASE: u8 = 11
+const UCK_ACTOR: u8 = 12
+const UCK_BOUNDARY: u8 = 13
+const UCK_END: u8 = 14
+const UCK_DIRECTION: u8 = 15
+const UCK_TD: u8 = 16
+const UCK_TB: u8 = 17
+const UCK_BT: u8 = 18
+const UCK_LR: u8 = 19
+const UCK_RL: u8 = 20
+const UCK_NOTE: u8 = 21
+const UCK_FOR: u8 = 22
+const UCK_JSON: u8 = 23
+const UCK_CLASSDEF: u8 = 24
+const UCK_CLASS: u8 = 25
+const UCK_STYLE: u8 = 26
+const UCK_INCLUDE: u8 = 27
+const UCK_EXTEND: u8 = 28
+const UCK_TRUE: u8 = 29
+const UCK_FALSE: u8 = 30
+const UCK_GENERALIZATION: u8 = 31
+const UCK_DEPENDENCY: u8 = 32
+const UCK_STEREO_START: u8 = 33
+const UCK_STEREO_END: u8 = 34
+const UCK_STEREO_TEXT: u8 = 35
+const UCK_UNCLOSED_STEREO: u8 = 36
+const UCK_CLASS_SEPARATOR: u8 = 37
+const UCK_FORWARD_SOLID: u8 = 38
+const UCK_BACKWARD_SOLID: u8 = 39
+const UCK_FORWARD_CIRCLE: u8 = 40
+const UCK_BACKWARD_CIRCLE: u8 = 41
+const UCK_FORWARD_CROSS: u8 = 42
+const UCK_BACKWARD_CROSS: u8 = 43
+const UCK_MARKERLESS: u8 = 44
+const UCK_METADATA_START: u8 = 45
+const UCK_AT: u8 = 46
+const UCK_LBRACE: u8 = 47
+const UCK_RBRACE: u8 = 48
+const UCK_LBRACKET: u8 = 49
+const UCK_RBRACKET: u8 = 50
+const UCK_LPAREN: u8 = 51
+const UCK_RPAREN: u8 = 52
+const UCK_COMMA: u8 = 53
+const UCK_COLON: u8 = 54
+const UCK_HASH_COLOR: u8 = 55
+const UCK_STRING: u8 = 56
+const UCK_CSS_IDENTIFIER: u8 = 57
+const UCK_IDENTIFIER: u8 = 58
+const UCK_NUMBER: u8 = 59
+const UCK_CSS_COMMA: u8 = 60
+const UCK_DASH: u8 = 61
+const UCK_DOT: u8 = 62
+const UCK_PERCENT: u8 = 63
+const UCK_CSS_PUNCT: u8 = 64
+const UCK_LABEL_PUNCT: u8 = 65
+const UCK_LABEL_SYMBOL: u8 = 66
+const UCK_NONE: u8 = 255
+
+fn uc_kind_name(k: u8) -> str {
+    if k == UCK_NEWLINE { return "Newline" }
+    if k == UCK_COMMENT { return "Comment" }
+    if k == UCK_EOF { return "Eof" }
+    if k == UCK_MARKDOWN { return "MarkdownString" }
+    if k == UCK_UNCLOSED_MARKDOWN { return "UnclosedMarkdownString" }
+    if k == UCK_ACC_DESCR_BLOCK { return "AccDescrBlock" }
+    if k == UCK_ACC_TITLE_LINE { return "AccTitleLine" }
+    if k == UCK_ACC_DESCR_LINE { return "AccDescrLine" }
+    if k == UCK_JSON_DECL { return "JsonDeclarationStart" }
+    if k == UCK_JSON_OBJECT { return "JsonObjectLiteral" }
+    if k == UCK_UNCLOSED_JSON { return "UnclosedJsonObjectLiteral" }
+    if k == UCK_USECASE { return "Usecase" }
+    if k == UCK_ACTOR { return "Actor" }
+    if k == UCK_BOUNDARY { return "SystemBoundary" }
+    if k == UCK_END { return "End" }
+    if k == UCK_DIRECTION { return "Direction" }
+    if k == UCK_TD { return "Td" }
+    if k == UCK_TB { return "Tb" }
+    if k == UCK_BT { return "Bt" }
+    if k == UCK_LR { return "Lr" }
+    if k == UCK_RL { return "Rl" }
+    if k == UCK_NOTE { return "Note" }
+    if k == UCK_FOR { return "For" }
+    if k == UCK_JSON { return "Json" }
+    if k == UCK_CLASSDEF { return "ClassDef" }
+    if k == UCK_CLASS { return "Class" }
+    if k == UCK_STYLE { return "Style" }
+    if k == UCK_INCLUDE { return "Include" }
+    if k == UCK_EXTEND { return "Extend" }
+    if k == UCK_TRUE { return "True" }
+    if k == UCK_FALSE { return "False" }
+    if k == UCK_GENERALIZATION { return "Generalization" }
+    if k == UCK_DEPENDENCY { return "DependencyArrow" }
+    if k == UCK_STEREO_START { return "StereotypeStart" }
+    if k == UCK_STEREO_END { return "StereotypeEnd" }
+    if k == UCK_STEREO_TEXT { return "StereotypeText" }
+    if k == UCK_UNCLOSED_STEREO { return "UnclosedStereotypeText" }
+    if k == UCK_CLASS_SEPARATOR { return "ClassSeparator" }
+    if k == UCK_FORWARD_SOLID { return "ForwardSolid" }
+    if k == UCK_BACKWARD_SOLID { return "BackwardSolid" }
+    if k == UCK_FORWARD_CIRCLE { return "ForwardCircle" }
+    if k == UCK_BACKWARD_CIRCLE { return "BackwardCircle" }
+    if k == UCK_FORWARD_CROSS { return "ForwardCross" }
+    if k == UCK_BACKWARD_CROSS { return "BackwardCross" }
+    if k == UCK_MARKERLESS { return "MarkerlessSolid" }
+    if k == UCK_METADATA_START { return "MetadataStart" }
+    if k == UCK_AT { return "At" }
+    if k == UCK_LBRACE { return "LBrace" }
+    if k == UCK_RBRACE { return "RBrace" }
+    if k == UCK_LBRACKET { return "LBracket" }
+    if k == UCK_RBRACKET { return "RBracket" }
+    if k == UCK_LPAREN { return "LParen" }
+    if k == UCK_RPAREN { return "RParen" }
+    if k == UCK_COMMA { return "Comma" }
+    if k == UCK_COLON { return "Colon" }
+    if k == UCK_HASH_COLOR { return "HashColor" }
+    if k == UCK_STRING { return "PlainString" }
+    if k == UCK_CSS_IDENTIFIER { return "CssIdentifier" }
+    if k == UCK_IDENTIFIER { return "Identifier" }
+    if k == UCK_NUMBER { return "Number" }
+    if k == UCK_CSS_COMMA { return "CssEscapedComma" }
+    if k == UCK_DASH { return "Dash" }
+    if k == UCK_DOT { return "Dot" }
+    if k == UCK_PERCENT { return "Percent" }
+    if k == UCK_CSS_PUNCT { return "CssPunctuation" }
+    if k == UCK_LABEL_PUNCT { return "LabelPunctuation" }
+    "LabelSymbol"
+}
+
+fn uck_is_keyword(k: u8) -> bool { k >= UCK_USECASE && k <= UCK_FALSE }
+fn uck_is_word(k: u8) -> bool { uck_is_keyword(k) || k == UCK_IDENTIFIER }
+fn uck_is_label_text(k: u8) -> bool {
+    uck_is_word(k) || k == UCK_NUMBER || k == UCK_AT || k == UCK_COMMA || k == UCK_COLON || k == UCK_HASH_COLOR || k == UCK_CSS_IDENTIFIER || k == UCK_CSS_COMMA || k == UCK_DASH || k == UCK_DOT || k == UCK_PERCENT || k == UCK_CSS_PUNCT || k == UCK_LABEL_PUNCT || k == UCK_LABEL_SYMBOL
+}
+fn uck_is_name(k: u8) -> bool { k == UCK_IDENTIFIER || k == UCK_STRING || k == UCK_MARKDOWN }
+fn uck_is_arrow(k: u8) -> bool {
+    k == UCK_DEPENDENCY || k == UCK_GENERALIZATION || k == UCK_FORWARD_SOLID || k == UCK_BACKWARD_SOLID || k == UCK_MARKERLESS || k == UCK_FORWARD_CIRCLE || k == UCK_BACKWARD_CIRCLE || k == UCK_FORWARD_CROSS || k == UCK_BACKWARD_CROSS
+}
+fn uck_is_relation_start(k: u8) -> bool { k == UCK_IDENTIFIER || uck_is_arrow(k) }
+fn uck_is_label_part(k: u8) -> bool { uck_is_label_text(k) || k == UCK_STRING || k == UCK_MARKDOWN }
+fn uck_is_style_part(k: u8) -> bool {
+    uck_is_word(k) || k == UCK_STRING || k == UCK_NUMBER || k == UCK_HASH_COLOR || k == UCK_CSS_IDENTIFIER || k == UCK_CSS_COMMA || k == UCK_DASH || k == UCK_DOT || k == UCK_PERCENT || k == UCK_CSS_PUNCT || k == UCK_COLON || k == UCK_LPAREN || k == UCK_RPAREN || k == UCK_LBRACKET || k == UCK_RBRACKET || k == UCK_LBRACE || k == UCK_RBRACE || k == UCK_AT || k == UCK_MARKERLESS
+}
+
+@derive(Copy)
+struct UcTok {
+    kind: u8
+    s: u64
+    e: u64
+}
+
+struct UcLexer {
+    mode: u8
+    kind: u8
+    skip: bool
+    double_fails: u64
+    single_fails: u64
+    brace_from: u64
+    brace_known: bool
+    brace_at: Option<u64>
+}
+
+const UC_MODE_DEFAULT: u8 = 0
+const UC_MODE_JSON: u8 = 1
+const UC_MODE_STEREO: u8 = 2
+
+fn uc_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+fn uc_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+fn uc_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+fn uc_hex(c: u8) -> bool { uc_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+fn uc_css_punct(c: u8) -> bool { c == '!' || c == '#' || c == '$' || c == '&' || c == '*' || c == '+' || c == '/' || c == '=' || c == '?' || c == '^' || c == '_' || c == '|' || c == '~' }
+fn uc_label_punct(c: u8) -> bool { c == ';' || c == '<' || c == '>' || c == '\\' || c == '`' }
+fn uc_symbol(c: u8) -> bool { !(c == '\t' || c == '\n' || c == '\r' || (c >= ' ' && c <= '~')) }
+
+fn uc_set(mut l: UcLexer, kind: u8, end: u64) -> Option<u64> {
+    l.kind = kind
+    l.skip = false
+    .Some(end)
+}
+
+fn uc_blanks(t: str, q: u64) -> u64 {
+    let j = q
+    while j < t.len() && uc_blank(t.byte(j)) { j += 1 }
+    j
+}
+
+fn uc_word(t: str, q: u64) -> u64 {
+    let j = q
+    while j < t.len() && fc_is_word(t.byte(j)) { j += 1 }
+    j
+}
+
+fn uc_dashes(t: str, q: u64) -> u64 {
+    let j = q
+    while byte_at(t, j) == '-' { j += 1 }
+    j
+}
+
+fn uc_line_end(t: str, q: u64) -> u64 { find_at(t, "\n", q) ?? t.len() }
+
+fn uc_line_start(t: str, p: u64) -> bool {
+    let i = p
+    while i > 0 {
+        i -= 1
+        let c = t.byte(i)
+        if c == '\n' { return true }
+        if !uc_blank(c) { return false }
+    }
+    true
+}
+
+fn uc_brace(mut l: UcLexer, t: str, q: u64) -> Option<u64> {
+    if l.brace_known && q >= l.brace_from {
+        match l.brace_at {
+            .None => return .None,
+            .Some(a) => { if q <= a { return .Some(a) } },
+        }
+    }
+    l.brace_from = q
+    let r = find_at(t, "}", q)
+    l.brace_at = r
+    l.brace_known = true
+    r
+}
+
+fn uc_accessibility(mut l: UcLexer, t: str, p: u64) -> Option<u64> {
+    let descr = t.matches_at(p, "accDescr")
+    if !descr && !t.matches_at(p, "accTitle") { return .None }
+    let b = uc_blanks(t, p + 8)
+    let c = byte_at(t, b)
+    if descr && c == '{' {
+        if uc_brace(mut l, t, b + 1) is .Some(close) { return uc_set(mut l, UCK_ACC_DESCR_BLOCK, close + 1) }
+    }
+    if c != ':' { return .None }
+    let e = uc_line_end(t, b + 1)
+    uc_set(mut l, if descr { UCK_ACC_DESCR_LINE } else { UCK_ACC_TITLE_LINE }, e)
+}
+
+fn uc_json_start(t: str, q: u64) -> Option<u64> {
+    let a = uc_blanks(t, q)
+    if a == q { return .None }
+    let b = uc_word(t, a)
+    if b == a { return .None }
+    let at = uc_blanks(t, b)
+    if byte_at(t, at) != '@' { return .None }
+    let e = uc_blanks(t, at + 1)
+    if byte_at(t, e) == '{' { .Some(e) } else { .None }
+}
+
+fn uc_keyword(mut l: UcLexer, t: str, p: u64, word: str, kind: u8, any_case: bool) -> Option<u64> {
+    let w = word.len()
+    let hit = false
+    if any_case {
+        if t.len() >= p + w {
+            hit = true
+            for i in 0..w {
+                let c = t.byte(p + i)
+                let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+                if low != word.byte(i) { hit = false }
+            }
+        }
+    } else {
+        hit = t.matches_at(p, word)
+    }
+    if !hit { return .None }
+    let id = uc_word(t, p)
+    if id - p > w { uc_set(mut l, UCK_IDENTIFIER, id) } else { uc_set(mut l, kind, p + w) }
+}
+
+fn uc_letters(mut l: UcLexer, t: str, p: u64, c: u8) -> Option<u64> {
+    if c == 'a' && t.matches_at(p, "acc") && uc_line_start(t, p) {
+        if uc_accessibility(mut l, t, p) is .Some(e) { return .Some(e) }
+    }
+    if c == 'j' && t.matches_at(p, "json") {
+        if uc_json_start(t, p + 4) is .Some(e) { return uc_set(mut l, UCK_JSON_DECL, e) }
+    }
+    if uc_keyword(mut l, t, p, "usecase-beta", UCK_USECASE, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "actor", UCK_ACTOR, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "systemBoundary", UCK_BOUNDARY, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "end", UCK_END, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "direction", UCK_DIRECTION, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "TD", UCK_TD, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "TB", UCK_TB, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "BT", UCK_BT, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "LR", UCK_LR, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "RL", UCK_RL, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "note", UCK_NOTE, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "for", UCK_FOR, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "json", UCK_JSON, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "classDef", UCK_CLASSDEF, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "class", UCK_CLASS, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "style", UCK_STYLE, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "include", UCK_INCLUDE, true) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "extend", UCK_EXTEND, true) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "true", UCK_TRUE, false) is .Some(e) { return .Some(e) }
+    if uc_keyword(mut l, t, p, "false", UCK_FALSE, false) is .Some(e) { return .Some(e) }
+    .None
+}
+
+fn uc_operator(mut l: UcLexer, t: str, p: u64, c: u8) -> Option<u64> {
+    let c1 = byte_at(t, p + 1)
+    if c == '-' && c1 == '-' {
+        if byte_at(t, p + 2) == '|' && byte_at(t, p + 3) == '>' { return uc_set(mut l, UCK_GENERALIZATION, p + 4) }
+        let d = uc_dashes(t, p)
+        if byte_at(t, d) == '>' { return uc_set(mut l, UCK_FORWARD_SOLID, d + 1) }
+        let n = byte_at(t, p + 2)
+        if n == 'o' { return uc_set(mut l, UCK_FORWARD_CIRCLE, p + 3) }
+        if n == 'x' { return uc_set(mut l, UCK_FORWARD_CROSS, p + 3) }
+        return uc_set(mut l, UCK_MARKERLESS, d)
+    }
+    if c == '.' && c1 == '.' && byte_at(t, p + 2) == '>' { return uc_set(mut l, UCK_DEPENDENCY, p + 3) }
+    if c == '<' && c1 == '<' { return uc_set(mut l, UCK_STEREO_START, p + 2) }
+    if c == ':' && c1 == ':' && byte_at(t, p + 2) == ':' { return uc_set(mut l, UCK_CLASS_SEPARATOR, p + 3) }
+    if c == '<' && c1 == '-' && byte_at(t, p + 2) == '-' { return uc_set(mut l, UCK_BACKWARD_SOLID, uc_dashes(t, p + 1)) }
+    if (c == 'o' || c == 'x') && c1 == '-' && byte_at(t, p + 2) == '-' { return uc_set(mut l, if c == 'o' { UCK_BACKWARD_CIRCLE } else { UCK_BACKWARD_CROSS }, p + 3) }
+    if c == '@' {
+        return if c1 == '{' { uc_set(mut l, UCK_METADATA_START, p + 2) } else { uc_set(mut l, UCK_AT, p + 1) }
+    }
+    let k = if c == '{' { UCK_LBRACE } else if c == '}' { UCK_RBRACE } else if c == '[' { UCK_LBRACKET } else if c == ']' { UCK_RBRACKET } else if c == '(' { UCK_LPAREN } else if c == ')' { UCK_RPAREN } else if c == ',' { UCK_COMMA } else if c == ':' { UCK_COLON } else { UCK_NONE }
+    if k == UCK_NONE { return .None }
+    uc_set(mut l, k, p + 1)
+}
+
+fn uc_string(mut l: UcLexer, t: str, p: u64, quote: u8) -> Option<u64> {
+    let double = quote == '"'
+    if p < (if double { l.double_fails } else { l.single_fails }) { return .None }
+    let j = p + 1
+    while j < t.len() {
+        let c = t.byte(j)
+        if c == quote { return uc_set(mut l, UCK_STRING, j + 1) }
+        if c == '\n' { break }
+        j += 1
+    }
+    if double { l.double_fails = j } else { l.single_fails = j }
+    .None
+}
+
+fn uc_css(t: str, p: u64) -> Option<u64> {
+    let e = uc_word(t, p)
+    let parts: u64 = 0
+    while byte_at(t, e) == '-' && fc_is_word(byte_at(t, e + 1)) {
+        e = uc_word(t, e + 1)
+        parts += 1
+    }
+    if parts > 0 { .Some(e) } else { .None }
+}
+
+fn uc_number(t: str, p: u64) -> u64 {
+    let e = p
+    while uc_digit(byte_at(t, e)) { e += 1 }
+    if byte_at(t, e) == '.' && uc_digit(byte_at(t, e + 1)) {
+        e += 1
+        while uc_digit(byte_at(t, e)) { e += 1 }
+    }
+    while uc_letter(byte_at(t, e)) { e += 1 }
+    e
+}
+
+fn uc_rest(mut l: UcLexer, t: str, p: u64, c: u8) -> Option<u64> {
+    if c == '#' && uc_hex(byte_at(t, p + 1)) {
+        let e = p + 1
+        while uc_hex(byte_at(t, e)) { e += 1 }
+        return uc_set(mut l, UCK_HASH_COLOR, e)
+    }
+    if c == '"' || c == '\'' { return uc_string(mut l, t, p, c) }
+    if uc_letter(c) || c == '_' {
+        if uc_css(t, p) is .Some(e) { return uc_set(mut l, UCK_CSS_IDENTIFIER, e) }
+    }
+    if fc_is_word(c) {
+        let id = uc_word(t, p)
+        let num = if uc_digit(c) { uc_number(t, p) } else { p }
+        return if uc_digit(c) && num > id { uc_set(mut l, UCK_NUMBER, num) } else { uc_set(mut l, UCK_IDENTIFIER, id) }
+    }
+    if c == '.' && uc_digit(byte_at(t, p + 1)) { return uc_set(mut l, UCK_NUMBER, uc_number(t, p)) }
+    if c == '\\' && byte_at(t, p + 1) == ',' { return uc_set(mut l, UCK_CSS_COMMA, p + 2) }
+    if c == '-' { return uc_set(mut l, UCK_DASH, p + 1) }
+    if c == '.' { return uc_set(mut l, UCK_DOT, p + 1) }
+    if c == '%' { return uc_set(mut l, UCK_PERCENT, p + 1) }
+    if uc_css_punct(c) { return uc_set(mut l, UCK_CSS_PUNCT, p + 1) }
+    if uc_label_punct(c) { return uc_set(mut l, UCK_LABEL_PUNCT, p + 1) }
+    if uc_symbol(c) {
+        let e = p + 1
+        while e < t.len() && uc_symbol(t.byte(e)) { e += 1 }
+        return uc_set(mut l, UCK_LABEL_SYMBOL, e)
+    }
+    .None
+}
+
+fn uc_json_token(mut l: UcLexer, t: str, p: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let quoted = false
+    let escaped = false
+    for i in p..t.len() {
+        let c = t.byte(i)
+        if quoted {
+            if escaped { escaped = false }
+            else if c == '\\' { escaped = true }
+            else if c == '"' { quoted = false }
+            continue
+        }
+        if c == '"' {
+            quoted = true
+        } else if c == '{' {
+            depth += 1
+        } else if c == '}' {
+            if depth > 0 { depth -= 1 }
+            if depth == 0 { return uc_set(mut l, UCK_JSON_OBJECT, i + 1) }
+        }
+    }
+    uc_set(mut l, UCK_UNCLOSED_JSON, t.len())
+}
+
+fn uc_stereotype_token(mut l: UcLexer, t: str, p: u64) -> Option<u64> {
+    if byte_at(t, p) == '>' && byte_at(t, p + 1) == '>' { return uc_set(mut l, UCK_STEREO_END, p + 2) }
+    let j = p
+    let blank = true
+    while j < t.len() {
+        let c = t.byte(j)
+        if c == '\n' { break }
+        if c == '>' && byte_at(t, j + 1) == '>' {
+            if !blank { return uc_set(mut l, UCK_STEREO_TEXT, j) }
+            break
+        }
+        if c >= 128 {
+            let ch = char_at(t, j) ?? 0
+            if !is_js_space(ch) { blank = false }
+            j += utf8_width(ch)
+            continue
+        }
+        if !(c == ' ' || (c >= 9 && c <= 13)) { blank = false }
+        j += 1
+    }
+    let e = uc_line_end(t, p)
+    if e > p { uc_set(mut l, UCK_UNCLOSED_STEREO, e) } else { .None }
+}
+
+fn uc_scan(mut l: UcLexer, t: str, p: u64) -> Option<u64> {
+    if l.mode == UC_MODE_JSON { return uc_json_token(mut l, t, p) }
+    if l.mode == UC_MODE_STEREO { return uc_stereotype_token(mut l, t, p) }
+    let c = t.byte(p)
+    if uc_blank(c) {
+        let e = uc_blanks(t, p)
+        l.skip = true
+        return .Some(e)
+    }
+    if c == '"' && byte_at(t, p + 1) == '`' {
+        return match find_at(t, "`\"", p + 2) {
+            .None => uc_set(mut l, UCK_UNCLOSED_MARKDOWN, t.len()),
+            .Some(i) => uc_set(mut l, UCK_MARKDOWN, i + 2),
+        }
+    }
+    if c == '%' && byte_at(t, p + 1) == '%' && uc_line_start(t, p) { return uc_set(mut l, UCK_COMMENT, uc_line_end(t, p + 2)) }
+    if c == '\n' { return uc_set(mut l, UCK_NEWLINE, p + 1) }
+    if uc_letter(c) {
+        if uc_letters(mut l, t, p, c) is .Some(e) { return .Some(e) }
+    }
+    if uc_operator(mut l, t, p, c) is .Some(e) { return .Some(e) }
+    uc_rest(mut l, t, p, c)
+}
+
+fn uc_lex(t: str) -> Vec<UcTok> fails { Fail } {
+    let l = UcLexer { mode: UC_MODE_DEFAULT, kind: UCK_NEWLINE, skip: false, double_fails: 0, single_fails: 0, brace_from: 0, brace_known: false, brace_at: .None }
+    let out: Vec<UcTok> = []
+    let p: u64 = 0
+    while p < t.len() {
+        let .Some(end) = uc_scan(mut l, t, p) else { fail failure("Unexpected text at offset $p") }
+        if !l.skip {
+            out.push(UcTok { kind: l.kind, s: p, e: end })
+            if l.kind == UCK_JSON_DECL {
+                l.mode = UC_MODE_JSON
+            } else if l.kind == UCK_STEREO_START {
+                l.mode = UC_MODE_STEREO
+            } else if l.kind == UCK_JSON_OBJECT || l.kind == UCK_UNCLOSED_JSON || l.kind == UCK_STEREO_END || l.kind == UCK_UNCLOSED_STEREO {
+                l.mode = UC_MODE_DEFAULT
+            }
+        }
+        p = end
+    }
+    out.push(UcTok { kind: UCK_EOF, s: t.len(), e: t.len() })
+    out
+}
+
+const UCJ_NULL: u8 = 0
+const UCJ_SCALAR: u8 = 1
+const UCJ_ARRAY: u8 = 2
+const UCJ_OBJECT: u8 = 3
+const UC_MAX_DEPTH: u64 = 2000
+
+struct UcNode {
+    kind: u8
+    text: str
+    keys: Vec<str>
+    kids: Vec<u64>
+}
+
+struct UcJson {
+    nodes: Vec<UcNode>
+    o: u64
+    depth: u64
+}
+
+fn uc_json_blanks(mut w: UcJson, t: str) {
+    while w.o < t.len() {
+        let c = t.byte(w.o)
+        if !(c == ' ' || c == '\t' || c == '\n' || c == '\r') { break }
+        w.o += 1
+    }
+}
+
+fn uc_json_bad(w: UcJson, what: str) -> Fail { failure("Invalid JSON: expected $what at offset ${w.o}") }
+
+fn uc_json_leaf(mut w: UcJson, kind: u8, move text: str) -> u64 {
+    w.nodes.push(UcNode { kind, text: move text, keys: [], kids: [] })
+    w.nodes.len() - 1
+}
+
+fn uc_json_value(mut w: UcJson, t: str) -> u64 fails { Fail } {
+    uc_json_blanks(mut w, t)
+    let c = byte_at(t, w.o)
+    if c == '{' || c == '[' {
+        w.depth += 1
+        if w.depth > UC_MAX_DEPTH { fail uc_json_bad(w, "less nesting") }
+        let r = if c == '{' { uc_json_object(mut w, t)? } else { uc_json_array(mut w, t)? }
+        w.depth -= 1
+        return r
+    }
+    if c == '"' {
+        let s = uc_json_string(mut w, t)?
+        return uc_json_leaf(mut w, UCJ_SCALAR, move s)
+    }
+    if c == 't' { return uc_json_literal(mut w, t, "true", UCJ_SCALAR)? }
+    if c == 'f' { return uc_json_literal(mut w, t, "false", UCJ_SCALAR)? }
+    if c == 'n' { return uc_json_literal(mut w, t, "null", UCJ_NULL)? }
+    if c == '-' || uc_digit(c) { return uc_json_number(mut w, t)? }
+    fail uc_json_bad(w, "a value")
+}
+
+fn uc_json_object(mut w: UcJson, t: str) -> u64 fails { Fail } {
+    w.o += 1
+    let keys: Vec<str> = []
+    let kids: Vec<u64> = []
+    let index: Map<str, u64> = Map.new()
+    uc_json_blanks(mut w, t)
+    let closed = false
+    if byte_at(t, w.o) == '}' {
+        w.o += 1
+        closed = true
+    }
+    while !closed && w.o < t.len() {
+        if byte_at(t, w.o) != '"' { fail uc_json_bad(w, "a key in double quotes") }
+        let key = uc_json_string(mut w, t)?
+        uc_json_blanks(mut w, t)
+        if byte_at(t, w.o) != ':' { fail uc_json_bad(w, "`:` after the key") }
+        w.o += 1
+        let v = uc_json_value(mut w, t)?
+        match index.lookup(key.clone()) {
+            .Some(i) => kids[i] = v,
+            .None => {
+                index.insert(key.clone(), keys.len())
+                keys.push(move key)
+                kids.push(v)
+            }
+        }
+        uc_json_blanks(mut w, t)
+        let n = byte_at(t, w.o)
+        if n == '}' {
+            w.o += 1
+            closed = true
+        } else if n == ',' {
+            w.o += 1
+            uc_json_blanks(mut w, t)
+        } else {
+            fail uc_json_bad(w, "`,` or `}`")
+        }
+    }
+    if !closed { fail uc_json_bad(w, "a key in double quotes") }
+    w.nodes.push(UcNode { kind: UCJ_OBJECT, text: "", keys: move keys, kids: move kids })
+    w.nodes.len() - 1
+}
+
+fn uc_json_array(mut w: UcJson, t: str) -> u64 fails { Fail } {
+    w.o += 1
+    let kids: Vec<u64> = []
+    uc_json_blanks(mut w, t)
+    let closed = false
+    if byte_at(t, w.o) == ']' {
+        w.o += 1
+        closed = true
+    }
+    while !closed && w.o < t.len() {
+        kids.push(uc_json_value(mut w, t)?)
+        uc_json_blanks(mut w, t)
+        let n = byte_at(t, w.o)
+        if n == ']' {
+            w.o += 1
+            closed = true
+        } else if n == ',' {
+            w.o += 1
+            uc_json_blanks(mut w, t)
+        } else {
+            fail uc_json_bad(w, "`,` or `]`")
+        }
+    }
+    if !closed { fail uc_json_bad(w, "a value") }
+    w.nodes.push(UcNode { kind: UCJ_ARRAY, text: "", keys: [], kids: move kids })
+    w.nodes.len() - 1
+}
+
+fn uc_hex4(t: str, at: u64) -> Option<u32> {
+    if at + 4 > t.len() { return .None }
+    let code: u32 = 0
+    for i in at..at + 4 {
+        let c = t.byte(i)
+        if !uc_hex(c) { return .None }
+        let d = if uc_digit(c) { c - '0' } else if c >= 'a' { c - 'a' + 10 } else { c - 'A' + 10 }
+        code = code * 16 + d.to_u32()
+    }
+    .Some(code)
+}
+
+fn uc_json_string(mut w: UcJson, t: str) -> str fails { Fail } {
+    w.o += 1
+    let out = ""
+    let from = w.o
+    while w.o < t.len() {
+        let c = t.byte(w.o)
+        if c == '"' {
+            out.push(t[from..w.o])
+            w.o += 1
+            return out
+        }
+        if c < 32 { fail uc_json_bad(w, "no line break or control character") }
+        if c != '\\' {
+            w.o += 1
+            continue
+        }
+        out.push(t[from..w.o])
+        w.o += 1
+        let e = byte_at(t, w.o)
+        w.o += 1
+        if e == '"' {
+            out.push("\"")
+        } else if e == '\\' {
+            out.push("\\")
+        } else if e == '/' {
+            out.push("/")
+        } else if e == 'b' {
+            out.push(text_of([8]))
+        } else if e == 'f' {
+            out.push(text_of([12]))
+        } else if e == 'n' {
+            out.push("\n")
+        } else if e == 'r' {
+            out.push("\r")
+        } else if e == 't' {
+            out.push("\t")
+        } else if e == 'u' {
+            let .Some(unit) = uc_hex4(t, w.o) else { fail uc_json_bad(w, "four hex digits") }
+            let code = unit
+            w.o += 4
+            if code >= 55296 && code < 56320 && t.matches_at(w.o, "\\u") {
+                if uc_hex4(t, w.o + 2) is .Some(lo) {
+                    if lo >= 56320 && lo < 57344 {
+                        code = 65536 + ((code - 55296) * 1024) + (lo - 56320)
+                        w.o += 6
+                    }
+                }
+            }
+            if code >= 55296 && code < 57344 { code = 65533 }
+            out.push(text_of([code]))
+        } else {
+            fail uc_json_bad(w, "an escape such as `\\n` or `\\\"`")
+        }
+        from = w.o
+    }
+    fail uc_json_bad(w, "the closing `\"`")
+}
+
+fn uc_json_literal(mut w: UcJson, t: str, word: str, kind: u8) -> u64 fails { Fail } {
+    if !t.matches_at(w.o, word) { fail uc_json_bad(w, word) }
+    w.o += word.len()
+    uc_json_leaf(mut w, kind, word.clone())
+}
+
+fn uc_json_digits(mut w: UcJson, t: str) {
+    while uc_digit(byte_at(t, w.o)) { w.o += 1 }
+}
+
+fn uc_json_number(mut w: UcJson, t: str) -> u64 fails { Fail } {
+    let start = w.o
+    if byte_at(t, w.o) == '-' { w.o += 1 }
+    if byte_at(t, w.o) == '0' {
+        w.o += 1
+    } else if uc_digit(byte_at(t, w.o)) {
+        uc_json_digits(mut w, t)
+    } else {
+        fail uc_json_bad(w, "a digit")
+    }
+    if byte_at(t, w.o) == '.' {
+        w.o += 1
+        if !uc_digit(byte_at(t, w.o)) { fail uc_json_bad(w, "a digit") }
+        uc_json_digits(mut w, t)
+    }
+    if byte_at(t, w.o) == 'e' || byte_at(t, w.o) == 'E' {
+        w.o += 1
+        if byte_at(t, w.o) == '+' || byte_at(t, w.o) == '-' { w.o += 1 }
+        if !uc_digit(byte_at(t, w.o)) { fail uc_json_bad(w, "a digit") }
+        uc_json_digits(mut w, t)
+    }
+    let written = slice(t, start, w.o)
+    let v = sk_js_number(written)
+    let shown = if std.f64.is_nan(v) {
+        "NaN"
+    } else if std.f64.is_infinite(v) {
+        if v > 0.0 { "Infinity" } else { "-Infinity" }
+    } else {
+        sk_js_num(v)
+    }
+    uc_json_leaf(mut w, UCJ_SCALAR, move shown)
+}
+
+struct UcRow {
+    key: str
+    value: str
+}
+
+fn uc_json_rows(w: UcJson, at: u64, path: str, mut out: Vec<UcRow>) {
+    let kind = w.nodes[at].kind
+    if kind == UCJ_ARRAY {
+        let n = w.nodes[at].kids.len()
+        if n == 0 {
+            out.push(UcRow { key: path.clone(), value: "[]" })
+            return
+        }
+        let scalars = true
+        for i in 0..n {
+            let k = w.nodes[w.nodes[at].kids[i]].kind
+            if k != UCJ_NULL && k != UCJ_SCALAR { scalars = false }
+        }
+        for i in 0..n {
+            let item = w.nodes[at].kids[i]
+            if scalars {
+                let key = if i == 0 { path.clone() } else { "" }
+                out.push(UcRow { key: move key, value: w.nodes[item].text.clone() })
+            } else {
+                let p = "$path[$i]"
+                uc_json_rows(w, item, p, mut out)
+            }
+        }
+        return
+    }
+    if kind == UCJ_OBJECT {
+        let n = w.nodes[at].kids.len()
+        if n == 0 {
+            out.push(UcRow { key: path.clone(), value: "{}" })
+            return
+        }
+        for i in 0..n {
+            let k = w.nodes[at].keys[i].clone()
+            let p = if path.is_empty() { k.clone() } else { "$path.$k" }
+            uc_json_rows(w, w.nodes[at].kids[i], p, mut out)
+        }
+        return
+    }
+    out.push(UcRow { key: path.clone(), value: w.nodes[at].text.clone() })
+}
+
+fn uc_parse_json(t: str) -> Vec<UcRow> fails { Fail } {
+    let w = UcJson { nodes: [], o: 0, depth: 0 }
+    uc_json_blanks(mut w, t)
+    let root = uc_json_value(mut w, t)?
+    uc_json_blanks(mut w, t)
+    if w.o != t.len() { fail failure("Invalid JSON: expected the end of the object") }
+    let rows: Vec<UcRow> = []
+    uc_json_rows(w, root, "", mut rows)
+    rows
+}
+
+const UCS_NONE: u8 = 0
+const UCS_ELLIPSE: u8 = 1
+const UCS_RECT: u8 = 2
+
+const UCR_ASSOCIATION: u8 = 0
+const UCR_INCLUDE: u8 = 1
+const UCR_EXTEND: u8 = 2
+const UCR_GENERALIZATION: u8 = 3
+
+fn uc_rel_name(t: u8) -> str {
+    if t == UCR_ASSOCIATION { "association" } else if t == UCR_INCLUDE { "include" } else if t == UCR_EXTEND { "extend" } else { "generalization" }
+}
+
+const UCE_ACTOR: u8 = 0
+const UCE_USECASE: u8 = 1
+const UCE_BOUNDARY: u8 = 2
+const UCE_JSON: u8 = 3
+const UCE_EDGE: u8 = 4
+
+fn uc_entity_name(k: u8) -> str {
+    if k == UCE_ACTOR { "actor" } else if k == UCE_USECASE { "usecase" } else if k == UCE_BOUNDARY { "boundary" } else if k == UCE_JSON { "json" } else { "edge" }
+}
+
+struct UcLabel {
+    raw: str
+    markdown: bool
+}
+
+fn uc_label_copy(l: UcLabel) -> UcLabel { UcLabel { raw: l.raw.clone(), markdown: l.markdown } }
+
+struct UcProp {
+    key: str
+    is_bool: bool
+    b: bool
+    s: str
+}
+
+struct UcItem {
+    id: str
+    label: UcLabel
+    start: u64
+    generated: bool
+    shape: u8
+    metadata: Vec<UcProp>
+    has_metadata: bool
+    stereotype: Option<str>
+    classes: Vec<str>
+    explicit: bool
+}
+
+struct UcElement {
+    id: str
+    actor: bool
+    label: UcLabel
+    start: u64
+    generated: bool
+    parent: Option<str>
+    shape: u8
+    metadata: Vec<UcProp>
+    stereotype: Option<str>
+    classes: Vec<str>
+}
+
+struct UcBoundaryDraft {
+    id: str
+    label: UcLabel
+    start: u64
+    generated: bool
+    classes: Vec<str>
+}
+
+struct UcJsonDraft {
+    id: str
+    start: u64
+    rows: Vec<UcRow>
+    classes: Vec<str>
+}
+
+struct UcEndpoint {
+    id: str
+    label: UcLabel
+    start: u64
+    generated: bool
+    declaration: bool
+    classes: bool
+}
+
+struct UcArrow {
+    ty: u8
+    arrow: str
+    label: Option<UcLabel>
+    minlen: u64
+}
+
+struct UcRelDraft {
+    source: UcEndpoint
+    target: UcEndpoint
+    edge_id: Option<str>
+    edge_at: u64
+    arrow: UcArrow
+}
+
+struct UcNoteDraft {
+    target: str
+    label: UcLabel
+}
+
+struct UcAssign {
+    target: str
+    props: Vec<UcProp>
+}
+
+struct UcNamed {
+    ids: Vec<str>
+    values: Vec<str>
+}
+
+struct UcBuilder {
+    elements: Vec<UcElement>
+    boundaries: Vec<UcBoundaryDraft>
+    jsons: Vec<UcJsonDraft>
+    relationships: Vec<UcRelDraft>
+    notes: Vec<UcNoteDraft>
+    assignments: Vec<UcAssign>
+    class_defs: Vec<UcNamed>
+    class_assignments: Vec<UcNamed>
+    style_assignments: Vec<UcNamed>
+    direction: str
+    acc_title: str
+    acc_descr: str
+}
+
+struct UcParser {
+    text: str
+    toks: Vec<UcTok>
+    i: u64
+    b: UcBuilder
+    label_run: Vec<u64>
+}
+
+fn uc_strings(v: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..v.len() { out.push(v[i].clone()) }
+    out
+}
+
+fn uc_kind(p: UcParser, j: u64) -> u8 { if j < p.toks.len() { p.toks[j].kind } else { UCK_EOF } }
+fn uc_cur(p: UcParser) -> u8 { uc_kind(p, p.i) }
+fn uc_start(p: UcParser, j: u64) -> u64 { if j < p.toks.len() { p.toks[j].s } else { p.text.len() } }
+
+fn uc_raw(p: UcParser, j: u64, trim_by: u64) -> str {
+    if j >= p.toks.len() { return "" }
+    let at = p.toks[j].s + trim_by
+    let to = std.num.min(p.toks[j].e, p.text.len() - 1)
+    let end = if to >= trim_by { to - trim_by } else { 0 }
+    if end <= at { return "" }
+    slice(p.text, at, end)
+}
+
+fn uc_raw_span(p: UcParser, a: u64, b: u64) -> str {
+    let to = std.num.min(p.toks[b].e, p.text.len() - 1)
+    slice(p.text, p.toks[a].s, to)
+}
+
+fn uc_fail(p: UcParser, want: str) -> Fail {
+    let k = uc_kind_name(uc_cur(p))
+    failure("Unexpected $k at offset ${uc_start(p, p.i)}: expected $want")
+}
+
+fn uc_expect(mut p: UcParser, k: u8) -> u64 fails { Fail } {
+    if uc_cur(p) != k { fail uc_fail(p, uc_kind_name(k)) }
+    p.i += 1
+    p.i - 1
+}
+
+fn uc_end_of_line(mut p: UcParser) fails { Fail } {
+    let k = uc_cur(p)
+    if k == UCK_EOF { return }
+    if k == UCK_NEWLINE {
+        p.i += 1
+        return
+    }
+    fail uc_fail(p, "the end of the line")
+}
+
+fn uc_skip_newlines(mut p: UcParser) {
+    while uc_cur(p) == UCK_NEWLINE { p.i += 1 }
+}
+
+fn uc_ident(mut p: UcParser) -> str fails { Fail } {
+    let j = uc_expect(mut p, UCK_IDENTIFIER)?
+    uc_raw(p, j, 0)
+}
+
+fn uc_ident_list(mut p: UcParser) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    out.push(uc_ident(mut p)?)
+    while uc_cur(p) == UCK_COMMA {
+        p.i += 1
+        out.push(uc_ident(mut p)?)
+    }
+    out
+}
+
+fn uc_style_list(mut p: UcParser) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    out.push(uc_style_value(mut p)?)
+    while uc_cur(p) == UCK_COMMA {
+        p.i += 1
+        out.push(uc_style_value(mut p)?)
+    }
+    out
+}
+
+fn uc_style_value(mut p: UcParser) -> str fails { Fail } {
+    let first = p.i
+    if uc_cur(p) == UCK_MARKERLESS {
+        p.i += 1
+        if !uck_is_word(uc_cur(p)) { fail uc_fail(p, "a CSS property") }
+        p.i += 1
+    } else if uck_is_word(uc_cur(p)) || uc_cur(p) == UCK_CSS_IDENTIFIER {
+        p.i += 1
+    } else {
+        fail uc_fail(p, "a CSS property such as `fill`")
+    }
+    let _colon = uc_expect(mut p, UCK_COLON)?
+    if !uck_is_style_part(uc_cur(p)) { fail uc_fail(p, "a CSS value") }
+    while uck_is_style_part(uc_cur(p)) { p.i += 1 }
+    uc_raw_span(p, first, p.i - 1).replace("\\,", ",")
+}
+
+struct UcQuoted {
+    label: UcLabel
+    start: u64
+}
+
+fn uc_quoted(p: UcParser, j: u64) -> UcQuoted {
+    let markdown = uc_kind(p, j) == UCK_MARKDOWN
+    let trim_by: u64 = if markdown { 2 } else { 1 }
+    UcQuoted { label: UcLabel { raw: uc_raw(p, j, trim_by), markdown }, start: uc_start(p, j) + trim_by }
+}
+
+fn uc_generated_id(label: str) -> str {
+    let out = ""
+    for c_char in label.chars() {
+        let c: u32 = c_char
+        if is_alnum(c) || c == 95 {
+            out.push(text_of([c]))
+        } else {
+            out.push("_")
+            if c >= 65536 { out.push("_") }
+        }
+    }
+    out
+}
+
+fn uc_node_label(mut p: UcParser) -> UcLabel fails { Fail } {
+    let k = uc_cur(p)
+    if k == UCK_STRING || k == UCK_MARKDOWN {
+        let q = uc_quoted(p, p.i)
+        p.i += 1
+        return uc_label_copy(q.label)
+    }
+    if !uck_is_label_text(k) { fail uc_fail(p, "a label") }
+    let first = p.i
+    while uck_is_label_text(uc_cur(p)) { p.i += 1 }
+    UcLabel { raw: uc_raw_span(p, first, p.i - 1), markdown: false }
+}
+
+fn uc_name(mut p: UcParser, brackets: bool) -> UcItem fails { Fail } {
+    let k = uc_cur(p)
+    let it = UcItem { id: "", label: UcLabel { raw: "", markdown: false }, start: 0, generated: false, shape: UCS_NONE, metadata: [], has_metadata: false, stereotype: .None, classes: [], explicit: false }
+    if k == UCK_IDENTIFIER {
+        let j = p.i
+        p.i += 1
+        it.id = uc_raw(p, j, 0)
+        it.start = uc_start(p, j)
+        let open = uc_cur(p)
+        if open == UCK_LPAREN || (brackets && open == UCK_LBRACKET) {
+            p.i += 1
+            it.label = uc_node_label(mut p)?
+            let _close = uc_expect(mut p, if open == UCK_LPAREN { UCK_RPAREN } else { UCK_RBRACKET })?
+            it.shape = if open == UCK_LPAREN { UCS_ELLIPSE } else { UCS_RECT }
+            return it
+        }
+        it.label = UcLabel { raw: it.id.clone(), markdown: false }
+        return it
+    }
+    if k == UCK_STRING || k == UCK_MARKDOWN {
+        let q = uc_quoted(p, p.i)
+        p.i += 1
+        it.id = uc_generated_id(q.label.raw)
+        it.label = uc_label_copy(q.label)
+        it.start = q.start
+        it.generated = true
+        return it
+    }
+    fail uc_fail(p, "a name")
+}
+
+fn uc_item(mut p: UcParser, entity: bool) -> UcItem fails { Fail } {
+    let it = uc_name(mut p, entity)?
+    if !entity { it.shape = UCS_NONE }
+    if uc_cur(p) == UCK_METADATA_START {
+        it.metadata = uc_metadata(mut p)?
+        it.has_metadata = true
+    }
+    if uc_cur(p) == UCK_STEREO_START { it.stereotype = .Some(uc_stereotype(mut p)?) }
+    if uc_cur(p) == UCK_CLASS_SEPARATOR { it.classes = uc_class_suffix(mut p)? }
+    it.explicit = it.shape != UCS_NONE || it.has_metadata || it.stereotype.is_some()
+    it
+}
+
+fn uc_separator_ahead(p: UcParser) -> bool {
+    let k1 = uc_cur(p)
+    let k2 = uc_kind(p, p.i + 1)
+    let k3 = uc_kind(p, p.i + 2)
+    if k1 == UCK_COMMA {
+        if k2 == UCK_IDENTIFIER || k2 == UCK_STRING { return true }
+        return k2 == UCK_NEWLINE && (k3 == UCK_NEWLINE || k3 == UCK_IDENTIFIER || k3 == UCK_STRING)
+    }
+    if k1 == UCK_NEWLINE {
+        if k2 == UCK_COMMA || k2 == UCK_IDENTIFIER || k2 == UCK_STRING { return true }
+        return k2 == UCK_NEWLINE && (k3 == UCK_NEWLINE || k3 == UCK_COMMA || k3 == UCK_IDENTIFIER || k3 == UCK_STRING)
+    }
+    false
+}
+
+fn uc_separator(mut p: UcParser) {
+    if uc_cur(p) == UCK_COMMA {
+        p.i += 1
+        uc_skip_newlines(mut p)
+        return
+    }
+    uc_skip_newlines(mut p)
+    if uc_cur(p) == UCK_COMMA { p.i += 1 }
+    uc_skip_newlines(mut p)
+}
+
+fn uc_property(mut p: UcParser) -> UcProp fails { Fail } {
+    let key_at = p.i
+    if !(uc_cur(p) == UCK_IDENTIFIER || uc_cur(p) == UCK_STRING) { fail uc_fail(p, "a property name") }
+    p.i += 1
+    let _colon = uc_expect(mut p, UCK_COLON)?
+    let value_at = p.i
+    let vk = uc_cur(p)
+    if !(vk == UCK_IDENTIFIER || vk == UCK_STRING || vk == UCK_TRUE || vk == UCK_FALSE) { fail uc_fail(p, "a property value") }
+    p.i += 1
+    let value_trim: u64 = if uc_kind(p, value_at) == UCK_STRING { 1 } else { 0 }
+    let key_trim: u64 = if uc_kind(p, key_at) == UCK_STRING { 1 } else { 0 }
+    let is_bool = vk == UCK_TRUE || vk == UCK_FALSE
+    let text = if is_bool { "" } else { uc_raw(p, value_at, value_trim) }
+    UcProp { key: uc_raw(p, key_at, key_trim), is_bool, b: vk == UCK_TRUE, s: move text }
+}
+
+fn uc_metadata(mut p: UcParser) -> Vec<UcProp> fails { Fail } {
+    p.i += 1
+    let props: Vec<UcProp> = []
+    uc_skip_newlines(mut p)
+    if uc_cur(p) == UCK_IDENTIFIER || uc_cur(p) == UCK_STRING {
+        props.push(uc_property(mut p)?)
+        while uc_separator_ahead(p) {
+            uc_separator(mut p)
+            props.push(uc_property(mut p)?)
+        }
+        if uc_cur(p) == UCK_COMMA { p.i += 1 }
+        uc_skip_newlines(mut p)
+    }
+    let _close = uc_expect(mut p, UCK_RBRACE)?
+    props
+}
+
+fn uc_stereotype(mut p: UcParser) -> str fails { Fail } {
+    p.i += 1
+    let j = uc_expect(mut p, UCK_STEREO_TEXT)?
+    let _close = uc_expect(mut p, UCK_STEREO_END)?
+    js_trim(uc_raw(p, j, 0))
+}
+
+fn uc_class_suffix(mut p: UcParser) -> Vec<str> fails { Fail } {
+    p.i += 1
+    uc_ident_list(mut p)?
+}
+
+fn uc_minlen(p: UcParser, j: u64) -> u64 {
+    let raw = uc_raw(p, j, 0)
+    let dashes: u64 = 0
+    for i in 0..raw.len() {
+        if raw.byte(i) == '-' { dashes += 1 }
+    }
+    let n: u64 = if dashes == 0 { 2 } else { dashes }
+    std.num.max(n - 1, 1)
+}
+
+fn uc_label_run_end(mut p: UcParser, j: u64) -> u64 {
+    let e = j
+    let stop: Option<u64> = .None
+    while uck_is_label_part(uc_kind(p, e)) {
+        if p.label_run[e] != 0 {
+            stop = .Some(p.label_run[e] - 1)
+            break
+        }
+        e += 1
+    }
+    let at = stop ?? e
+    for k in j..e { p.label_run[k] = at + 1 }
+    at
+}
+
+fn uc_label_ahead(mut p: UcParser, markerless_only: bool) -> bool {
+    let j = p.i
+    if !uck_is_label_part(uc_kind(p, j)) { return false }
+    let e = uc_label_run_end(mut p, j)
+    let k = uc_kind(p, e)
+    if markerless_only { return k == UCK_MARKERLESS }
+    k == UCK_FORWARD_SOLID || k == UCK_MARKERLESS || k == UCK_FORWARD_CIRCLE || k == UCK_FORWARD_CROSS
+}
+
+fn uc_dash_arrow(mut p: UcParser, j: u64) -> UcArrow fails { Fail } {
+    p.i += 1
+    if uc_raw(p, j, 0) != "--" || !uc_label_ahead(mut p, false) {
+        return UcArrow { ty: UCR_ASSOCIATION, arrow: "line", label: .None, minlen: uc_minlen(p, j) }
+    }
+    let label = uc_node_label(mut p)?
+    let last = p.i
+    let k = uc_cur(p)
+    if !(k == UCK_FORWARD_SOLID || k == UCK_MARKERLESS || k == UCK_FORWARD_CIRCLE || k == UCK_FORWARD_CROSS) { fail uc_fail(p, "the end of the arrow") }
+    p.i += 1
+    let arrow = if k == UCK_FORWARD_SOLID { "point" } else if k == UCK_FORWARD_CIRCLE { "circle" } else if k == UCK_FORWARD_CROSS { "cross" } else { "line" }
+    let minlen: u64 = if k == UCK_FORWARD_SOLID || k == UCK_MARKERLESS { uc_minlen(p, last) } else { 1 }
+    UcArrow { ty: UCR_ASSOCIATION, arrow: move arrow, label: .Some(move label), minlen }
+}
+
+fn uc_backward_arrow(mut p: UcParser, j: u64, k: u8) -> UcArrow fails { Fail } {
+    p.i += 1
+    let arrow = if k == UCK_BACKWARD_SOLID { "reversedPoint" } else if k == UCK_BACKWARD_CIRCLE { "reversedCircle" } else { "reversedCross" }
+    let solid = k == UCK_BACKWARD_SOLID
+    if (solid && uc_raw(p, j, 0) != "<--") || !uc_label_ahead(mut p, true) {
+        let n: u64 = if solid { uc_minlen(p, j) } else { 1 }
+        return UcArrow { ty: UCR_ASSOCIATION, arrow: move arrow, label: .None, minlen: n }
+    }
+    let label = uc_node_label(mut p)?
+    let last = uc_expect(mut p, UCK_MARKERLESS)?
+    let minlen: u64 = if solid { uc_minlen(p, last) } else { 1 }
+    UcArrow { ty: UCR_ASSOCIATION, arrow: move arrow, label: .Some(move label), minlen }
+}
+
+fn uc_arrow(mut p: UcParser) -> UcArrow fails { Fail } {
+    let j = p.i
+    let k = uc_cur(p)
+    if k == UCK_DEPENDENCY {
+        p.i += 1
+        let _colon = uc_expect(mut p, UCK_COLON)?
+        let c = uc_cur(p)
+        if !(c == UCK_INCLUDE || c == UCK_EXTEND) { fail uc_fail(p, "`include` or `extend`") }
+        let ty = if c == UCK_INCLUDE { UCR_INCLUDE } else { UCR_EXTEND }
+        p.i += 1
+        return UcArrow { ty, arrow: "point", label: .Some(UcLabel { raw: uc_rel_name(ty), markdown: false }), minlen: 1 }
+    }
+    if k == UCK_GENERALIZATION {
+        p.i += 1
+        return UcArrow { ty: UCR_GENERALIZATION, arrow: "point", label: .None, minlen: 1 }
+    }
+    if k == UCK_FORWARD_SOLID {
+        p.i += 1
+        return UcArrow { ty: UCR_ASSOCIATION, arrow: "point", label: .None, minlen: uc_minlen(p, j) }
+    }
+    if k == UCK_FORWARD_CIRCLE || k == UCK_FORWARD_CROSS {
+        p.i += 1
+        return UcArrow { ty: UCR_ASSOCIATION, arrow: if k == UCK_FORWARD_CIRCLE { "circle" } else { "cross" }, label: .None, minlen: 1 }
+    }
+    if k == UCK_MARKERLESS { return uc_dash_arrow(mut p, j)? }
+    if k == UCK_BACKWARD_SOLID || k == UCK_BACKWARD_CIRCLE || k == UCK_BACKWARD_CROSS { return uc_backward_arrow(mut p, j, k)? }
+    fail uc_fail(p, "an arrow such as `-->`")
+}
+
+struct UcTail {
+    edge_id: Option<str>
+    edge_at: u64
+    arrow: UcArrow
+    target: UcItem
+}
+
+fn uc_relation_tail(mut p: UcParser) -> UcTail fails { Fail } {
+    let edge_id: Option<str> = .None
+    let edge_at: u64 = 0
+    if uc_cur(p) == UCK_IDENTIFIER && uc_kind(p, p.i + 1) == UCK_AT {
+        edge_id = .Some(uc_raw(p, p.i, 0))
+        edge_at = uc_start(p, p.i)
+        p.i += 2
+    }
+    let arrow = uc_arrow(mut p)?
+    let target = uc_item(mut p, true)?
+    UcTail { edge_id: move edge_id, edge_at, arrow: move arrow, target: move target }
+}
+
+fn uc_prop_copies(v: [UcProp]) -> Vec<UcProp> {
+    let out: Vec<UcProp> = []
+    for i in 0..v.len() { out.push(UcProp { key: v[i].key.clone(), is_bool: v[i].is_bool, b: v[i].b, s: v[i].s.clone() }) }
+    out
+}
+
+fn uc_declare(mut p: UcParser, it: UcItem, usecase: bool, parent: Option<str>) {
+    let shape = if usecase { it.shape } else { UCS_NONE }
+    p.b.elements.push(UcElement {
+        id: it.id.clone(),
+        actor: !usecase,
+        label: uc_label_copy(it.label),
+        start: it.start,
+        generated: it.generated,
+        parent: parent.clone(),
+        shape,
+        metadata: uc_prop_copies(it.metadata),
+        stereotype: it.stereotype.clone(),
+        classes: uc_strings(it.classes),
+    })
+}
+
+fn uc_endpoint(it: UcItem, declaration: bool) -> UcEndpoint {
+    UcEndpoint { id: it.id.clone(), label: uc_label_copy(it.label), start: it.start, generated: it.generated, declaration, classes: !it.classes.is_empty() }
+}
+
+fn uc_relation(mut p: UcParser, source: UcItem, source_declares: bool, move tail: UcTail) {
+    if tail.target.explicit { uc_declare(mut p, tail.target, true, .None) }
+    let from = uc_endpoint(source, source_declares || source.explicit)
+    let to = uc_endpoint(tail.target, tail.target.explicit)
+    let arrow = UcArrow { ty: tail.arrow.ty, arrow: tail.arrow.arrow.clone(), label: .None, minlen: tail.arrow.minlen }
+    if tail.arrow.label is .Some(l) { arrow.label = .Some(uc_label_copy(l)) }
+    p.b.relationships.push(UcRelDraft { source: move from, target: move to, edge_id: tail.edge_id.clone(), edge_at: tail.edge_at, arrow: move arrow })
+}
+
+fn uc_actor_statement(mut p: UcParser) fails { Fail } {
+    p.i += 1
+    let items: Vec<UcItem> = []
+    items.push(uc_item(mut p, false)?)
+    while uc_cur(p) == UCK_COMMA {
+        p.i += 1
+        items.push(uc_item(mut p, false)?)
+    }
+    if items.len() == 1 && uck_is_relation_start(uc_cur(p)) {
+        let tail = uc_relation_tail(mut p)?
+        uc_end_of_line(mut p)?
+        uc_declare(mut p, items[0], false, .None)
+        uc_relation(mut p, items[0], true, move tail)
+        return
+    }
+    uc_end_of_line(mut p)?
+    for i in 0..items.len() { uc_declare(mut p, items[i], false, .None) }
+}
+
+fn uc_entity_statement(mut p: UcParser) fails { Fail } {
+    let source = uc_item(mut p, true)?
+    if uck_is_relation_start(uc_cur(p)) {
+        let tail = uc_relation_tail(mut p)?
+        uc_end_of_line(mut p)?
+        if source.explicit { uc_declare(mut p, source, true, .None) }
+        uc_relation(mut p, source, false, move tail)
+        return
+    }
+    uc_end_of_line(mut p)?
+    if source.shape == UCS_NONE { source.shape = UCS_ELLIPSE }
+    uc_declare(mut p, source, true, .None)
+}
+
+fn uc_boundary(mut p: UcParser) fails { Fail } {
+    p.i += 1
+    let name = uc_name(mut p, true)?
+    let metadata: Vec<UcProp> = []
+    let has_metadata = false
+    if uc_cur(p) == UCK_METADATA_START {
+        metadata = uc_metadata(mut p)?
+        has_metadata = true
+    }
+    let classes: Vec<str> = []
+    if uc_cur(p) == UCK_CLASS_SEPARATOR { classes = uc_class_suffix(mut p)? }
+    if uc_cur(p) == UCK_STEREO_START || (uc_cur(p) == UCK_METADATA_START && !classes.is_empty()) {
+        fail uc_fail(p, "a line end: a `systemBoundary` takes `@{ … }` and then `:::`")
+    }
+    uc_end_of_line(mut p)?
+    p.b.boundaries.push(UcBoundaryDraft { id: name.id.clone(), label: uc_label_copy(name.label), start: name.start, generated: name.generated, classes: move classes })
+    loop {
+        let k = uc_cur(p)
+        if k == UCK_NEWLINE || k == UCK_COMMENT {
+            p.i += 1
+        } else if k == UCK_EOF {
+            fail failure("Unclosed `systemBoundary`")
+        } else if k == UCK_END {
+            p.i += 1
+            uc_end_of_line(mut p)?
+            break
+        } else if k == UCK_ACTOR {
+            p.i += 1
+            let items: Vec<UcItem> = []
+            items.push(uc_item(mut p, false)?)
+            while uc_cur(p) == UCK_COMMA {
+                p.i += 1
+                items.push(uc_item(mut p, false)?)
+            }
+            uc_end_of_line(mut p)?
+            for i in 0..items.len() { uc_declare(mut p, items[i], false, .Some(name.id.clone())) }
+        } else if uck_is_name(k) {
+            let it = uc_item(mut p, true)?
+            uc_end_of_line(mut p)?
+            if it.shape == UCS_NONE { it.shape = UCS_ELLIPSE }
+            uc_declare(mut p, it, true, .Some(name.id.clone()))
+        } else {
+            fail uc_fail(p, "an actor, a use case or `end`")
+        }
+    }
+    if has_metadata { p.b.assignments.push(UcAssign { target: name.id.clone(), props: move metadata }) }
+}
+
+fn uc_metadata_statement(mut p: UcParser) fails { Fail } {
+    let j = p.i
+    p.i += 1
+    let id = ""
+    if uc_kind(p, j) == UCK_IDENTIFIER {
+        id = uc_raw(p, j, 0)
+    } else {
+        let q = uc_quoted(p, j)
+        id = uc_generated_id(q.label.raw)
+    }
+    let metadata = uc_metadata(mut p)?
+    uc_end_of_line(mut p)?
+    p.b.assignments.push(UcAssign { target: move id, props: move metadata })
+}
+
+fn uc_note(mut p: UcParser) fails { Fail } {
+    p.i += 1
+    let _for = uc_expect(mut p, UCK_FOR)?
+    let t = uc_expect(mut p, UCK_IDENTIFIER)?
+    let label = uc_node_label(mut p)?
+    uc_end_of_line(mut p)?
+    p.b.notes.push(UcNoteDraft { target: uc_raw(p, t, 0), label: move label })
+}
+
+fn uc_json_statement(mut p: UcParser) fails { Fail } {
+    let decl = p.i
+    p.i += 1
+    let image = uc_raw(p, decl, 0)
+    let after: u64 = 4
+    while after < image.len() && uc_blank(image.byte(after)) { after += 1 }
+    let id_end = uc_word(image, after)
+    let id = slice(image, after, id_end)
+    let start = uc_start(p, decl) + after
+    let body = uc_expect(mut p, UCK_JSON_OBJECT)?
+    let classes: Vec<str> = []
+    if uc_cur(p) == UCK_CLASS_SEPARATOR { classes = uc_class_suffix(mut p)? }
+    uc_end_of_line(mut p)?
+    let rows = uc_parse_json(uc_raw(p, body, 0))?
+    p.b.jsons.push(UcJsonDraft { id: move id, start, rows: move rows, classes: move classes })
+}
+
+fn uc_direction(mut p: UcParser) fails { Fail } {
+    p.i += 1
+    let k = uc_cur(p)
+    let d = ""
+    if k == UCK_TD || k == UCK_TB { d = "TB" }
+    else if k == UCK_BT { d = "BT" }
+    else if k == UCK_LR { d = "LR" }
+    else if k == UCK_RL { d = "RL" }
+    else { fail uc_fail(p, "a direction: `TB`, `TD`, `BT`, `LR` or `RL`") }
+    p.i += 1
+    uc_end_of_line(mut p)?
+    p.b.direction = move d
+}
+
+fn uc_collapse_indent(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '\n' {
+            i += 1
+            continue
+        }
+        out.push(s[from..i + 1])
+        i += 1
+        while i < s.len() {
+            let c = char_at(s, i) ?? 0
+            if !is_js_space(c) { break }
+            i += utf8_width(c)
+        }
+        from = i
+    }
+    out.push(s[from..s.len()])
+    out
+}
+
+fn uc_acc_title(mut p: UcParser) fails { Fail } {
+    let j = p.i
+    p.i += 1
+    uc_end_of_line(mut p)?
+    let image = uc_raw(p, j, 0)
+    let colon = find(image, ":") ?? 0
+    p.b.acc_title = js_trim(tail(image, colon + 1))
+}
+
+fn uc_acc_descr(mut p: UcParser) fails { Fail } {
+    let j = p.i
+    let line = uc_cur(p) == UCK_ACC_DESCR_LINE
+    p.i += 1
+    uc_end_of_line(mut p)?
+    let image = uc_raw(p, j, 0)
+    let text = ""
+    if line {
+        let colon = find(image, ":") ?? 0
+        text = tail(image, colon + 1)
+    } else {
+        let open = find(image, "{") ?? 0
+        let close = rfind(image, "}") ?? image.len()
+        text = slice(image, open + 1, close)
+    }
+    p.b.acc_descr = uc_collapse_indent(js_trim(text))
+}
+
+fn uc_named(mut p: UcParser, k: u8) fails { Fail } {
+    let s = p.i
+    let k2 = uc_kind(p, s + 1)
+    if k2 == UCK_METADATA_START {
+        let k3 = uc_kind(p, s + 2)
+        if k3 == UCK_NEWLINE || k3 == UCK_IDENTIFIER || k3 == UCK_STRING || k3 == UCK_RBRACE { return uc_metadata_statement(mut p)? }
+        fail failure("Unexpected text in the metadata")
+    }
+    if k == UCK_IDENTIFIER && uc_raw(p, s, 0) == "accDescr" && k2 == UCK_LBRACE { fail failure("Unclosed accessible description") }
+    if k == UCK_IDENTIFIER {
+        let w = std.text.ascii_lower_str(uc_raw(p, s, 0))
+        if w == "allowmixing" || w == "newpage" || w == "package" || w == "rectangle" || w == "skinparam" {
+            fail failure("Unexpected `$w`: it is PlantUML syntax")
+        }
+    }
+    let ok = false
+    if k2 == UCK_METADATA_START || k2 == UCK_STEREO_START || k2 == UCK_CLASS_SEPARATOR || k2 == UCK_IDENTIFIER || k2 == UCK_NEWLINE || k2 == UCK_EOF { ok = true }
+    else if k2 == UCK_LPAREN || k2 == UCK_LBRACKET { ok = k == UCK_IDENTIFIER }
+    else { ok = uck_is_arrow(k2) }
+    if !ok { fail failure("Unexpected ${uc_kind_name(k2)} after a name") }
+    uc_entity_statement(mut p)?
+}
+
+fn uc_dispatch(mut p: UcParser, k: u8) fails { Fail } {
+    if k == UCK_ACC_TITLE_LINE {
+        uc_acc_title(mut p)?
+    } else if k == UCK_ACC_DESCR_LINE || k == UCK_ACC_DESCR_BLOCK {
+        uc_acc_descr(mut p)?
+    } else if k == UCK_DIRECTION {
+        uc_direction(mut p)?
+    } else if k == UCK_ACTOR {
+        uc_actor_statement(mut p)?
+    } else if k == UCK_BOUNDARY {
+        uc_boundary(mut p)?
+    } else if k == UCK_NOTE {
+        uc_note(mut p)?
+    } else if k == UCK_JSON_DECL {
+        uc_json_statement(mut p)?
+    } else if k == UCK_CLASSDEF {
+        p.i += 1
+        let ids = uc_ident_list(mut p)?
+        let styles = uc_style_list(mut p)?
+        uc_end_of_line(mut p)?
+        p.b.class_defs.push(UcNamed { ids: move ids, values: move styles })
+    } else if k == UCK_CLASS {
+        p.i += 1
+        let targets = uc_ident_list(mut p)?
+        let classes = uc_ident_list(mut p)?
+        uc_end_of_line(mut p)?
+        p.b.class_assignments.push(UcNamed { ids: move targets, values: move classes })
+    } else if k == UCK_STYLE {
+        p.i += 1
+        let target: Vec<str> = []
+        target.push(uc_ident(mut p)?)
+        let styles = uc_style_list(mut p)?
+        uc_end_of_line(mut p)?
+        p.b.style_assignments.push(UcNamed { ids: move target, values: move styles })
+    } else if uck_is_name(k) {
+        uc_named(mut p, k)?
+    } else {
+        fail uc_fail(p, "a statement")
+    }
+}
+
+fn parse_usecase(src: str) -> UcDoc fails { Fail } {
+    let prepared = prepare(src)?
+    let toks = uc_lex(prepared.text)?
+    let marks: Vec<u64> = []
+    for _i in 0..toks.len() + 1 { marks.push(0) }
+    let b = UcBuilder { elements: [], boundaries: [], jsons: [], relationships: [], notes: [], assignments: [], class_defs: [], class_assignments: [], style_assignments: [], direction: "LR", acc_title: "", acc_descr: "" }
+    let p = UcParser { text: prepared.text.clone(), toks: move toks, i: 0, b: move b, label_run: move marks }
+    let _head = uc_expect(mut p, UCK_USECASE)?
+    uc_end_of_line(mut p)?
+    loop {
+        let k = uc_cur(p)
+        if k == UCK_EOF { break }
+        if k == UCK_NEWLINE || k == UCK_COMMENT {
+            p.i += 1
+        } else {
+            uc_dispatch(mut p, k)?
+        }
+    }
+    uc_build(p.b, prepared.title.clone())?
+}

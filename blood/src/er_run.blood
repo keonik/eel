@@ -1,0 +1,215 @@
+namespace eel
+
+const LABEL_ROOM_MAX_RELS: u64 = 60
+const FULL_ROOM_MAX_RELS: u64 = 30
+
+pub struct ErDrawn {
+    scene: ErScene
+    svg: str
+    doc: Json
+    layout_ms: f64
+}
+
+pub fn lay_er(move model: Model, look: Look, metrics: Metrics, fast: bool, shape: Pins) -> ErDrawn needs { std.tasks.Tasks, Libm, std.sys.Clock } {
+    let timer = std.time.Timer.start()
+    let boxes = size_boxes(model, metrics)
+    let sizes: Vec<Size> = []
+    for i in 0..boxes.len() { sizes.push(boxes[i].size) }
+    let edges: Vec<EdgeEnds> = []
+    for r in model.rels { edges.push(EdgeEnds { a: r.a, b: r.b }) }
+    let extra: Map<u64, Size> = Map.new()
+    if model.rels.len() <= LABEL_ROOM_MAX_RELS {
+        for k in 0..model.rels.len() {
+            if model.rels[k].a == model.rels[k].b { continue }
+            let key = pair_key(model.rels[k].a, model.rels[k].b)
+            let held = extra.lookup(key) ?? Size { w: 0.0, h: 0.0 }
+            let need = pair_room(model, k, metrics, model.rels.len() <= FULL_ROOM_MAX_RELS)
+            extra.insert(key, Size { w: max32(held.w, need.w), h: max32(held.h, need.h) })
+        }
+    }
+    let params = LayoutParams { gap: 70.0, margin: 36.0, stress_iters: 300, fast, pair_extra: move extra }
+    let ids: Vec<Option<str>> = []
+    for i in 0..model.entities.len() { ids.push(.Some(model.entities[i].name.clone())) }
+    let unknown: Vec<str> = []
+    let pinned = pins_resolve(shape, ids, mut unknown)
+    let pos: Vec<Pt> = []
+    if model.entities.len() > 0 && pinned.len() == model.entities.len() {
+        for _i in 0..model.entities.len() { pos.push(Pt { x: 0.0, y: 0.0 }) }
+    } else {
+        pos = layout_tables(sizes, edges, params)
+    }
+    for k in 0..pinned.len() { pos[pinned[k].index] = pinned[k].at }
+    for i in 0..pos.len() {
+        pos[i] = Pt { x: round32(pos[i].x * 10.0) / 10.0, y: round32(pos[i].y * 10.0) / 10.0 }
+    }
+    let layout_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let routed = route_tables(model, pos, boxes)
+    let used = er_apply_vias(model, pos, boxes, mut routed, shape)
+    let scene = ErScene { model: move model, boxes: move boxes, pos: move pos, edges: move routed }
+    let doc = layout_json(scene, used)
+    let svg = er_svg(scene, look, metrics, doc.to_text(false))
+    ErDrawn { scene: move scene, svg, doc: move doc, layout_ms }
+}
+
+fn er_inside(r: PnRect, q: Pt) -> bool { q.x >= r.x0 && q.x <= r.x1 && q.y >= r.y0 && q.y <= r.y1 }
+
+fn er_apply_vias(model: Model, pos: [Pt], boxes: [BoxGeom], mut routed: Vec<ErEdge>, shape: Pins) -> Vec<Vec<Pt>> {
+    let used: Vec<Vec<Pt>> = []
+    for _k in 0..routed.len() { used.push([]) }
+    if shape.via_keys.len() == 0 { return used }
+    let keys = line_keys(model)
+    let rects: Vec<PnRect> = []
+    for i in 0..boxes.len() { rects.push(PnRect { x0: pos[i].x, y0: pos[i].y, x1: pos[i].x + boxes[i].size.w, y1: pos[i].y + boxes[i].size.h }) }
+    for k in 0..keys.len() {
+        if k >= routed.len() { break }
+        for n in 0..shape.via_keys.len() {
+            if shape.via_keys[n] != keys[k] || shape.vias[n].len() == 0 { continue }
+            let via = pin_pts(shape.vias[n])
+            let a = model.rels[k].a
+            let b = model.rels[k].b
+            if a == b { continue }
+            let bad = false
+            for i in 0..via.len() {
+                if !std.f32.is_finite(via[i].x) || !std.f32.is_finite(via[i].y) || er_inside(rects[a], via[i]) || er_inside(rects[b], via[i]) { bad = true }
+            }
+            if bad { continue }
+            let ra = rects[a]
+            let rb = rects[b]
+            let ca = Pt { x: ra.x0 + boxes[a].size.w / 2.0, y: ra.y0 + boxes[a].size.h / 2.0 }
+            let cb = Pt { x: rb.x0 + boxes[b].size.w / 2.0, y: rb.y0 + boxes[b].size.h / 2.0 }
+            let pts: Vec<Pt> = [exit_point(ra.x0, ra.y0, boxes[a].size.w, boxes[a].size.h, ca, via[0])]
+            for i in 0..via.len() { pts.push(via[i]) }
+            pts.push(exit_point(rb.x0, rb.y0, boxes[b].size.w, boxes[b].size.h, cb, via[via.len() - 1]))
+            for v in 0..rects.len() {
+                if pin_route_hits(pts, rects[v], 1.0) { bad = true }
+            }
+            if bad { continue }
+            routed[k].pts = move pts
+            used[k] = move via
+        }
+    }
+    used
+}
+
+fn er_vias_of(text: str) -> Pins {
+    let out = Pins.empty()
+    let t = trim(text)
+    let json = t.clone()
+    if t.starts_with("<") {
+        let open = "<metadata id=\"erd-layout\"><![CDATA["
+        let .Some(found) = find(t, open) else { return out }
+        let start = found + open.len()
+        let .Some(end) = find_at(t, "]]>", start) else { return out }
+        json = slice(t, start, end)
+    }
+    let v = Json.parse(json) catch { _ => return out }
+    let edges = pins_items(v.get("edges"))
+    for i in 0..edges.len() {
+        let .Some(key) = pins_string(edges[i], "id") else { continue }
+        let points = pins_items(edges[i].get("via"))
+        let pts: Vec<Pt> = []
+        for j in 0..points.len() {
+            let .Some(x) = pins_at(points[j], 0) else { continue }
+            let .Some(y) = pins_at(points[j], 1) else { continue }
+            pts.push(Pt { x: x.to_f32(), y: y.to_f32() })
+        }
+        if pts.len() > 0 { pins_put_via(mut out, key, move pts) }
+    }
+    out
+}
+
+fn er_from_excalidraw(text: str, known: Map<str, u64>, mut pins: Pins, mut unknown: Vec<str>) fails { Fail } {
+    let doc = Json.parse(text) catch { e => fail failure("excalidraw JSON: ${e.message}") }
+    let list = doc.get("elements")
+    if !pins_is_array(list) { fail failure("no `elements` array: is this an .excalidraw file?") }
+    let els = pins_items(list)
+    let seen = false
+    for i in 0..els.len() {
+        let .Some(custom) = els[i].get("customData") else { continue }
+        let .Some(erd) = custom.get("erd") else { continue }
+        let .Some(role) = pins_string(erd, "role") else { continue }
+        if role != "box" { continue }
+        if els[i].get("isDeleted") is .Some(flag) {
+            if flag.to_text(false) == "true" { continue }
+        }
+        seen = true
+        let name = pins_string(erd, "entity")
+        let x = pins_number(els[i].get("x"))
+        let y = pins_number(els[i].get("y"))
+        if name.is_none() || x.is_none() || y.is_none() { fail failure("an erd box in the .excalidraw file has no entity, x or y") }
+        let id = name ?? ""
+        if known.contains(id) {
+            pins_put(mut pins, id, Pt { x: (x ?? 0.0).to_f32(), y: (y ?? 0.0).to_f32() })
+        } else {
+            unknown.push(id.clone())
+        }
+    }
+    if !seen { fail failure("no tables found in that .excalidraw file (was it written by eel?)") }
+}
+
+fn er_read_layout(text: str, model: Model, mut pins: Pins, mut unknown: Vec<str>) fails { Fail } {
+    let known: Map<str, u64> = Map.new()
+    for i in 0..model.entities.len() { known.insert(model.entities[i].name.clone(), i) }
+    let t = trim(text)
+    let json = text.clone()
+    if t.starts_with("<") {
+        let open = "<metadata id=\"erd-layout\"><![CDATA["
+        if find(t, open) is .Some(found) {
+            let start = found + open.len()
+            let .Some(end) = find_at(t, "]]>", start) else { fail failure("unterminated erd-layout metadata") }
+            json = slice(t, start, end)
+        } else {
+            let .Some(scene) = pins_extract_scene(t) else { fail failure("no erd-layout metadata in that SVG (was it written by eel?)") }
+            er_from_excalidraw(scene, known, mut pins, mut unknown)?
+            return
+        }
+    } else if t.contains("\"elements\"") {
+        let probe = Json.parse(t) catch { _ => .Null }
+        if probe.get("elements").is_some() {
+            er_from_excalidraw(t, known, mut pins, mut unknown)?
+            return
+        }
+    }
+    let doc = pins_json(json)?
+    let list = doc.get("entities")
+    if !pins_is_array(list) { fail failure("layout JSON: missing field `entities`${er_json_end(json)}") }
+    let items = pins_items(list)
+    let ids: Vec<str> = []
+    let at: Vec<Pt> = []
+    for i in 0..items.len() {
+        let .Some(id) = pins_string(items[i], "id") else { fail failure("layout JSON: missing field `id`") }
+        let .Some(x) = pins_number(items[i].get("x")) else { fail failure("layout JSON: missing field `x`") }
+        let .Some(y) = pins_number(items[i].get("y")) else { fail failure("layout JSON: missing field `y`") }
+        ids.push(id.clone())
+        at.push(Pt { x: x.to_f32(), y: y.to_f32() })
+    }
+    for i in 0..ids.len() {
+        if !known.contains(ids[i]) {
+            unknown.push(ids[i].clone())
+        } else if std.f32.is_finite(at[i].x) && std.f32.is_finite(at[i].y) {
+            pins_put(mut pins, ids[i], at[i])
+        } else {
+            fail failure("entity ${ids[i]}: x and y must be finite numbers")
+        }
+    }
+}
+
+fn er_json_end(json: str) -> str {
+    let line: u64 = 1
+    let column: u64 = 0
+    let at_line: u64 = 0
+    let at_column: u64 = 0
+    for i in 0..json.len() {
+        if json.byte(i) == '\n' {
+            line += 1
+            column = 0
+            continue
+        }
+        column += 1
+        if json.byte(i) == '}' {
+            at_line = line
+            at_column = column
+        }
+    }
+    " at line $at_line column $at_column"
+}

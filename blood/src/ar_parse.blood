@@ -1,0 +1,524 @@
+namespace eel
+
+const ARK_BETA: u8 = 0
+const ARK_ARCH: u8 = 1
+const ARK_JUNCTION: u8 = 2
+const ARK_SERVICE: u8 = 3
+const ARK_COLUMN: u8 = 4
+const ARK_GROUP: u8 = 5
+const ARK_ALIGN: u8 = 6
+const ARK_ROW: u8 = 7
+const ARK_DASHDASH: u8 = 8
+const ARK_IN: u8 = 9
+const ARK_COLON: u8 = 10
+const ARK_DASH: u8 = 11
+const ARK_DIRECTION: u8 = 12
+const ARK_ARROW_GROUP: u8 = 13
+const ARK_ARROW_INTO: u8 = 14
+const ARK_ACC_DESCR: u8 = 15
+const ARK_ACC_TITLE: u8 = 16
+const ARK_TITLE: u8 = 17
+const ARK_STR: u8 = 18
+const ARK_ID: u8 = 19
+const ARK_NEWLINE: u8 = 20
+const ARK_ICON: u8 = 21
+const ARK_LABEL: u8 = 22
+const ARK_EOF: u8 = 23
+const ARK_SKIP: u8 = 24
+
+@derive(Copy)
+struct ArTok {
+    k: u8
+    s: u64
+    e: u64
+}
+
+struct ArLexer {
+    kind: u8
+    started: bool
+    double_fails: u64
+    single_fails: u64
+    yaml_fails: u64
+    directive_fails: u64
+    brace_from: u64
+    brace_known: bool
+    brace_at: Option<u64>
+}
+
+fn ar_m(mut l: ArLexer, k: u8, end: u64) -> Option<u64> {
+    l.kind = k
+    .Some(end)
+}
+
+fn ar_string(mut l: ArLexer, t: str, p: u64, q: u8) -> Option<u64> {
+    if p < (if q == '\'' { l.single_fails } else { l.double_fails }) { return .None }
+    let j = p + 1
+    while j < t.len() {
+        let c = t.byte(j)
+        if c == q { return ar_m(mut l, ARK_STR, j + 1) }
+        if c == '\\' {
+            if j + 1 >= t.len() || t.byte(j + 1) == '\n' || t.byte(j + 1) == '\r' || t.matches_at(j + 1, text_of([8232])) || t.matches_at(j + 1, text_of([8233])) { break }
+            j += 1 + utf8_width(char_at(t, j + 1) ?? 0)
+        } else {
+            j += 1
+        }
+    }
+    if q == '\'' { l.single_fails = std.num.max(j, l.single_fails) } else { l.double_fails = std.num.max(j, l.double_fails) }
+    .None
+}
+
+fn ar_yaml_block(mut l: ArLexer, t: str, p: u64) -> Option<u64> {
+    if !t.matches_at(p, "---") { return .None }
+    let b = uc_blanks(t, p + 3)
+    let nl = wd_newline(t, b)
+    if nl == 0 { return .None }
+    let body = b + nl
+    if body >= l.yaml_fails { return .None }
+    let k = body + 1
+    while k < t.len() {
+        if (t.byte(k - 1) == '\n' || t.byte(k - 1) == '\r') && t.matches_at(k, "---") {
+            if wd_closer(t, k + 3) is .Some(e) { return ar_m(mut l, ARK_SKIP, e) }
+        }
+        k += 1
+    }
+    if t.matches_at(body, "---") {
+        if wd_closer(t, body + 3) is .Some(e) { return ar_m(mut l, ARK_SKIP, e) }
+    }
+    l.yaml_fails = body
+    .None
+}
+
+fn ar_directive_or_comment(mut l: ArLexer, t: str, p: u64) -> Option<u64> {
+    if byte_at(t, p + 2) == '{' {
+        let body = p + 3
+        if body < l.directive_fails {
+            let from = body
+            while find_at(t, "}%%", from) is .Some(k) {
+                if wd_closer(t, k + 3) is .Some(e) { return ar_m(mut l, ARK_SKIP, e) }
+                from = k + 1
+            }
+            l.directive_fails = body
+        }
+    }
+    ar_m(mut l, ARK_SKIP, wd_line_end(t, p + 2))
+}
+
+fn ar_brace(mut l: ArLexer, t: str, q: u64) -> Option<u64> {
+    if l.brace_known && q >= l.brace_from {
+        match l.brace_at {
+            .None => return .None,
+            .Some(a) => { if q <= a { return .Some(a) } },
+        }
+    }
+    l.brace_from = q
+    let r = find_at(t, "}", std.num.min(q, t.len()))
+    l.brace_at = r
+    l.brace_known = true
+    r
+}
+
+fn ar_accessibility(mut l: ArLexer, t: str, p: u64) -> Option<u64> {
+    let q = if uc_blank(byte_at(t, p)) { uc_blanks(t, p) } else { p }
+    if t.matches_at(q, "accDescr") {
+        let r = q + 8
+        let colon = uc_blanks(t, r)
+        if byte_at(t, colon) == ':' { return ar_m(mut l, ARK_ACC_DESCR, wd_line_tail(t, colon + 1)) }
+        let b = wd_js_spaces(t, r)
+        if byte_at(t, b) == '{' {
+            if ar_brace(mut l, t, b + 1) is .Some(close) { return ar_m(mut l, ARK_ACC_DESCR, close + 1) }
+        }
+    }
+    if t.matches_at(q, "accTitle") {
+        let r = uc_blanks(t, q + 8)
+        if byte_at(t, r) == ':' { return ar_m(mut l, ARK_ACC_TITLE, wd_line_tail(t, r + 1)) }
+    }
+    if t.matches_at(q, "title") {
+        let r = q + 5
+        let e = if uc_blank(byte_at(t, r)) { wd_line_tail(t, r + 1) } else { r }
+        return ar_m(mut l, ARK_TITLE, e)
+    }
+    .None
+}
+
+fn ar_word(mut l: ArLexer, t: str, p: u64, word: str, kind: u8) -> Option<u64> {
+    if !t.matches_at(p, word) { return .None }
+    let q = p + word.len()
+    let end = wd_id_end(t, p)
+    if end > q { return ar_m(mut l, ARK_ID, end) }
+    if kind == ARK_ARCH && l.started { return ar_m(mut l, ARK_ID, q) }
+    ar_m(mut l, kind, q)
+}
+
+fn ar_keywords(mut l: ArLexer, t: str, p: u64, c: u8) -> Option<u64> {
+    if c == '-' {
+        if ar_yaml_block(mut l, t, p) is .Some(e) { return .Some(e) }
+        return if byte_at(t, p + 1) == '-' { ar_m(mut l, ARK_DASHDASH, p + 2) } else { ar_m(mut l, ARK_DASH, p + 1) }
+    }
+    if c == ':' { return ar_m(mut l, ARK_COLON, p + 1) }
+    if !uc_letter(c) { return .None }
+    if ar_word(mut l, t, p, "architecture-beta", ARK_BETA) is .Some(e) { return .Some(e) }
+    if ar_word(mut l, t, p, "architecture", ARK_ARCH) is .Some(e) { return .Some(e) }
+    if ar_word(mut l, t, p, "junction", ARK_JUNCTION) is .Some(e) { return .Some(e) }
+    if ar_word(mut l, t, p, "service", ARK_SERVICE) is .Some(e) { return .Some(e) }
+    if ar_word(mut l, t, p, "column", ARK_COLUMN) is .Some(e) { return .Some(e) }
+    if ar_word(mut l, t, p, "group", ARK_GROUP) is .Some(e) { return .Some(e) }
+    if ar_word(mut l, t, p, "align", ARK_ALIGN) is .Some(e) { return .Some(e) }
+    if ar_word(mut l, t, p, "row", ARK_ROW) is .Some(e) { return .Some(e) }
+    if ar_word(mut l, t, p, "in", ARK_IN) is .Some(e) { return .Some(e) }
+    .None
+}
+
+fn ar_icon_token(mut l: ArLexer, t: str, p: u64) -> Option<u64> {
+    let j = p + 1
+    while j < t.len() && (fc_is_word(t.byte(j)) || t.byte(j) == '-' || t.byte(j) == ':') { j += 1 }
+    if j > p + 1 && byte_at(t, j) == ')' { ar_m(mut l, ARK_ICON, j + 1) } else { .None }
+}
+
+fn ar_label_token(mut l: ArLexer, t: str, p: u64) -> Option<u64> {
+    let q = p + 1
+    let c = byte_at(t, q)
+    if c == '"' || c == '\'' {
+        if ar_string(mut l, t, q, c) is .Some(e) {
+            if byte_at(t, e) == ']' { return ar_m(mut l, ARK_LABEL, e + 1) }
+        }
+    }
+    let j = q
+    while j < t.len() {
+        let d = t.byte(j)
+        if d == '[' || d == ']' || d == '\n' || d == '\r' { break }
+        j += 1
+    }
+    if j > q && byte_at(t, j) == ']' { ar_m(mut l, ARK_LABEL, j + 1) } else { .None }
+}
+
+fn ar_scan(mut l: ArLexer, t: str, p: u64) -> Option<u64> {
+    let c = t.byte(p)
+    let e = ar_keywords(mut l, t, p, c)
+    if e.is_none() && (c == 'L' || c == 'R' || c == 'T' || c == 'B') { e = ar_m(mut l, ARK_DIRECTION, p + 1) }
+    if e.is_none() && c == '{' && t.matches_at(p, "{group}") { e = ar_m(mut l, ARK_ARROW_GROUP, p + 7) }
+    if e.is_none() && (c == '<' || c == '>') { e = ar_m(mut l, ARK_ARROW_INTO, p + 1) }
+    if e.is_none() { e = ar_accessibility(mut l, t, p) }
+    if e.is_none() && (c == '"' || c == '\'') { e = ar_string(mut l, t, p, c) }
+    if e.is_none() && fc_is_word(c) { e = ar_m(mut l, ARK_ID, wd_id_end(t, p)) }
+    if e.is_none() && (c == '\n' || c == '\r') { e = ar_m(mut l, ARK_NEWLINE, p + wd_newline(t, p)) }
+    if e.is_none() && uc_blank(c) { e = ar_m(mut l, ARK_SKIP, uc_blanks(t, p)) }
+    if e.is_none() && c == '%' && byte_at(t, p + 1) == '%' { e = ar_directive_or_comment(mut l, t, p) }
+    if e.is_none() && c == '(' { e = ar_icon_token(mut l, t, p) }
+    if e.is_none() && c == '[' { e = ar_label_token(mut l, t, p) }
+    if e.is_none() || (l.kind != ARK_SKIP && l.kind != ARK_NEWLINE) { l.started = true }
+    e
+}
+
+fn ar_lex(t: str) -> Vec<ArTok> fails { Fail } {
+    let l = ArLexer { kind: ARK_SKIP, started: false, double_fails: 0, single_fails: 0, yaml_fails: std.u64.MAX, directive_fails: std.u64.MAX, brace_from: 0, brace_known: false, brace_at: .None }
+    let out: Vec<ArTok> = []
+    let p: u64 = 0
+    while p < t.len() {
+        match ar_scan(mut l, t, p) {
+            .None => fail failure("Unexpected character `${text_of([char_at(t, p) ?? 32])}`."),
+            .Some(e) => {
+                if l.kind != ARK_SKIP { out.push(ArTok { k: l.kind, s: p, e }) }
+                p = e
+            },
+        }
+    }
+    out.push(ArTok { k: ARK_EOF, s: t.len(), e: t.len() })
+    out
+}
+
+struct ArText {
+    value: str
+    markdown: bool
+}
+
+struct ArDecl {
+    id: str
+    icon: Option<str>
+    icon_text: Option<str>
+    icon_md: bool
+    label: Option<str>
+    label_md: bool
+    parent: Option<str>
+}
+
+struct ArEnd {
+    id: str
+    side: u8
+    into: bool
+    group: bool
+}
+
+struct ArEdge {
+    lhs: ArEnd
+    rhs: ArEnd
+    label: Option<str>
+    label_md: bool
+}
+
+struct ArAlign {
+    row: bool
+    members: Vec<str>
+}
+
+struct ArDoc {
+    groups: Vec<ArDecl>
+    services: Vec<ArDecl>
+    junctions: Vec<ArDecl>
+    edges: Vec<ArEdge>
+    aligns: Vec<ArAlign>
+    acc_title: str
+    acc_descr: str
+}
+
+struct ArParser {
+    text: str
+    toks: Vec<ArTok>
+    i: u64
+    groups: Vec<ArDecl>
+    services: Vec<ArDecl>
+    junctions: Vec<ArDecl>
+    edges: Vec<ArEdge>
+    aligns: Vec<ArAlign>
+    title: str
+    acc_title: str
+    acc_descr: str
+}
+
+fn ar_k(p: ArParser) -> u8 { p.toks[p.i].k }
+fn ar_raw(p: ArParser, j: u64) -> str { slice(p.text, p.toks[j].s, p.toks[j].e) }
+
+fn ar_fail(p: ArParser, want: str) fails { Fail } {
+    let k = ar_k(p)
+    let got = if k == ARK_EOF { "the end of the text" } else if k == ARK_NEWLINE { "a line break" } else { "`${ar_raw(p, p.i)}`" }
+    fail failure("Expected $want, got $got.")
+}
+
+fn ar_accept(mut p: ArParser, kind: u8) -> bool {
+    if ar_k(p) != kind { return false }
+    p.i += 1
+    true
+}
+
+fn ar_expect(mut p: ArParser, kind: u8, want: str) -> u64 fails { Fail } {
+    if ar_k(p) != kind { ar_fail(p, want)? }
+    p.i += 1
+    p.i - 1
+}
+
+fn ar_name(mut p: ArParser) -> str fails { Fail } {
+    let j = ar_expect(mut p, ARK_ID, "an id such as `db`")?
+    ar_raw(p, j)
+}
+
+fn ar_eol(mut p: ArParser) fails { Fail } {
+    let k = ar_k(p)
+    if k == ARK_EOF { return }
+    if k != ARK_NEWLINE { ar_fail(p, "a line break")? }
+    p.i += 1
+}
+
+fn ar_is_md(s: str) -> bool {
+    s.len() >= 4 && s.starts_with("\"`") && s.ends_with("`\"") && !slice(s, 2, s.len() - 2).contains("`")
+}
+
+fn ar_is_markdown(image: str) -> bool {
+    ar_is_md(js_trim(image)) || ar_is_md(js_trim(slice(image, 1, image.len() - 1)))
+}
+
+fn ar_label_value(image: str) -> str {
+    let r = js_trim(slice(image, 1, image.len() - 1))
+    if (r.starts_with("\"") && r.ends_with("\"")) || (r.starts_with("'") && r.ends_with("'")) {
+        let inner = if r.len() >= 2 { slice(r, 1, r.len() - 1) } else { "" }
+        r = inner.replace("\\\"", "\"").replace("\\'", "'")
+    }
+    js_trim(r)
+}
+
+fn ar_parsed_label(p: ArParser, j: u64) -> ArText {
+    let raw = decode_placeholders(ar_raw(p, j))
+    ArText { value: ar_label_value(raw), markdown: ar_is_markdown(raw) }
+}
+
+fn ar_declaration(mut p: ArParser, what: u8) fails { Fail } {
+    p.i += 1
+    let id = ar_name(mut p)?
+    let d = ArDecl { id: move id, icon: .None, icon_text: .None, icon_md: false, label: .None, label_md: false, parent: .None }
+    if what == ARK_SERVICE {
+        if ar_k(p) == ARK_STR {
+            let raw = decode_placeholders(ar_raw(p, p.i))
+            p.i += 1
+            d.icon_text = .Some(wd_unquote(raw))
+            d.icon_md = ar_is_markdown(raw)
+        } else if ar_k(p) == ARK_ICON {
+            let raw = ar_raw(p, p.i)
+            p.i += 1
+            d.icon = .Some(slice(raw, 1, raw.len() - 1))
+        }
+    } else if what == ARK_GROUP {
+        if ar_k(p) == ARK_ICON {
+            let raw = ar_raw(p, p.i)
+            p.i += 1
+            d.icon = .Some(slice(raw, 1, raw.len() - 1))
+        }
+    }
+    if what != ARK_JUNCTION && ar_k(p) == ARK_LABEL {
+        let t = ar_parsed_label(p, p.i)
+        p.i += 1
+        d.label = .Some(t.value.clone())
+        d.label_md = t.markdown
+    }
+    if ar_accept(mut p, ARK_IN) { d.parent = .Some(ar_name(mut p)?) }
+    ar_eol(mut p)?
+    if what == ARK_GROUP { p.groups.push(move d) }
+    else if what == ARK_SERVICE { p.services.push(move d) }
+    else { p.junctions.push(move d) }
+}
+
+fn ar_side(mut p: ArParser) -> u8 fails { Fail } {
+    let j = ar_expect(mut p, ARK_DIRECTION, "a side, `L`, `R`, `T` or `B`")?
+    ar_raw(p, j).byte(0)
+}
+
+fn ar_edge(mut p: ArParser) fails { Fail } {
+    let lhs_id = ar_name(mut p)?
+    let lhs_group = ar_accept(mut p, ARK_ARROW_GROUP)
+    let _c1 = ar_expect(mut p, ARK_COLON, "`:`")?
+    let lhs_side = ar_side(mut p)?
+    let lhs_into = ar_accept(mut p, ARK_ARROW_INTO)
+    let label: Option<str> = .None
+    let label_md = false
+    if !ar_accept(mut p, ARK_DASHDASH) {
+        let _d1 = ar_expect(mut p, ARK_DASH, "`--` or a label such as `-[label]-`")?
+        let j = ar_expect(mut p, ARK_LABEL, "a label such as `[Database]`")?
+        let t = ar_parsed_label(p, j)
+        label = .Some(t.value.clone())
+        label_md = t.markdown
+        let _d2 = ar_expect(mut p, ARK_DASH, "`-`")?
+    }
+    let rhs_into = ar_accept(mut p, ARK_ARROW_INTO)
+    let rhs_side = ar_side(mut p)?
+    let _c2 = ar_expect(mut p, ARK_COLON, "`:`")?
+    let rhs_id = ar_name(mut p)?
+    let rhs_group = ar_accept(mut p, ARK_ARROW_GROUP)
+    ar_eol(mut p)?
+    p.edges.push(ArEdge { lhs: ArEnd { id: move lhs_id, side: lhs_side, into: lhs_into, group: lhs_group }, rhs: ArEnd { id: move rhs_id, side: rhs_side, into: rhs_into, group: rhs_group }, label: move label, label_md })
+}
+
+fn ar_alignment(mut p: ArParser) fails { Fail } {
+    p.i += 1
+    let k = ar_k(p)
+    if k != ARK_ROW && k != ARK_COLUMN { ar_fail(p, "`row` or `column`")? }
+    p.i += 1
+    let members: Vec<str> = []
+    members.push(ar_name(mut p)?)
+    members.push(ar_name(mut p)?)
+    while ar_k(p) == ARK_ID { members.push(ar_name(mut p)?) }
+    ar_eol(mut p)?
+    p.aligns.push(ArAlign { row: k == ARK_ROW, members: move members })
+}
+
+fn ar_text_statement(mut p: ArParser) fails { Fail } {
+    let k = ar_k(p)
+    let image = decode_placeholders(ar_raw(p, p.i))
+    p.i += 1
+    ar_eol(mut p)?
+    if k == ARK_TITLE { p.title = wd_title_value(image) }
+    else if k == ARK_ACC_TITLE { p.acc_title = wd_acc_title_value(image) }
+    else { p.acc_descr = wd_acc_descr_value(image) }
+}
+
+fn ar_statements(mut p: ArParser) fails { Fail } {
+    while ar_k(p) == ARK_NEWLINE { p.i += 1 }
+    if ar_k(p) != ARK_ARCH && ar_k(p) != ARK_BETA { ar_fail(p, "`architecture` or `architecture-beta`")? }
+    p.i += 1
+    loop {
+        let k = ar_k(p)
+        if k == ARK_EOF { return }
+        if k == ARK_NEWLINE { p.i += 1 }
+        else if k == ARK_TITLE || k == ARK_ACC_TITLE || k == ARK_ACC_DESCR { ar_text_statement(mut p)? }
+        else if k == ARK_GROUP || k == ARK_SERVICE || k == ARK_JUNCTION { ar_declaration(mut p, k)? }
+        else if k == ARK_ALIGN { ar_alignment(mut p)? }
+        else if k == ARK_ID { ar_edge(mut p)? }
+        else { ar_fail(p, "a statement")? }
+    }
+}
+
+fn ar_add(kind: str, d: ArDecl, is_group: bool, mut ids: Map<str, bool>) fails { Fail } {
+    if ids.contains(d.id.clone()) { fail failure("The $kind id [${d.id}] is already in use by another node") }
+    if d.parent is .Some(parent) {
+        if parent == d.id { fail failure("The $kind [${d.id}] cannot be placed within itself") }
+        match ids.lookup(parent.clone()) {
+            .None => fail failure("The $kind [${d.id}]'s parent does not exist."),
+            .Some(group) => { if !group { fail failure("The $kind [${d.id}]'s parent is not a group") } },
+        }
+    }
+    ids.insert(d.id.clone(), is_group)
+}
+
+fn parse_architecture(src: str) -> ArDocTitled fails { Fail } {
+    let prepared = prepare(src)?
+    if prepared.text.starts_with("---") { fail failure("Diagrams beginning with --- are not valid.") }
+    let toks = ar_lex(prepared.text)?
+    let p = ArParser { text: prepared.text.clone(), toks: move toks, i: 0, groups: [], services: [], junctions: [], edges: [], aligns: [], title: "", acc_title: "", acc_descr: "" }
+    ar_statements(mut p)?
+    ar_check(mut p)?
+    let title: Option<str> = .None
+    if !p.title.is_empty() {
+        title = .Some(p.title.clone())
+    } else {
+        let front = flow_or(prepared.title, "")
+        if !front.is_empty() { title = .Some(move front) }
+    }
+    let doc = ArDoc { groups: std.mem.replace(mut p.groups, []), services: std.mem.replace(mut p.services, []), junctions: std.mem.replace(mut p.junctions, []), edges: std.mem.replace(mut p.edges, []), aligns: std.mem.replace(mut p.aligns, []), acc_title: p.acc_title.clone(), acc_descr: p.acc_descr.clone() }
+    ArDocTitled { doc: move doc, title: move title }
+}
+
+struct ArDocTitled {
+    doc: ArDoc
+    title: Option<str>
+}
+
+fn ar_check(mut p: ArParser) fails { Fail } {
+    let ids: Map<str, bool> = Map.new()
+    let node_parent: Map<str, str> = Map.new()
+    for i in 0..p.groups.len() { ar_add("group", p.groups[i], true, mut ids)? }
+    for i in 0..p.services.len() {
+        ar_add("service", p.services[i], false, mut ids)?
+        if p.services[i].parent is .Some(parent) { node_parent.insert(p.services[i].id.clone(), parent.clone()) }
+    }
+    for i in 0..p.junctions.len() {
+        ar_add("junction", p.junctions[i], false, mut ids)?
+        if p.junctions[i].parent is .Some(parent) { node_parent.insert(p.junctions[i].id.clone(), parent.clone()) }
+    }
+    for i in 0..p.edges.len() {
+        let l = p.edges[i].lhs.id.clone()
+        let r = p.edges[i].rhs.id.clone()
+        if !ids.contains(l.clone()) { fail failure("The left-hand id [$l] does not yet exist.") }
+        if !ids.contains(r.clone()) { fail failure("The right-hand id [$r] does not yet exist.") }
+        if ids.lookup(l.clone()) ?? false { fail failure("The left-hand id [$l] is a group.") }
+        if ids.lookup(r.clone()) ?? false { fail failure("The right-hand id [$r] is a group.") }
+        let a = node_parent.lookup(l.clone())
+        let b = node_parent.lookup(r.clone())
+        let has_a = a.is_some()
+        let has_b = b.is_some()
+        let same = has_a && has_b && flow_or(a, "") == flow_or(b, "")
+        if same {
+            if p.edges[i].lhs.group { fail failure("The left-hand id [$l] is modified to traverse the group boundary, but the edge does not pass through two groups.") }
+            if p.edges[i].rhs.group { fail failure("The right-hand id [$r] is modified to traverse the group boundary, but the edge does not pass through two groups.") }
+        }
+        if !has_a { p.edges[i].lhs.group = false }
+        if !has_b { p.edges[i].rhs.group = false }
+    }
+    for i in 0..p.aligns.len() {
+        let direction = if p.aligns[i].row { "row" } else { "column" }
+        let seen: Map<str, bool> = Map.new()
+        for k in 0..p.aligns[i].members.len() {
+            let m = p.aligns[i].members[k].clone()
+            let ok = false
+            if ids.lookup(m.clone()) is .Some(group) { ok = !group }
+            if !ok { fail failure("align $direction references [$m], which is not a service or junction") }
+            if seen.contains(m.clone()) { fail failure("align $direction lists [$m] more than once") }
+            seen.insert(m, true)
+        }
+    }
+}

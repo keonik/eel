@@ -1,0 +1,379 @@
+namespace eel
+
+struct PkConfig {
+    row_height: f64
+    bit_width: f64
+    padding_x: f64
+    padding_y: f64
+    show_bits: bool
+    descending: bool
+}
+
+fn pk_length(s: Json, key: str, min: f64, current: f64, wants: str, mut notes: Vec<str>) -> f64 {
+    let .Some(v) = s.get(key) else { return current }
+    let n: f64 = match v {
+        .Int { v: i } => i.to_f64(),
+        .Float { v: f } => f,
+        .Str { v: t } => if trim(t).is_empty() { std.f64.NAN } else { sk_js_number(t) },
+        _ => std.f64.NAN,
+    }
+    if !std.f64.is_nan(n) && !std.f64.is_infinite(n) && n >= min { return std.num.min<f64>(n, 100000.0) }
+    notes.push("packet.$key is ${v.to_text(false)}, not $wants; using the default ${sk_js_num(current)}")
+    current
+}
+
+fn pk_config(src: str, mut notes: Vec<str>) -> PkConfig {
+    let c = PkConfig { row_height: 32.0, bit_width: 32.0, padding_x: 5.0, padding_y: 5.0, show_bits: true, descending: false }
+    let s = sk_config(src, "packet")
+    c.row_height = pk_length(s, "rowHeight", 1.0, c.row_height, "a number of 1 or more", mut notes)
+    c.bit_width = pk_length(s, "bitWidth", 1.0, c.bit_width, "a number of 1 or more", mut notes)
+    c.padding_x = pk_length(s, "paddingX", 0.0, c.padding_x, "a number of 0 or more", mut notes)
+    c.padding_y = pk_length(s, "paddingY", 0.0, c.padding_y, "a number of 0 or more", mut notes)
+    if s.get("showBits") is .Some(v) { c.show_bits = js_truthy(v) }
+    if s.get("bitOrder") is .Some(v) {
+        if v.as_str() is .Some(o) { c.descending = o == "descending" }
+    }
+    c
+}
+
+struct PkNum {
+    text: str
+    start_role: bool
+    anchor: u8
+    x: f64
+    y: f64
+    left: f64
+    width: f64
+    dropped: bool
+}
+
+struct PkPiece {
+    field: u64
+    x: f64
+    width: f64
+    lines: Vec<str>
+    size: f64
+    full: Option<str>
+    numbers: Vec<PkNum>
+}
+
+struct PkRow {
+    y: f64
+    height: f64
+    pieces: Vec<PkPiece>
+}
+
+struct PkRef {
+    piece: u64
+    number: u64
+    left: f64
+    order: u64
+}
+
+fn pk_ellipsize(line: str, max: f64, tm: KitTm, scale: f64) -> Option<str> {
+    let dots = kit_width(tm, "…").to_f64() * scale
+    if dots > max { return .None }
+    let width: f64 = 0.0
+    let end: u64 = 0
+    while end < line.len() {
+        let n = step_at(line, end)
+        let w = kit_width(tm, slice(line, end, end + n)).to_f64() * scale
+        if width + w + dots > max { break }
+        width += w
+        end += n
+    }
+    let out = trim_matching(slice(line, 0, end), false, true, false)
+    out.push("…")
+    .Some(out)
+}
+
+fn pk_fit(text: str, width: f64, tm: KitTm, x: f64, field: u64) -> PkPiece {
+    let lines = text.split("\n")
+    let widest: f64 = 0.0
+    for l in lines {
+        let w = kit_width(tm, l).to_f64()
+        if w > widest { widest = w }
+    }
+    widest = widest / 12.0 * 12.0
+    let size: f64 = 12.0
+    let w = widest
+    let i: u64 = 1
+    while w > width && size > 10.0 {
+        let room = if width > 0.0 { width } else { 0.0 }
+        let scaled = size * (room / w)
+        size = if i < 4 { if scaled > 10.0 { scaled } else { 10.0 } } else { 10.0 }
+        w = widest * size / 12.0
+        i += 1
+    }
+    if w <= width { return PkPiece { field, x, width, lines, size, full: .None, numbers: [] } }
+    let scale = size / 12.0
+    let cut: Vec<str> = []
+    for l in lines {
+        if kit_width(tm, l).to_f64() * scale <= width {
+            cut.push(l.clone())
+        } else if pk_ellipsize(l, width, tm, scale) is .Some(c) {
+            cut.push(c.clone())
+        }
+    }
+    PkPiece { field, x, width, lines: cut, size, full: .Some(text.clone()), numbers: [] }
+}
+
+fn pk_number_at(tm: KitTm, bit: f64, role: bool, ax: f64, y: f64, anchor: u8) -> PkNum {
+    let text = sk_js_num(bit)
+    let tw = kit_width(tm, text).to_f64()
+    let share: f64 = if anchor == 0 { 0.0 } else if anchor == 1 { 0.5 } else { 1.0 }
+    PkNum { text, start_role: role, anchor, x: ax, y, left: ax - tw * share, width: tw, dropped: false }
+}
+
+fn pk_left_loses(l: PkNum, r: PkNum) -> bool {
+    if !l.start_role { return true }
+    if !r.start_role { return false }
+    l.anchor == 1 && r.anchor != 1
+}
+
+fn pk_order(a: PkRef, b: PkRef) -> Ordering {
+    if a.left < b.left { return Ordering.Less }
+    if a.left > b.left { return Ordering.Greater }
+    if a.order < b.order { return Ordering.Less }
+    if a.order > b.order { return Ordering.Greater }
+    Ordering.Equal
+}
+
+fn pk_drop_crowded(mut pieces: Vec<PkPiece>) {
+    let all: Vec<PkRef> = []
+    for p in 0..pieces.len() {
+        for n in 0..pieces[p].numbers.len() {
+            all.push(PkRef { piece: p, number: n, left: pieces[p].numbers[n].left, order: all.len() })
+        }
+    }
+    if all.len() < 2 { return }
+    all.sort_by(pk_order)
+    for i in 0..all.len() {
+        let ap = all[i].piece
+        let an = all[i].number
+        let reach = pieces[ap].numbers[an].left + pieces[ap].numbers[an].width + 2.0
+        let j = i + 1
+        while j < all.len() && all[j].left < reach {
+            if pieces[ap].numbers[an].dropped { break }
+            let bp = all[j].piece
+            let bn = all[j].number
+            if !pieces[bp].numbers[bn].dropped {
+                if pk_left_loses(pieces[ap].numbers[an], pieces[bp].numbers[bn]) {
+                    pieces[ap].numbers[an].dropped = true
+                } else {
+                    pieces[bp].numbers[bn].dropped = true
+                }
+            }
+            j += 1
+        }
+    }
+}
+
+fn pk_rect(mut o: std.bytes.Bytes, x: f64, y: f64, w: f64, h: f64) {
+    o.push_str(" x=\"")
+    sk_n2(mut o, x)
+    o.push_str("\" y=\"")
+    sk_n2(mut o, y)
+    o.push_str("\" width=\"")
+    sk_n2(mut o, w)
+    o.push_str("\" height=\"")
+    sk_n2(mut o, h)
+}
+
+fn pk_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = pk_parse(src)?
+    let notes: Vec<str> = []
+    let cfg = pk_config(src, mut notes)
+    let tm = kit_tm(12.0)
+    let tm_byte = kit_tm(10.0)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let bpr = doc.bits_per_row.to_f64()
+    let width = cfg.bit_width * bpr + 2.0
+    if width > 20000000.0 { fail failure("The diagram is too wide to draw.") }
+    let bits_padding: f64 = if cfg.show_bits { 10.0 } else { 0.0 }
+    let py = cfg.padding_y + bits_padding
+    let pitch = cfg.row_height + py
+    let labels: Vec<str> = []
+    for i in 0..doc.rows.fields.len() {
+        let label = doc.rows.fields[i].label.clone()
+        if doc.rows.fields[i].markdown && label.len() >= 2 { label = slice(label, 1, label.len() - 1) }
+        labels.push(kit_plain(label))
+    }
+    let rows: Vec<PkRow> = []
+    let grown: f64 = 0.0
+    let first_part: u64 = 0
+    for r in 0..doc.rows.row_ends.len() {
+        let y = r.to_f64() * pitch + py + grown
+        let pieces: Vec<PkPiece> = []
+        let tallest = cfg.row_height
+        for k in first_part..doc.rows.row_ends[r] {
+            let start = doc.rows.parts[k].start
+            let end = doc.rows.parts[k].end
+            let field = doc.rows.parts[k].field
+            let bits = end - start + 1.0
+            let first = start - std.f64.floor(start / bpr) * bpr
+            let column = if cfg.descending { bpr - first - bits } else { first }
+            let x = column * cfg.bit_width + 1.0
+            let room = bits * cfg.bit_width - cfg.padding_x
+            let w = if room > 0.0 { room } else { 0.0 }
+            let piece = pk_fit(labels[field], w, tm, x, field)
+            let lh = piece.lines.len().to_f64() * piece.size * 1.15
+            if lh > tallest { tallest = lh }
+            if cfg.show_bits {
+                let ny = y - 2.0
+                let lead = if cfg.descending { end } else { start }
+                let trail = if cfg.descending { start } else { end }
+                if bits == 1.0 {
+                    piece.numbers.push(pk_number_at(tm_byte, lead, true, x + w / 2.0, ny, 1))
+                } else {
+                    piece.numbers.push(pk_number_at(tm_byte, lead, true, x, ny, 0))
+                    piece.numbers.push(pk_number_at(tm_byte, trail, false, x + w, ny, 2))
+                }
+            }
+            pieces.push(move piece)
+        }
+        first_part = doc.rows.row_ends[r]
+        grown += tallest - cfg.row_height
+        pk_drop_crowded(mut pieces)
+        rows.push(PkRow { y, height: tallest, pieces: move pieces })
+    }
+    let spare: f64 = if doc.title.is_some() { 0.0 } else { cfg.row_height }
+    let height = pitch * (rows.len().to_f64() + 1.0) - spare + grown
+    if height > 20000000.0 { fail failure("The diagram is too tall to draw.") }
+    let title_lines: Vec<str> = []
+    if doc.title is .Some(t) { title_lines = kit_plain(t).split("\n") }
+    let title_h = title_lines.len().to_f64() * 14.0 * 1.15
+    let title_w: f64 = 0.0
+    for l in title_lines {
+        let w = kit_width(tm, l).to_f64() * 14.0 / 12.0
+        if w > title_w { title_w = w }
+    }
+    let title_top = height - pitch / 2.0 - 14.0 * 1.15 / 2.0
+    if !rows.is_empty() {
+        let last = rows.len() - 1
+        let bottom = rows[last].y + rows[last].height
+        if bottom > title_top { title_top = bottom }
+    }
+    let x0: f64 = 0.0
+    let y0: f64 = 0.0
+    let x1 = width
+    let y1 = height
+    let half: f64 = 0.75
+    for r in 0..rows.len() {
+        for p in 0..rows[r].pieces.len() {
+            x0 = std.num.min<f64>(x0, rows[r].pieces[p].x - half)
+            y0 = std.num.min<f64>(y0, rows[r].y - half)
+            x1 = std.num.max<f64>(x1, rows[r].pieces[p].x + rows[r].pieces[p].width + half)
+            y1 = std.num.max<f64>(y1, rows[r].y + rows[r].height + half)
+            for n in 0..rows[r].pieces[p].numbers.len() {
+                if rows[r].pieces[p].numbers[n].dropped { continue }
+                x0 = std.num.min<f64>(x0, rows[r].pieces[p].numbers[n].left)
+                x1 = std.num.max<f64>(x1, rows[r].pieces[p].numbers[n].left + rows[r].pieces[p].numbers[n].width)
+                y0 = std.num.min<f64>(y0, rows[r].pieces[p].numbers[n].y - 10.0)
+            }
+        }
+    }
+    if !title_lines.is_empty() {
+        x0 = std.num.min<f64>(x0, width / 2.0 - title_w / 2.0)
+        x1 = std.num.max<f64>(x1, width / 2.0 + title_w / 2.0)
+        y1 = std.num.max<f64>(y1, title_top + title_h)
+    }
+    let vx = x0 - 10.0
+    let vy = y0 - 10.0
+    let vw = x1 - x0 + 20.0
+    let vh = y1 - y0 + 20.0
+    let o = std.bytes.Bytes.new()
+    o.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    sk_n2(mut o, vx)
+    o.push_str(" ")
+    sk_n2(mut o, vy)
+    o.push_str(" ")
+    sk_n2(mut o, vw)
+    o.push_str(" ")
+    sk_n2(mut o, vh)
+    o.push_str("\" width=\"")
+    sk_n2(mut o, vw)
+    o.push_str("\" height=\"")
+    sk_n2(mut o, vh)
+    o.push_str("\" font-family=\"${look.font}\" font-size=\"10\" role=\"img\" aria-roledescription=\"packet\" stroke-width=\"1.5\">")
+    if !doc.acc_title.is_empty() {
+        o.push_str("<title>")
+        sk_esc(doc.acc_title, mut o)
+        o.push_str("</title>")
+    }
+    if !doc.acc_descr.is_empty() {
+        o.push_str("<desc>")
+        sk_esc(doc.acc_descr, mut o)
+        o.push_str("</desc>")
+    }
+    o.push_str("<rect")
+    pk_rect(mut o, vx, vy, vw, vh)
+    o.push_str("\" fill=\"${look.bg}\" stroke=\"none\"/>")
+    let fills: Vec<str> = []
+    let strokes: Vec<str> = []
+    let tint: f32 = if look.dark { 0.22 } else { 0.14 }
+    for i in 0..std.num.min<u64>(doc.rows.fields.len(), 12) {
+        let s = look.series(i)
+        fills.push(mix(s, look.bg, tint))
+        strokes.push(s.clone())
+    }
+    let n_series = std.num.max<u64>(fills.len(), 1)
+    for r in 0..rows.len() {
+        for p in 0..rows[r].pieces.len() {
+            let c = rows[r].pieces[p].field % n_series
+            o.push_str("<rect class=\"packetBlock\"")
+            pk_rect(mut o, rows[r].pieces[p].x, rows[r].y, rows[r].pieces[p].width, rows[r].height)
+            o.push_str("\" fill=\"${fills[c]}\" stroke=\"${strokes[c]}\"")
+            if rows[r].pieces[p].full is .Some(full) {
+                o.push_str("><title>")
+                sk_esc(full, mut o)
+                o.push_str("</title></rect>")
+            } else {
+                o.push_str("/>")
+            }
+            let size = rows[r].pieces[p].size
+            let lh = size * 1.15
+            let count = rows[r].pieces[p].lines.len()
+            let top = rows[r].y + rows[r].height / 2.0 - count.to_f64() * lh / 2.0
+            for k in 0..count {
+                o.push_str("<text class=\"packetLabel\" x=\"")
+                sk_n2(mut o, rows[r].pieces[p].x + rows[r].pieces[p].width / 2.0)
+                o.push_str("\" y=\"")
+                sk_n2(mut o, top + (k.to_f64() + 0.5) * lh + 0.33 * size)
+                o.push_str("\" text-anchor=\"middle\" font-size=\"")
+                sk_n2(mut o, size)
+                o.push_str("\" fill=\"${look.text}\" pointer-events=\"none\">")
+                sk_esc(rows[r].pieces[p].lines[k], mut o)
+                o.push_str("</text>")
+            }
+            for n in 0..rows[r].pieces[p].numbers.len() {
+                if rows[r].pieces[p].numbers[n].dropped { continue }
+                o.push_str("<text class=\"packetByte\" x=\"")
+                sk_n2(mut o, rows[r].pieces[p].numbers[n].x)
+                o.push_str("\" y=\"")
+                sk_n2(mut o, rows[r].pieces[p].numbers[n].y)
+                let anchor = rows[r].pieces[p].numbers[n].anchor
+                let word = if anchor == 0 { "start" } else if anchor == 1 { "middle" } else { "end" }
+                o.push_str("\" text-anchor=\"$word\" fill=\"${look.text}\" fill-opacity=\"0.8\">")
+                o.push_str(rows[r].pieces[p].numbers[n].text)
+                o.push_str("</text>")
+            }
+        }
+    }
+    let centre = title_top + 14.0 * 1.15 / 2.0
+    for k in 0..title_lines.len() {
+        o.push_str("<text class=\"packetTitle\" x=\"")
+        sk_n2(mut o, width / 2.0)
+        o.push_str("\" y=\"")
+        sk_n2(mut o, centre + k.to_f64() * 14.0 * 1.15 + 0.33 * 14.0)
+        o.push_str("\" text-anchor=\"middle\" font-size=\"14\" fill=\"${look.text}\">")
+        sk_esc(title_lines[k], mut o)
+        o.push_str("</text>")
+    }
+    o.push_str("</svg>")
+    let svg = o.to_str() catch { _ => fail failure("the drawing is not valid text") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}

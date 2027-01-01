@@ -1,0 +1,167 @@
+namespace eel
+
+fn kb_priority_color(p: str) -> Option<str> {
+    if p == "Very High" { return .Some("#ff0000") }
+    if p == "High" { return .Some("#ffa500") }
+    if p == "Low" { return .Some("#0000ff") }
+    if p == "Very Low" { return .Some("#add8e6") }
+    .None
+}
+
+fn kb_ticket_url(base: str, ticket: str) -> Option<str> {
+    if base.is_empty() { return .None }
+    if !(base.starts_with("http://") || base.starts_with("https://") || base.starts_with("/")) { return .None }
+    .Some(base.replace("#TICKET#", ticket))
+}
+
+struct KbCard {
+    item: u64
+    title: Vec<str>
+    ticket: Vec<str>
+    assigned: Vec<str>
+    stacked: bool
+    meta_row: f32
+    h: f32
+}
+
+fn kb_box(mut o: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32) {
+    o.push_str("<rect")
+    kit_attr(mut o, "x", x)
+    kit_attr(mut o, "y", y)
+    kit_attr(mut o, "width", w)
+    kit_attr(mut o, "height", h)
+}
+
+fn kb_wrap_opt(tm: KitTm, value: Option<str>, max: f32) -> Vec<str> {
+    let .Some(t) = value else {
+        let none: Vec<str> = []
+        return none
+    }
+    bk_wrap_with(tm, false, kit_plain(t), max, true)
+}
+
+fn kb_draw(doc: KbParser, look: Look, tm: KitTm, w: f32, padding: f32, base_url: str) -> std.bytes.Bytes {
+    let font: f32 = 14.0
+    let lh: f32 = font * 1.15
+    let title_min: f32 = 25.0
+    let body = std.bytes.Bytes.new()
+    let bd = bk_bounds()
+    let card_w = w - 15.0
+    let wrap_w = w - 35.0
+    let title_lines: Vec<Vec<str>> = []
+    for k in 0..doc.columns.len() { title_lines.push(bk_wrap_with(tm, false, kit_plain(doc.items[doc.columns[k].item].label), w - 20.0, true)) }
+    let title_row = title_min
+    for k in 0..title_lines.len() {
+        title_row = max32(title_row, max32(title_lines[k].len().to_f32() * lh + max32(title_min - lh, 0.0), title_min))
+    }
+    for k in 0..doc.columns.len() {
+        let left = k.to_f32() * (w + 5.0)
+        let centre = left + w / 2.0
+        let stack_top = title_row
+        let y = stack_top
+        let cards: Vec<KbCard> = []
+        for n in 0..doc.columns[k].cards.len() {
+            let ci = doc.columns[k].cards[n]
+            let title = bk_wrap_with(tm, false, kit_plain(doc.items[ci].label), wrap_w, true)
+            let ticket = kb_wrap_opt(tm, doc.items[ci].ticket.clone(), wrap_w)
+            let assigned = kb_wrap_opt(tm, doc.items[ci].assigned.clone(), wrap_w)
+            let tw = bk_widest(tm, ticket, false)
+            let aw = bk_widest(tm, assigned, false)
+            let stacked = !ticket.is_empty() && !assigned.is_empty() && tw + aw >= card_w - 2.0 * 10.0
+            let th = ticket.len().to_f32() * lh
+            let ah = assigned.len().to_f32() * lh
+            let meta_row = if stacked { th + ah } else { max32(th, ah) }
+            let grow: f32 = if stacked { 1.0 } else { 0.5 }
+            let h = title.len().to_f32() * lh + 2.0 * 10.0 + meta_row * grow
+            cards.push(KbCard { item: ci, title, ticket, assigned, stacked, meta_row, h })
+        }
+        let card_svg = std.bytes.Bytes.new()
+        for n in 0..cards.len() {
+            let cx = centre - card_w / 2.0
+            let top = y
+            let item = cards[n].item
+            kb_box(mut card_svg, cx, top, card_w, cards[n].h)
+            card_svg.push_str(" rx=\"5\" ry=\"5\" fill=\"${look.node_fill}\" stroke=\"${look.node_stroke}\" stroke-width=\"1\"/>")
+            let bar: Option<str> = .None
+            if doc.items[item].priority is .Some(p) { bar = kb_priority_color(p) }
+            if bar is .Some(p) {
+                let color = readable(p, look.node_fill, 1.8)
+                card_svg.push_str("<line")
+                kit_attr(mut card_svg, "x1", cx + 2.0)
+                kit_attr(mut card_svg, "y1", top + 2.0)
+                kit_attr(mut card_svg, "x2", cx + 2.0)
+                kit_attr(mut card_svg, "y2", top + cards[n].h - 2.0)
+                card_svg.push_str(" stroke=\"$color\" stroke-width=\"4\"/>")
+            }
+            let lift: f32 = if cards[n].stacked { 0.0 } else { 0.25 }
+            let title_top = top + 10.0 - cards[n].meta_row * lift
+            let title_h = cards[n].title.len().to_f32() * lh
+            bk_text_block(mut card_svg, cards[n].title, cx + 10.0, title_top + title_h / 2.0, font, lh, "start", look.text, false)
+            let meta_top = title_top + title_h
+            if !cards[n].ticket.is_empty() {
+                let x = cx + 10.0
+                let yy = meta_top + cards[n].ticket.len().to_f32() * lh / 2.0
+                let href: Option<str> = .None
+                if doc.items[item].ticket is .Some(t) { href = kb_ticket_url(base_url, t) }
+                match href {
+                    .Some(link) => {
+                        card_svg.push_str("<a href=\"")
+                        sk_esc(link, mut card_svg)
+                        card_svg.push_str("\" target=\"_blank\" text-decoration=\"underline\">")
+                        bk_text_block(mut card_svg, cards[n].ticket, x, yy, font, lh, "start", look.text, false)
+                        card_svg.push_str("</a>")
+                    }
+                    .None => bk_text_block(mut card_svg, cards[n].ticket, x, yy, font, lh, "start", look.text, false),
+                }
+            }
+            if !cards[n].assigned.is_empty() {
+                let count = cards[n].assigned.len().to_f32()
+                let yy = if cards[n].stacked { meta_top + cards[n].ticket.len().to_f32() * lh + count * lh / 2.0 } else { meta_top + count * lh / 2.0 }
+                bk_text_block(mut card_svg, cards[n].assigned, cx + card_w - 10.0, yy, font, lh, "end", look.text, false)
+            }
+            bk_add(mut bd, cx, top, card_w, cards[n].h)
+            y += cards[n].h
+        }
+        let height = max32(y - stack_top + 30.0, 50.0) + title_row - title_min
+        let col_color = look.series(k)
+        let amount: f32 = if look.dark { 0.2 } else { 0.14 }
+        let fill = bk_tint(look, col_color, amount)
+        kb_box(mut body, left, 0.0, w, height)
+        body.push_str(" rx=\"5\" ry=\"5\" fill=\"$fill\" stroke=\"$col_color\" stroke-width=\"2\"/>")
+        bk_add(mut bd, left - 1.0, -1.0, w + 2.0, height + 2.0)
+        bk_text_block(mut body, title_lines[k], centre, (title_lines[k].len().to_f32() * lh) / 2.0, font, lh, "middle", look.text, false)
+        body.push_bytes(card_svg.view_of())
+    }
+    let v = bk_fixed(bd)
+    let o = std.bytes.Bytes.new()
+    bk_open(mut o, look, v.x - padding, v.y - padding, v.w + 2.0 * padding, v.h + 2.0 * padding, 14, doc.acc_title, doc.acc_descr)
+    o.push_bytes(body.view_of())
+    o.push_str("</svg>")
+    o
+}
+
+fn kb_render(src: str, theme: str) -> Rendered needs { Libm, std.sys.Clock, std.sys.Fs } fails { Fail } {
+    let timer = std.time.Timer.start()
+    let look = resolve_look(.Some(theme.clone()), .Some(src.clone()), "paper")?
+    let doc = kb_parse(src)?
+    let all = bk_config_of(src)
+    let conf = all.get("kanban") ?? Json.object()
+    let section_width = max32(bk_setting(conf, "sectionWidth", 200.0), 36.0)
+    let padding = bk_setting(conf, "padding", 8.0)
+    let base_url = ""
+    if conf.get("ticketBaseUrl") is .Some(v) {
+        if v.as_str() is .Some(s) { base_url = s.clone() }
+    }
+    let tm = kit_tm(14.0)
+    let built_ms = timer.elapsed_ns().to_f64() / 1000000.0
+    let out = kb_draw(doc, look, tm, section_width, padding, base_url)
+    let svg = out.to_str() catch { _ => fail failure("the drawing is not valid text") }
+    let draw_ms = timer.elapsed_ns().to_f64() / 1000000.0 - built_ms
+    let icons: u64 = 0
+    for i in 0..doc.items.len() {
+        if doc.items[i].icon.is_some() { icons += 1 }
+    }
+    let notes: Vec<str> = []
+    if icons > 0 { notes.push("$icons items have an icon; icons are not drawn") }
+    Rendered { svg, notes, built_ms, layout_ms: 0.0, draw_ms }
+}
