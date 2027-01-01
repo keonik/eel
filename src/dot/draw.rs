@@ -343,6 +343,7 @@ pub fn built(graph: &Graph, m: &Metrics) -> (Built, Vec<String>) {
                 style,
                 from_cluster: cluster_at("ltail"),
                 to_cluster: cluster_at("lhead"),
+                curve: None,
                 min_len: e.attrs.text("minlen").parse::<u32>().unwrap_or(1).clamp(1, 20),
             }
         })
@@ -365,5 +366,5 @@ pub fn built(graph: &Graph, m: &Metrics) -> (Built, Vec<String>) {
     if skipped.0 > 0 {
         notes.push(format!("note: {} colors are not known and use the theme's", skipped.0));
     }
-    (Built { flow: Flow { nodes, edges, clusters: groups.drawn }, direction, clusters: groups.layout, skipped: 0 }, notes)
+    (Built { flow: Flow { nodes, edges, clusters: groups.drawn }, direction, clusters: groups.layout, skipped: 0, default_curve: None, config_curve: None }, notes)
 }

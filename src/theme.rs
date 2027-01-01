@@ -29,6 +29,7 @@ pub struct Theme {
     pub body: String,
     pub label_bg: String,
     pub font: String,
+    pub lines: crate::lines::Lines,
     look: Look,
 }
 
@@ -38,7 +39,7 @@ impl Theme {
     }
 
     pub fn from_look(look: Look) -> Theme {
-        Theme { bg: look.bg.clone(), ink: look.text.clone(), line: look.line.clone(), body: look.row_odd.clone(), label_bg: look.bg.clone(), font: look.font.clone(), look }
+        Theme { bg: look.bg.clone(), ink: look.text.clone(), line: look.line.clone(), body: look.row_odd.clone(), label_bg: look.bg.clone(), font: look.font.clone(), lines: look.lines.unwrap_or_default(), look }
     }
 
     /// the tone of one entity: the theme's, with the `fill`, `stroke`, `stroke-width` and `color`

@@ -22,7 +22,7 @@ use std::collections::{BinaryHeap, HashMap};
 type Pt = (f32, f32);
 
 /// clearance kept between a routed edge and the boxes it passes
-const MARGIN: f32 = 8.0;
+pub(crate) const MARGIN: f32 = 8.0;
 /// clearance an unpinned node is given from a moved one
 const GAP: f32 = 20.0;
 /// two ends on one box are kept at least this far apart
@@ -40,6 +40,7 @@ const ORTHO_CROSS: f32 = 60.0;
 const NEAR: f32 = 200.0;
 const MAX_OBSTACLES: usize = 60;
 /// the grid router is not run beyond this many vertices (the edge is then drawn straight)
+pub(crate) const PORT_TRIES: usize = 6;
 const MAX_GRID: usize = 1_500_000;
 /// distance between the lines of edges that join the same two boxes
 const LANE: f32 = 14.0;
@@ -60,13 +61,13 @@ impl Rect {
     fn of(p: Pt, n: &Node) -> Rect {
         Rect { x0: p.0, y0: p.1, x1: p.0 + n.w.max(0.0), y1: p.1 + n.h.max(0.0) }
     }
-    fn cx(&self) -> f32 {
+    pub(crate) fn cx(&self) -> f32 {
         (self.x0 + self.x1) * 0.5
     }
-    fn cy(&self) -> f32 {
+    pub(crate) fn cy(&self) -> f32 {
         (self.y0 + self.y1) * 0.5
     }
-    fn contains(&self, p: Pt) -> bool {
+    pub(crate) fn contains(&self, p: Pt) -> bool {
         p.0 >= self.x0 - 1e-3 && p.0 <= self.x1 + 1e-3 && p.1 >= self.y0 - 1e-3 && p.1 <= self.y1 + 1e-3
     }
 }
@@ -234,13 +235,13 @@ pub fn apply(nodes: &[Node], edges: &[Edge], clusters: &[Cluster], p: &Params, l
             };
             lane_of.insert(k, lane);
             if own(k) {
-                let r = route_grid(boxes[e.from], boxes[e.to], &obstacles, &taken, lane, Some(vertical));
+                let r = route_grid(boxes[e.from], boxes[e.to], &obstacles, &taken, lane, Some(vertical), MARGIN);
                 taken.extend(r.windows(2).map(|w| (w[0], w[1])));
                 lay.routes[k] = r;
             } else {
                 lay.fixed[k] = true;
                 let step = e.label.map_or(HEAD_GAP, |(w, _)| (w + 8.0).max(HEAD_GAP));
-                let r = route_ortho(boxes[e.from], boxes[e.to], &obstacles, &taken, &ports[e.from], &ports[e.to], vertical, lane, pair_count[&key(k)], step);
+                let r = route_ortho(boxes[e.from], boxes[e.to], &obstacles, &taken, &ports[e.from], &ports[e.to], vertical, lane, pair_count[&key(k)], step, LEG, PORT_TRIES);
                 ports[e.from].push(r[0]);
                 ports[e.to].push(r[r.len() - 1]);
                 taken.extend(r.windows(2).map(|w| (w[0], w[1])));
@@ -268,7 +269,7 @@ pub fn apply(nodes: &[Node], edges: &[Edge], clusters: &[Cluster], p: &Params, l
                 }
                 let obstacles: Vec<Rect> = (0..n).filter(|&v| v != e.from && v != e.to).map(|v| boxes[v]).collect();
                 let step = e.label.map_or(HEAD_GAP, |(w, _)| (w + 8.0).max(HEAD_GAP));
-                lay.routes[k] = route_ortho(boxes[e.from], boxes[e.to], &obstacles, &t, &pp[e.from], &pp[e.to], vertical, lane_of[&k], pair_count[&key(k)], step);
+                lay.routes[k] = route_ortho(boxes[e.from], boxes[e.to], &obstacles, &t, &pp[e.from], &pp[e.to], vertical, lane_of[&k], pair_count[&key(k)], step, LEG, PORT_TRIES);
             }
         }
         // labels, near the source of each line, clear of the lines and of each other
@@ -846,7 +847,7 @@ fn lane_offset(lane: usize) -> f32 {
 /// cheapest path (length plus a charge per bend) over the grid made by the obstacles' padded
 /// sides and the two boxes' centre lines. It leaves and enters the boxes along the flow axis
 /// (`vertical`: up and down), as the layout's own routes do. Falls back to the straight line between the boxes.
-fn route_grid(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], lane: usize, axis: Option<bool>) -> Vec<Pt> {
+pub(crate) fn route_grid(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], lane: usize, axis: Option<bool>, leg: f32) -> Vec<Pt> {
     let off = lane_offset(lane);
     let clampc = |r: Rect| (r.cx() + off.clamp(-(r.x1 - r.x0) * 0.5 + 3.0, (r.x1 - r.x0) * 0.5 - 3.0), r.cy() + off.clamp(-(r.y1 - r.y0) * 0.5 + 3.0, (r.y1 - r.y0) * 0.5 - 3.0));
     let (sa, sb) = (clampc(a), clampc(b));
@@ -863,8 +864,8 @@ fn route_grid(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], lane: us
     }
     // room to turn beside and beyond the two boxes
     for r in [a, b] {
-        xs.extend([r.x0 - MARGIN, r.x1 + MARGIN]);
-        ys.extend([r.y0 - MARGIN, r.y1 + MARGIN]);
+        xs.extend([r.x0 - leg, r.x1 + leg]);
+        ys.extend([r.y0 - leg, r.y1 + leg]);
         // side lanes, so edges that share a box need not share a line
         for k in [-1.0, 1.0] {
             let (lx, ly) = (r.cx() + k * LANE, r.cy() + k * LANE);
@@ -977,7 +978,7 @@ fn route_grid(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], lane: us
             if d == 4 && !along(nd) && axis.is_some() {
                 continue;
             }
-            if d != 4 && d != nd && (a.contains((xs[i], ys[j])) || b.contains((xs[i], ys[j]))) {
+            if d != 4 && d != nd && (grow(a, leg - MARGIN).contains((xs[i], ys[j])) || grow(b, leg - MARGIN).contains((xs[i], ys[j]))) {
                 continue;
             }
             let len = ((xs[w % nx] - xs[i]).abs() + (ys[w / nx] - ys[j]).abs()) * if drawn { 4.0 } else { 1.0 };
@@ -1123,25 +1124,25 @@ fn port_slots(r: Rect, s: Side, pref: f32, used: &[Pt], (lo, hi): (f32, f32)) ->
 }
 
 /// the right-angled routes from port `pa` (leaving through `sa`) to port `pb` (entering through `sb`)
-fn shapes(pa: Pt, sa: Side, pb: Pt, sb: Side) -> Option<Vec<Pt>> {
+fn shapes(pa: Pt, sa: Side, pb: Pt, sb: Side, leg: f32) -> Option<Vec<Pt>> {
     let (oa, ob) = (sa.out(), sb.out());
     let opposite = oa.0 == -ob.0 && oa.1 == -ob.1;
     if opposite {
         if sa.along_x() {
             let run = (pb.0 - pa.0) * oa.0;
-            if (pa.1 - pb.1).abs() < 0.5 && run >= LEG {
+            if (pa.1 - pb.1).abs() < 0.5 && run >= leg {
                 return Some(vec![pa, pb]);
             }
-            if run >= 2.0 * LEG {
+            if run >= 2.0 * leg {
                 let xm = (pa.0 + pb.0) * 0.5;
                 return Some(vec![pa, (xm, pa.1), (xm, pb.1), pb]);
             }
         } else {
             let run = (pb.1 - pa.1) * oa.1;
-            if (pa.0 - pb.0).abs() < 0.5 && run >= LEG {
+            if (pa.0 - pb.0).abs() < 0.5 && run >= leg {
                 return Some(vec![pa, pb]);
             }
-            if run >= 2.0 * LEG {
+            if run >= 2.0 * leg {
                 let ym = (pa.1 + pb.1) * 0.5;
                 return Some(vec![pa, (pa.0, ym), (pb.0, ym), pb]);
             }
@@ -1152,7 +1153,7 @@ fn shapes(pa: Pt, sa: Side, pb: Pt, sb: Side) -> Option<Vec<Pt>> {
         let corner = if sa.along_x() { (pb.0, pa.1) } else { (pa.0, pb.1) };
         let first = (corner.0 - pa.0) * oa.0 + (corner.1 - pa.1) * oa.1;
         let last = -((pb.0 - corner.0) * ob.0 + (pb.1 - corner.1) * ob.1);
-        if first >= LEG && last >= LEG {
+        if first >= leg && last >= leg {
             return Some(vec![pa, corner, pb]);
         }
     }
@@ -1169,7 +1170,7 @@ fn grow(r: Rect, by: f32) -> Rect {
 /// them), charged for running alongside or crossing the lines in `taken`. A straight line when
 /// the two boxes face each other; else one or two bends; round other boxes by the grid router.
 #[allow(clippy::too_many_arguments)]
-fn route_ortho(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], used_a: &[Pt], used_b: &[Pt], vertical: bool, lane: usize, lanes: usize, step: f32) -> Vec<Pt> {
+pub(crate) fn route_ortho(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], used_a: &[Pt], used_b: &[Pt], vertical: bool, lane: usize, lanes: usize, step: f32, leg: f32, tries: usize) -> Vec<Pt> {
     let (ca, cb) = ((a.cx(), a.cy()), (b.cx(), b.cy()));
     let pad: Vec<Rect> = {
         let (lx, hx, ly, hy) = (a.x0.min(b.x0) - NEAR, a.x1.max(b.x1) + NEAR, a.y0.min(b.y0) - NEAR, a.y1.max(b.y1) + NEAR);
@@ -1208,7 +1209,7 @@ fn route_ortho(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], used_a:
             for (t0, c0) in port_slots(a, sa, ta, used_a, ra) {
                 for (t1, c1) in port_slots(b, sb, tb, used_b, rb) {
                     let (p0, p1) = (sa.point(a, t0), sb.point(b, t1));
-                    let Some(route) = shapes(p0, sa, p1, sb) else { continue };
+                    let Some(route) = shapes(p0, sa, p1, sb, leg) else { continue };
                     let m = route.len();
                     let clear = route.windows(2).enumerate().all(|(i, w)| {
                         !pad.iter().any(|o| seg_hits(w[0], w[1], *o, 0.5)) && (i + 2 >= m || !seg_hits(w[0], w[1], pb_box, 0.5)) && (i == 0 || !seg_hits(w[0], w[1], pa_box, 0.5))
@@ -1230,13 +1231,12 @@ fn route_ortho(a: Rect, b: Rect, obstacles: &[Rect], taken: &[(Pt, Pt)], used_a:
     }
     // something is in the way of every simple shape: round it on the grid, trying other lanes
     // until the ends keep clear of the ones already there
-    let mut out = route_grid(a, b, obstacles, taken, lane, None);
-    for l in 0..6 {
-        let r = route_grid(a, b, obstacles, taken, lane + l, None);
-        let at = |p: Pt, used: &[Pt]| used.iter().all(|q| (q.0 - p.0).hypot(q.1 - p.1) >= PORT_GAP - 0.01);
-        if at(r[0], used_a) && at(r[r.len() - 1], used_b) {
+    let mut out = route_grid(a, b, obstacles, taken, lane, None, if leg > LEG { leg } else { MARGIN });
+    let at = |p: Pt, used: &[Pt]| used.iter().all(|q| (q.0 - p.0).hypot(q.1 - p.1) >= PORT_GAP - 0.01);
+    let ends_clear = |r: &[Pt]| at(r[0], used_a) && at(r[r.len() - 1], used_b);
+    if !ends_clear(&out) {
+        if let Some(r) = (1..tries).map(|l| route_grid(a, b, obstacles, taken, lane + l, None, if leg > LEG { leg } else { MARGIN })).find(|r| ends_clear(r)) {
             out = r;
-            break;
         }
     }
     out

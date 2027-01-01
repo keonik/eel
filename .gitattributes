@@ -1,1 +1,2 @@
 tests/corpus/dot-files/** -text
+tests/lines/** -text

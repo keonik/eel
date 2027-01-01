@@ -216,6 +216,8 @@ pub struct Document {
     /// `linkStyle default interpolate …`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_interpolate: Option<String>,
+    #[serde(skip)]
+    pub config_curve: Option<String>,
     /// `linkStyle default …`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_style: Option<Vec<String>>,
@@ -1124,6 +1126,7 @@ impl Builder {
             vertices: self.vertices,
             edges: self.edges,
             default_interpolate: self.default_interpolate,
+            config_curve: None,
             default_style: self.default_style,
             classes: self.classes,
             subgraphs: self.subgraphs,

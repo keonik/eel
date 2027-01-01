@@ -42,6 +42,7 @@ pub mod pinned;
 pub mod pins;
 pub mod layout;
 pub mod look;
+pub mod lines;
 pub mod markdown;
 pub mod mindmap;
 pub mod layout_io;

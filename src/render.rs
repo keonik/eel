@@ -2,6 +2,7 @@
 //! The SVG uses flat presentation attributes only (no CSS variables), so any
 //! rasteriser can draw it.
 use crate::layout::Size;
+use crate::lines::{Lines, Route};
 use crate::parse::{Card, Model};
 use crate::text::Metrics;
 use crate::theme::Theme;
@@ -54,6 +55,7 @@ pub struct Edge {
     pub pts: Vec<(f32, f32)>,
     pub a: usize,
     pub b: usize,
+    pub shape: Option<Route>,
 }
 
 type P = (f32, f32);
@@ -240,10 +242,31 @@ pub fn apply_vias(model: &Model, pos: &[P], boxes: &[BoxGeom], routed: &mut [Edg
         });
         if clear {
             routed[k].pts = pts;
+            routed[k].shape = None;
             used[k] = Some((key.clone(), via.clone()));
         }
     }
     used
+}
+
+pub fn route_shaped(model: &Model, pos: &[P], boxes: &[BoxGeom], lines: Lines) -> Vec<Edge> {
+    if lines == Lines::Straight {
+        return route(model, pos, boxes);
+    }
+    let rects: Vec<_> = (0..boxes.len()).map(|i| crate::pinned::Rect { x0: pos[i].0, y0: pos[i].1, x1: pos[i].0 + boxes[i].size.w, y1: pos[i].1 + boxes[i].size.h }).collect();
+    let rels: Vec<_> = model.rels.iter().map(|r| (r.a, r.b)).collect();
+    let marks: Vec<_> = model.rels.iter().map(|r| [marker_reach(r.ca), marker_reach(r.cb)]).collect();
+    let mut shapes = crate::lines::er_routes(&rects, &rels, &marks, lines);
+    let only_self = Model { rels: model.rels.iter().filter(|r| r.a == r.b).cloned().collect(), ..Default::default() };
+    let mut self_loops = route(&only_self, pos, boxes).into_iter();
+    rels.iter()
+        .zip(&mut shapes)
+        .zip(marks)
+        .map(|((&(a, b), shape), clear)| {
+            let shape = shape.take().unwrap_or_else(|| crate::lines::Route { points: self_loops.next().expect("a loop for every self relation").pts, lines, sweeps: Vec::new(), clear, radii: Vec::new() });
+            Edge { pts: shape.flatten(), a, b, shape: Some(shape) }
+        })
+        .collect()
 }
 
 pub fn route(model: &Model, pos: &[P], boxes: &[BoxGeom]) -> Vec<Edge> {
@@ -263,7 +286,7 @@ pub fn route(model: &Model, pos: &[P], boxes: &[BoxGeom]) -> Vec<Edge> {
             let y0 = pa.1 + HEAD_H + 6.0 + *k as f32 * 30.0;
             *k += 1;
             let x0 = pa.0 + sa.w;
-            edges.push(Edge { pts: vec![(x0, y0), (x0 + 34.0, y0), (x0 + 34.0, y0 + 20.0), (x0, y0 + 20.0)], a, b });
+            edges.push(Edge { pts: vec![(x0, y0), (x0 + 34.0, y0), (x0 + 34.0, y0 + 20.0), (x0, y0 + 20.0)], a, b, shape: None });
             continue;
         }
         let key = (a.min(b), a.max(b));
@@ -287,12 +310,12 @@ pub fn route(model: &Model, pos: &[P], boxes: &[BoxGeom]) -> Vec<Edge> {
                     let mut pts = vec![first];
                     pts.extend_from_slice(&path[1..path.len() - 1]);
                     pts.push(last);
-                    edges.push(Edge { pts, a, b });
+                    edges.push(Edge { pts, a, b, shape: None });
                     continue;
                 }
             }
         }
-        edges.push(Edge { pts: vec![p1, p2], a, b });
+        edges.push(Edge { pts: vec![p1, p2], a, b, shape: None });
     }
     edges
 }
@@ -454,15 +477,27 @@ pub fn svg(s: &Scene, m: &Metrics, meta: &str) -> String {
         }
         let _ = write!(o, "<g class=\"relation\" data-id=\"r{k}\" data-from=\"{}\" data-to=\"{}\" data-route=\"{route}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.5\">", esc(&s.model.entities[r.a].name), esc(&s.model.entities[r.b].name), t.line);
         let dash = if r.dashed { " stroke-dasharray=\"6 4\"" } else { "" };
+        let ends = match &e.shape {
+            Some(shape) => {
+                d.clear();
+                if shape.lines == Lines::Curved {
+                    shape.write_curve(&mut d);
+                } else {
+                    crate::flowdraw::smooth(&mut d, &shape.points, shape.clear);
+                }
+                &shape.points
+            }
+            None => &e.pts,
+        };
         let _ = write!(o, "<path d=\"{}\"{}/>", d, dash);
-        let n = e.pts.len();
+        let n = ends.len();
         let dir = |from: P, to: P| {
             let (dx, dy) = (to.0 - from.0, to.1 - from.1);
             let l = (dx * dx + dy * dy).sqrt().max(1e-3);
             (dx / l, dy / l)
         };
-        marker(&mut o, r.ca, e.pts[0], dir(e.pts[0], e.pts[1]), t);
-        marker(&mut o, r.cb, e.pts[n - 1], dir(e.pts[n - 1], e.pts[n - 2]), t);
+        marker(&mut o, r.ca, ends[0], dir(ends[0], ends[1]), t);
+        marker(&mut o, r.cb, ends[n - 1], dir(ends[n - 1], ends[n - 2]), t);
         o.push_str("</g>");
     }
 
@@ -536,8 +571,9 @@ pub(crate) fn label_spots(s: &Scene, m: &Metrics) -> Vec<Option<P>> {
         }
         let (tw, th) = (m.width(&r.label, FONT - 2.0) + 10.0, 17.0);
         let pill = |c: P| (c.0 - tw / 2.0, c.1 - th / 2.0, c.0 + tw / 2.0, c.1 + th / 2.0);
-        if e.pts.len() == 4 && e.pts[0].0 == e.pts[3].0 {
-            let c = (e.pts[1].0 + 24.0, e.pts[1].1); // self-relation: beside the loop
+        let drawn = e.shape.as_ref().map_or(&e.pts, |s| &s.points);
+        if (e.a == e.b || e.shape.is_none()) && drawn.len() == 4 && drawn[0].0 == drawn[3].0 {
+            let c = (drawn[1].0 + 24.0, drawn[1].1); // self-relation: beside the loop
             placed.push(pill(c));
             out[k] = Some(c);
             continue;

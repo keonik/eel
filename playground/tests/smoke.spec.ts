@@ -96,6 +96,27 @@ test("a link reproduces text, theme and dragged positions exactly", async ({ pag
   await expect(other.locator("#reset")).toBeEnabled();
 });
 
+test("the line shape changes the drawing and travels in the link", async ({ page, context }) => {
+  await page.goto("/");
+  await ready(page);
+  await show(page, "edit");
+  await page.fill("#src", "flowchart TD\n  A --> B\n  A --> C\n");
+  await show(page, "view");
+  const drawing = () => page.locator("#preview svg").evaluate((s) => s.outerHTML);
+  const straight = await drawing();
+  await page.selectOption("#lines", "orthogonal");
+  await expect.poll(drawing).not.toBe(straight);
+  await page.waitForFunction(() => location.hash.startsWith("#v1="));
+  await page.waitForTimeout(500);
+  const svg = await drawing();
+
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await ready(other);
+  expect(await other.inputValue("#lines")).toBe("orthogonal");
+  expect(await other.locator("#preview svg").evaluate((s) => s.outerHTML)).toBe(svg);
+});
+
 test("copy link puts the page's address on the clipboard", async ({ page, context, browserName }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");

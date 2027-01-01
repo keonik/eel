@@ -51,6 +51,7 @@ pub struct Params {
     /// the lines of the layout without pins as the drawing finishes them (right-angled, ends on
     pub drawn: Option<Drawn>,
     pub vias: Vec<(usize, Vec<(f32, f32)>)>,
+    pub keep_waypoints: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -61,7 +62,7 @@ pub struct Drawn {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { direction: Direction::TB, node_gap: 50.0, rank_gap: 50.0, edge_gap: 20.0, fan: 10.0, fast: false, sweeps: 0, threads: 0, pins: Vec::new(), port_stubs: false, own_edges: Vec::new(), drawn: None, vias: Vec::new() }
+        Params { direction: Direction::TB, node_gap: 50.0, rank_gap: 50.0, edge_gap: 20.0, fan: 10.0, fast: false, sweeps: 0, threads: 0, pins: Vec::new(), port_stubs: false, own_edges: Vec::new(), drawn: None, vias: Vec::new(), keep_waypoints: false }
     }
 }
 
@@ -1227,7 +1228,7 @@ fn layout_comp(inp: &CompIn) -> CompOut {
             let cr = (p1.0 - p0.0) * (p2.1 - p1.1) - (p1.1 - p0.1) * (p2.0 - p1.0);
             let dt = (p1.0 - p0.0) * (p2.0 - p1.0) + (p1.1 - p0.1) * (p2.1 - p1.1);
             let scale = (p1.0 - p0.0).abs() + (p1.1 - p0.1).abs() + (p2.0 - p1.0).abs() + (p2.1 - p1.1).abs();
-            if !(cr.abs() <= 1e-3 * scale && dt > 0.0) {
+            if p.keep_waypoints || !(cr.abs() <= 1e-3 * scale && dt > 0.0) {
                 pts[w] = p1;
                 w += 1;
             }

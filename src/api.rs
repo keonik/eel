@@ -5,6 +5,7 @@
 //! `theme` is a preset name (`look::PRESETS`); an empty string means `paper`. Theme files are not
 //! read here. Errors are eel's own messages, with line numbers where the parser has them.
 
+use crate::lines::Lines;
 use crate::{flow, run, scene, scene_export, text};
 
 const FONT_DATA: &[u8] = include_bytes!("../assets/Arimo.ttf");
@@ -21,10 +22,40 @@ fn preset(theme: &str) -> Result<String, String> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options<'a> {
+    pub theme: &'a str,
+    pub lines: &'a str,
+    pub layout: Option<&'a str>,
+}
+
+impl Options<'_> {
+    fn resolve(&self) -> Result<(String, Option<Lines>), String> {
+        let lines = if self.lines.is_empty() { None } else { Some(Lines::parse(self.lines)?) };
+        Ok((preset(self.theme)?, lines))
+    }
+}
+
+pub fn render_svg_with_options(src: &str, o: &Options) -> Result<String, String> {
+    let (theme, lines) = o.resolve()?;
+    Ok(draw(src, &theme, lines, false, o.layout)?.0)
+}
+
+pub fn to_excalidraw_with_options(src: &str, o: &Options) -> Result<String, String> {
+    let (theme, lines) = o.resolve()?;
+    Ok(draw(src, &theme, lines, true, o.layout)?.1.unwrap_or_default())
+}
+
+pub fn to_excalidraw_svg_with_options(src: &str, o: &Options) -> Result<String, String> {
+    let (theme, lines) = o.resolve()?;
+    let (svg, json) = draw(src, &theme, lines, true, o.layout)?;
+    Ok(crate::excalidraw_svg::embed(&svg, &json.unwrap_or_default()))
+}
+
 /// the diagram as SVG
 pub fn render_svg(src: &str, theme: &str) -> Result<String, String> {
     let theme = preset(theme)?;
-    Ok(draw(src, &theme, false, None)?.0)
+    Ok(draw(src, &theme, None, false, None)?.0)
 }
 
 /// the diagram as SVG with some boxes kept where `layout` puts them and every line routed around
@@ -37,35 +68,35 @@ pub fn render_svg(src: &str, theme: &str) -> Result<String, String> {
 /// id="eel-layout">` (ER diagrams always do), which is the text to pass back next time.
 pub fn render_svg_with_layout(src: &str, theme: &str, layout: &str) -> Result<String, String> {
     let theme = preset(theme)?;
-    Ok(draw(src, &theme, false, Some(layout))?.0)
+    Ok(draw(src, &theme, None, false, Some(layout))?.0)
 }
 
 /// the diagram as an Excalidraw scene (the contents of a `.excalidraw` file)
 pub fn to_excalidraw(src: &str) -> Result<String, String> {
-    Ok(draw(src, "paper", true, None)?.1.unwrap_or_default())
+    Ok(draw(src, "paper", None, true, None)?.1.unwrap_or_default())
 }
 
 /// [`to_excalidraw`] with boxes kept where `layout` puts them (see [`render_svg_with_layout`])
 pub fn to_excalidraw_with_layout(src: &str, layout: &str) -> Result<String, String> {
-    Ok(draw(src, "paper", true, Some(layout))?.1.unwrap_or_default())
+    Ok(draw(src, "paper", None, true, Some(layout))?.1.unwrap_or_default())
 }
 
 /// the diagram as SVG with its Excalidraw scene embedded (a `.excalidraw.svg` file)
 pub fn to_excalidraw_svg(src: &str, theme: &str) -> Result<String, String> {
     let theme = preset(theme)?;
-    let (svg, json) = draw(src, &theme, true, None)?;
+    let (svg, json) = draw(src, &theme, None, true, None)?;
     Ok(crate::excalidraw_svg::embed(&svg, &json.unwrap_or_default()))
 }
 
 /// [`to_excalidraw_svg`] with boxes kept where `layout` puts them (see [`render_svg_with_layout`])
 pub fn to_excalidraw_svg_with_layout(src: &str, theme: &str, layout: &str) -> Result<String, String> {
     let theme = preset(theme)?;
-    let (svg, json) = draw(src, &theme, true, Some(layout))?;
+    let (svg, json) = draw(src, &theme, None, true, Some(layout))?;
     Ok(crate::excalidraw_svg::embed(&svg, &json.unwrap_or_default()))
 }
 
 /// `(svg, excalidraw scene)`; the scene is built only when `want_scene`
-fn draw(src: &str, theme: &str, want_scene: bool, layout: Option<&str>) -> Result<(String, Option<String>), String> {
+fn draw(src: &str, theme: &str, lines: Option<Lines>, want_scene: bool, layout: Option<&str>) -> Result<(String, Option<String>), String> {
     let excal = scene::ExportFormat::Excalidraw;
     // ER diagrams read their layout in their own way (see `layout_io`)
     let pins = || -> Result<Option<crate::pins::Pins>, String> {
@@ -81,7 +112,8 @@ fn draw(src: &str, theme: &str, want_scene: bool, layout: Option<&str>) -> Resul
             let metrics = text::Metrics::new(FONT_DATA);
             let doc = crate::flowchart::parse_with(src, &crate::flowchart::Limits::NONE)?;
             let built = flow::build(&doc, &metrics);
-            let look = crate::look::Look::resolve(Some(theme), Some(src), "paper")?;
+            let mut look = crate::look::Look::resolve(Some(theme), Some(src), "paper")?;
+            look.lines = lines;
             let svg = flow::render_pinned(&built, &look, false, &metrics, flow::Format::Svg, pins.as_ref())?.out;
             let json = if want_scene { Some(flow::render_pinned(&built, &look, false, &metrics, flow::Format::Excalidraw, pins.as_ref())?.out) } else { None };
             Ok((svg, json))
@@ -113,7 +145,7 @@ fn draw(src: &str, theme: &str, want_scene: bool, layout: Option<&str>) -> Resul
                 Some(text) if !text.trim().is_empty() => crate::layout_io::read_text(text, &model).map_err(|e| format!("layout error: {e}"))?.0,
                 _ => Default::default(),
             };
-            let job = run::Job { theme: Some(theme.to_string()), source: Some(src.to_string()), ..Default::default() };
+            let job = run::Job { theme: Some(theme.to_string()), source: Some(src.to_string()), lines, ..Default::default() };
             let vias = layout.map(crate::layout_io::vias_text).unwrap_or_default();
             run::lay_er(&model, &job, &pinned, &vias, String::new(), |d| {
                 let json = want_scene.then(|| crate::excalidraw::write(&d.scene, d.metrics));

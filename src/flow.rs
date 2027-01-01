@@ -3,6 +3,7 @@
 use crate::flowchart::{self, Document, LabelType};
 use crate::flowdraw::{self, Cluster, Edge, Flow, Head, Node, Palette, Shape, Stroke, Style};
 use crate::layered;
+use crate::lines::{Lines, Route};
 use crate::text::Metrics;
 use std::collections::HashMap;
 
@@ -152,6 +153,8 @@ pub struct Built {
     pub clusters: Vec<layered::Cluster>,
     /// properties of `style` / `classDef` / `linkStyle` lines that are not drawn
     pub skipped: usize,
+    pub default_curve: Option<String>,
+    pub config_curve: Option<String>,
 }
 
 pub fn build(doc: &Document, m: &Metrics) -> Built {
@@ -266,9 +269,9 @@ pub fn build(doc: &Document, m: &Metrics) -> Built {
         if let Some(lines) = &e.style {
             skipped += style.apply(lines);
         }
-        edges.push(Edge { from: a, to: b, stroke, start, end, label: plain_label(&e.text, e.label_type), style, from_cluster: cluster_of(&e.start), to_cluster: cluster_of(&e.end), min_len: e.length.unwrap_or(1) });
+        edges.push(Edge { from: a, to: b, stroke, start, end, label: plain_label(&e.text, e.label_type), style, from_cluster: cluster_of(&e.start), to_cluster: cluster_of(&e.end), min_len: e.length.unwrap_or(1), curve: e.interpolate.clone() });
     }
-    Built { flow: Flow { nodes, edges, clusters: drawn_clusters }, direction: direction(&doc.direction), clusters, skipped }
+    Built { flow: Flow { nodes, edges, clusters: drawn_clusters }, direction: direction(&doc.direction), clusters, skipped, default_curve: doc.default_interpolate.clone(), config_curve: doc.config_curve.clone() }
 }
 
 /// lay out and draw; the SVG text
@@ -328,12 +331,17 @@ pub struct Flowed {
     pub layout: Option<String>,
     /// node ids in the pins that the diagram does not have
     pub unknown: Vec<String>,
+    pub unknown_curves: Vec<String>,
 }
 
 /// The layout of `built`: laid out as usual, with the nodes in `pins` (id -> top-left) fixed where
 /// they are and the edges routed around them. With `Some`, an SVG carries its layout in a
 /// `<metadata>` block, so it can be given back as the next `pins`.
 pub fn layout_pinned(built: &Built, m: &Metrics, fast: bool, pins: Option<&crate::pins::Pins>) -> (Vec<flowdraw::Sized>, layered::Layout, Vec<String>) {
+    layout_keeping(built, m, fast, pins, false, 0.0)
+}
+
+fn layout_keeping(built: &Built, m: &Metrics, fast: bool, pins: Option<&crate::pins::Pins>, keep_waypoints: bool, extra_gap: f32) -> (Vec<flowdraw::Sized>, layered::Layout, Vec<String>) {
     let sized = flowdraw::size_nodes(&built.flow, m);
     let nodes: Vec<layered::Node> = sized.iter().map(|s| layered::Node { w: s.w, h: s.h }).collect();
     let edges: Vec<layered::Edge> = built.flow.edges.iter().map(|e| layered::Edge { from: e.from, to: e.to, label: (!e.label.is_empty()).then(|| flowdraw::label_size(m, &e.label)), min_len: e.min_len }).collect();
@@ -341,8 +349,75 @@ pub fn layout_pinned(built: &Built, m: &Metrics, fast: bool, pins: Option<&crate
     let (pinned, unknown) = pins.map_or((vec![], vec![]), |p| crate::pins::resolve(p, &ids));
     let keys: Vec<Option<String>> = crate::pins::edge_keys(&flow_ends(built)).into_iter().map(Some).collect();
     let vias = pins.map_or(vec![], |p| crate::pins::resolve_vias(&p.vias, &keys).0);
-    let params = layered::Params { direction: built.direction, fast, pins: pinned, port_stubs: true, vias, ..Default::default() };
+    let params = layered::Params { direction: built.direction, fast, pins: pinned, port_stubs: true, vias, keep_waypoints, ..Default::default() };
+    let params = layered::Params { rank_gap: params.rank_gap + extra_gap, ..params };
     (sized, layered::layout(&nodes, &edges, &built.clusters, &params), unknown)
+}
+
+fn line_shapes(built: &Built, palette: &Palette) -> (Vec<Lines>, Vec<String>) {
+    let mut unknown: Vec<String> = Vec::new();
+    let mut shape = |name: &str| {
+        let known = Lines::from_mermaid(name);
+        if known.is_none() && !unknown.iter().any(|u| u == name) {
+            unknown.push(name.to_string());
+        }
+        known
+    };
+    let fallback = palette.lines.or_else(|| palette.curve.as_deref().and_then(&mut shape)).unwrap_or_default();
+    let shapes = built.flow.edges.iter().map(|e| e.curve.as_deref().or(built.default_curve.as_deref()).or(built.config_curve.as_deref()).and_then(&mut shape).unwrap_or(fallback)).collect();
+    (shapes, unknown)
+}
+
+struct LaidOut {
+    sized: Vec<flowdraw::Sized>,
+    lay: layered::Layout,
+    drawn: Vec<Option<Route>>,
+    label_sizes: Vec<(f32, f32)>,
+    unknown: Vec<String>,
+    unknown_curves: Vec<String>,
+}
+
+impl LaidOut {
+    fn new(built: &Built, m: &Metrics, fast: bool, pins: Option<&crate::pins::Pins>, palette: &Palette) -> LaidOut {
+        const MOST_EXTRA_GAP: f32 = 110.0;
+        let (shapes, unknown_curves) = line_shapes(built, palette);
+        let shaped = shapes.iter().any(|&s| s != Lines::Straight);
+        let (mut out, crowding) = LaidOut::at(built, m, fast, pins, &shapes, shaped, 0.0);
+        if crowding > 4.0 {
+            out = LaidOut::at(built, m, fast, pins, &shapes, shaped, crowding.min(MOST_EXTRA_GAP)).0;
+        }
+        out.unknown_curves = unknown_curves;
+        out
+    }
+
+    fn at(built: &Built, m: &Metrics, fast: bool, pins: Option<&crate::pins::Pins>, shapes: &[Lines], shaped: bool, extra_gap: f32) -> (LaidOut, f32) {
+        let (sized, lay, unknown) = layout_keeping(built, m, fast, pins, shaped, extra_gap);
+        let mut out = LaidOut { sized, lay, drawn: Vec::new(), label_sizes: Vec::new(), unknown, unknown_curves: Vec::new() };
+        let mut crowding = 0.0;
+        if shaped {
+            out.label_sizes = built.flow.edges.iter().map(|e| if e.label.is_empty() { (0.0, 0.0) } else { flowdraw::label_size(m, &e.label) }).collect();
+            let sideways = matches!(built.direction, layered::Direction::LR | layered::Direction::RL);
+            let routed = crate::lines::flow_routes(&built.flow, &out.sized, &out.placed(), shapes, sideways);
+            out.drawn = routed.routes;
+            for (k, at) in routed.moved_labels {
+                out.lay.labels[k] = Some(at);
+            }
+            crowding = routed.crowding;
+        }
+        (out, crowding)
+    }
+
+    fn placed(&self) -> flowdraw::Placed<'_> {
+        flowdraw::Placed { pos: &self.lay.pos, routes: &self.lay.routes, labels: &self.lay.labels, clusters: &self.lay.clusters, size: self.lay.size, drawn: &self.drawn, label_sizes: &self.label_sizes }
+    }
+
+    fn lines(&self, built: &Built) -> Vec<Vec<(f32, f32)>> {
+        if self.drawn.is_empty() {
+            return self.lay.routes.clone();
+        }
+        let placed = self.placed();
+        (0..built.flow.edges.len()).map(|k| flowdraw::final_line(&built.flow, &self.sized, &placed, k).map_or_else(Vec::new, |l| l.points)).collect()
+    }
 }
 
 /// the node ids at the two ends of each line
@@ -353,26 +428,26 @@ fn flow_ends(built: &Built) -> Vec<(String, String)> {
 pub fn render_pinned(built: &Built, palette: &Palette, fast: bool, m: &Metrics, format: Format, pins: Option<&crate::pins::Pins>) -> Result<Flowed, String> {
     let t = crate::clock::Instant::now();
     let t1 = t.elapsed();
-    let (sized, lay, unknown) = layout_pinned(built, m, fast, pins);
+    let laid = LaidOut::new(built, m, fast, pins, palette);
     let t2 = t.elapsed();
-    let placed = flowdraw::Placed { pos: &lay.pos, routes: &lay.routes, labels: &lay.labels, clusters: &lay.clusters, size: lay.size };
+    let (sized, lay, placed) = (&laid.sized, &laid.lay, laid.placed());
     let layout = pins.map(|_| {
         let list: Vec<_> = built.flow.nodes.iter().enumerate().map(|(i, n)| (n.id.clone(), lay.pos[i], (sized[i].w, sized[i].h))).collect();
-        let lines = crate::pins::edges_out(&flow_ends(built), &lay.routes, &lay.via_used, pins.map(|p| &p.vias), false);
+        let lines = crate::pins::edges_out(&flow_ends(built), &laid.lines(built), &lay.via_used, pins.map(|p| &p.vias), false);
         crate::pins::layout_json_with(&list, &lines)
     });
     let mut out = match format {
-        Format::Svg => flowdraw::draw(&built.flow, &sized, &placed, palette, m),
-        Format::Drawio => crate::flow_export::drawio(&built.flow, &sized, &placed, palette),
-        Format::Excalidraw => crate::flow_export::excalidraw(&built.flow, &sized, &placed, palette, m),
-        Format::Tldraw => crate::flow_export::tldraw(&built.flow, &sized, &placed, palette),
+        Format::Svg => flowdraw::draw(&built.flow, sized, &placed, palette, m),
+        Format::Drawio => crate::flow_export::drawio(&built.flow, sized, &placed, palette),
+        Format::Excalidraw => crate::flow_export::excalidraw(&built.flow, sized, &placed, palette, m),
+        Format::Tldraw => crate::flow_export::tldraw(&built.flow, sized, &placed, palette),
     };
     if let (Format::Svg, Some(j)) = (format, &layout) {
         out = crate::pins::embed(&out, j);
     }
     let t3 = t.elapsed();
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-    Ok(Flowed { out, phases: Phases { size: ms(t1), layout: ms(t2 - t1), svg: ms(t3 - t2) }, layout, unknown })
+    Ok(Flowed { out, phases: Phases { size: ms(t1), layout: ms(t2 - t1), svg: ms(t3 - t2) }, layout, unknown: laid.unknown, unknown_curves: laid.unknown_curves })
 }
 
 /// What is wrong with a laid-out flowchart: boxes on top of each other and lines through a box
@@ -421,11 +496,27 @@ pub enum EdgeStyle {
 
 /// lay out `built` (with `pins`) and report what is wrong with it
 pub fn check(built: &Built, m: &Metrics, fast: bool, pins: Option<&crate::pins::Pins>) -> Check {
-    let (sized, lay, _) = layout_pinned(built, m, fast, pins);
     let names: Vec<String> = built.flow.nodes.iter().map(|n| n.id.clone()).collect();
-    let rects: Vec<crate::pinned::Rect> = (0..names.len()).map(|i| crate::pinned::Rect { x0: lay.pos[i].0, y0: lay.pos[i].1, x1: lay.pos[i].0 + sized[i].w, y1: lay.pos[i].1 + sized[i].h }).collect();
+    let (sized, lay, _) = layout_pinned(built, m, fast, pins);
+    check_routes(built, names, &sized, &lay.pos, &lay.routes, EdgeStyle::Straight)
+}
+
+pub fn check_with(built: &Built, m: &Metrics, fast: bool, pins: Option<&crate::pins::Pins>, palette: &Palette) -> Check {
+    let laid = LaidOut::new(built, m, fast, pins, palette);
+    if laid.drawn.is_empty() {
+        return check(built, m, fast, pins);
+    }
+    let names: Vec<String> = built.flow.nodes.iter().map(|n| n.id.clone()).collect();
+    let placed = laid.placed();
+    let routes: Vec<_> = (0..built.flow.edges.len()).map(|k| placed.drawn[k].as_ref().map_or_else(|| placed.routes[k].clone(), |r| r.points.clone())).collect();
+    let right_angled = laid.drawn.iter().flatten().any(|r| r.lines == Lines::Orthogonal);
+    check_routes(built, names, &laid.sized, &laid.lay.pos, &routes, if right_angled { EdgeStyle::Orthogonal } else { EdgeStyle::Straight })
+}
+
+fn check_routes(built: &Built, names: Vec<String>, sized: &[flowdraw::Sized], pos: &[(f32, f32)], routes: &[Vec<(f32, f32)>], style: EdgeStyle) -> Check {
+    let rects: Vec<crate::pinned::Rect> = (0..names.len()).map(|i| crate::pinned::Rect { x0: pos[i].0, y0: pos[i].1, x1: pos[i].0 + sized[i].w, y1: pos[i].1 + sized[i].h }).collect();
     let ends: Vec<(usize, usize)> = built.flow.edges.iter().map(|e| (e.from, e.to)).collect();
-    measure(&names, &rects, &ends, &lay.routes, EdgeStyle::Straight)
+    measure(&names, &rects, &ends, routes, style)
 }
 
 /// What is wrong with a drawing: `rects[i]` is the box of node `names[i]`, `ends[k]` the two nodes

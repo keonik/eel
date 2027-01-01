@@ -6,11 +6,13 @@ import { decode, encode, type Doc, type Pins, type Vias } from "./state";
 import "./style.css";
 
 const THEMES = ["paper", "midnight", "blueprint", "sage", "ember", "mono", "base", "default", "forest", "dark", "neutral"];
+const LINES = ["straight", "curved", "orthogonal"];
 const DRAGGABLE = "g.node[data-id], g.entity[data-id]";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const srcEl = $<HTMLTextAreaElement>("src");
 const themeEl = $<HTMLSelectElement>("theme");
+const linesEl = $<HTMLSelectElement>("lines");
 const sampleEl = $<HTMLSelectElement>("sample");
 const previewEl = $("preview");
 const errorEl = $("error");
@@ -18,13 +20,14 @@ const hintEl = $("hint");
 const resetEl = $<HTMLButtonElement>("reset");
 const toastEl = $("toast");
 
-const doc: Doc = { src: SAMPLES.flowchart, theme: "paper", pins: {}, vias: {} };
+const doc: Doc = { src: SAMPLES.flowchart, theme: "paper", lines: "", pins: {}, vias: {} };
 let svg = "";
 let draggable = false;
 /** where eel put each box in the drawing now showing: the starting point of a drag */
 let boxes = new Map<string, Pt>();
 
 for (const t of THEMES) themeEl.add(new Option(t, t));
+for (const l of LINES) linesEl.add(new Option(`${l} lines`, l));
 for (const k of Object.keys(SAMPLES)) sampleEl.add(new Option(k, k));
 
 function layoutJson(pins: Pins, vias: Vias = doc.vias): string {
@@ -63,12 +66,12 @@ function draw(): void {
   let out: string | null = null;
   let err = "";
   try {
-    out = render_svg_with_layout(doc.src, doc.theme, layoutJson(doc.pins));
+    out = render_svg_with_layout(doc.src, doc.theme, layoutJson(doc.pins), doc.lines);
     draggable = true;
   } catch {
     // not a type that takes a layout (or a layout that no longer fits): draw it plainly
     try {
-      out = render_svg(doc.src, doc.theme);
+      out = render_svg(doc.src, doc.theme, doc.lines);
       draggable = false;
     } catch (e) {
       err = e instanceof Error ? e.message : String(e);
@@ -125,6 +128,10 @@ srcEl.addEventListener("input", () => {
 });
 themeEl.addEventListener("change", () => {
   doc.theme = themeEl.value;
+  changed();
+});
+linesEl.addEventListener("change", () => {
+  doc.lines = linesEl.value;
   changed();
 });
 sampleEl.addEventListener("change", () => {
@@ -565,7 +572,7 @@ function exportAs(kind: "svg" | "png" | "exc"): Promise<void> | void {
   try {
     if (kind === "svg") return download("diagram.svg", new Blob([svg], { type: "image/svg+xml" }));
     if (kind === "png") return pngOf(svg).then((b) => download("diagram.png", b)).catch((e) => toast(e.message));
-    const text = draggable && (Object.keys(doc.pins).length || Object.keys(doc.vias).length) ? to_excalidraw_svg_with_layout(doc.src, doc.theme, layoutJson(doc.pins)) : to_excalidraw_svg(doc.src, doc.theme);
+    const text = draggable && (Object.keys(doc.pins).length || Object.keys(doc.vias).length) ? to_excalidraw_svg_with_layout(doc.src, doc.theme, layoutJson(doc.pins), doc.lines) : to_excalidraw_svg(doc.src, doc.theme, doc.lines);
     download("diagram.excalidraw.svg", new Blob([text], { type: "image/svg+xml" }));
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e));
@@ -591,6 +598,8 @@ async function load(): Promise<void> {
   if (!THEMES.includes(doc.theme)) doc.theme = "paper";
   srcEl.value = doc.src;
   themeEl.value = doc.theme;
+  if (!LINES.includes(doc.lines)) doc.lines = "";
+  linesEl.value = doc.lines;
   draw();
 }
 
@@ -602,6 +611,7 @@ addEventListener("hashchange", async () => {
     Object.assign(doc, d);
     srcEl.value = doc.src;
     themeEl.value = THEMES.includes(doc.theme) ? doc.theme : "paper";
+    linesEl.value = LINES.includes(doc.lines) ? doc.lines : "";
     draw();
   }
 });

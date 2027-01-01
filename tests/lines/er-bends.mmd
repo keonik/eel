@@ -1,0 +1,37 @@
+erDiagram
+  CUSTOMER ||--o{ ORDER : places
+  CUSTOMER ||--o{ ADDRESS : has
+  CUSTOMER ||--o{ REVIEW : writes
+  ORDER ||--|{ ORDER_ITEM : contains
+  ORDER }o--|| ADDRESS : "ships to"
+  ORDER ||--o| PAYMENT : "paid by"
+  PRODUCT ||--o{ ORDER_ITEM : "appears in"
+  PRODUCT ||--o{ REVIEW : receives
+  CATEGORY ||--o{ PRODUCT : groups
+  CATEGORY |o--o{ CATEGORY : parent
+  SUPPLIER ||--o{ PRODUCT : supplies
+  CUSTOMER { uuid id PK
+    string email UK
+    string name }
+  ORDER { uuid id PK
+    uuid customer_id FK
+    uuid address_id FK
+    datetime placed_at }
+  ORDER_ITEM { uuid order_id FK
+    uuid product_id FK
+    int quantity }
+  PRODUCT { uuid id PK
+    uuid category_id FK
+    uuid supplier_id FK
+    string name
+    decimal price }
+  REVIEW { uuid id PK
+    uuid product_id FK
+    uuid customer_id FK
+    int stars }
+  ADDRESS { uuid id PK
+    uuid customer_id FK
+    string city }
+  SUPPLIER ||--o{ ORDER_ITEM : ships
+  CUSTOMER ||--o{ PRODUCT : wishes
+  ADDRESS ||--o{ SUPPLIER : "based at"

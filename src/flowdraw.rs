@@ -5,6 +5,7 @@
 //! the layout engine each box's size, and `draw` writes the SVG from the layout's positions and
 //! routes. The SVG is written straight into one pre-sized buffer.
 
+use crate::lines::{Lines, Route};
 use crate::text::Metrics;
 use std::fmt::Write;
 
@@ -170,6 +171,7 @@ pub struct Edge {
     pub to_cluster: Option<usize>,
     /// ranks the link spans at least (Mermaid's link length: `-->` is 1, `--->` is 2)
     pub min_len: u32,
+    pub curve: Option<String>,
 }
 
 pub struct Cluster {
@@ -287,6 +289,8 @@ pub struct Placed<'a> {
     pub labels: &'a [Option<(f32, f32)>],
     pub clusters: &'a [(f32, f32, f32, f32)],
     pub size: (f32, f32),
+    pub drawn: &'a [Option<Route>],
+    pub label_sizes: &'a [(f32, f32)],
 }
 
 fn esc(s: &str, out: &mut String) {
@@ -419,7 +423,7 @@ fn shape_svg(o: &mut String, shape: Shape, x: f32, y: f32, w: f32, h: f32, attrs
 }
 
 /// the corners of a polygonal shape, or None for the round and rectangular ones
-fn polygon(shape: Shape, x: f32, y: f32, w: f32, h: f32) -> Option<Vec<(f32, f32)>> {
+pub(crate) fn polygon(shape: Shape, x: f32, y: f32, w: f32, h: f32) -> Option<Vec<(f32, f32)>> {
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     Some(match shape {
         Shape::Diamond => vec![(cx, y), (x + w, cy), (cx, y + h), (x, cy)],
@@ -538,7 +542,7 @@ fn node_attrs(s: &Style, p: &Palette) -> String {
 }
 
 /// a path through `pts` with rounded corners
-fn smooth(o: &mut String, pts: &[(f32, f32)]) {
+pub(crate) fn smooth(o: &mut String, pts: &[(f32, f32)], clear: [f32; 2]) {
     let r = 10.0f32;
     let _ = write!(o, "M{:.1},{:.1}", pts[0].0, pts[0].1);
     for i in 1..pts.len() {
@@ -548,7 +552,7 @@ fn smooth(o: &mut String, pts: &[(f32, f32)]) {
         }
         let (a, b, c) = (pts[i - 1], pts[i], pts[i + 1]);
         let (l1, l2) = ((b.0 - a.0).hypot(b.1 - a.1), (c.0 - b.0).hypot(c.1 - b.1));
-        let k = r.min(l1 / 2.0).min(l2 / 2.0);
+        let k = crate::lines::clear_of_ends(pts, i, r.min(l1 / 2.0).min(l2 / 2.0), clear);
         if l1 < 0.01 || l2 < 0.01 || k < 0.5 {
             let _ = write!(o, "L{:.1},{:.1}", b.0, b.1);
             continue;
@@ -579,29 +583,53 @@ fn marker(o: &mut String, id: &str, head: Head, color: &str, start: bool) {
 /// The edge's route as drawn: its ends brought to the node outlines (or to a subgraph's border for
 /// a link that names one). None when there is nothing to draw (no route, or invisible).
 pub fn final_route(flow: &Flow, sized: &[Sized], placed: &Placed, k: usize) -> Option<Vec<(f32, f32)>> {
+    final_line(flow, sized, placed, k).map(|r| r.flatten())
+}
+
+pub fn final_line(flow: &Flow, sized: &[Sized], placed: &Placed, k: usize) -> Option<Route> {
     let e = &flow.edges[k];
-    let route = placed.routes.get(k)?;
-    if route.len() < 2 {
-        return None;
-    }
-    let mut pts = route.clone();
+    let shaped = placed.drawn.get(k).and_then(|r| r.as_ref());
+    let mut line = match shaped {
+        Some(r) => r.clone(),
+        None => {
+            let route = placed.routes.get(k).filter(|r| r.len() >= 2)?;
+            let mut pts = route.clone();
+            if e.from != e.to {
+                let (a, b) = (e.from, e.to);
+                let (sa, sb) = (&sized[a], &sized[b]);
+                pts[0] = clip(flow.nodes[a].shape, placed.pos[a].0, placed.pos[a].1, sa.w, sa.h, pts[1]);
+                let n = pts.len();
+                pts[n - 1] = clip(flow.nodes[b].shape, placed.pos[b].0, placed.pos[b].1, sb.w, sb.h, pts[n - 2]);
+                if !placed.drawn.is_empty() {
+                    pts = crate::lines::without_straight_points(&pts);
+                }
+            }
+            Route::straight(pts)
+        }
+    };
     if e.from != e.to {
-        let (a, b) = (e.from, e.to);
-        let (sa, sb) = (&sized[a], &sized[b]);
-        pts[0] = clip(flow.nodes[a].shape, placed.pos[a].0, placed.pos[a].1, sa.w, sa.h, pts[1]);
-        let n = pts.len();
-        pts[n - 1] = clip(flow.nodes[b].shape, placed.pos[b].0, placed.pos[b].1, sb.w, sb.h, pts[n - 2]);
         // a link to a subgraph stops at its border, not at the node inside it
         if let Some(&r) = e.from_cluster.and_then(|c| placed.clusters.get(c)) {
-            pts = leave_rect(&pts, r);
+            let before = line.points.len();
+            line.points = leave_rect(&line.points, r);
+            line.sweeps.drain(..(before - line.points.len()).min(line.sweeps.len()));
         }
         if let Some(&r) = e.to_cluster.and_then(|c| placed.clusters.get(c)) {
-            pts.reverse();
-            pts = leave_rect(&pts, r);
-            pts.reverse();
+            line.points.reverse();
+            line.points = leave_rect(&line.points, r);
+            line.points.reverse();
         }
     }
-    (pts.len() >= 2).then_some(pts)
+    (line.points.len() >= 2).then_some(line)
+}
+
+const BOLD_WIDER: f32 = 1.08;
+const TITLE_PATCH_PAD: f32 = 4.0;
+
+fn cluster_title(o: &mut String, c: &Cluster, (x, y, width): (f32, f32, f32), p: &Palette) {
+    let _ = write!(o, "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-weight=\"700\" fill=\"{}\">", x + width / 2.0, y + 19.0, c.style.color.as_deref().unwrap_or(&p.cluster_text));
+    esc(&c.title, o);
+    o.push_str("</text>");
 }
 
 pub fn draw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m: &Metrics) -> String {
@@ -628,14 +656,13 @@ pub fn draw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m: &Metr
         let _ = write!(o, "<defs>{defs}</defs>");
     }
 
+    let titles_above_lines = placed.drawn.iter().flatten().any(|r| r.lines != Lines::Straight);
     // subgraphs, outermost first (the layout lists parents before children)
     for (i, c) in flow.clusters.iter().enumerate() {
         let Some(&(x, y, cw, ch)) = placed.clusters.get(i) else { continue };
         let _ = write!(o, "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{cw:.1}\" height=\"{ch:.1}\" rx=\"6\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>", c.style.fill.as_deref().unwrap_or(&p.cluster_fill), c.style.stroke.as_deref().unwrap_or(&p.cluster_stroke), c.style.stroke_width.as_deref().unwrap_or("1"));
-        if !c.title.is_empty() {
-            let _ = write!(o, "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-weight=\"700\" fill=\"{}\">", x + cw / 2.0, y + 19.0, c.style.color.as_deref().unwrap_or(&p.cluster_text));
-            esc(&c.title, &mut o);
-            o.push_str("</text>");
+        if !titles_above_lines && !c.title.is_empty() {
+            cluster_title(&mut o, c, (x, y, cw), p);
         }
     }
 
@@ -644,12 +671,15 @@ pub fn draw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m: &Metr
         if e.stroke == Stroke::Invisible {
             continue;
         }
-        let Some(pts) = final_route(flow, sized, placed, k) else { continue };
-        let route = &pts;
+        let Some(line) = final_line(flow, sized, placed, k) else { continue };
         let color = line_color(e);
         let width = e.style.stroke_width.as_deref().unwrap_or(if e.stroke == Stroke::Thick { "3.5" } else { "1.8" });
         let _ = write!(o, "<path d=\"");
-        smooth(&mut o, route);
+        if line.lines == Lines::Curved {
+            line.write_curve(&mut o);
+        } else {
+            smooth(&mut o, &line.points, line.clear);
+        }
         let _ = write!(o, "\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{width}\"");
         match (e.stroke, &e.style.dash) {
             (_, Some(d)) => {
@@ -665,6 +695,15 @@ pub fn draw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m: &Metr
             let _ = write!(o, " marker-end=\"url(#{})\"", marker_id(e.end, &color, false));
         }
         o.push_str("/>");
+    }
+
+    if titles_above_lines {
+        for (c, &(x, y, cw, _)) in flow.clusters.iter().zip(placed.clusters).filter(|(c, _)| !c.title.is_empty()) {
+            let width = m.width(&c.title, FONT) * BOLD_WIDER + TITLE_PATCH_PAD * 2.0;
+            let fill = c.style.fill.as_deref().unwrap_or(&p.cluster_fill);
+            let _ = write!(o, "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{width:.1}\" height=\"{LINE_H:.1}\" rx=\"3\" fill=\"{fill}\"/>", x + (cw - width) / 2.0, y + 5.0);
+            cluster_title(&mut o, c, (x, y, cw), p);
+        }
     }
 
     // nodes
@@ -727,7 +766,7 @@ mod tests {
         for i in 0..shapes.len() - 1 {
             let stroke = [Stroke::Normal, Stroke::Thick, Stroke::Dotted][i % 3];
             let end = [Head::Arrow, Head::Circle, Head::Cross, Head::None][i % 4];
-            edges.push(Edge { from: i, to: i + 1, stroke, start: if i % 5 == 0 { Head::Arrow } else { Head::None }, end, label: if i % 2 == 0 { format!("link {i}") } else { String::new() }, style: Style::default(), from_cluster: None, to_cluster: None, min_len: 1 });
+            edges.push(Edge { from: i, to: i + 1, stroke, start: if i % 5 == 0 { Head::Arrow } else { Head::None }, end, label: if i % 2 == 0 { format!("link {i}") } else { String::new() }, style: Style::default(), from_cluster: None, to_cluster: None, min_len: 1, curve: None });
         }
         let flow = Flow { nodes, edges, clusters: vec![Cluster { title: "A group".into(), style: Style::default() }] };
         let sized = size_nodes(&flow, &m);
@@ -738,7 +777,7 @@ mod tests {
             vec![(a.0 + sa.w / 2.0, a.1 + sa.h / 2.0), (b.0 + sb.w / 2.0, b.1 + sb.h / 2.0)]
         }).collect();
         let labels: Vec<Option<(f32, f32)>> = flow.edges.iter().zip(&routes).map(|(e, r)| (!e.label.is_empty()).then(|| ((r[0].0 + r[1].0) / 2.0 - 25.0, (r[0].1 + r[1].1) / 2.0 - 10.0))).collect();
-        let placed = Placed { pos: &pos, routes: &routes, labels: &labels, clusters: &[(20.0, 30.0, 900.0, 300.0)], size: (960.0, 600.0) };
+        let placed = Placed { pos: &pos, routes: &routes, labels: &labels, clusters: &[(20.0, 30.0, 900.0, 300.0)], size: (960.0, 600.0), drawn: &[], label_sizes: &[] };
         let svg = draw(&flow, &sized, &placed, &Palette::by_name("default").unwrap(), &m);
         assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"));
         assert_eq!(svg.matches("class=\"node\"").count(), shapes.len());
