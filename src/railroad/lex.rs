@@ -195,10 +195,12 @@ impl Lexer<'_> {
     }
 
     /// `word(?:(?=%%)|(?!\S))`
-    fn header(&mut self, word: &str, p: usize) -> Option<usize> {
-        if !self.has(p, word) {
-            return None;
-        }
+    fn header(&mut self, beta: &str, p: usize) -> Option<usize> {
+        let word = if self.has(p, beta) {
+            beta
+        } else {
+            beta.strip_suffix("-beta").filter(|bare| self.has(p, bare) && crate::shared::prep::at_diagram_start(self.s, p))?
+        };
         let q = p + word.len();
         let ok = q >= self.n || self.is_space_at(q).is_some() || (self.at(q) == b'%' && self.at(q + 1) == b'%');
         if ok { self.m(HEADER, q) } else { None }

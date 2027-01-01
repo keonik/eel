@@ -85,7 +85,7 @@ fn detect(text: &str) -> bool {
                 None => return false,
             }
         } else {
-            return rest.starts_with("venn-beta");
+            return rest.starts_with("venn-beta") || crate::diagrams::word(rest, "venn");
         }
     }
 }
@@ -109,7 +109,8 @@ mod tests {
     fn rejects_what_mermaid_rejects() {
         assert!(parse("venn-beta\n union A,B").is_err());
         assert!(parse("venn-beta\n set A\n union A").is_err());
-        assert!(parse("venn\n set A").is_err());
+        assert!(parse("vennDiagram\n set A").is_err());
+        assert!(parse("venn-alpha\n set A").is_err());
         assert!(parse("venn-beta\n set A B").is_err());
         assert!(parse("graph TD\n A-->B").is_err());
     }

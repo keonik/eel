@@ -22,6 +22,17 @@ if (process.env.SOURCES_JSON) {
 const fx = process.env.SOURCES_JSON ? undefined : process.env.FIXTURES;
 if (fx) for (const f of fs.readdirSync(fx).sort()) if (f.endsWith('.mmd')) cases.push({ id: 'e2e/' + f, source: fs.readFileSync(path.join(fx, f), 'utf8') });
 
+const walk = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.name === 'node_modules' ? [] : e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.md') ? [path.join(dir, e.name)] : []).sort() : [];
+if (!process.env.SOURCES_JSON)
+  for (const root of ['docs', 'packages/docs', 'v13/docs'])
+    for (const f of walk(path.join(repo, root))) {
+      let n = 0;
+      for (const m of fs.readFileSync(f, 'utf8').matchAll(/```mermaid[^\n]*\n([\s\S]*?)```/g)) {
+        if (/^\s*erDiagram/.test(m[1])) cases.push({ id: `doc/${path.relative(repo, f)}#${n}`, source: m[1] });
+        n++;
+      }
+    }
+
 const strip = (o) => JSON.parse(JSON.stringify(o, (k, v) => (k === 'id' || k === 'warnings' ? undefined : v)));
 const seen = new Map();
 const out = [];

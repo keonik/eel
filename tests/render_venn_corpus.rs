@@ -176,7 +176,7 @@ fn absurd_inputs_do_not_panic_and_still_draw() {
 
 #[test]
 fn rejected_text_is_an_error_not_a_panic() {
-    for src in ["", "venn", "venn-beta\n union A,B", "graph TD\n A-->B", "venn-beta\n set", "venn-beta\n set A\n union A"] {
+    for src in ["", "venn-alpha", "venn-beta\n union A,B", "graph TD\n A-->B", "venn-beta\n set", "venn-beta\n set A\n union A"] {
         assert!(eel::venn::render(src, "default", false).is_err(), "{src:?}");
     }
 }

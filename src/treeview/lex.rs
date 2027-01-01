@@ -184,7 +184,7 @@ pub(crate) fn box_drawing(text: &str) -> Result<Option<String>, String> {
     }
     let mut lines: Vec<&str> = text.split('\n').collect();
     lines.push("");
-    let Some(header) = lines.iter().position(|l| js_trim(l) == HEADER) else { return Ok(None) };
+    let Some(header) = lines.iter().position(|l| js_trim(l) == HEADER || js_trim(l) == "treeView") else { return Ok(None) };
     let width = segment_width(&lines[header + 1..]);
     if width == 0 {
         return Ok(None);
@@ -385,8 +385,13 @@ impl Lexer<'_> {
 
     fn scan(&mut self, p: usize) -> Option<usize> {
         let c = self.at(p);
-        if self.s[p..].starts_with(HEADER) {
-            let e = p + HEADER.len();
+        let header = if self.s[p..].starts_with(HEADER) {
+            Some(HEADER)
+        } else {
+            (self.s[p..].starts_with("treeView") && crate::shared::prep::at_diagram_start(self.s, p)).then_some("treeView")
+        };
+        if let Some(header) = header {
+            let e = p + header.len();
             let d = self.s[e..].chars().next();
             if d.is_none_or(is_js_space) || (d == Some('%') && self.at(e + 1) == b'%') {
                 let bare = self.bare_name(p);

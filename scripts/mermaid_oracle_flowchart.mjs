@@ -38,7 +38,7 @@ if (process.env.SOURCES_JSON) {
     cases.push({ id: 'e2e/' + path.relative(path.join(repo, 'e2e/diagrams/flowchart'), f), source: fs.readFileSync(f, 'utf8'), always: true });
   for (const f of walk(path.join(repo, 'dev-diagrams'), '.mmd'))
     cases.push({ id: 'dev/' + path.relative(path.join(repo, 'dev-diagrams'), f), source: fs.readFileSync(f, 'utf8') });
-  for (const root of ['docs', 'v13/docs'])
+  for (const root of ['docs', 'packages/docs', 'v13/docs'])
     if (fs.existsSync(path.join(repo, root)))
       for (const f of walk(path.join(repo, root), '.md')) {
         const text = fs.readFileSync(f, 'utf8');

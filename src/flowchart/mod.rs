@@ -78,7 +78,7 @@ pub fn parse_with(src: &str, limits: &Limits) -> Result<Document, String> {
     builder.reserve(toks.len());
     let mut parser = parse::Parser::new(&prepared.text, &toks, builder, limits.max_depth);
     let keyword = parser.header()?;
-    let swimlane = keyword == "swimlane-beta" && prepared.swimlane;
+    let swimlane = matches!(keyword, "swimlane" | "swimlane-beta") && prepared.swimlane;
     parser.document()?;
     Ok(parser.b.into_document(prepared.title, swimlane))
 }

@@ -256,6 +256,10 @@ impl Lexer<'_> {
                 return self.m(K::JsonDeclarationStart, e);
             }
         }
+        let end = self.word(p);
+        if end == p + 7 && t[p..].starts_with(b"usecase") && t.get(end) != Some(&b'-') && crate::shared::prep::at_diagram_start(self.s, p) {
+            return self.m(K::Usecase, end);
+        }
         for (word, kind) in KEYWORDS {
             let w = word.as_bytes();
             let any_case = matches!(kind, K::Include | K::Extend);

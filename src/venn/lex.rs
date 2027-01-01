@@ -240,6 +240,10 @@ impl Lexer<'_> {
             self.emit(K::Venn, p, p + 9);
             return true;
         }
+        if lc == b'v' && self.keyword("venn", p) && self.at(p + 4) != b'-' && crate::shared::prep::at_diagram_start(self.s, p) {
+            self.emit(K::Venn, p, p + 4);
+            return true;
+        }
         if lc == b's' && self.keyword("set", p) {
             self.indent = true;
             self.emit(K::Set, p, p + 3);

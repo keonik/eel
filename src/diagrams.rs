@@ -39,27 +39,32 @@ static TABLE: &[Entry] = &[
     entry!("agentflow", agentflow, |h| word(h, "agentflow") || word(h, "agentflow-beta")),
     entry!("mindmap", mindmap, |h| h.starts_with("mindmap")),
     entry!("treemap", treemap, |h| h.starts_with("treemap")),
-    entry!("treeview", treeview, |h| h.starts_with("treeView-beta")),
+    entry!("treeview", treeview, |h| h.starts_with("treeView-beta") || word(h, "treeView")),
     entry!("journey", journey, |h| h.starts_with("journey")),
     entry!("timeline", timeline, |h| h.starts_with("timeline")),
     entry!("kanban", kanban, |h| h.starts_with("kanban")),
     entry!("pie", pie, |h| word(h, "pie")),
     entry!("quadrant", quadrant, |h| h.starts_with("quadrantChart")),
     entry!("xychart", xychart, |h| h.starts_with("xychart")),
-    entry!("radar", radar, |h| word(h, "radar-beta")),
+    entry!("radar", radar, |h| word(h.trim_end_matches(':'), "radar-beta") || word(h, "radar") || h.starts_with("radar:") || h.starts_with("radar-beta:")),
     entry!("sankey", sankey, |h| h.starts_with("sankey")),
     entry!("packet", packet, |h| h.starts_with("packet")),
     entry!("block", block, |h| h.starts_with("block")),
     entry!("gantt", gantt, |h| h.starts_with("gantt")),
-    entry!("venn", venn, |h| h.starts_with("venn-beta")),
-    entry!("ishikawa", ishikawa, |h| word(h, "ishikawa") || word(h, "ishikawa-beta")),
-    entry!("wardley", wardley, |h| h.to_ascii_lowercase().starts_with("wardley-beta")),
+    entry!("venn", venn, |h| h.starts_with("venn-beta") || word(h, "venn")),
+    entry!("ishikawa", ishikawa, |h| {
+        h.to_ascii_lowercase().strip_prefix("ishikawa").is_some_and(|r| r.chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_')))
+    }),
+    entry!("wardley", wardley, |h| {
+        let l = h.to_ascii_lowercase();
+        l.starts_with("wardley-beta") || word(&l, "wardley")
+    }),
     entry!("railroad", railroad, |h| {
         let l = h.to_ascii_lowercase();
-        ["railroad-beta", "railroad-ebnf-beta", "railroad-abnf-beta", "railroad-peg-beta"].iter().any(|w| word(&l, w))
+        ["railroad", "railroad-ebnf", "railroad-abnf", "railroad-peg"].iter().any(|w| word(&l, w) || l.starts_with(&format!("{w}-beta")))
     }),
-    entry!("cynefin", cynefin, |h| h.strip_prefix("cynefin-beta").is_some_and(|r| r.chars().next().is_none_or(|c| c.is_whitespace() || c == ':'))),
-    entry!("usecase", usecase, |h| word(h, "usecase-beta")),
+    entry!("cynefin", cynefin, |h| ["cynefin-beta", "cynefin"].iter().any(|w| h.strip_prefix(w).is_some_and(|r| r.chars().next().is_none_or(|c| c.is_whitespace() || c == ':')))),
+    entry!("usecase", usecase, |h| word(h, "usecase-beta") || word(h, "usecase")),
 ];
 
 /// the name of the diagram type whose header is `first`

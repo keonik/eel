@@ -328,6 +328,9 @@ impl<'a> Lexer<'a> {
         if rest.starts_with("wardley-beta") {
             return self.m(K::WardleyBeta, p + 12);
         }
+        if crate::diagrams::word(rest, "wardley") && crate::shared::prep::at_diagram_start(self.t, p) {
+            return self.m(K::WardleyBeta, p + 7);
+        }
         for (w, k) in KEYWORDS {
             if rest.starts_with(w) {
                 return self.m(k, p + w.len());

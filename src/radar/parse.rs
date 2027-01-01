@@ -85,6 +85,9 @@ fn lex(text: &str) -> Vec<Tok> {
                 return Some((RADAR_BETA, q));
             }
         } else {
+            if lx.starts(p, "radar") && crate::shared::prep::at_diagram_start(text, p) && (lx.at(p + 5) == b':' || lx.boundary(p + 5)) {
+                return Some((RADAR_BETA, p + 5));
+            }
             for (w, k) in WORDS {
                 if lx.starts(p, w) {
                     let q = p + w.len();
@@ -192,7 +195,8 @@ struct CurveNode {
 }
 
 pub(super) fn parse(prep: &Prepared, max_nodes: usize) -> R<Document> {
-    if !crate::chartkit::detect_start(&prep.text).starts_with("radar-beta") {
+    let start = crate::chartkit::detect_start(&prep.text);
+    if !(start.starts_with("radar-beta") || crate::diagrams::word(start, "radar")) {
         return Err("not a radar chart".into());
     }
     let toks = lex(&prep.text);
