@@ -52,3 +52,56 @@ fn every_self_relation_in_the_corpus_touches_its_table() {
     let off: Vec<String> = cases.as_array().unwrap().iter().filter_map(|c| render_svg(c["source"].as_str()?, "").ok()).flat_map(|svg| self_loop_ends_off_their_box(&svg)).collect();
     assert_eq!(off, Vec::<String>::new());
 }
+
+type Area = (f32, f32, f32, f32);
+
+const MARK_HALF_WIDTH: f32 = 8.0;
+
+fn overlap(a: Area, b: Area) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+
+fn loops_and_labels(svg: &str) -> (Vec<Area>, Vec<Area>) {
+    let loops = svg
+        .split("<g class=\"relation\"")
+        .skip(1)
+        .filter(|r| attr(r, "data-from") == attr(r, "data-to"))
+        .map(|r| {
+            let n = numbers(attr(r, "data-route"));
+            let (xs, ys): (Vec<f32>, Vec<f32>) = n.chunks(2).map(|p| (p[0], p[1])).unzip();
+            let least = |v: &[f32]| v.iter().copied().fold(f32::MAX, f32::min);
+            let most = |v: &[f32]| v.iter().copied().fold(f32::MIN, f32::max);
+            (least(&xs), least(&ys) - MARK_HALF_WIDTH, most(&xs), most(&ys) + MARK_HALF_WIDTH)
+        })
+        .collect();
+    let labels = svg
+        .split("<g class=\"label\"")
+        .skip(1)
+        .map(|l| {
+            let [x, y, w, h] = ["x", "y", "width", "height"].map(|k| attr(l, k).parse::<f32>().unwrap());
+            (x, y, x + w, y + h)
+        })
+        .collect();
+    (loops, labels)
+}
+
+#[test]
+fn several_self_relations_and_their_labels_do_not_overlap() {
+    let relations = "erDiagram\n  A |o--o{ A : parent\n  A ||--o{ A : \"is the manager of\"\n  A }|--|{ A : twin\n";
+    for (rows, count) in ["", "  A { int id }\n"].into_iter().flat_map(|rows| [(rows, 2), (rows, 3)]) {
+        let src: String = relations.lines().take(count + 1).map(|l| format!("{l}\n")).collect::<String>() + rows;
+        let svg = render_svg(&src, "").unwrap();
+        assert_eq!(self_loop_ends_off_their_box(&svg), Vec::<String>::new(), "{src}");
+        let (loops, labels) = loops_and_labels(&svg);
+        assert_eq!((loops.len(), labels.len()), (count, count));
+        let view = numbers(attr(&svg, "viewBox"));
+        for (i, &label) in labels.iter().enumerate() {
+            assert!(label.2 <= view[0] + view[2], "{src}label {i} is cut off");
+            assert!(loops.iter().all(|&l| !overlap(label, l)), "{src}label {i} is on a loop");
+            assert!(labels[i + 1..].iter().all(|&l| !overlap(label, l)), "{src}label {i} is on a label");
+        }
+        for (i, &a) in loops.iter().enumerate() {
+            assert!(loops[i + 1..].iter().all(|&b| !overlap(a, b)), "{src}loop {i} is on a loop");
+        }
+    }
+}
