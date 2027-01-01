@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/keonik/eel/compare/v0.8.0...v0.8.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* accept every diagram header Mermaid 13 accepts ([#44](https://github.com/keonik/eel/issues/44)) ([3390a31](https://github.com/keonik/eel/commit/3390a3176dc2f9e7695569877c528f0ab630c1f7))
+
 ## [0.8.0](https://github.com/keonik/eel/compare/v0.7.0...v0.8.0) (2026-12-26)
 
 
