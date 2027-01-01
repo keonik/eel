@@ -254,6 +254,7 @@ impl Boxes {
 
 const NOBODY: usize = usize::MAX;
 const PORT_GAP: f32 = 16.0;
+const SHORTEST_KEPT_LEG: f32 = 10.0;
 const TRACK: f32 = 10.0;
 const CLOSEST_TRACK: f32 = 6.0;
 const JOG: f32 = 8.0;
@@ -382,7 +383,7 @@ pub(crate) fn flow_routes(flow: &Flow, sized: &[Sized], placed: &Placed, lines: 
         let mut i = 0;
         way.retain(|p| {
             i += 1;
-            i == 1 || i == n || ((p.1 - first).abs() >= HEAD_ROOM && (p.1 - last).abs() >= HEAD_ROOM)
+            i == 1 || i == n || ((p.1 - first).abs() >= SHORTEST_KEPT_LEG && (p.1 - last).abs() >= SHORTEST_KEPT_LEG)
         });
         straighten(&mut way, &solid, own);
         let down = way[0].1 < way[way.len() - 1].1;
@@ -437,6 +438,10 @@ pub(crate) fn flow_routes(flow: &Flow, sized: &[Sized], placed: &Placed, lines: 
         out[k] = Some(Route { points, lines: lines[k], sweeps: Vec::new(), clear: head_room(e), radii: Vec::new() });
     }
 
+    let ends_of = |e: &crate::flowdraw::Edge| Ends { need: head_room(e), group: [e.from_cluster, e.to_cluster].map(|c| c.and_then(|c| placed.clusters.get(c)).map(|&(x, y, w, h)| {
+        let (a, b) = (turn((x, y)), turn((x + w, y + h)));
+        Rect { x0: a.0, y0: a.1, x1: b.0, y1: b.1 }
+    })) };
     for (k, e) in flow.edges.iter().enumerate() {
         let Some(route) = &mut out[k] else { continue };
         let own = [e.from, e.to];
@@ -445,9 +450,21 @@ pub(crate) fn flow_routes(flow: &Flow, sized: &[Sized], placed: &Placed, lines: 
             let r = nodes[node];
             (x >= r.x0 + PORT_INSET && x <= r.x1 - PORT_INSET).then(|| (x, outline_y(shape_of(node), r, x, next.1 > end.1, sideways)))
         };
-        keep_gap(&mut route.points, &solid, own, slide);
+        keep_gap(&mut route.points, &solid, own, &ends_of(e), slide);
+    }
+    for (k, e) in flow.edges.iter().enumerate() {
+        let others: Vec<(Pt, Pt)> = out.iter().enumerate().filter(|&(i, _)| i != k).filter_map(|(_, r)| r.as_ref()).flat_map(|r| r.points.windows(2).map(|w| (w[0], w[1]))).collect();
+        if let Some(route) = &mut out[k] {
+            lead_into_heads(&mut route.points, &solid, [e.from, e.to], &ends_of(e), &others);
+        }
+    }
+    for (k, e) in flow.edges.iter().enumerate() {
+        let Some(route) = &mut out[k] else { continue };
+        let own = [e.from, e.to];
+        let jog_starts: Vec<Pt> = jogs.iter().filter(|j| j.edge == k).map(|j| route.points[j.at]).collect();
         if route.lines == Lines::Curved {
-            route.sweeps = sweeps(route, &jogs, k, &solid, own);
+            drop_crowding_waypoints(&mut route.points);
+            route.sweeps = sweeps(route, &jog_starts, &solid, own);
             route.radii = radii(route, &solid, own);
         } else {
             route.points = without_straight_points(&route.points);
@@ -456,20 +473,46 @@ pub(crate) fn flow_routes(flow: &Flow, sized: &[Sized], placed: &Placed, lines: 
             *p = turn(*p);
         }
     }
+    let mut moved_labels = Vec::new();
     for (k, e) in flow.edges.iter().enumerate() {
-        if e.from != e.to || lines[k] != Lines::Curved || e.stroke == Stroke::Invisible {
+        if e.from != e.to || lines[k] == Lines::Straight || e.stroke == Stroke::Invisible {
             continue;
         }
-        out[k] = placed.routes.get(k).filter(|r| r.len() == 4).map(|r| Route { points: r.clone(), lines: Lines::Curved, sweeps: vec![true], clear: head_room(e), radii: Vec::new() });
+        let Some(r) = placed.routes.get(k).filter(|r| r.len() == 4) else { continue };
+        let (points, by) = widened_loop(r, head_room(e));
+        if let (false, Some(Some((x, y)))) = (e.label.is_empty(), placed.labels.get(k)) {
+            moved_labels.push((k, (x + by.0, y + by.1)));
+        }
+        out[k] = Some(Route { points, lines: lines[k], sweeps: vec![lines[k] == Lines::Curved], clear: head_room(e), radii: Vec::new() });
     }
-    let moved_labels = stray_labels(flow, placed, &out);
+    moved_labels.extend(stray_labels(flow, placed, &out));
     Routed { routes: out, moved_labels, crowding }
 }
 
-const HEAD_ROOM: f32 = 10.0;
+const LINE_AROUND_A_HEAD: f32 = 6.0;
+const SHORTEST_STUB: f32 = 6.0;
 
 fn head_room(e: &crate::flowdraw::Edge) -> [f32; 2] {
-    [e.start, e.end].map(|h| if h == crate::flowdraw::Head::None { 0.0 } else { HEAD_ROOM })
+    use crate::flowdraw::Head;
+    [e.start, e.end].map(|h| match h {
+        Head::None => 0.0,
+        Head::Arrow => 8.1 + LINE_AROUND_A_HEAD + 0.2,
+        Head::Circle => 9.0 + LINE_AROUND_A_HEAD + 0.2,
+        Head::Cross => 9.2 + LINE_AROUND_A_HEAD + 0.2,
+    })
+}
+
+const LOOP_CORNER: f32 = 8.0;
+
+fn widened_loop(route: &[Pt], need: [f32; 2]) -> (Vec<Pt>, Pt) {
+    let mut points = route.to_vec();
+    let leg = dist(points[0], points[1]);
+    let extra = (need[0].max(need[1]) + LOOP_CORNER - leg).max(0.0);
+    let by = ((points[1].0 - points[0].0) / leg.max(1e-3) * extra, (points[1].1 - points[0].1) / leg.max(1e-3) * extra);
+    for p in &mut points[1..3] {
+        *p = (p.0 + by.0, p.1 + by.1);
+    }
+    (points, by)
 }
 
 fn follow(path: &[Pt], solid: &Boxes, own: [usize; 2], a: Rect, b: Rect) -> Option<Vec<Pt>> {
@@ -754,7 +797,118 @@ fn boxes_near(points: &[Pt], solid: &Boxes, own: [usize; 2]) -> usize {
     points.windows(2).map(|w| solid.count(w[0], w[1], own, -BOX_GAP)).sum()
 }
 
-fn keep_gap(points: &mut [Pt], solid: &Boxes, own: [usize; 2], slide: impl Fn(Pt, Pt, f32) -> Option<Pt>) {
+struct Ends {
+    need: [f32; 2],
+    group: [Option<Rect>; 2],
+}
+
+impl Ends {
+    fn runs(&self, points: &[Pt]) -> [f32; 2] {
+        let mut back = points.to_vec();
+        back.reverse();
+        [run_to_turn(points, self.group[0]).0, run_to_turn(&back, self.group[1]).0]
+    }
+
+    fn kept(&self, before: &[Pt], after: &[Pt]) -> bool {
+        let (old, new) = (self.runs(before), self.runs(after));
+        (0..2).all(|i| new[i] >= old[i].min(self.need[i]) - 0.05)
+    }
+}
+
+fn run_to_turn(points: &[Pt], group: Option<Rect>) -> (f32, usize) {
+    let heading = |a: Pt, b: Pt| {
+        let l = dist(a, b).max(1e-3);
+        ((b.0 - a.0) / l, (b.1 - a.1) / l)
+    };
+    let inside = |p: Pt, r: Rect| p.0 >= r.x0 && p.0 <= r.x1 && p.1 >= r.y0 && p.1 <= r.y1;
+    let (mut from, mut first) = (points[0], 0);
+    if let Some(r) = group {
+        while first + 2 < points.len() && inside(points[first + 1], r) {
+            first += 1;
+        }
+        let (a, b) = (points[first], points[first + 1]);
+        from = a;
+        if inside(a, r) && !inside(b, r) {
+            let way = heading(a, b);
+            let border = if way.0.abs() > way.1.abs() { (if way.0 > 0.0 { r.x1 } else { r.x0 } - a.0) / way.0 } else { (if way.1 > 0.0 { r.y1 } else { r.y0 } - a.1) / way.1 };
+            from = (a.0 + way.0 * border, a.1 + way.1 * border);
+        }
+    }
+    let way = heading(points[first], points[first + 1]);
+    let mut last = first + 1;
+    while last + 1 < points.len() && {
+        let next = heading(points[last], points[last + 1]);
+        dist(points[last], points[last + 1]) < 0.05 || way.0 * next.0 + way.1 * next.1 > 0.999
+    } {
+        last += 1;
+    }
+    (dist(from, points[last]), last)
+}
+
+fn alongside(run: &[Pt], others: &[(Pt, Pt)]) -> usize {
+    let beside = |a: Pt, b: Pt, c: Pt, d: Pt| {
+        [0, 1].iter().any(|&axis| {
+            let flat = |p: Pt| if axis == 0 { (p.0, p.1) } else { (p.1, p.0) };
+            let (a, b, c, d) = (flat(a), flat(b), flat(c), flat(d));
+            let shared = a.0.max(b.0).min(c.0.max(d.0)) - a.0.min(b.0).max(c.0.min(d.0));
+            (a.1 - b.1).abs() < 0.5 && (c.1 - d.1).abs() < 0.5 && (a.1 - c.1).abs() < CLOSEST_TRACK && shared > JOG
+        })
+    };
+    run.windows(2).map(|w| others.iter().filter(|o| beside(w[0], w[1], o.0, o.1)).count()).sum()
+}
+
+fn lead_into_heads(points: &mut [Pt], solid: &Boxes, own: [usize; 2], ends: &Ends, others: &[(Pt, Pt)]) {
+    for end in [0, 1] {
+        let mut way = points.to_vec();
+        if end == 1 {
+            way.reverse();
+        }
+        let (length, turn) = run_to_turn(&way, ends.group[end]);
+        let spare = ends.runs(points)[1 - end] - ends.need[1 - end];
+        let headed = ends.need[end] > 0.0;
+        let short = if headed { ends.need[end] - length } else { (SHORTEST_STUB - length).min(spare) };
+        if short <= 0.0 || turn + 1 >= way.len() {
+            continue;
+        }
+        let away = lerp((0.0, 0.0), (way[turn].0 - way[turn - 1].0, way[turn].1 - way[turn - 1].1), 1.0 / dist(way[turn - 1], way[turn]).max(1e-3));
+        let mut far = turn;
+        while far + 1 < way.len() && ((way[far + 1].0 - way[turn].0) * away.0 + (way[far + 1].1 - way[turn].1) * away.1).abs() < 0.5 {
+            far += 1;
+        }
+        if far == way.len() - 1 {
+            continue;
+        }
+        let shifted = |by: f32| {
+            let mut moved = way.clone();
+            for p in &mut moved[turn..=far] {
+                *p = (p.0 + away.0 * by, p.1 + away.1 * by);
+            }
+            let turned = moved[far];
+            let past = |p: Pt| (p.0 - turned.0) * away.0 + (p.1 - turned.1) * away.1;
+            let onward = (way[far + 1].0 - way[far].0) * away.0 + (way[far + 1].1 - way[far].1) * away.1 > 0.0;
+            let mut next = far + 1;
+            while onward && next + 1 < way.len() && past(way[next]) < 0.0 {
+                moved[next] = (moved[next].0 - away.0 * past(way[next]), moved[next].1 - away.1 * past(way[next]));
+                next += 1;
+            }
+            let reverses = onward && past(moved[next]) < 0.0;
+            if reverses || boxes_near(&moved, solid, own) > boxes_near(&way, solid, own) {
+                return None;
+            }
+            let crowd = alongside(&moved[turn..=far], others);
+            if end == 1 {
+                moved.reverse();
+            }
+            ends.kept(points, &moved).then_some((crowd, moved))
+        };
+        let tracks: &[f32] = if headed { &[0.0, TRACK, 2.0 * TRACK] } else { &[0.0] };
+        if let Some((_, moved)) = tracks.iter().filter_map(|extra| shifted(short + extra)).min_by_key(|(crowd, _)| *crowd) {
+            points.copy_from_slice(&moved);
+        }
+    }
+}
+
+fn keep_gap(points: &mut [Pt], solid: &Boxes, own: [usize; 2], ends: &Ends, slide: impl Fn(Pt, Pt, f32) -> Option<Pt>) {
     let n = points.len();
     for _ in 0..2 {
         for i in 0..n.saturating_sub(1) {
@@ -794,7 +948,9 @@ fn keep_gap(points: &mut [Pt], solid: &Boxes, own: [usize; 2], slide: impl Fn(Pt
                     moved[end - from] = port;
                 }
                 let same_way = moved.windows(2).zip(points[from..to].windows(2)).all(|(a, b)| (a[1].0 - a[0].0) * (b[1].0 - b[0].0) >= 0.0 && (a[1].1 - a[0].1) * (b[1].1 - b[0].1) >= 0.0);
-                if same_way && boxes_near(&moved, solid, own) < before {
+                let mut whole = points.to_vec();
+                whole[from..to].copy_from_slice(&moved);
+                if same_way && boxes_near(&moved, solid, own) < before && ends.kept(points, &whole) {
                     points[from..to].copy_from_slice(&moved);
                     break;
                 }
@@ -820,10 +976,23 @@ fn radii(route: &Route, solid: &Boxes, own: [usize; 2]) -> Vec<f32> {
     out.radii
 }
 
-fn sweeps(route: &Route, jogs: &[Jog], edge: usize, solid: &Boxes, own: [usize; 2]) -> Vec<bool> {
+fn drop_crowding_waypoints(points: &mut Vec<Pt>) {
+    let mut i = 1;
+    while i + 1 < points.len() {
+        let (a, b, c) = (points[i - 1], points[i], points[i + 1]);
+        let near = dist(a, b).min(dist(b, c)) < SHORTEST_STUB;
+        if near && without_straight_points(&[a, b, c]).len() < 3 {
+            points.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn sweeps(route: &Route, jog_starts: &[Pt], solid: &Boxes, own: [usize; 2]) -> Vec<bool> {
     let mut out = vec![false; route.points.len()];
-    for j in jogs.iter().filter(|j| j.edge == edge) {
-        let i = j.at - 1;
+    let before = |start: &Pt| route.points.iter().position(|&p| dist(p, *start) < 0.05)?.checked_sub(1);
+    for i in jog_starts.iter().filter_map(before) {
         let Some([a, b, c, d]) = sweep_curve(&route.points, i, route.clear) else { continue };
         let curve: Vec<Pt> = (0..=8).map(|s| cubic(a, b, c, d, s as f32 / 8.0)).collect();
         out[i] = !curve.windows(2).any(|w| solid.hit(w[0], w[1], own, -BOX_GAP));

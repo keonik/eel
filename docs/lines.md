@@ -16,7 +16,7 @@ eel flow.mmd -o flow.svg --lines orthogonal
 
 In flowcharts a routed line stays at least 8 px from the boxes it does not join, bending more tightly where it has to, and group titles are drawn over the routed lines.
 
-A routed line runs straight out of a box for the length of its end mark before it bends. Where a link to a subgraph leaves too little room for that, an arrowhead can sit beside a corner.
+A routed line runs straight out of a box for the length of its end mark before it bends; before a flowchart arrowhead, circle or cross there is at least 6 px of line beyond the head itself.
 
 With `curved` or `orthogonal` the boxes are spaced further apart where the lines need the room, so the drawing can be larger than the straight one.
 
