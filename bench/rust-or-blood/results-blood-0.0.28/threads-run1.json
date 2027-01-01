@@ -1,0 +1,108 @@
+{
+ "environment": {
+  "machine": "Apple M4 Max",
+  "cores": 16,
+  "memory_gb": 128,
+  "macos": "27.3.1",
+  "power": "Now drawing from 'AC Power'",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "blood": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)",
+  "rust_ref": "v0.8.0 35a80e811f74ababceae31bc5ff1c41d03838a5a",
+  "blood_ref": "f1ab76f025b2546c642c66136bcfbae0bb27f091",
+  "binary_sha256": {
+   "rust": "2fc362c7d6093469875d0261cf194bc26305eb5cdbf3fb362ee5a9011ab908ba",
+   "blood": "0d584aced6210d29f18e4da4b8058fbfb8889b433b2bc8b70e333b62f0983519",
+   "rust-nopng": "d1a41ddabafce6b426b8544ce8b54e6a22a4d251d91608afd407ecd573b4fc93",
+   "blood-nopng": "b29350d4d30d0ccf52ed076cca5b28dd2823aa5891ac6bda57912c2d16581d5c"
+  },
+  "BLOOD_THREADS": "unset"
+ },
+ "run": {
+  "phase": "threads",
+  "start": "2026-12-31T18:32:43-05:00",
+  "load_at_start": [
+   4.9365234375,
+   8.49365234375,
+   12.154296875
+  ],
+  "end": "2026-12-31T18:40:31-05:00",
+  "load_at_end": [
+   5.81005859375,
+   6.55712890625,
+   9.51318359375
+  ],
+  "pauses": [
+   {
+    "from": "2026-12-31T18:31:43-05:00",
+    "reason": "1-minute load over 6",
+    "to": "2026-12-31T18:32:43-05:00"
+   }
+  ],
+  "load_1min_median": 4.94,
+  "load_1min_max": 5.81,
+  "load_samples": [
+   [
+    "2026-12-31T18:32:43-05:00",
+    4.94
+   ],
+   [
+    "2026-12-31T18:32:43-05:00",
+    4.94
+   ],
+   [
+    "2026-12-31T18:32:54-05:00",
+    4.41
+   ],
+   [
+    "2026-12-31T18:34:03-05:00",
+    4.43
+   ],
+   [
+    "2026-12-31T18:34:09-05:00",
+    4.4
+   ],
+   [
+    "2026-12-31T18:36:02-05:00",
+    4.98
+   ],
+   [
+    "2026-12-31T18:36:04-05:00",
+    4.98
+   ],
+   [
+    "2026-12-31T18:40:31-05:00",
+    5.81
+   ]
+  ]
+ },
+ "peak_threads": {
+  "er-500": {
+   "rust": 2,
+   "blood": 1
+  },
+  "er-1000": {
+   "rust": 2,
+   "blood": 1
+  },
+  "flowchart-dag-32000": {
+   "rust": 9,
+   "blood": 9
+  },
+  "flowchart-clusters-64000": {
+   "rust": 9,
+   "blood": 9
+  },
+  "flowchart-layers-64000": {
+   "rust": 9,
+   "blood": 9
+  },
+  "class-64000": {
+   "rust": 9,
+   "blood": 9
+  },
+  "two-components-of-4000": {
+   "rust": 18,
+   "blood": 17
+  }
+ }
+}

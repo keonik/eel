@@ -1,6 +1,35 @@
-# eel 0.8.0 (Rust) against the Blood port at `f1ab76f` (2026-12-29)
+# Rerun on Blood 0.0.28 (2026-12-31)
 
-This is the current result. It replaces [the first run](first-run.md), taken before the port wrote files as eel does and
+The same comparison with the port at `f1ab76f`, unchanged, built with Blood 0.0.28 (`anomalyco/blood` release 0.0.28,
+`#43475fb3`, store vintage `#b6a0044a`) instead of 0.0.25, and rustc 1.100.0 as before. The port needed no source
+change. Both binaries match on all 17,327 cases ([`scoreboard.md`](results-blood-0.0.28/scoreboard.md)). Tables are in
+[`results-blood-0.0.28.md`](results-blood-0.0.28.md), old against new in
+[`compare-blood-0.0.28.md`](compare-blood-0.0.28.md), raw runs in [`results-blood-0.0.28/`](results-blood-0.0.28).
+
+| measure, Rust / Blood | Blood 0.0.25 | Blood 0.0.28 |
+|---|---|---|
+| median case, ms | 1.45 / 1.46 | 1.52 / 1.51 |
+| corpus time | 26.7 / 28.6 s (1.07x) | 28.2 / 29.5 s (1.05x) |
+| the 312 PNG cases | 1.45 / 3.09 s (2.14x) | 1.53 / 3.05 s (1.99x) |
+| class diagram of 64,000 nodes, SVG | 30.1 / 60.8 s (2.02x) | 34.7 / 60.7 s (1.75x) |
+| median case peak memory | 2.9 / 3.5 MB | 2.9 / 3.5 MB |
+| stripped binary | 8.36 / 7.64 MB | 8.36 / 7.44 MB |
+| stripped, without PNG | 6.39 / 7.52 MB | 6.39 / 7.31 MB |
+| clean build | 86.7 / 6.66 s | 85.9 / 6.00 s |
+| rebuild, parser edit | 78.0 / 1.06 s | 77.3 / 0.79 s |
+| rebuild, layout edit | 78.0 / 1.53 s | 77.4 / 1.15 s |
+
+The Rust binaries are the same files in both runs, yet many Rust times read higher in the second, so compare the ratios
+and not the times across runs. Peak memory is essentially unchanged. The verdicts below do not change.
+
+Another job (a draft render) ran beside the sweep between 19:36:50 and 19:56:00 EST on 31 December. The 70 of 74 sweep
+rows with a sample in that window were run again and replaced in `sweep.json`; `sweep-run1.json` is the disturbed run and
+`sweep-repeat.json` the repeat. The corpus and PNG passes were run twice; `*-run1.*` are the first passes and the tables
+use the second. [`run-blood-0.0.28.sh`](run-blood-0.0.28.sh) runs each phase.
+
+# eel 0.8.0 (Rust) against the Blood port at `f1ab76f`, Blood 0.0.25 (2026-12-29)
+
+It replaces [the first run](first-run.md), taken before the port wrote files as eel does and
 laid out on threads.
 
 **Speed is now level for everyday SVG and Rust is still ahead on PNG and large graphs.** Peak memory favours Rust,

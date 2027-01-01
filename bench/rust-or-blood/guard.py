@@ -39,6 +39,7 @@ class Guard:
         self.pauses = []
         self.checked = 0.0
         self.loads = []
+        self.series = []
 
     def wait(self, limit=PAUSE_LOAD, force=False):
         if not force and time.monotonic() - self.checked < CHECK_EVERY_SECONDS:
@@ -53,6 +54,7 @@ class Guard:
             pause['to'] = now()
             self.pauses.append(pause)
         self.loads.append(round(os.getloadavg()[0], 2))
+        self.series.append([now(), self.loads[-1]])
         self.checked = time.monotonic()
 
 
@@ -65,7 +67,7 @@ def measured_phase(name):
     record = {'phase': name, 'start': now(), 'load_at_start': list(os.getloadavg())}
     yield guard, record
     record.update(end=now(), load_at_end=list(os.getloadavg()), pauses=guard.pauses,
-                  load_1min_median=sorted(guard.loads)[len(guard.loads) // 2], load_1min_max=max(guard.loads))
+                  load_1min_median=sorted(guard.loads)[len(guard.loads) // 2], load_1min_max=max(guard.loads), load_samples=guard.series)
 
 
 def run_once(argv, directory, stdin_path=None, limit=120):

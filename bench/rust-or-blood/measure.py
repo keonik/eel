@@ -1,6 +1,7 @@
 import argparse
 import csv
 import ctypes
+import datetime
 import gzip
 import hashlib
 import importlib.util
@@ -24,7 +25,7 @@ BLOOD_REF = os.environ.get('BLOOD_REF', '59379d78375e31ccb1f006144071e554db8a0cb
 BINARIES = {name: str(WORK / 'bin' / name) for name in ['rust', 'blood', 'rust-nopng', 'blood-nopng']}
 BINARIES['blood'] = os.environ.get('RVB_BLOOD', BINARIES['blood'])
 PAIR = ['rust', 'blood']
-TOOLCHAIN_BIN = pathlib.Path.home() / '.blood' / 'toolchains' / 'v0.0.25' / 'blood'
+TOOLCHAIN_BIN = pathlib.Path.home() / '.blood' / 'toolchains' / os.environ.get('RVB_BLOOD_VERSION', 'v0.0.25') / 'blood'
 sys.path.insert(0, str(HERE))
 from guard import measured_phase, run_once  # noqa: E402
 
@@ -146,7 +147,25 @@ CEILING_SIZES = [8000, 16000, 32000, 64000]
 PNG_SWEEP = ['flowchart-dag', 'er']
 
 
+def rows_overlapping(label, window):
+    data = json.loads((RESULTS / f'{label}.json').read_text())
+    began, ended = (datetime.datetime.fromisoformat(t) for t in window.split('/'))
+    samples = iter(data['run']['load_samples'][1:])
+    touched = []
+    for row in data['rows']:
+        hit = False
+        for name in PAIR:
+            for ms in row.get(name, {}).get('ms', []):
+                start = datetime.datetime.fromisoformat(next(samples)[0])
+                hit |= start <= ended and start + datetime.timedelta(milliseconds=ms) >= began
+        if hit:
+            touched.append((row['kind'], row['nodes'], row['output']))
+    assert next(samples, None) is None, 'samples and rows are out of step'
+    return touched
+
+
 def sweep(args):
+    only = None if args.repeat_window is None else set(rows_overlapping('sweep', args.repeat_window))
     results = []
     with tempfile.TemporaryDirectory() as temp:
         directory = pathlib.Path(temp)
@@ -158,22 +177,25 @@ def sweep(args):
                     (directory / 'in.mmd').write_text(source)
                     for extension in ['svg', 'png'] if kind in PNG_SWEEP and nodes <= SWEEP_SIZES[-1] else ['svg']:
                         running = [n for n in PAIR if (n, extension) not in stopped]
+                        if only is not None and (kind, nodes, extension) not in only:
+                            continue
                         if not running:
                             continue
-                        entry = {n: {'ms': [], 'rss': [], 'code': None} for n in running}
+                        entry = {n: {'ms': [], 'rss': [], 'load': [], 'code': None} for n in running}
                         for round_number in range(args.rounds if nodes <= SWEEP_SIZES[-1] else 1):
                             for name in running if round_number % 2 == 0 else running[::-1]:
                                 if entry[name]['code'] not in (None, 0):
                                     continue
                                 guard.wait(force=True)
                                 out = f'{name}.{extension}'
+                                entry[name]['load'].append(round(os.getloadavg()[0], 2))
                                 ms, rss, code = run_once([BINARIES[name], 'in.mmd', '-o', out], directory, limit=args.limit)
                                 entry[name]['ms'].append(ms)
                                 entry[name]['rss'].append(rss)
                                 entry[name]['code'] = code
                         row = {'kind': kind, 'nodes': nodes, 'output': extension, 'source_bytes': len(source)}
                         for name in running:
-                            row[name] = {'exit': entry[name]['code'], 'ms': [round(v, 3) for v in entry[name]['ms']], 'peak_rss_bytes': entry[name]['rss'],
+                            row[name] = {'exit': entry[name]['code'], 'ms': [round(v, 3) for v in entry[name]['ms']], 'peak_rss_bytes': entry[name]['rss'], 'load': entry[name]['load'],
                                          'median_ms': round(statistics.median(entry[name]['ms']), 3), 'median_rss_bytes': statistics.median(entry[name]['rss'])}
                             if entry[name]['code'] != 0:
                                 stopped.add((name, extension))
@@ -221,6 +243,7 @@ def build(args):
     commands = {'rust': [cargo, 'build', '--release', '-q'], 'rust-nopng': [cargo, 'build', '--release', '-q', '--no-default-features'], 'blood': ['/bin/sh', 'blood/build.sh']}
     times = {name: {'clean': [], 'noop': [], 'leaf': [], 'core': []} for name in commands}
     path = f'{TOOLCHAIN_BIN.parent}:{os.environ["PATH"]}'
+    loads = {name: {'clean': [], 'noop': [], 'leaf': [], 'core': []} for name in commands}
 
     def settings(name, round_number):
         fresh = scratch / f'{name}-cache-{round_number}'
@@ -234,19 +257,21 @@ def build(args):
                 directory, env, fresh = settings(name, round_number)
                 shutil.rmtree(directory / 'blood' / 'out', ignore_errors=True)
                 guard.wait(limit=6, force=True)
-                times[name]['clean'].append(timed(commands[name], directory, env))
-                times[name]['noop'].append(timed(commands[name], directory, env))
+                for kind in ['clean', 'noop']:
+                    loads[name][kind].append(round(os.getloadavg()[0], 2))
+                    times[name][kind].append(timed(commands[name], directory, env))
                 for kind, (file, old, new) in EDITS['blood' if name == 'blood' else 'rust'].items():
                     target = directory / file
                     original = target.read_text()
                     assert original.count(old) == 1, (file, old)
                     target.write_text(original.replace(old, new))
                     guard.wait(limit=6, force=True)
+                    loads[name][kind].append(round(os.getloadavg()[0], 2))
                     times[name][kind].append(timed(commands[name], directory, env))
                     target.write_text(original)
                 print(name, round_number, {k: v[-1] for k, v in times[name].items()}, flush=True)
                 shutil.rmtree(fresh, ignore_errors=True)
-    save('build', {'environment': environment(), 'run': record, 'seconds': times,
+    save('build', {'environment': environment(), 'run': record, 'seconds': times, 'load_1min': loads,
                    'edits': EDITS, 'commands': {'rust': 'cargo build --release', 'rust-nopng': 'cargo build --release --no-default-features', 'blood': 'blood/build.sh'}})
 
 
@@ -329,5 +354,6 @@ parser.add_argument('--label', default='corpus')
 parser.add_argument('--png-per-type', type=int, default=8)
 parser.add_argument('--only-png', action='store_true')
 parser.add_argument('--limit', type=int, default=120)
+parser.add_argument('--repeat-window')
 arguments = parser.parse_args()
 {'sizes': sizes, 'flags': flags, 'corpus': corpus, 'sweep': sweep, 'build': build, 'threads': threads}[arguments.phase](arguments)

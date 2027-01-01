@@ -9,7 +9,11 @@ RESULTS = pathlib.Path(__file__).resolve().parent / os.environ.get('RVB_RESULTS'
 
 
 def rows(label):
-    with gzip.open(RESULTS / f'{label}.csv.gz', 'rt') as source:
+    return rows_in(RESULTS, label)
+
+
+def rows_in(directory, label):
+    with gzip.open(directory / f'{label}.csv.gz', 'rt') as source:
         for row in csv.DictReader(source):
             for name in ['rust', 'blood']:
                 row[f'{name}_ms'] = statistics.median(float(v) for v in row[f'{name}_ms'].split())
@@ -86,10 +90,11 @@ def small_tables():
             print(f'| {key} | {cell("rust")} | {cell("blood")} | {gap(statistics.median(values["blood"]), statistics.median(values["rust"]))} | {cell("rust-nopng")} | {len(values["rust"])} |')
 
 
-small_tables()
-for label in ['corpus', 'png-all', 'corpus-plainwrite']:
-    if (RESULTS / f'{label}.csv.gz').exists():
-        corpus_table(label)
-for label in ['sweep', 'sweep-plainwrite']:
-    if (RESULTS / f'{label}.json').exists():
-        sweep_table(label)
+if __name__ == '__main__':
+    small_tables()
+    for label in ['corpus', 'png-all', 'corpus-plainwrite']:
+        if (RESULTS / f'{label}.csv.gz').exists():
+            corpus_table(label)
+    for label in ['sweep', 'sweep-plainwrite']:
+        if (RESULTS / f'{label}.json').exists():
+            sweep_table(label)
