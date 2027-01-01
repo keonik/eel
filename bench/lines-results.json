@@ -6,292 +6,292 @@
  "corpus_repeats": 3,
  "binary_bytes": {
   "0.8.0": 8357264,
-  "new": 8456464
+  "new": 8473008
  },
  "diagrams": {
   "openstatus-migrations": {
    "0.8.0": {
-    "ms": 39.74,
-    "peak_mb": 5.5
+    "ms": 39.52,
+    "peak_mb": 5.6
    },
    "unset": {
-    "ms": 39.99,
-    "peak_mb": 5.7
+    "ms": 38.8,
+    "peak_mb": 5.6
    },
    "straight": {
-    "ms": 40.13,
+    "ms": 39.06,
     "peak_mb": 5.7
    },
    "curved": {
-    "ms": 52.29,
-    "peak_mb": 6.6
+    "ms": 49.79,
+    "peak_mb": 6.5
    },
    "orthogonal": {
-    "ms": 51.82,
+    "ms": 49.65,
     "peak_mb": 6.4
    },
-   "load_1m": 4.7
+   "load_1m": 5.0
   },
   "refactor-platform-dbml": {
    "0.8.0": {
-    "ms": 17.6,
-    "peak_mb": 5.2
+    "ms": 16.4,
+    "peak_mb": 5.3
    },
    "unset": {
-    "ms": 18.46,
+    "ms": 17.95,
     "peak_mb": 5.3
    },
    "straight": {
-    "ms": 17.84,
-    "peak_mb": 5.4
+    "ms": 18.05,
+    "peak_mb": 5.3
    },
    "curved": {
-    "ms": 19.29,
+    "ms": 19.28,
     "peak_mb": 5.7
    },
    "orthogonal": {
-    "ms": 19.63,
-    "peak_mb": 5.8
+    "ms": 19.36,
+    "peak_mb": 5.7
    },
-   "load_1m": 4.7
+   "load_1m": 5.0
   },
   "documenso-migrations": {
    "0.8.0": {
-    "ms": 29.75,
-    "peak_mb": 5.8
+    "ms": 27.62,
+    "peak_mb": 5.9
    },
    "unset": {
-    "ms": 30.14,
+    "ms": 27.1,
     "peak_mb": 5.8
    },
    "straight": {
-    "ms": 30.81,
-    "peak_mb": 5.9
+    "ms": 27.22,
+    "peak_mb": 5.8
    },
    "curved": {
-    "ms": 33.81,
+    "ms": 30.3,
     "peak_mb": 6.5
    },
    "orthogonal": {
-    "ms": 35.91,
-    "peak_mb": 6.5
+    "ms": 30.21,
+    "peak_mb": 6.4
    },
-   "load_1m": 5.3
+   "load_1m": 5.0
   },
   "calcom-migrations": {
    "0.8.0": {
-    "ms": 93.73,
-    "peak_mb": 6.8
+    "ms": 90.8,
+    "peak_mb": 7.0
    },
    "unset": {
-    "ms": 91.84,
+    "ms": 90.77,
     "peak_mb": 6.9
    },
    "straight": {
-    "ms": 92.35,
-    "peak_mb": 7.0
+    "ms": 90.83,
+    "peak_mb": 7.1
    },
    "curved": {
-    "ms": 125.19,
+    "ms": 121.02,
     "peak_mb": 8.0
    },
    "orthogonal": {
-    "ms": 123.5,
+    "ms": 121.67,
     "peak_mb": 7.9
    },
-   "load_1m": 5.3
+   "load_1m": 4.9
   },
   "mattermost-migrations": {
    "0.8.0": {
-    "ms": 15.14,
-    "peak_mb": 5.3
+    "ms": 14.63,
+    "peak_mb": 5.5
    },
    "unset": {
-    "ms": 15.26,
+    "ms": 14.4,
     "peak_mb": 5.4
    },
    "straight": {
-    "ms": 14.98,
-    "peak_mb": 5.3
+    "ms": 14.49,
+    "peak_mb": 5.2
    },
    "curved": {
-    "ms": 15.25,
-    "peak_mb": 5.4
+    "ms": 14.58,
+    "peak_mb": 5.3
    },
    "orthogonal": {
-    "ms": 15.19,
-    "peak_mb": 5.4
+    "ms": 14.54,
+    "peak_mb": 5.3
    },
-   "load_1m": 5.1
+   "load_1m": 4.9
   },
   "discourse-postgres": {
    "0.8.0": {
-    "ms": 150.09,
-    "peak_mb": 9.1
-   },
-   "unset": {
-    "ms": 150.54,
-    "peak_mb": 9.0
-   },
-   "straight": {
-    "ms": 150.01,
-    "peak_mb": 8.9
-   },
-   "curved": {
-    "ms": 176.7,
-    "peak_mb": 9.2
-   },
-   "orthogonal": {
-    "ms": 176.28,
+    "ms": 149.0,
     "peak_mb": 9.3
    },
-   "load_1m": 5.6
+   "unset": {
+    "ms": 149.28,
+    "peak_mb": 9.2
+   },
+   "straight": {
+    "ms": 148.51,
+    "peak_mb": 9.0
+   },
+   "curved": {
+    "ms": 174.32,
+    "peak_mb": 9.3
+   },
+   "orthogonal": {
+    "ms": 173.65,
+    "peak_mb": 9.3
+   },
+   "load_1m": 5.5
   },
   "musicbrainz-postgres": {
    "0.8.0": {
-    "ms": 2095.17,
-    "peak_mb": 11.7
+    "ms": 2056.17,
+    "peak_mb": 11.8
    },
    "unset": {
-    "ms": 2017.5,
-    "peak_mb": 11.6
+    "ms": 2026.41,
+    "peak_mb": 11.7
    },
    "straight": {
-    "ms": 2041.74,
+    "ms": 2017.46,
     "peak_mb": 11.8
    },
    "curved": {
-    "ms": 5695.01,
-    "peak_mb": 150.4
+    "ms": 5493.77,
+    "peak_mb": 108.4
    },
    "orthogonal": {
-    "ms": 5698.42,
-    "peak_mb": 146.1
+    "ms": 5472.49,
+    "peak_mb": 104.4
    },
-   "load_1m": 5.0
+   "load_1m": 2.1
   },
   "graphviz-world-dot": {
    "0.8.0": {
-    "ms": 2.3,
+    "ms": 2.21,
     "peak_mb": 3.4
    },
    "unset": {
-    "ms": 2.15,
-    "peak_mb": 3.4
+    "ms": 2.19,
+    "peak_mb": 3.3
    },
    "straight": {
-    "ms": 2.16,
-    "peak_mb": 3.4
+    "ms": 2.13,
+    "peak_mb": 3.3
    },
    "curved": {
-    "ms": 2.59,
-    "peak_mb": 3.8
+    "ms": 2.88,
+    "peak_mb": 4.0
    },
    "orthogonal": {
-    "ms": 2.5,
-    "peak_mb": 3.8
+    "ms": 2.72,
+    "peak_mb": 4.0
    },
-   "load_1m": 5.0
+   "load_1m": 2.1
   },
   "gitlab-er": {
    "0.8.0": {
-    "ms": 7.47,
+    "ms": 7.87,
     "peak_mb": 3.6
    },
    "unset": {
-    "ms": 7.13,
+    "ms": 7.71,
     "peak_mb": 3.7
    },
    "straight": {
-    "ms": 7.26,
+    "ms": 7.67,
     "peak_mb": 3.7
    },
    "curved": {
-    "ms": 7.89,
+    "ms": 7.85,
     "peak_mb": 3.8
    },
    "orthogonal": {
-    "ms": 7.12,
+    "ms": 7.9,
     "peak_mb": 3.8
    },
-   "load_1m": 4.8
+   "load_1m": 2.1
   },
   "gitlab-flowchart": {
    "0.8.0": {
-    "ms": 3.58,
-    "peak_mb": 4.3
+    "ms": 3.56,
+    "peak_mb": 4.2
    },
    "unset": {
-    "ms": 3.62,
+    "ms": 3.49,
     "peak_mb": 4.3
    },
    "straight": {
-    "ms": 3.56,
+    "ms": 3.49,
     "peak_mb": 4.3
    },
    "curved": {
-    "ms": 5.13,
-    "peak_mb": 4.9
+    "ms": 6.31,
+    "peak_mb": 5.2
    },
    "orthogonal": {
-    "ms": 5.05,
-    "peak_mb": 4.9
+    "ms": 5.74,
+    "peak_mb": 5.2
    },
-   "load_1m": 4.8
+   "load_1m": 2.1
   }
  },
  "corpus": {
   "flowchart": {
    "0.8.0": {
-    "total_ms": 2313,
-    "largest_peak_mb": 6.9
+    "total_ms": 2310,
+    "largest_peak_mb": 6.8
    },
    "unset": {
-    "total_ms": 2568,
-    "largest_peak_mb": 6.9
+    "total_ms": 2274,
+    "largest_peak_mb": 6.8
    },
    "straight": {
-    "total_ms": 2366,
+    "total_ms": 2276,
     "largest_peak_mb": 6.8
    },
    "curved": {
-    "total_ms": 2368,
-    "largest_peak_mb": 8.0
+    "total_ms": 2344,
+    "largest_peak_mb": 8.5
    },
    "orthogonal": {
-    "total_ms": 2314,
-    "largest_peak_mb": 8.0
+    "total_ms": 2353,
+    "largest_peak_mb": 8.3
    },
    "files": 1141,
-   "load_1m": 3.4
+   "load_1m": 1.9
   },
   "er": {
    "0.8.0": {
-    "total_ms": 1942,
+    "total_ms": 1875,
     "largest_peak_mb": 3.5
    },
    "unset": {
-    "total_ms": 1887,
-    "largest_peak_mb": 3.4
+    "total_ms": 1865,
+    "largest_peak_mb": 3.5
    },
    "straight": {
-    "total_ms": 1884,
+    "total_ms": 1881,
     "largest_peak_mb": 3.5
    },
    "curved": {
-    "total_ms": 1918,
-    "largest_peak_mb": 3.5
+    "total_ms": 1916,
+    "largest_peak_mb": 3.6
    },
    "orthogonal": {
-    "total_ms": 1874,
-    "largest_peak_mb": 3.5
+    "total_ms": 1860,
+    "largest_peak_mb": 3.6
    },
    "files": 816,
-   "load_1m": 4.3
+   "load_1m": 2.0
   }
  },
  "wasm_bytes": {
   "0.8.0": 6537889,
-  "new": 6666049
+  "new": 6700974
  }
 }

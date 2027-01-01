@@ -24,7 +24,7 @@ In the library it is `Options { lines, .. }` with `render_svg_with_options`, `to
 
 ## Cost
 
-Without the setting, time and memory match 0.8.0 within measurement noise. `curved` and `orthogonal` add up to about a third to the time on mid-sized schemas (cal.com: 92 ms straight, about 125 ms routed). On MusicBrainz, the largest measured, they take 5.7 s instead of 2.0 s and about 110 MB instead of 12 MB. Times: [`bench/lines-results.json`](../bench/lines-results.json), from `bench/lines_bench.py`; that memory figure: [`bench/lines-end-marks.json`](../bench/lines-end-marks.json). Keeping the gap came after those times: on the GitLab flowchart it adds about 15% to the instructions of `curved` and 5% to `orthogonal` ([`bench/lines-gap.json`](../bench/lines-gap.json)).
+Without the setting, time and memory match 0.8.0 within measurement noise. `curved` and `orthogonal` add up to about a third to the time on mid-sized schemas (cal.com: 91 ms straight, about 121 ms routed). The 40-node GitLab flowchart takes about 6 ms instead of 3.5 ms. On MusicBrainz, the largest measured, they take 5.5 s instead of 2.0 s and about 105 MB instead of 12 MB. Numbers: [`bench/lines-results.json`](../bench/lines-results.json), from `bench/lines_bench.py`.
 
 ## Mermaid's names
 
