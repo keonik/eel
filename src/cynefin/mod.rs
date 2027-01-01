@@ -75,7 +75,7 @@ pub fn parse_with(src: &str, limits: &Limits) -> Result<Document, String> {
 /// diagram's start; a header followed by `%%` counts when a line break follows somewhere
 fn detect(text: &str) -> bool {
     let rest = text.trim_start_matches(crate::shared::yaml::is_js_space);
-    let Some(after) = rest.strip_prefix("cynefin-beta") else { return false };
+    let Some(after) = rest.strip_prefix("cynefin-beta").or_else(|| rest.strip_prefix("cynefin")) else { return false };
     match after.chars().next() {
         None | Some(':') => true,
         Some(c) if crate::shared::yaml::is_js_space(c) => true,

@@ -21,32 +21,30 @@ pub enum Kind {
 /// directives). Err names the header when it is not one we draw.
 pub fn detect(src: &str) -> Result<Kind, String> {
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
-    // front matter: a `---` line, then lines to the next `---`
-    let mut in_front = false;
-    let mut first = None;
-    for (n, l) in src.lines().map(str::trim).enumerate() {
-        if l == "---" && (in_front || src.lines().take(n).all(|p| p.trim().is_empty() || p.trim().starts_with("%%"))) {
-            in_front = !in_front;
-            continue;
-        }
-        if in_front || l.is_empty() || l.starts_with("%%") {
-            continue;
-        }
-        first = Some(l);
-        break;
+    let (start, directives) = crate::shared::prep::detect_texts(src)?;
+    let body = &src[start.min(src.len())..];
+    let uncommented = body.contains("%%").then(|| crate::shared::prep::detect_text(src, start.min(src.len()), &directives));
+    let header = |text: &str| text.trim_start().lines().next().map_or(String::new(), |l| l.trim_end().to_string());
+    let written = header(body);
+    if let Some(kind) = [Some(written.clone()), uncommented.as_deref().map(header)].into_iter().flatten().find_map(|first| kind_of(&first)) {
+        return Ok(kind);
     }
-    let Some(first) = first else { return Err("the diagram is empty".into()) };
+    if written.is_empty() {
+        return Err("the diagram is empty".into());
+    }
+    let word: String = written.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>().to_ascii_lowercase();
+    Err(format!("`{word}` diagrams are not supported yet (erDiagram, flowchart, classDiagram, stateDiagram and {} are)", crate::diagrams::names().join(", ")))
+}
+
+fn kind_of(first: &str) -> Option<Kind> {
     let word: String = first.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>().to_ascii_lowercase();
     match word.as_str() {
-        "erdiagram" => Ok(Kind::Er),
-        "graph" | "flowchart" | "flowchart-elk" | "swimlane-beta" => Ok(Kind::Flowchart),
-        "classdiagram" | "classdiagram-v2" => Ok(Kind::Class),
+        "erdiagram" => Some(Kind::Er),
+        "graph" | "flowchart" | "flowchart-elk" | "swimlane" | "swimlane-beta" => Some(Kind::Flowchart),
+        "classdiagram" | "classdiagram-v2" => Some(Kind::Class),
         // Mermaid's detector for state diagrams is case-sensitive
-        "statediagram" | "statediagram-v2" if first.starts_with("stateDiagram") => Ok(Kind::State),
-        other => match crate::diagrams::detect(first) {
-            Some(name) => Ok(Kind::Other(name)),
-            None => Err(format!("`{other}` diagrams are not supported yet (erDiagram, flowchart, classDiagram, stateDiagram and {} are)", crate::diagrams::names().join(", "))),
-        },
+        "statediagram" | "statediagram-v2" if first.starts_with("stateDiagram") => Some(Kind::State),
+        _ => crate::diagrams::detect(first).map(Kind::Other),
     }
 }
 
@@ -537,6 +535,31 @@ mod tests {
         assert!(detect("  \n").is_err());
         assert_eq!(detect("classDiagram-v2\n A <|-- B").unwrap(), Kind::Class);
         assert_eq!(detect("stateDiagram-v2\n [*] --> A").unwrap(), Kind::State);
+    }
+
+    #[test]
+    fn detects_every_header_mermaid_13_accepts() {
+        for name in ["usecase", "venn", "wardley", "cynefin", "treeView", "radar", "railroad", "railroad-ebnf", "railroad-abnf", "railroad-peg"] {
+            let kind = detect(&format!("{name}-beta\n x"));
+            assert!(matches!(kind, Ok(Kind::Other(_))), "{name}-beta: {kind:?}");
+            assert_eq!(detect(&format!("{name}\n x")), kind, "{name}");
+        }
+        for swimlane in ["swimlane LR\n A-->B", "swimlane-beta TB\n A-->B"] {
+            assert_eq!(detect(swimlane).unwrap(), Kind::Flowchart);
+        }
+    }
+
+    #[test]
+    fn reads_the_header_past_front_matter_directives_comments_and_capitals() {
+        for (source, name) in [
+            ("---\ndescription: >-\n  a\n  ---\n  b\n---\ngitGraph\n commit", "gitgraph"),
+            ("%%{init: {\n  'theme': 'base'\n}}%%\ntimeline\n 2002 : a", "timeline"),
+            ("archi%%{init: {}}%%tecture-beta\nservice a", "architecture"),
+            ("cynefin-beta%% c\ncomplex", "cynefin"),
+            ("IshiKawa\n  P\n  A", "ishikawa"),
+        ] {
+            assert_eq!(detect(source).unwrap(), Kind::Other(name), "{source}");
+        }
     }
 
     #[test]

@@ -570,6 +570,10 @@ pub(crate) fn prepare(src: &str, o: Opts) -> Result<Prepared, String> {
     Ok(p)
 }
 
+pub(crate) fn at_diagram_start(text: &str, p: usize) -> bool {
+    detect_start(&text[..p]).is_empty()
+}
+
 /// Where Mermaid's detectors look for the diagram keyword in the prepared text: after blanks and
 /// the `%%` lines that remain (a `%%{` with no directive name counts as a comment).
 pub(crate) fn detect_start(text: &str) -> &str {

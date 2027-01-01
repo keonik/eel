@@ -127,10 +127,8 @@ impl<'a> Lexer<'a> {
     }
 
     fn header(&self, p: usize) -> Option<(K, usize)> {
-        if !self.s[p..].starts_with("cynefin-beta") {
-            return None;
-        }
-        let q = p + 12;
+        let word = ["cynefin-beta", "cynefin"].into_iter().find(|w| self.s[p..].starts_with(w))?;
+        let q = p + word.len();
         if self.t.get(q) == Some(&b':') {
             return Some((K::HeaderColon, q + 1));
         }

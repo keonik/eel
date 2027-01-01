@@ -112,7 +112,9 @@ fn detect(text: &str) -> Option<Notation> {
     }
     let b = text.as_bytes();
     for (n, word) in [(Notation::Ir, "railroad-beta"), (Notation::Ebnf, "railroad-ebnf-beta"), (Notation::Abnf, "railroad-abnf-beta"), (Notation::Peg, "railroad-peg-beta")] {
-        if b.len() >= word.len() && b[..word.len()].eq_ignore_ascii_case(word.as_bytes()) {
+        let starts = |w: &str| b.len() >= w.len() && b[..w.len()].eq_ignore_ascii_case(w.as_bytes());
+        let bare = word.trim_end_matches("-beta");
+        if starts(word) || (starts(bare) && b.get(bare.len()).is_none_or(|&c| !(c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))) {
             return Some(n);
         }
     }

@@ -39,7 +39,9 @@ fn swimlane_start(src: &str, body_start: usize) -> bool {
             None => return false,
         }
     }
-    src[i..].starts_with("swimlane-beta") && !src.as_bytes().get(i + 13).copied().is_some_and(is_word_b)
+    let rest = &src[i..];
+    let ends_word = |n: usize| !rest.as_bytes().get(n).copied().is_some_and(is_word_b);
+    (rest.starts_with("swimlane-beta") && ends_word(13)) || crate::diagrams::word(rest, "swimlane")
 }
 
 /// `}\s*\n` → `}\n`, which Mermaid's flowchart parser did before lexing

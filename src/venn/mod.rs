@@ -85,7 +85,7 @@ fn detect(text: &str) -> bool {
                 None => return false,
             }
         } else {
-            return rest.starts_with("venn-beta");
+            return rest.starts_with("venn-beta") || crate::diagrams::word(rest, "venn");
         }
     }
 }

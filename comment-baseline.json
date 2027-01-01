@@ -216,7 +216,7 @@
   "src/eventmodeling/structure.rs": 10,
   "src/excalidraw.rs": 15,
   "src/excalidraw_svg.rs": 23,
-  "src/flow.rs": 52,
+  "src/flow.rs": 51,
   "src/flow_export.rs": 12,
   "src/flowchart/json.rs": 5,
   "src/flowchart/lex.rs": 48,

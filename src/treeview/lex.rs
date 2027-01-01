@@ -385,8 +385,13 @@ impl Lexer<'_> {
 
     fn scan(&mut self, p: usize) -> Option<usize> {
         let c = self.at(p);
-        if self.s[p..].starts_with(HEADER) {
-            let e = p + HEADER.len();
+        let header = if self.s[p..].starts_with(HEADER) {
+            Some(HEADER)
+        } else {
+            (self.s[p..].starts_with("treeView") && crate::shared::prep::at_diagram_start(self.s, p)).then_some("treeView")
+        };
+        if let Some(header) = header {
+            let e = p + header.len();
             let d = self.s[e..].chars().next();
             if d.is_none_or(is_js_space) || (d == Some('%') && self.at(e + 1) == b'%') {
                 let bare = self.bare_name(p);

@@ -614,7 +614,17 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    fn bare_swimlane(&self) -> bool {
+        let after = self.s[self.p..].strip_prefix("swimlane");
+        self.first_graph && after.is_some_and(|r| r.chars().next().is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '<' | '>' | '^')))
+    }
+
     fn own_keyword(&mut self, c: u8) -> bool {
+        if c == b's' && self.bare_swimlane() {
+            self.first_graph = false;
+            self.push_state(DIR);
+            return self.token(K::Graph, "swimlane".len());
+        }
         let words: &[(&str, K, u8)] = match c {
             b's' => &[("style", K::Style, 0), ("swimlane-beta", K::Graph, 1), ("subgraph", K::Subgraph, 0)],
             b'd' => &[("default", K::Default, 0)],

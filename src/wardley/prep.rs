@@ -247,5 +247,6 @@ pub(crate) fn detects(src: &str, body_start: usize) -> bool {
 
 fn starts_wardley(t: &str) -> bool {
     let i = spaces(t, 0);
-    t.as_bytes().get(i..i + 12).is_some_and(|h| h.eq_ignore_ascii_case(b"wardley-beta"))
+    let header = t[i..].chars().take(13).collect::<String>().to_ascii_lowercase();
+    header.starts_with("wardley-beta") || crate::diagrams::word(&header, "wardley")
 }
