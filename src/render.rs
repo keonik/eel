@@ -260,7 +260,7 @@ pub fn route(model: &Model, pos: &[P], boxes: &[BoxGeom]) -> Vec<Edge> {
         let (pa, sa, pb, sb) = (pos[a], boxes[a].size, pos[b], boxes[b].size);
         if a == b {
             let k = seen.entry((a, a)).or_default();
-            let y0 = pa.1 + HEAD_H + 6.0 + *k as f32 * 30.0;
+            let y0 = self_loop_top(pa.1, sa.h, *k, count[&(a, a)]);
             *k += 1;
             let x0 = pa.0 + sa.w;
             edges.push(Edge { pts: vec![(x0, y0), (x0 + 34.0, y0), (x0 + 34.0, y0 + 20.0), (x0, y0 + 20.0)], a, b });
@@ -295,6 +295,17 @@ pub fn route(model: &Model, pos: &[P], boxes: &[BoxGeom]) -> Vec<Edge> {
         edges.push(Edge { pts: vec![p1, p2], a, b });
     }
     edges
+}
+
+fn self_loop_top(top: f32, height: f32, nth: usize, of: usize) -> f32 {
+    const BELOW_HEADER: f32 = HEAD_H + 6.0;
+    const APART: f32 = 30.0;
+    const LOOP_HEIGHT: f32 = 20.0;
+    if BELOW_HEADER + (of - 1) as f32 * APART + LOOP_HEIGHT <= height {
+        top + BELOW_HEADER + nth as f32 * APART
+    } else {
+        top + (height - LOOP_HEIGHT) * (nth as f32 + 0.5) / of as f32
+    }
 }
 
 pub(crate) fn hue(name: &str) -> f32 {
