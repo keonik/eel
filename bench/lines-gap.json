@@ -1,0 +1,67 @@
+{
+ "date": "2027-01-01",
+ "machine": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+ "what": "peak memory and instructions retired before and after the minimum gap between lines and boxes (median of 5); neither depends on load",
+ "diagrams": {
+  "gitlab-flowchart": {
+   "bf6a964": {
+    "straight": {
+     "peak_mb": 4.2,
+     "instructions_millions": 47.3
+    },
+    "curved": {
+     "peak_mb": 4.7,
+     "instructions_millions": 78.8
+    },
+    "orthogonal": {
+     "peak_mb": 4.8,
+     "instructions_millions": 77.8
+    }
+   },
+   "gap": {
+    "straight": {
+     "peak_mb": 4.2,
+     "instructions_millions": 47.3
+    },
+    "curved": {
+     "peak_mb": 4.9,
+     "instructions_millions": 90.3
+    },
+    "orthogonal": {
+     "peak_mb": 4.8,
+     "instructions_millions": 81.9
+    }
+   }
+  },
+  "graphviz-world-dot": {
+   "bf6a964": {
+    "straight": {
+     "peak_mb": 3.4,
+     "instructions_millions": 21.9
+    },
+    "curved": {
+     "peak_mb": 3.8,
+     "instructions_millions": 26.0
+    },
+    "orthogonal": {
+     "peak_mb": 3.8,
+     "instructions_millions": 25.8
+    }
+   },
+   "gap": {
+    "straight": {
+     "peak_mb": 3.3,
+     "instructions_millions": 21.8
+    },
+    "curved": {
+     "peak_mb": 3.8,
+     "instructions_millions": 29.0
+    },
+    "orthogonal": {
+     "peak_mb": 3.8,
+     "instructions_millions": 27.0
+    }
+   }
+  }
+ }
+}

@@ -14,6 +14,8 @@ eel flow.mmd -o flow.svg --lines orthogonal
 | `curved` | S-curves that leave and enter a box head on; where a curve would cross a box, the right-angled route with wide rounded corners |
 | `orthogonal` | horizontal and vertical runs with rounded corners, around boxes, each on its own track where there is room |
 
+In flowcharts a routed line stays at least 8 px from the boxes it does not join, bending more tightly where it has to, and group titles are drawn over the routed lines.
+
 A routed line runs straight out of a box for the length of its end mark before it bends. Where a link to a subgraph leaves too little room for that, an arrowhead can sit beside a corner.
 
 With `curved` or `orthogonal` the boxes are spaced further apart where the lines need the room, so the drawing can be larger than the straight one.
@@ -22,7 +24,7 @@ In the library it is `Options { lines, .. }` with `render_svg_with_options`, `to
 
 ## Cost
 
-Without the setting, time and memory match 0.8.0 within measurement noise. `curved` and `orthogonal` add up to about a third to the time on mid-sized schemas (cal.com: 92 ms straight, about 125 ms routed). On MusicBrainz, the largest measured, they take 5.7 s instead of 2.0 s and about 110 MB instead of 12 MB. Times: [`bench/lines-results.json`](../bench/lines-results.json), from `bench/lines_bench.py`; that memory figure: [`bench/lines-end-marks.json`](../bench/lines-end-marks.json).
+Without the setting, time and memory match 0.8.0 within measurement noise. `curved` and `orthogonal` add up to about a third to the time on mid-sized schemas (cal.com: 92 ms straight, about 125 ms routed). On MusicBrainz, the largest measured, they take 5.7 s instead of 2.0 s and about 110 MB instead of 12 MB. Times: [`bench/lines-results.json`](../bench/lines-results.json), from `bench/lines_bench.py`; that memory figure: [`bench/lines-end-marks.json`](../bench/lines-end-marks.json). Keeping the gap came after those times: on the GitLab flowchart it adds about 15% to the instructions of `curved` and 5% to `orthogonal` ([`bench/lines-gap.json`](../bench/lines-gap.json)).
 
 ## Mermaid's names
 

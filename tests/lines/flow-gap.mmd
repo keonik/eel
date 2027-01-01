@@ -1,0 +1,17 @@
+flowchart TD
+  Start([Start]) --> Check{Valid?}
+  Check -->|yes| Parse[Parse input]
+  Check -.->|no| Reject(Reject)
+  Parse ==> Store[(Store)]
+  Parse --> Notify[Notify the team about the long job]
+  subgraph Pipeline
+    Store --> Done((Done))
+    Notify --o Done
+  end
+  Reject -->|again| Retry{{Retry}}
+  Retry -.-x Check
+  Retry --> Retry
+  Start --> Audit[Audit]
+  Audit --> Done
+  Check <--> Cache
+  Cache --> Pipeline

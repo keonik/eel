@@ -263,7 +263,7 @@ pub fn route_shaped(model: &Model, pos: &[P], boxes: &[BoxGeom], lines: Lines) -
         .zip(&mut shapes)
         .zip(marks)
         .map(|((&(a, b), shape), clear)| {
-            let shape = shape.take().unwrap_or_else(|| crate::lines::Route { points: self_loops.next().expect("a loop for every self relation").pts, lines, sweeps: Vec::new(), clear });
+            let shape = shape.take().unwrap_or_else(|| crate::lines::Route { points: self_loops.next().expect("a loop for every self relation").pts, lines, sweeps: Vec::new(), clear, radii: Vec::new() });
             Edge { pts: shape.flatten(), a, b, shape: Some(shape) }
         })
         .collect()

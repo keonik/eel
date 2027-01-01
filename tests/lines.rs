@@ -270,3 +270,67 @@ fn the_command_line_takes_the_setting_and_rejects_others() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+const GAP_FLOW: &str = include_str!("lines/flow-gap.mmd");
+
+fn drawn_points(d: &str) -> Vec<(f32, f32)> {
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for (c, p) in commands(d) {
+        let from = out.last().copied().unwrap_or(p[0]);
+        let mix = |a: (f32, f32), b: (f32, f32), t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        let bezier = |t: f32| {
+            let mut hull = std::iter::once(from).chain(p.iter().copied()).collect::<Vec<_>>();
+            while hull.len() > 1 {
+                hull = hull.windows(2).map(|w| mix(w[0], w[1], t)).collect();
+            }
+            hull[0]
+        };
+        match c {
+            'M' => out.push(p[0]),
+            _ => out.extend((1..=200).map(|s| bezier(s as f32 / 200.0))),
+        }
+    }
+    out
+}
+
+fn node_rects(svg: &str) -> Vec<[f32; 4]> {
+    let attr = |tag: &str, name: &str| tag.split_once(&format!(" {name}=\"")).and_then(|(_, v)| v.split('"').next()).and_then(|v| v.parse::<f32>().ok()).unwrap();
+    svg.split("<g class=\"node\"")
+        .skip(1)
+        .filter_map(|g| g.split_once("<rect").filter(|(before, _)| !before.contains("</g>")).and_then(|(_, r)| r.split_once('>')))
+        .map(|(r, _)| {
+            let (x, y) = (attr(r, "x"), attr(r, "y"));
+            [x, y, x + attr(r, "width"), y + attr(r, "height")]
+        })
+        .collect()
+}
+
+#[test]
+fn shaped_lines_keep_a_gap_from_boxes_they_do_not_join() {
+    let from_box = |p: (f32, f32), r: &[f32; 4]| (r[0] - p.0).max(p.0 - r[2]).max(0.0).hypot((r[1] - p.1).max(p.1 - r[3]).max(0.0));
+    for lines in ["curved", "orthogonal"] {
+        let drawn = svg(GAP_FLOW, lines);
+        let boxes = node_rects(&drawn);
+        assert!(boxes.len() > 4, "the check can see the boxes");
+        for d in edge_paths(&drawn) {
+            let points = drawn_points(d);
+            let (first, last) = (points[0], points[points.len() - 1]);
+            for r in boxes.iter().filter(|r| from_box(first, r) > 2.0 && from_box(last, r) > 2.0) {
+                let nearest = points.iter().map(|&p| from_box(p, r)).fold(f32::MAX, f32::min);
+                assert!(nearest >= eel::lines::BOX_GAP - 0.1, "{lines}: {nearest} from {r:?}: {d}");
+            }
+        }
+    }
+}
+
+#[test]
+fn group_titles_are_drawn_over_shaped_lines_only() {
+    let title = |drawn: &str| drawn.find(">Pipeline</text>").unwrap();
+    let last_line = |drawn: &str| drawn.rfind("marker-end=").unwrap();
+    let straight = svg(GAP_FLOW, "");
+    assert!(title(&straight) < last_line(&straight));
+    for lines in ["curved", "orthogonal"] {
+        let drawn = svg(GAP_FLOW, lines);
+        assert!(title(&drawn) > last_line(&drawn), "{lines}");
+    }
+}

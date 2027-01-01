@@ -623,6 +623,15 @@ pub fn final_line(flow: &Flow, sized: &[Sized], placed: &Placed, k: usize) -> Op
     (line.points.len() >= 2).then_some(line)
 }
 
+const BOLD_WIDER: f32 = 1.08;
+const TITLE_PATCH_PAD: f32 = 4.0;
+
+fn cluster_title(o: &mut String, c: &Cluster, (x, y, width): (f32, f32, f32), p: &Palette) {
+    let _ = write!(o, "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-weight=\"700\" fill=\"{}\">", x + width / 2.0, y + 19.0, c.style.color.as_deref().unwrap_or(&p.cluster_text));
+    esc(&c.title, o);
+    o.push_str("</text>");
+}
+
 pub fn draw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m: &Metrics) -> String {
     let (w, h) = placed.size;
     let (w, h) = (w + 20.0, h + 20.0);
@@ -647,14 +656,13 @@ pub fn draw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m: &Metr
         let _ = write!(o, "<defs>{defs}</defs>");
     }
 
+    let titles_above_lines = placed.drawn.iter().flatten().any(|r| r.lines != Lines::Straight);
     // subgraphs, outermost first (the layout lists parents before children)
     for (i, c) in flow.clusters.iter().enumerate() {
         let Some(&(x, y, cw, ch)) = placed.clusters.get(i) else { continue };
         let _ = write!(o, "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{cw:.1}\" height=\"{ch:.1}\" rx=\"6\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>", c.style.fill.as_deref().unwrap_or(&p.cluster_fill), c.style.stroke.as_deref().unwrap_or(&p.cluster_stroke), c.style.stroke_width.as_deref().unwrap_or("1"));
-        if !c.title.is_empty() {
-            let _ = write!(o, "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-weight=\"700\" fill=\"{}\">", x + cw / 2.0, y + 19.0, c.style.color.as_deref().unwrap_or(&p.cluster_text));
-            esc(&c.title, &mut o);
-            o.push_str("</text>");
+        if !titles_above_lines && !c.title.is_empty() {
+            cluster_title(&mut o, c, (x, y, cw), p);
         }
     }
 
@@ -687,6 +695,15 @@ pub fn draw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m: &Metr
             let _ = write!(o, " marker-end=\"url(#{})\"", marker_id(e.end, &color, false));
         }
         o.push_str("/>");
+    }
+
+    if titles_above_lines {
+        for (c, &(x, y, cw, _)) in flow.clusters.iter().zip(placed.clusters).filter(|(c, _)| !c.title.is_empty()) {
+            let width = m.width(&c.title, FONT) * BOLD_WIDER + TITLE_PATCH_PAD * 2.0;
+            let fill = c.style.fill.as_deref().unwrap_or(&p.cluster_fill);
+            let _ = write!(o, "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{width:.1}\" height=\"{LINE_H:.1}\" rx=\"3\" fill=\"{fill}\"/>", x + (cw - width) / 2.0, y + 5.0);
+            cluster_title(&mut o, c, (x, y, cw), p);
+        }
     }
 
     // nodes
