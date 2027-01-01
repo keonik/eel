@@ -18,13 +18,15 @@ pub struct BoxGeom {
     pub col_name: f32,
     pub col_mark: f32,
     pub col_comment: f32,
+    pub stacked_loops: bool,
 }
 
 pub fn size_boxes(model: &Model, m: &Metrics) -> Vec<BoxGeom> {
     model
         .entities
         .iter()
-        .map(|e| {
+        .enumerate()
+        .map(|(i, e)| {
             let max = |f: &dyn Fn(&crate::parse::Attr) -> f32| e.attrs.iter().map(f).fold(0.0, f32::max);
             let t = max(&|a| m.width(&a.ty, FONT));
             let n = max(&|a| m.width(&a.name, FONT));
@@ -39,12 +41,17 @@ pub fn size_boxes(model: &Model, m: &Metrics) -> Vec<BoxGeom> {
             let w = body.max(title).max(80.0);
             // spare width goes to the name column
             let col_name = w - col_type - col_mark - col_comment;
+            let rows = HEAD_H + ROW_H * e.attrs.len() as f32;
+            let loops = model.rels.iter().filter(|r| r.a == i && r.b == i).count();
+            let stacked_loops = loops > 1 && rows < loops_below_header(loops);
+            let h = if stacked_loops { rows.max(loops_stacked(loops)) } else { rows };
             BoxGeom {
-                size: Size { w, h: HEAD_H + ROW_H * e.attrs.len() as f32 },
+                size: Size { w, h },
                 col_type,
                 col_name,
                 col_mark,
                 col_comment,
+                stacked_loops,
             }
         })
         .collect()
@@ -260,7 +267,7 @@ pub fn route(model: &Model, pos: &[P], boxes: &[BoxGeom]) -> Vec<Edge> {
         let (pa, sa, pb, sb) = (pos[a], boxes[a].size, pos[b], boxes[b].size);
         if a == b {
             let k = seen.entry((a, a)).or_default();
-            let y0 = pa.1 + HEAD_H + 6.0 + *k as f32 * 30.0;
+            let y0 = self_loop_top(pa.1, &boxes[a], *k, count[&(a, a)]);
             *k += 1;
             let x0 = pa.0 + sa.w;
             edges.push(Edge { pts: vec![(x0, y0), (x0 + 34.0, y0), (x0 + 34.0, y0 + 20.0), (x0, y0 + 20.0)], a, b });
@@ -295,6 +302,30 @@ pub fn route(model: &Model, pos: &[P], boxes: &[BoxGeom]) -> Vec<Edge> {
         edges.push(Edge { pts: vec![p1, p2], a, b });
     }
     edges
+}
+
+const LOOP_HEIGHT: f32 = 20.0;
+const LOOP_STEP: f32 = 30.0;
+const STACKED_MARGIN: f32 = 8.0;
+const STACKED_STEP: f32 = 38.0;
+const LOOP_BELOW_HEADER: f32 = HEAD_H + 6.0;
+
+fn loops_below_header(loops: usize) -> f32 {
+    LOOP_BELOW_HEADER + (loops - 1) as f32 * LOOP_STEP + LOOP_HEIGHT
+}
+
+fn loops_stacked(loops: usize) -> f32 {
+    STACKED_MARGIN * 2.0 + (loops - 1) as f32 * STACKED_STEP + LOOP_HEIGHT
+}
+
+fn self_loop_top(top: f32, table: &BoxGeom, nth: usize, of: usize) -> f32 {
+    if table.stacked_loops {
+        top + STACKED_MARGIN + nth as f32 * STACKED_STEP
+    } else if loops_below_header(of) <= table.size.h {
+        top + LOOP_BELOW_HEADER + nth as f32 * LOOP_STEP
+    } else {
+        top + (table.size.h - LOOP_HEIGHT) / 2.0
+    }
 }
 
 pub(crate) fn hue(name: &str) -> f32 {
@@ -437,6 +468,7 @@ pub fn bounds(s: &Scene) -> (f32, f32, f32, f32) {
 pub fn svg(s: &Scene, m: &Metrics, meta: &str) -> String {
     let t = s.theme;
     let (x0, y0, x1, y1) = bounds(s);
+    let x1 = x1.max(stacked_labels_right(s, m));
     let (w, h) = (x1 - x0, y1 - y0);
     let mut o = String::with_capacity(1 << 20);
     let _ = write!(o, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{:.0} {:.0} {:.0} {:.0}\" width=\"{:.0}\" height=\"{:.0}\" font-family=\"{}\" font-size=\"{}\">", x0, y0, w, h, w, h, t.font, FONT);
@@ -558,5 +590,19 @@ pub(crate) fn label_spots(s: &Scene, m: &Metrics) -> Vec<Option<P>> {
         placed.push(pill(c));
         out[k] = Some(c);
     }
+    for (k, (e, r)) in s.edges.iter().zip(&s.model.rels).enumerate() {
+        if let (true, Some(c)) = (r.a == r.b && s.boxes[r.a].stacked_loops, &mut out[k]) {
+            let loop_right = e.pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+            c.0 = c.0.max(loop_right + 4.0 + (m.width(&r.label, FONT - 2.0) + 10.0) / 2.0);
+        }
+    }
     out
+}
+
+fn stacked_labels_right(s: &Scene, m: &Metrics) -> f32 {
+    if !s.boxes.iter().any(|b| b.stacked_loops) {
+        return f32::MIN;
+    }
+    let right = |(r, spot): (&crate::parse::Rel, Option<P>)| spot.filter(|_| r.a == r.b && s.boxes[r.a].stacked_loops).map(|c| c.0 + (m.width(&r.label, FONT - 2.0) + 10.0) / 2.0 + 12.0);
+    s.model.rels.iter().zip(label_spots(s, m)).filter_map(right).fold(f32::MIN, f32::max)
 }
