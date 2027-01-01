@@ -1,0 +1,297 @@
+{
+ "date": "2027-01-01",
+ "machine": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+ "cpus": 16,
+ "repeats": 7,
+ "corpus_repeats": 3,
+ "binary_bytes": {
+  "0.8.0": 8357264,
+  "new": 8456464
+ },
+ "diagrams": {
+  "openstatus-migrations": {
+   "0.8.0": {
+    "ms": 39.74,
+    "peak_mb": 5.5
+   },
+   "unset": {
+    "ms": 39.99,
+    "peak_mb": 5.7
+   },
+   "straight": {
+    "ms": 40.13,
+    "peak_mb": 5.7
+   },
+   "curved": {
+    "ms": 52.29,
+    "peak_mb": 6.6
+   },
+   "orthogonal": {
+    "ms": 51.82,
+    "peak_mb": 6.4
+   },
+   "load_1m": 4.7
+  },
+  "refactor-platform-dbml": {
+   "0.8.0": {
+    "ms": 17.6,
+    "peak_mb": 5.2
+   },
+   "unset": {
+    "ms": 18.46,
+    "peak_mb": 5.3
+   },
+   "straight": {
+    "ms": 17.84,
+    "peak_mb": 5.4
+   },
+   "curved": {
+    "ms": 19.29,
+    "peak_mb": 5.7
+   },
+   "orthogonal": {
+    "ms": 19.63,
+    "peak_mb": 5.8
+   },
+   "load_1m": 4.7
+  },
+  "documenso-migrations": {
+   "0.8.0": {
+    "ms": 29.75,
+    "peak_mb": 5.8
+   },
+   "unset": {
+    "ms": 30.14,
+    "peak_mb": 5.8
+   },
+   "straight": {
+    "ms": 30.81,
+    "peak_mb": 5.9
+   },
+   "curved": {
+    "ms": 33.81,
+    "peak_mb": 6.5
+   },
+   "orthogonal": {
+    "ms": 35.91,
+    "peak_mb": 6.5
+   },
+   "load_1m": 5.3
+  },
+  "calcom-migrations": {
+   "0.8.0": {
+    "ms": 93.73,
+    "peak_mb": 6.8
+   },
+   "unset": {
+    "ms": 91.84,
+    "peak_mb": 6.9
+   },
+   "straight": {
+    "ms": 92.35,
+    "peak_mb": 7.0
+   },
+   "curved": {
+    "ms": 125.19,
+    "peak_mb": 8.0
+   },
+   "orthogonal": {
+    "ms": 123.5,
+    "peak_mb": 7.9
+   },
+   "load_1m": 5.3
+  },
+  "mattermost-migrations": {
+   "0.8.0": {
+    "ms": 15.14,
+    "peak_mb": 5.3
+   },
+   "unset": {
+    "ms": 15.26,
+    "peak_mb": 5.4
+   },
+   "straight": {
+    "ms": 14.98,
+    "peak_mb": 5.3
+   },
+   "curved": {
+    "ms": 15.25,
+    "peak_mb": 5.4
+   },
+   "orthogonal": {
+    "ms": 15.19,
+    "peak_mb": 5.4
+   },
+   "load_1m": 5.1
+  },
+  "discourse-postgres": {
+   "0.8.0": {
+    "ms": 150.09,
+    "peak_mb": 9.1
+   },
+   "unset": {
+    "ms": 150.54,
+    "peak_mb": 9.0
+   },
+   "straight": {
+    "ms": 150.01,
+    "peak_mb": 8.9
+   },
+   "curved": {
+    "ms": 176.7,
+    "peak_mb": 9.2
+   },
+   "orthogonal": {
+    "ms": 176.28,
+    "peak_mb": 9.3
+   },
+   "load_1m": 5.6
+  },
+  "musicbrainz-postgres": {
+   "0.8.0": {
+    "ms": 2095.17,
+    "peak_mb": 11.7
+   },
+   "unset": {
+    "ms": 2017.5,
+    "peak_mb": 11.6
+   },
+   "straight": {
+    "ms": 2041.74,
+    "peak_mb": 11.8
+   },
+   "curved": {
+    "ms": 5695.01,
+    "peak_mb": 150.4
+   },
+   "orthogonal": {
+    "ms": 5698.42,
+    "peak_mb": 146.1
+   },
+   "load_1m": 5.0
+  },
+  "graphviz-world-dot": {
+   "0.8.0": {
+    "ms": 2.3,
+    "peak_mb": 3.4
+   },
+   "unset": {
+    "ms": 2.15,
+    "peak_mb": 3.4
+   },
+   "straight": {
+    "ms": 2.16,
+    "peak_mb": 3.4
+   },
+   "curved": {
+    "ms": 2.59,
+    "peak_mb": 3.8
+   },
+   "orthogonal": {
+    "ms": 2.5,
+    "peak_mb": 3.8
+   },
+   "load_1m": 5.0
+  },
+  "gitlab-er": {
+   "0.8.0": {
+    "ms": 7.47,
+    "peak_mb": 3.6
+   },
+   "unset": {
+    "ms": 7.13,
+    "peak_mb": 3.7
+   },
+   "straight": {
+    "ms": 7.26,
+    "peak_mb": 3.7
+   },
+   "curved": {
+    "ms": 7.89,
+    "peak_mb": 3.8
+   },
+   "orthogonal": {
+    "ms": 7.12,
+    "peak_mb": 3.8
+   },
+   "load_1m": 4.8
+  },
+  "gitlab-flowchart": {
+   "0.8.0": {
+    "ms": 3.58,
+    "peak_mb": 4.3
+   },
+   "unset": {
+    "ms": 3.62,
+    "peak_mb": 4.3
+   },
+   "straight": {
+    "ms": 3.56,
+    "peak_mb": 4.3
+   },
+   "curved": {
+    "ms": 5.13,
+    "peak_mb": 4.9
+   },
+   "orthogonal": {
+    "ms": 5.05,
+    "peak_mb": 4.9
+   },
+   "load_1m": 4.8
+  }
+ },
+ "corpus": {
+  "flowchart": {
+   "0.8.0": {
+    "total_ms": 2313,
+    "largest_peak_mb": 6.9
+   },
+   "unset": {
+    "total_ms": 2568,
+    "largest_peak_mb": 6.9
+   },
+   "straight": {
+    "total_ms": 2366,
+    "largest_peak_mb": 6.8
+   },
+   "curved": {
+    "total_ms": 2368,
+    "largest_peak_mb": 8.0
+   },
+   "orthogonal": {
+    "total_ms": 2314,
+    "largest_peak_mb": 8.0
+   },
+   "files": 1141,
+   "load_1m": 3.4
+  },
+  "er": {
+   "0.8.0": {
+    "total_ms": 1942,
+    "largest_peak_mb": 3.5
+   },
+   "unset": {
+    "total_ms": 1887,
+    "largest_peak_mb": 3.4
+   },
+   "straight": {
+    "total_ms": 1884,
+    "largest_peak_mb": 3.5
+   },
+   "curved": {
+    "total_ms": 1918,
+    "largest_peak_mb": 3.5
+   },
+   "orthogonal": {
+    "total_ms": 1874,
+    "largest_peak_mb": 3.5
+   },
+   "files": 816,
+   "load_1m": 4.3
+  }
+ },
+ "wasm_bytes": {
+  "0.8.0": 6537889,
+  "new": 6666049
+ }
+}
