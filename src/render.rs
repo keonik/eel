@@ -255,18 +255,15 @@ pub fn route_shaped(model: &Model, pos: &[P], boxes: &[BoxGeom], lines: Lines) -
     }
     let rects: Vec<_> = (0..boxes.len()).map(|i| crate::pinned::Rect { x0: pos[i].0, y0: pos[i].1, x1: pos[i].0 + boxes[i].size.w, y1: pos[i].1 + boxes[i].size.h }).collect();
     let rels: Vec<_> = model.rels.iter().map(|r| (r.a, r.b)).collect();
-    let mut shapes = crate::lines::er_routes(&rects, &rels, lines);
-    let mut loops = std::collections::HashMap::<usize, usize>::new();
+    let marks: Vec<_> = model.rels.iter().map(|r| [marker_reach(r.ca), marker_reach(r.cb)]).collect();
+    let mut shapes = crate::lines::er_routes(&rects, &rels, &marks, lines);
+    let only_self = Model { rels: model.rels.iter().filter(|r| r.a == r.b).cloned().collect(), ..Default::default() };
+    let mut self_loops = route(&only_self, pos, boxes).into_iter();
     rels.iter()
         .zip(&mut shapes)
-        .map(|(&(a, b), shape)| {
-            let shape = shape.take().unwrap_or_else(|| {
-                let k = loops.entry(a).or_default();
-                let (x0, y0) = (rects[a].x1, rects[a].y0 + HEAD_H + 6.0 + *k as f32 * 30.0);
-                *k += 1;
-                let points = vec![(x0, y0), (x0 + 34.0, y0), (x0 + 34.0, y0 + 20.0), (x0, y0 + 20.0)];
-                crate::lines::Route { points, lines, sweeps: Vec::new() }
-            });
+        .zip(marks)
+        .map(|((&(a, b), shape), clear)| {
+            let shape = shape.take().unwrap_or_else(|| crate::lines::Route { points: self_loops.next().expect("a loop for every self relation").pts, lines, sweeps: Vec::new(), clear });
             Edge { pts: shape.flatten(), a, b, shape: Some(shape) }
         })
         .collect()
@@ -486,7 +483,7 @@ pub fn svg(s: &Scene, m: &Metrics, meta: &str) -> String {
                 if shape.lines == Lines::Curved {
                     shape.write_curve(&mut d);
                 } else {
-                    crate::flowdraw::smooth(&mut d, &shape.points);
+                    crate::flowdraw::smooth(&mut d, &shape.points, shape.clear);
                 }
                 &shape.points
             }

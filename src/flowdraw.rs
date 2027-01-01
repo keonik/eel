@@ -542,7 +542,7 @@ fn node_attrs(s: &Style, p: &Palette) -> String {
 }
 
 /// a path through `pts` with rounded corners
-pub(crate) fn smooth(o: &mut String, pts: &[(f32, f32)]) {
+pub(crate) fn smooth(o: &mut String, pts: &[(f32, f32)], clear: [f32; 2]) {
     let r = 10.0f32;
     let _ = write!(o, "M{:.1},{:.1}", pts[0].0, pts[0].1);
     for i in 1..pts.len() {
@@ -552,7 +552,7 @@ pub(crate) fn smooth(o: &mut String, pts: &[(f32, f32)]) {
         }
         let (a, b, c) = (pts[i - 1], pts[i], pts[i + 1]);
         let (l1, l2) = ((b.0 - a.0).hypot(b.1 - a.1), (c.0 - b.0).hypot(c.1 - b.1));
-        let k = r.min(l1 / 2.0).min(l2 / 2.0);
+        let k = crate::lines::clear_of_ends(pts, i, r.min(l1 / 2.0).min(l2 / 2.0), clear);
         if l1 < 0.01 || l2 < 0.01 || k < 0.5 {
             let _ = write!(o, "L{:.1},{:.1}", b.0, b.1);
             continue;
@@ -670,7 +670,7 @@ pub fn draw(flow: &Flow, sized: &[Sized], placed: &Placed, p: &Palette, m: &Metr
         if line.lines == Lines::Curved {
             line.write_curve(&mut o);
         } else {
-            smooth(&mut o, &line.points);
+            smooth(&mut o, &line.points, line.clear);
         }
         let _ = write!(o, "\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{width}\"");
         match (e.stroke, &e.style.dash) {

@@ -14,13 +14,15 @@ eel flow.mmd -o flow.svg --lines orthogonal
 | `curved` | S-curves that leave and enter a box head on; where a curve would cross a box, the right-angled route with wide rounded corners |
 | `orthogonal` | horizontal and vertical runs with rounded corners, around boxes, each on its own track where there is room |
 
+A routed line runs straight out of a box for the length of its end mark before it bends. Where a link to a subgraph leaves too little room for that, an arrowhead can sit beside a corner.
+
 With `curved` or `orthogonal` the boxes are spaced further apart where the lines need the room, so the drawing can be larger than the straight one.
 
 In the library it is `Options { lines, .. }` with `render_svg_with_options`, `to_excalidraw_with_options` and `to_excalidraw_svg_with_options`; `""` means unset. In WebAssembly each of `render_svg`, `to_excalidraw`, `to_excalidraw_svg` and their `_with_layout` forms takes it as an optional last argument. The [playground](../playground) has a "Line shape" menu.
 
 ## Cost
 
-Without the setting, time and memory match 0.8.0 within measurement noise. `curved` and `orthogonal` add up to about a third to the time on mid-sized schemas (cal.com: 92 ms straight, about 125 ms routed). On MusicBrainz, the largest measured, they take 5.7 s instead of 2.0 s and about 150 MB instead of 12 MB. All figures: [`bench/lines-results.json`](../bench/lines-results.json), from `bench/lines_bench.py`.
+Without the setting, time and memory match 0.8.0 within measurement noise. `curved` and `orthogonal` add up to about a third to the time on mid-sized schemas (cal.com: 92 ms straight, about 125 ms routed). On MusicBrainz, the largest measured, they take 5.7 s instead of 2.0 s and about 110 MB instead of 12 MB. Times: [`bench/lines-results.json`](../bench/lines-results.json), from `bench/lines_bench.py`; that memory figure: [`bench/lines-end-marks.json`](../bench/lines-end-marks.json).
 
 ## Mermaid's names
 

@@ -1,0 +1,67 @@
+{
+ "date": "2027-01-01",
+ "machine": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+ "what": "peak memory and instructions retired before and after the end-mark fix (median of 5); neither depends on load",
+ "diagrams": {
+  "musicbrainz-postgres": {
+   "da037a9": {
+    "straight": {
+     "peak_mb": 11.7,
+     "instructions_millions": 36491.2
+    },
+    "curved": {
+     "peak_mb": 150.2,
+     "instructions_millions": 84476.7
+    },
+    "orthogonal": {
+     "peak_mb": 146.3,
+     "instructions_millions": 84307.0
+    }
+   },
+   "fixed": {
+    "straight": {
+     "peak_mb": 12.4,
+     "instructions_millions": 36523.0
+    },
+    "curved": {
+     "peak_mb": 108.9,
+     "instructions_millions": 81584.2
+    },
+    "orthogonal": {
+     "peak_mb": 104.7,
+     "instructions_millions": 81427.4
+    }
+   }
+  },
+  "gitlab-flowchart": {
+   "da037a9": {
+    "straight": {
+     "peak_mb": 4.3,
+     "instructions_millions": 48.4
+    },
+    "curved": {
+     "peak_mb": 5.0,
+     "instructions_millions": 78.1
+    },
+    "orthogonal": {
+     "peak_mb": 4.9,
+     "instructions_millions": 79.2
+    }
+   },
+   "fixed": {
+    "straight": {
+     "peak_mb": 4.1,
+     "instructions_millions": 49.2
+    },
+    "curved": {
+     "peak_mb": 4.8,
+     "instructions_millions": 80.7
+    },
+    "orthogonal": {
+     "peak_mb": 4.7,
+     "instructions_millions": 79.5
+    }
+   }
+  }
+ }
+}
