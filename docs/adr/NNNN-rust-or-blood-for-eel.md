@@ -18,10 +18,10 @@ rows are measured in [`bench/rust-or-blood`](../../bench/rust-or-blood/README.md
 
 | point | winner so far | reason |
 |---|---|---|
-| binary size | neither | Blood is 9% smaller with PNG (11% after xz); Rust is 18% smaller without it (14% after xz) |
-| memory across sizes | Rust, narrowly | the median corpus case is 21% higher in Blood (0.6 MB) and large PNGs take up to 2.2x; on no sweep size is Blood 20% lower |
-| build time | Blood | 13x faster from clean and 51-73x after an edit, release builds; Rust's profile redoes link-time optimisation each time |
-| speed | Rust on PNG and large graphs; level otherwise | SVG corpus within 1%; PNG cases 2.1x slower in Blood; large flowcharts, class and state diagrams up to 2x; ER SVG level at every size |
+| binary size | neither | Blood is 11% smaller with PNG (10% after xz) and 14% larger without it (15% after xz) |
+| memory across sizes | Rust, narrowly | Blood takes 23% more on a typical SVG diagram (0.7 MB), 12% less on a typical PNG and up to 2.2x on large PNGs; on no sweep size is it 20% lower |
+| build time | Blood | 14x faster from clean, 98x and 67x after a parser or layout edit, release builds; Rust's profile redoes link-time optimisation each time |
+| speed | Rust on PNG and large graphs; level otherwise | the median case and the SVG corpus tie; Blood takes 99% more time on the 312 PNG cases and about 45% to 75% more on flowcharts, class and state diagrams of 4,000 nodes and up, layered flowcharts excepted; ER SVG within 5% |
 | coverage | Rust, narrowly | the command line is level (every scoreboard case matches); only Rust has the string API and the WebAssembly package |
 | output fidelity | Rust, narrowly | eel is the reference; the port matches it except for anti-aliasing on a few PNGs and three line separator characters |
 | maintenance | Rust | a stable language, and most of what eel needs comes from crates; Blood is pre-alpha and the port carries its own copies |
@@ -29,19 +29,21 @@ rows are measured in [`bench/rust-or-blood`](../../bench/rust-or-blood/README.md
 
 ## Evidence
 
-- Size, memory, build time and speed, with eel 0.8.0 and Blood 0.0.25 on one machine
-  ([`bench/rust-or-blood`](../../bench/rust-or-blood/README.md), the port at `f1ab76f`). Neither side has a node ceiling
-  up to 64,000 nodes; both pass 120 s on 2,000 ER entities. For what eel is sold on, memory and footprint, the numbers
-  give no reason to move.
-- The first run, before the port wrote files without `fsync` and laid out on threads, had it 3.4x slower over the corpus
-  ([first run](../../bench/rust-or-blood/first-run.md)). Threads cost the port memory on large graphs.
+- Size, memory, build time and speed, eel 0.8.0 against the port at `f1ab76f` built with Blood 0.0.28, measured
+  31 December 2026 to 1 January 2027 on one Apple M4 Max ([tables](../../bench/rust-or-blood/results-blood-0.0.28.md),
+  [old against new](../../bench/rust-or-blood/compare-blood-0.0.28.md)). On the 64,000-node class diagram Rust takes 30
+  to 35 s across three runs of one binary and the port 61 s. Neither side has a node ceiling up to 64,000 nodes; both pass
+  120 s on 2,000 ER entities. For what eel is sold on, memory and footprint, the numbers give no reason to move.
+- History: the first run, on Blood 0.0.25 and before the port wrote files without `fsync` and laid out on threads, had it
+  3.4x slower over the corpus ([first run](../../bench/rust-or-blood/first-run.md)). Threads cost the port memory on large graphs.
 - Fidelity: on generated graphs of 1,500 nodes and more, some PNGs are outside the scoreboard's tolerance though the
   SVGs match.
 - The 1,500 node ceiling is a constant in `pkg/mermaid`, not the compiler or runtime
   ([note](../../blood/notes/mermaid-node-ceiling.md)).
 - The port reuses no code from `pkg/mermaid`: its parsers, layout and text measurement differ from eel's, so none of it
   can produce eel's output.
-- Toolchain: Blood 0.0.25, a pre-alpha with no compatibility promise before 1.0.
+- Toolchain: Blood 0.0.28, a pre-alpha with no compatibility promise before 1.0. The port built with it unchanged; CI still
+  pins 0.0.25.
 - Ecosystem: eel's Rust build takes `resvg`, `ttf-parser`, `serde_json` and `miniz_oxide` from crates.io. For PNG
   alone the port needed about 2,400 lines of its own (font outlines and kerning, XML, rasteriser, PNG writer), using
   Blood's standard deflate. Its compressed bytes differ from `miniz_oxide`'s, so PNGs are compared by pixel.
@@ -63,8 +65,9 @@ rows are measured in [`bench/rust-or-blood`](../../bench/rust-or-blood/README.md
 - Parallelism: the port runs the same five parts of the layout on threads as eel, on Blood's `std.tasks` pool, with the
   same output at every thread count.
 - Ecosystem: Blood's threads cover what eel needs, but the needed `Tasks` access has to be declared by every function
-  down to `main`, the libm binding has to be marked `shareable`, and there is no splitting of one array into uneven
-  mutable parts, so relabelling and edge routing return per-thread pieces that are joined afterwards.
+  down to `main` and the libm binding has to be marked `shareable`. Blood 0.0.28 cannot split one array into uneven
+  mutable parts. Only the relabel step needs that, and it accounts for about 9% of the CPU time gap on the 64,000-node
+  class diagram ([profile](../../bench/rust-or-blood/profile-blood-0.0.28.md)).
 - Porting effort: class diagrams matched all 830 corpus cases after one fix to error-message quoting, and state
   diagrams matched all 445 on the first scored build.
 - Fidelity: the same holds for Blood's `std.f64` `sin`, `cos`, `acos` and `atan2`. A difference in the last bit sent the
